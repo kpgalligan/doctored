@@ -1,7 +1,8 @@
 // The ARITHMETIC that joins two profiles, ported from `core/src/icc_intent.rs`, whose module doc has the tables an intent
 // reads, absolute colorimetric and black-point compensation: which table an intent asks for, the media whites' scale, the
-// ISO 18619 terms, and the way from one side's device values to the PCS XYZ the other side encodes. The profiles, the fast
-// path and the matrix side's continuous encoder are there; the black points are `icc_black_point`'s.
+// ISO 18619 terms, which conversions run the shipped path and which are refused, and the way from one side's device values to
+// the PCS XYZ the other side encodes. The profiles are there; the black points are `icc_black_point`'s, the matrix side's
+// continuous encoder `icc_precision`'s.
 namespace doctored.icc_intent
 
 /// A black point this dark is indistinguishable from zero and would make the
@@ -78,8 +79,109 @@ fn clamped(rgb: [f32]) -> [f64; 3] {
     ]
 }
 
+// ---------------------------------------------------------- the pipeline --
+
+/// How one side turns pixels into PCS XYZ, or PCS XYZ back into pixels: by its matrix/TRC model, which comes first, by its
+/// tables, or not at all. `facts` is empty but for tables.
+@derive(Copy)
+struct Side {
+    matrix: bool
+    facts: view [doctored.icc_lut.Facts]
+    name: view [u8]
+}
+
+fn side(matrix: bool, facts: view [doctored.icc_lut.Facts], name: view [u8]) -> Side from { facts, name } {
+    Side { matrix, facts, name }
+}
+
+fn Side.named(s: Side) -> str { std.text.from_utf8_lossy(s.name) }
+
+/// Refuses a profile of neither kind; `role` is what the sentence calls it.
+fn Side.readable(s: Side, role: str) fails { doctored.refusal.Refused } {
+    if s.matrix || s.facts.len == 1 { return }
+    let name = s.named()
+    fail doctored.refusal.Refused {
+        why: "the $role profile \"$name\" is neither a matrix/TRC nor a LUT profile this build can read",
+    }
+}
+
+/// Whether a conversion is the SHIPPED path: same inputs, same code, same
+/// bytes. Anything that changes the arithmetic (absolute's white
+/// scaling, BPC, a LUT on either side) leaves it, and is refused where it is impossible — an
+/// unreadable source, a destination that cannot be encoded into, or a
+/// destination that is not RGB.
+fn shipped(source: Side, destination: Side, intent: Intent, bpc: bool) -> bool fails { doctored.refusal.Refused } {
+    if intent != .AbsoluteColorimetric && !bpc && source.matrix && destination.matrix { return true }
+    source.readable("source")?
+    destination.readable("destination")?
+    if !destination.matrix {
+        let name = destination.named()
+        if !destination.facts[0].can_encode() {
+            fail doctored.refusal.Refused {
+                why: "the destination profile \"$name\" carries no PCS to device table",
+            }
+        }
+        let device = doctored.icc_lut.DeviceSpace.from_code(destination.facts[0].device)
+        if device != .Rgb {
+            let space = device.name()
+            fail doctored.refusal.Refused { why: "a $space destination profile cannot hold an RGB document" }
+        }
+    }
+    if !source.matrix && !source.facts[0].can_decode() {
+        let name = source.named()
+        fail doctored.refusal.Refused { why: "the source profile \"$name\" carries no device to PCS table" }
+    }
+    false
+}
+
+/// Refuses a document's profile that cannot go both ways: neither matrix/TRC
+/// nor a LUT profile this build reads, or a LUT without one direction.
+fn both_ways(document: Side) fails { doctored.refusal.Refused } {
+    document.readable("document")?
+    if document.matrix { return }
+    if !document.facts[0].can_decode() || !document.facts[0].can_encode() {
+        let name = document.named()
+        fail doctored.refusal.Refused {
+            why: "the document profile \"$name\" cannot be converted both to and from PCS",
+        }
+    }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/icc_intent.rs`. Each answers 1; a trap answers 0.
+// For `core/src/icc_intent.rs`. Each answers 1; a trap answers 0, a refusal `refusal.told`'s.
+
+/// Whether a conversion is the shipped path, into `fast`. `matrices` holds 1 for a source with a matrix/TRC model and 2 for a
+/// destination; each `facts` is one for a profile read by its tables, else none.
+@export("drb_icc_conversion")
+pub fn export_conversion(
+    matrices: u32,
+    source: [doctored.icc_lut.Facts],
+    destination: [doctored.icc_lut.Facts],
+    source_name: [u8],
+    destination_name: [u8],
+    intent: u32,
+    bpc: bool,
+    mut fast: u32,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let from = side((matrices & 1) != 0, source, source_name)
+    let to = side((matrices & 2) != 0, destination, destination_name)
+    try {
+        fast = if shipped(from, to, Intent.from_code(intent), bpc)? { 1 } else { 0 }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// Refuses a document's profile that `both_ways` refuses.
+@export("drb_icc_bridge")
+pub fn export_bridge(matrix: bool, facts: [doctored.icc_lut.Facts], name: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        both_ways(side(matrix, facts, name))?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
 
 @export("drb_icc_intent_table")
 pub fn export_table(intent: u32, mut out: u64) -> i32 {

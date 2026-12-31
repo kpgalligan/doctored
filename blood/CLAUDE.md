@@ -91,7 +91,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A format module refuses with its sentence** (`refusal.blood`): `fail Refused { why }`, and `given(option, "…")?` for Rust's
   `ok_or("…")?`. The export takes `refusal: u64` last and answers `refusal.told(refusal, why)`; `blood_host::refusable` turns that
   into the `Err`. A signature inside a sentence is `refusal.signature`: `std`'s `trim_end` trims ASCII alone. No refusal is a code
-  that both languages list.
+  that both languages list. A text or a whole file a kernel makes goes out through `refusal.handed` or `bytes_handed`
+  (`blood_host::Lists::text`, `bytes`).
 - **A parsed file crosses as records over lent lists** (`icc_lut`'s `Facts` and `Held`): a first pass (`icc_lut_parse`) checks
   everything, takes the budgets and answers the records, each list's length and where in the file its samples are; Rust allocates,
   with its own sentence when it cannot; a second pass reads the samples and refuses nothing. A record names its part of the next list

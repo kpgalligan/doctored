@@ -1,5 +1,5 @@
 // A PNG's bare colour declaration, ported from `core/src/png_declared.rs`, whose module doc has the rule, which values are
-// usable and the profiles. The profiles' names, their tags (`icc_builtin`) and the refusals' sentences are there.
+// usable and the profiles. The refusals' sentences are there.
 namespace doctored.png_declared
 
 /// Why a declaration cannot be used.
@@ -102,6 +102,32 @@ fn adapted_columns(chromaticities: [[f32; 2]; 4]) -> Option<([[i32; 3]; 3], [i32
     .Some((columns, chad))
 }
 
+/// `export_profile`'s bytes.
+fn profile(png: [u8], gray: bool) -> Option<Vec<u8>> needs { doctored.libm.Libm } {
+    let found = chunks(png, gray)
+    if found.described { return .None }
+    let gamma: Option<f64> = .None
+    let named: Option<[[f32; 2]; 4]> = .None
+    try {
+        if found.gama is .Some(at) { gamma = .Some(decode_exponent(png[at.0..at.0 + at.1])?) }
+        if found.chrm is .Some(at) { named = .Some(primaries(png[at.0..at.0 + at.1])?) }
+    } catch {
+        Unusable.GammaLength => return .None,
+        Unusable.GammaZero => return .None,
+        Unusable.Gamma { .. } => return .None,
+        Unusable.PrimariesLength => return .None,
+        Unusable.Degenerate => return .None,
+    }
+    if gray {
+        let .Some(exponent) = gamma else { return .None }
+        return .Some(doctored.icc_builtin.declared_gray_blob(exponent))
+    }
+    if gamma.is_none() && named.is_none() { return .None }
+    // `primaries` admits none without columns.
+    let made: Option<([[i32; 3]; 3], [i32; 9])> = if named is .Some(xy) { adapted_columns(xy) } else { .None }
+    .Some(doctored.icc_builtin.declared_rgb_blob(gamma, made))
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/png_declared.rs`. A trap answers 0.
 
@@ -142,7 +168,19 @@ pub fn export_declared(
     }
 }
 
-/// Answers 1; `found` says whether the columns and the `chad` were written.
+/// The ICC profile a PNG's bare declaration describes, as the lists' bytes, or nothing when it declares nothing usable for a
+/// `gray` or RGB image: no declaration, an `iCCP` or `sRGB` chunk, an unusable value, or a gray image with no `gAMA`. Answers 1.
+@export("drb_png_profile")
+pub fn export_profile(png: [u8], gray: bool, context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    match profile(png, gray) {
+        .Some(made) => doctored.refusal.bytes_handed(context, made),
+        .None => 1,
+    }
+}
+
+/// For its test, as the next is. Answers 1; `found` says whether the columns and the `chad` were written.
 @export("drb_png_columns")
 pub fn export_columns(
     chromaticities: [[f32; 2]],

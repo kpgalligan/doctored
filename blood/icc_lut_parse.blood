@@ -461,6 +461,12 @@ fn profile(bytes: [u8], mut r: Reading) -> doctored.icc_lut.Facts fails { doctor
     made
 }
 
+/// `profile`'s facts alone, its tables unread.
+pub fn facts(bytes: [u8]) -> doctored.icc_lut.Facts fails { doctored.refusal.Refused } {
+    let r = reading()
+    profile(bytes, mut r)?
+}
+
 /// Why a pixel-class profile's data colour space is not one this build
 /// models. An `nCLR` separation space (`2CLR`..`FCLR`, `n` a hex digit) is
 /// named by its colourant count; anything else by its signature.
@@ -483,7 +489,7 @@ fn unmodelled_space_refusal(space: [u8]) -> str {
 /// floating-point `D2B0..D2B3` then `B2D0..B2D3` tag and names the first it
 /// finds; a named-colour profile never reaches here (its class is refused
 /// first), and an `mpet`-TYPED `A2Bx`/`B2Ax` is refused by `Reading.table`.
-fn missing_table_refusal(bytes: [u8], end: u64) -> str {
+pub fn missing_table_refusal(bytes: [u8], end: u64) -> str {
     let found = floating_point_tag(bytes, end, D2B_TAGS)
     if found.is_none() { found = floating_point_tag(bytes, end, B2D_TAGS) }
     match found {
@@ -652,7 +658,7 @@ pub fn export_read(
     1
 }
 
-/// Refuses with `missing_table_refusal` of a profile whose bytes end at `end`.
+/// For its test: refuses with `missing_table_refusal` of a profile whose bytes end at `end`.
 @export("drb_icc_missing_table")
 pub fn export_missing_table(bytes: [u8], end: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
     doctored.refusal.told(refusal, missing_table_refusal(bytes, end))

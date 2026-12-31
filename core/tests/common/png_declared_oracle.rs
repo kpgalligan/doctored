@@ -1,7 +1,10 @@
-//! `core/src/png_declared.rs` as it was before Blood took the chunks and the columns (`blood/png_declared.blood`): the parity tests' oracle.
+//! `core/src/png_declared.rs` as it was before Blood took it (`blood/png_declared.blood`): the parity tests' oracle.
 
 use crate::adjust_white_balance_oracle::{bradford, mat_mul};
 use crate::float_primaries_oracle::rgb_to_xyz;
+use crate::icc_builtin_oracle::{
+    assemble, curv_tag, mluc_tag, para_tag, sf32_tag, trc_table, xyz_tag, Builtin,
+};
 
 /// The ICC PCS white.
 const D50: [f64; 3] = [0.9642, 1.0, 0.8249];
@@ -133,3 +136,61 @@ pub fn adapted_columns(chromaticities: &Chromaticities) -> Option<([[i32; 3]; 3]
 pub fn gamma_fixed(gamma: f64) -> i32 {
     (gamma * 65536.0).round() as i32
 }
+
+/// The profile's name (module doc).
+fn name(declared: &Declared) -> String {
+    let curve = match declared.gamma {
+        Some(gamma) => format!("PNG gamma {gamma:.4}"),
+        None => "PNG sRGB curve".to_string(),
+    };
+    match declared.chromaticities {
+        Some(_) => format!("{curve}, file primaries"),
+        None => curve,
+    }
+}
+
+/// The RGB matrix profile of `declared` (module doc). A `cHRM` that
+/// [`declared`] admitted always has columns; were it not to, sRGB's stand.
+pub fn rgb_blob(declared: &Declared) -> Vec<u8> {
+    let srgb = (Builtin::Srgb.columns(), Builtin::Srgb.chad());
+    let (columns, chad) = declared
+        .chromaticities
+        .and_then(|c| adapted_columns(&c))
+        .unwrap_or(srgb);
+    let curve = match declared.gamma {
+        Some(gamma) => para_tag(gamma_fixed(gamma)),
+        None => curv_tag(&trc_table()),
+    };
+    let chad_tag = sf32_tag(&chad);
+    let tags: [(&[u8; 4], Vec<u8>); 10] = [
+        (b"desc", mluc_tag(&name(declared))),
+        (b"cprt", mluc_tag("Public Domain")),
+        (b"wtpt", xyz_tag(crate::icc_builtin_oracle::D50)),
+        (b"rXYZ", xyz_tag(columns[0])),
+        (b"gXYZ", xyz_tag(columns[1])),
+        (b"bXYZ", xyz_tag(columns[2])),
+        (b"rTRC", curve.clone()),
+        (b"gTRC", curve.clone()),
+        (b"bTRC", curve),
+        (b"chad", chad_tag),
+    ];
+    assemble(&tags, V4_3, b"RGB ", b"XYZ ")
+}
+
+/// The Gray profile of a gray PNG's decode exponent `gamma` (module doc).
+pub fn gray_blob(gamma: f64) -> Vec<u8> {
+    let declared = Declared {
+        gamma: Some(gamma),
+        chromaticities: None,
+    };
+    let tags: [(&[u8; 4], Vec<u8>); 4] = [
+        (b"desc", mluc_tag(&name(&declared))),
+        (b"cprt", mluc_tag("Public Domain")),
+        (b"wtpt", xyz_tag(crate::icc_builtin_oracle::D50)),
+        (b"kTRC", para_tag(gamma_fixed(gamma))),
+    ];
+    assemble(&tags, V4_3, b"GRAY", b"XYZ ")
+}
+
+/// ICC version 4.3.0, the header version both profiles carry.
+const V4_3: [u8; 4] = [0x04, 0x30, 0x00, 0x00];

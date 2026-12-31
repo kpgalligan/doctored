@@ -64,17 +64,19 @@
 //! through the DOCUMENT profile, relative colorimetric (`icc_intent::DocumentPcs` shares
 //! `General::color`'s decode/encode), keeps its bytes under `abstract_profile` and is re-baked by
 //! [`rebake_meta`] on every profile write.
+//!
+//! Which look a profile is, the grid and the nodes are Blood's (`blood/icc_lookup.blood`); the file, the table's memory and the
+//! params as JSON are here.
 
 use serde_json::Value;
 
 use crate::adjust_lut::{base64_decode, base64_encode, lookup_params_json, MAX_STORED_3D};
-use crate::icc::{IccBytes, IccProfile};
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::icc::{profile_name, IccProfile};
 use crate::icc_encode_refusal::{own_profile_error, own_profile_sentence};
 use crate::icc_intent::DocumentPcs;
-use crate::icc_lut::{
-    abstract_table, lab_to_xyz, missing_table_refusal, transform_table, xyz_to_lab, LutPipeline,
-    PcsEncoding, PcsSpace,
-};
+use crate::icc_lut::{abstract_table, transform_table, PcsSpace};
 
 /// Largest profile file this reader opens, checked BEFORE reading it. The
 /// same 64 MiB bound as the `.cube` reader and as `MAX_CLUT_BYTES`: a look
@@ -103,14 +105,6 @@ const BAKED_KEYS: [&str; 8] = [
     "title",
     ABSTRACT_KEY,
 ];
-
-/// The two classes of look this reader accepts; an abstract names the PCS
-/// of each side of its table.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Look {
-    Link,
-    Abstract(PcsSpace, PcsSpace),
-}
 
 /// Reads the ICC profile at `path` and returns the `color_lookup` params
 /// object for it as a JSON string: `{"kind":"3d","size":n,"source_size":m,
@@ -155,43 +149,18 @@ pub(crate) fn bake_profile_bytes(
     bytes: &[u8],
     document: Option<&IccProfile>,
 ) -> Result<String, String> {
-    let icc = IccBytes::new(bytes).ok_or("the file is not an ICC profile")?;
-    let class = icc.class_name();
-    let pcs_of = |space: &[u8]| match space {
-        b"Lab " => Some(PcsSpace::Lab),
-        b"XYZ " => Some(PcsSpace::Xyz),
-        _ => None,
-    };
-    let look = match (class.as_str(), icc.data_space(), icc.pcs_space()) {
-        ("link", b"RGB ", b"RGB ") => Some(Look::Link),
-        ("abst", input, output) => pcs_of(input)
-            .zip(pcs_of(output))
-            .map(|(i, o)| Look::Abstract(i, o)),
-        _ => None,
-    };
-    let Some(look) = look else {
-        return Err(format!(
-            "a \"{class}\" profile from {} to {} is not a look Color Lookup can load; \
-             it loads RGB-to-RGB device links (link) and abstract profiles (abst) from Lab or XYZ \
-             to Lab or XYZ",
-            icc.space_name(),
-            String::from_utf8_lossy(icc.pcs_space()).trim_end()
-        ));
-    };
-    if look != Look::Link && bytes.len() > MAX_ABSTRACT_LOOK_BYTES {
-        return Err(format!(
-            "the abstract profile is too large to keep with its layer ({} bytes, max {MAX_ABSTRACT_LOOK_BYTES})",
-            bytes.len()
-        ));
-    }
-    let data = icc
-        .tag(b"A2B0")
-        .ok_or_else(|| missing_table_refusal(&icc))?;
-    let (pipeline, bridge) = match look {
+    let (mut sides, mut at) = ([0; 2], [0; 2]);
+    refusable(|refusal| {
+        blood::icc_look(bytes, MAX_ABSTRACT_LOOK_BYTES, &mut sides, &mut at, refusal)
+    })?;
+    let data = &bytes[at[0]..at[0] + at[1]];
+    // An abstract's two sides; a link has none.
+    let sides = PcsSpace::from_code(sides[0]).zip(PcsSpace::from_code(sides[1]));
+    let (pipeline, bridge) = match sides {
         // A link's output side is device RGB, never PCS, so its encoding is
         // never read; Lab is named only because the parser asks for one.
-        Look::Link => (transform_table(data, PcsSpace::Lab)?, None),
-        Look::Abstract(input, output) => {
+        None => (transform_table(data, PcsSpace::Lab)?, None),
+        Some((input, output)) => {
             let (pipeline, input_encoding) = abstract_table(data, input, output)?;
             let profile = document.ok_or(
                 "an abstract profile is applied through the document's profile, \
@@ -201,40 +170,21 @@ pub(crate) fn bake_profile_bytes(
             (pipeline, Some((pcs, input_encoding)))
         }
     };
-    // A link whose A2B0 is a plain grid of at most 33 nodes is stored at its
-    // own grid, the nodes read exactly; anything else is sampled at 33³
-    // (module doc, "The table").
-    let cap = MAX_STORED_3D as usize;
-    let size = match look {
-        Look::Link => pipeline.plain_grid().filter(|&n| n <= cap).unwrap_or(cap),
-        Look::Abstract(..) => cap,
-    };
-    let source_size = match look {
-        Look::Link => size.max(pipeline.clut_grid().unwrap_or(0)),
-        Look::Abstract(..) => size,
-    };
+    let link = bridge.is_none();
+    let [size, source_size] = pipeline.look_grid(link, MAX_STORED_3D as usize);
     let mut table = Vec::new();
     table
-        .try_reserve_exact(size * size * size * 3)
+        .try_reserve_exact(size * size * size)
         .map_err(|_| "could not allocate a colour table")?;
-    let step = (size - 1) as f64;
-    for b in 0..size {
-        for g in 0..size {
-            for r in 0..size {
-                let rgb = [r as f64 / step, g as f64 / step, b as f64 / step];
-                let out = match &bridge {
-                    None => {
-                        let raw = pipeline.eval(&rgb);
-                        [raw[0] as f32, raw[1] as f32, raw[2] as f32]
-                    }
-                    Some((pcs, input)) => through_abstract(&pipeline, pcs, *input, rgb),
-                };
-                table.extend_from_slice(&out);
-            }
-        }
+    table.resize(size * size * size, [0.0f32; 3]);
+    match &bridge {
+        None => pipeline.bake_link(size, &mut table),
+        Some((pcs, input)) => pcs.bake(&pipeline, *input, size, &mut table),
     }
-    let params = lookup_params_json(&icc.name(), size, source_size, &table)?;
-    if look == Look::Link {
+    let table = table.as_flattened();
+    let name = profile_name(bytes).unwrap_or_default();
+    let params = lookup_params_json(&name, size, source_size, table)?;
+    if link {
         return Ok(params);
     }
     let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&params) else {
@@ -242,32 +192,6 @@ pub(crate) fn bake_profile_bytes(
     };
     object.insert(ABSTRACT_KEY.into(), Value::String(base64_encode(bytes)));
     Ok(Value::Object(object).to_string())
-}
-
-/// One document RGB node through an abstract profile's table, relative
-/// colorimetric at both ends: each side's PCS is Lab or XYZ, read from the
-/// two encodings (`input` before the table, the pipeline's own after it).
-fn through_abstract(
-    pipeline: &LutPipeline,
-    bridge: &DocumentPcs,
-    input: PcsEncoding,
-    rgb: [f64; 3],
-) -> [f32; 3] {
-    let xyz = bridge.to_xyz(rgb);
-    let pcs_in = if input == PcsEncoding::Xyz {
-        xyz
-    } else {
-        xyz_to_lab(xyz)
-    };
-    let raw = pipeline.eval(&input.encode(pcs_in));
-    let output = pipeline.pcs();
-    let edited = output.decode([raw[0], raw[1], raw[2]]);
-    let xyz = if output == PcsEncoding::Xyz {
-        edited
-    } else {
-        lab_to_xyz(edited)
-    };
-    bridge.from_xyz(xyz)
 }
 
 /// True when `meta` is a `color_lookup` adjustment carrying

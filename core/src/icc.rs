@@ -17,7 +17,7 @@
 //! and so is an RGB profile whose CLASS is a device link or an abstract
 //! transform, which describes a transform, or a named-colour list, which is
 //! a list of colours, rather than the space a picture's numbers live in (see
-//! [`pixel_space_refusal`]).
+//! `pixel_space_refusal`, `blood/icc.blood`).
 //!
 //! # The PCS white rule
 //!
@@ -50,30 +50,23 @@
 //! parser's sentence) and `high_depth_destination` (`adjust_calibrated::precision_model`'s
 //! answer, asked only when a matrix model was read).
 //!
-//! The header's check, the tag table's walk, the pixel classes and the `XYZType` and curve tags are Blood's
-//! (`blood/icc.blood`); one big-endian number is read in both languages.
+//! All that reads a profile's bytes is Blood's (`blood/icc.blood`): the header's check, the tags, what a document may carry, the
+//! matrix/TRC model, the name and the header's words. The profile, its memory and the description as JSON are here.
 
 use std::sync::{Arc, OnceLock};
 
 use crate::blood;
+use crate::blood_host::Lists;
 use crate::drdc::MAX_DRDC_BLOB_LEN;
 use crate::icc_builtin::{self, Builtin};
 use crate::icc_lut::ProofProfile;
-use crate::icc_transform::{Curve, CurveRecord, MatrixTrc};
+use crate::icc_transform::{CurveRecord, MatrixTrc, ModelRecord};
 
 /// The LUT half of a profile's model (Phase 11C): the parsed A2B/B2A tables
 /// an RGB profile carries instead of — or as well as — the matrix/TRC tags.
 /// The type is `icc_lut`'s, aliased here so `IccProfile`'s two models read
 /// as a pair.
 pub type LutModel = ProofProfile;
-
-/// Longest profile name kept, in characters. A name is chrome — a status
-/// bar, a popup, one MCP field — and a profile with a kilobyte of `desc` is
-/// not going to be described by all of it.
-const MAX_NAME_CHARS: usize = 128;
-
-/// What a profile with no readable name is called.
-const UNTITLED: &str = "Untitled profile";
 
 /// A colour profile a document can carry: the canonical bytes (embedded on
 /// export, handed to `CGColorSpace(iccData:)` by the host), the display
@@ -116,7 +109,7 @@ pub enum Inspect {
     /// An RGB profile whose CLASS describes something other than pixels: a
     /// device link, an abstract transform, or a named-colour list (macOS's
     /// own `WebSafeColors.icc`). Never stored either — see
-    /// [`pixel_space_refusal`] for what accepting one did.
+    /// `pixel_space_refusal` (`blood/icc.blood`) for what accepting one did.
     NotImageProfile,
     /// An RGB profile this crate cannot transform with: a LUT-based
     /// (A2B/B2A) profile, or one missing or corrupting any of the six
@@ -132,6 +125,20 @@ pub enum Inspect {
     /// soft proofing can read it, which is the bit
     /// [`IccProfile::can_decode`] reports.
     RgbLut,
+}
+
+impl Inspect {
+    /// From its place here, as Blood answers it.
+    fn from_code(code: u32) -> Inspect {
+        [
+            Inspect::NotIcc,
+            Inspect::NotRgb,
+            Inspect::NotImageProfile,
+            Inspect::RgbUnconvertible,
+            Inspect::RgbMatrix,
+            Inspect::RgbLut,
+        ][code as usize]
+    }
 }
 
 impl IccProfile {
@@ -227,20 +234,15 @@ impl IccProfile {
     /// caller can produce a document the native writer would then refuse to
     /// save.
     pub fn parse(bytes: &[u8]) -> Option<IccProfile> {
-        let end = header_end(bytes)?;
-        if end > MAX_DRDC_BLOB_LEN as usize {
-            return None;
-        }
-        if pixel_space_refusal(bytes).is_some() {
+        let (mut end, mut model, mut found) = (0, [ModelRecord::default()], false);
+        let most = MAX_DRDC_BLOB_LEN as usize;
+        blood::icc_document(bytes, most, &mut end, &mut model, &mut found);
+        if end == 0 {
             return None;
         }
         let bytes = &bytes[..end];
-        let model = read_model(bytes, end);
-        // The LUT half is parsed only when the matrix/TRC half is absent:
-        // a profile that HAS the six tags converts through the shipped
-        // matrix path, byte for byte, and a second model would be a second
-        // answer to one question. Tables that cannot be parsed simply leave
-        // the profile unconvertible, exactly as before this phase.
+        // The matrix/TRC model comes first: only a profile without one is read by its tables.
+        let model = found.then(|| read_curves(bytes, &model[0]));
         let lut = match model {
             Some(_) => None,
             None => ProofProfile::parse(bytes).ok().map(Arc::new),
@@ -270,17 +272,9 @@ impl IccProfile {
     /// conversion (the PCS white rule above); the 32-bit Photo Filter reads it
     /// (`adjust_white_balance::native_adaptation`).
     pub(crate) fn chromatic_adaptation(&self) -> Option<[[f64; 3]; 3]> {
-        let data = tag(&self.bytes[..], self.bytes.len(), b"chad")?;
-        if data.len() < 44 || &data[0..4] != b"sf32" {
-            return None;
-        }
-        let mut m = [[0.0f64; 3]; 3];
-        for (i, row) in m.iter_mut().enumerate() {
-            for (j, entry) in row.iter_mut().enumerate() {
-                *entry = s15(data, 8 + 4 * (3 * i + j))?;
-            }
-        }
-        Some(m)
+        let (mut m, mut found) = ([[0.0; 3]; 3], false);
+        blood::icc_chad(&self.bytes, &mut m, &mut found);
+        found.then_some(m)
     }
 
     /// The transformable model, absent for an RGB profile this crate cannot
@@ -349,9 +343,10 @@ impl IccProfile {
 }
 
 fn builtin(which: Builtin) -> IccProfile {
+    let bytes = icc_builtin::blob(which);
     IccProfile {
-        bytes: Arc::from(icc_builtin::blob(which).to_vec()),
-        name: which.display_name().to_string(),
+        bytes: Arc::from(bytes.to_vec()),
+        name: read_name(bytes, bytes.len()),
         model: Some(icc_builtin::model(which)),
         lut: None,
     }
@@ -365,16 +360,9 @@ pub fn inspect(bytes: &[u8], name_out: &mut String) -> Inspect {
         return Inspect::NotIcc;
     };
     *name_out = read_name(bytes, end);
-    if let Some(refusal) = pixel_space_refusal(bytes) {
-        return refusal;
-    }
-    if read_model(bytes, end).is_some() {
-        Inspect::RgbMatrix
-    } else if ProofProfile::parse(&bytes[..end]).is_ok_and(|l| l.can_decode() || l.can_encode()) {
-        Inspect::RgbLut
-    } else {
-        Inspect::RgbUnconvertible
-    }
+    let mut kind = 0;
+    blood::icc_inspect(bytes, &mut kind);
+    Inspect::from_code(kind)
 }
 
 /// Everything a host can say about profile bytes, as one JSON object — the
@@ -400,17 +388,7 @@ pub fn describe_json(bytes: &[u8]) -> serde_json::Value {
     let data = &bytes[..end];
     let lut = crate::icc_lut::ProofProfile::parse(data);
     let model = read_model(data, end);
-    let (space, class, pcs) = (
-        String::from_utf8_lossy(&data[16..20])
-            .trim_end()
-            .to_string(),
-        String::from_utf8_lossy(&data[12..16])
-            .trim_end()
-            .to_string(),
-        String::from_utf8_lossy(&data[20..24])
-            .trim_end()
-            .to_string(),
-    );
+    let [version, class, space, pcs] = words(data);
     let proof_refusal = match &lut {
         Ok(l) => l.proof_refusal(data),
         Err(reason) => Some(reason.clone()),
@@ -428,15 +406,9 @@ pub fn describe_json(bytes: &[u8]) -> serde_json::Value {
     let can_encode = model.is_some() || lut.as_ref().is_ok_and(|l| l.can_encode());
     json!({
         "name": read_name(data, end),
-        "version": format!("{}.{}", data[8], data[9] >> 4),
+        "version": version,
         "class": class,
-        "space": match space.as_str() {
-            "RGB" => "rgb",
-            "GRAY" => "gray",
-            "CMYK" => "cmyk",
-            "Lab" => "lab",
-            _ => "other",
-        },
+        "space": space,
         "pcs": pcs,
         "model": if model.is_some() { "matrix" } else if lut.is_ok() { "lut" } else { "none" },
         "can_decode": can_decode,
@@ -502,39 +474,6 @@ fn header_end(bytes: &[u8]) -> Option<usize> {
     found.then_some(end as usize)
 }
 
-/// Whether the header's class is one whose data colour space describes actual image
-/// pixels.
-fn is_pixel_class(bytes: &[u8]) -> bool {
-    let mut out = false;
-    blood::icc_pixel_class(bytes, &mut out);
-    out
-}
-
-/// Why the header at bytes 12..20 says these are NOT numbers a document's
-/// pixels can be interpreted in, or `None` when they are: an RGB data colour
-/// space, in a profile class that describes pixels.
-///
-/// The class half is not pedantry. A device-link (`link`), abstract (`abst`)
-/// or named-colour (`nmcl`) profile describes a TRANSFORM or a list of
-/// colours, not a space — its data-colour-space field names the space its
-/// INPUT is in — and macOS ships one that says `RGB `: `WebSafeColors.icc`
-/// is `nmcl` with a Lab PCS and no matrix, no TRC and no A2B. Reading the
-/// space field alone made it a storable profile, and CoreGraphics then
-/// accepted it as a tag it could not convert OUT of, so every pixel the host
-/// drew through it came out empty — a blank canvas, blank thumbnails, a
-/// blank copy and a blank print, silently, and re-embedded on export so the
-/// file stayed blank. Refusing it here, where Gray, CMYK and Lab are already
-/// refused, is the one place that cannot be worked around.
-fn pixel_space_refusal(bytes: &[u8]) -> Option<Inspect> {
-    if bytes.len() < 20 || &bytes[16..20] != b"RGB " {
-        return Some(Inspect::NotRgb);
-    }
-    if !is_pixel_class(bytes) {
-        return Some(Inspect::NotImageProfile);
-    }
-    None
-}
-
 /// The data of the first tag with signature `sig`, or `None` when it is
 /// absent or its extent is not a 4-aligned range inside the profile. A bad
 /// tag makes the TAG absent, not the profile.
@@ -544,53 +483,25 @@ pub(crate) fn tag<'a>(bytes: &'a [u8], end: usize, sig: &[u8; 4]) -> Option<&'a 
     found.then(|| &bytes[at[0]..at[0] + at[1]])
 }
 
-pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
-    let slice = bytes.get(at..at.checked_add(4)?)?;
-    Some(u32::from_be_bytes(slice.try_into().ok()?))
-}
-
-pub(crate) fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
-    let slice = bytes.get(at..at.checked_add(2)?)?;
-    Some(u16::from_be_bytes(slice.try_into().ok()?))
-}
-
-/// An s15Fixed16Number: a SIGNED 32-bit fixed point with 16 fractional bits.
-/// Negative values are normal — Display P3's red primary has a negative Z.
-pub(crate) fn s15(bytes: &[u8], at: usize) -> Option<f64> {
-    Some(f64::from(be_u32(bytes, at)? as i32) / 65536.0)
-}
-
-// --------------------------------------------------------------- model --
-
 /// The matrix/TRC model, present only when all six of `rXYZ`, `gXYZ`,
 /// `bXYZ`, `rTRC`, `gTRC` and `bTRC` parse and the columns are an invertible
 /// basis.
 fn read_model(bytes: &[u8], end: usize) -> Option<MatrixTrc> {
-    let cols = [
-        xyz(tag(bytes, end, b"rXYZ")?)?,
-        xyz(tag(bytes, end, b"gXYZ")?)?,
-        xyz(tag(bytes, end, b"bXYZ")?)?,
-    ];
-    let trc = [
-        curve(tag(bytes, end, b"rTRC")?)?,
-        curve(tag(bytes, end, b"gTRC")?)?,
-        curve(tag(bytes, end, b"bTRC")?)?,
-    ];
-    let mut model = MatrixTrc::new(cols, trc)?;
-    for name in [b"rTRC", b"gTRC", b"bTRC"] {
-        let data = tag(bytes, end, name)?;
-        if data.get(..4) == Some(b"curv") {
-            let count = be_u32(data, 8)? as usize;
-            if count == 1 && be_u16(data, 12)? == 0 {
-                model.mark_precision_incompatible();
-            }
-            if count > 1 && (1..count).any(|i| be_u16(data, 12 + i * 2) < be_u16(data, 10 + i * 2))
-            {
-                model.mark_precision_incompatible();
-            }
-        }
-    }
-    Some(model)
+    let (mut model, mut found) = ([ModelRecord::default()], false);
+    blood::icc_model(bytes, end, &mut model, &mut found);
+    found.then(|| read_curves(bytes, &model[0]))
+}
+
+/// The model `record` tells of the file `bytes`, its curves' samples read.
+fn read_curves(bytes: &[u8], record: &ModelRecord) -> MatrixTrc {
+    MatrixTrc::of(record, |curve| read_table(bytes, curve))
+}
+
+/// A sampled curve's samples; none for another's.
+pub(crate) fn read_table(bytes: &[u8], curve: &CurveRecord) -> Vec<u16> {
+    let mut table = vec![0; curve.len as usize];
+    blood::icc_read_tables(bytes, &[], &[*curve], &mut table, &mut []);
+    table
 }
 
 /// `XYZType`: the signature, four reserved bytes, three s15Fixed16.
@@ -600,103 +511,31 @@ pub(crate) fn xyz(data: &[u8]) -> Option<[f64; 3]> {
     found.then_some(out)
 }
 
-/// `curveType` or `parametricCurveType`.
-pub(crate) fn curve(data: &[u8]) -> Option<Curve> {
-    let (mut record, mut found) = ([CurveRecord::default()], false);
-    blood::icc_read_curve(data, &mut record, &mut found);
-    found.then(|| {
-        let mut table = vec![0; record[0].len as usize];
-        blood::icc_read_tables(data, &[], &record, &mut table, &mut []);
-        Curve::of(&record[0], table)
+/// The profile's display name, or "Untitled profile".
+fn read_name(bytes: &[u8], end: usize) -> String {
+    Lists::text(|context| blood::icc_name(bytes, end, context))
+}
+
+/// The name of a profile of any class and space; `None` for bytes that are none.
+pub(crate) fn profile_name(bytes: &[u8]) -> Option<String> {
+    header_end(bytes).map(|end| read_name(bytes, end))
+}
+
+/// The header's version, class, data colour space ("rgb", "gray", "cmyk", "lab" or "other") and PCS, for a person.
+fn words(bytes: &[u8]) -> [String; 4] {
+    let lists = Lists::taken(|context| blood::icc_words(bytes, context));
+    let lists = lists.map(|(_, lists)| lists).unwrap_or_default();
+    let mut at = 0;
+    std::array::from_fn(|i| {
+        let from = at;
+        at += lists.counts[i];
+        String::from_utf8_lossy(&lists.bytes[from..at]).into_owned()
     })
 }
 
-// ---------------------------------------------------------------- name --
-
-/// The profile's display name. The tag is called `desc` in both ICC
-/// versions; only its TYPE differs — `textDescriptionType` in v2,
-/// `multiLocalizedUnicodeType` in v4 — and a few profiles put a plain
-/// `textType` there. All three are read; anything else is "Untitled
-/// profile".
-fn read_name(bytes: &[u8], end: usize) -> String {
-    let raw = tag(bytes, end, b"desc").and_then(|d| {
-        desc_name(d)
-            .or_else(|| mluc_name(d))
-            .or_else(|| text_name(d))
-    });
-    sanitize(raw)
-}
-
-/// `textDescriptionType`: u32 ASCII count INCLUDING its NUL, then the
-/// string. Only `12 + count <= size` is required — the 67-byte Macintosh
-/// tail is written by this build but demanding it in the READER makes real
-/// profiles with a truncated tail fall back to "Untitled profile".
-fn desc_name(data: &[u8]) -> Option<String> {
-    if data.get(0..4)? != b"desc" {
-        return None;
-    }
-    let count = be_u32(data, 8)? as usize;
-    let text = data.get(12..12usize.checked_add(count)?)?;
-    Some(latin1(text))
-}
-
-/// `multiLocalizedUnicodeType`: record count, record size (12), then per
-/// record a language, a country, a byte length and an offset FROM THE TAG's
-/// start; the strings are UTF-16BE with no terminator. The first record is
-/// used — a profile's name is chrome, not a localization surface.
-fn mluc_name(data: &[u8]) -> Option<String> {
-    if data.get(0..4)? != b"mluc" {
-        return None;
-    }
-    let records = be_u32(data, 8)? as usize;
-    if records == 0 || be_u32(data, 12)? != 12 {
-        return None;
-    }
-    let len = be_u32(data, 16 + 4)? as usize;
-    let offset = be_u32(data, 16 + 8)? as usize;
-    let text = data.get(offset..offset.checked_add(len)?)?;
-    let units: Vec<u16> = text
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| u16::from_be_bytes([p[0], p[1]]))
-        .collect();
-    Some(String::from_utf16_lossy(&units))
-}
-
-/// `textType`: NUL-terminated 7-bit ASCII after the signature and four
-/// reserved bytes.
-fn text_name(data: &[u8]) -> Option<String> {
-    if data.get(0..4)? != b"text" {
-        return None;
-    }
-    Some(latin1(data.get(8..)?))
-}
-
-fn latin1(bytes: &[u8]) -> String {
-    bytes.iter().map(|&b| char::from(b)).collect()
-}
-
-/// Trims at the first NUL, replaces control characters, collapses the result
-/// and caps it; an empty or absent name becomes "Untitled profile".
-fn sanitize(raw: Option<String>) -> String {
-    let Some(raw) = raw else {
-        return UNTITLED.to_string();
-    };
-    let trimmed: String = raw
-        .split('\0')
-        .next()
-        .unwrap_or("")
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(MAX_NAME_CHARS)
-        .collect();
-    let trimmed = trimmed.trim();
-    if trimmed.is_empty() {
-        UNTITLED.to_string()
-    } else {
-        trimmed.to_string()
-    }
+/// A signature as a sentence names it.
+fn signature(bytes: &[u8]) -> String {
+    Lists::text(|context| blood::icc_signature(bytes, context))
 }
 
 // ---------------------------------------------------------- the byte view --
@@ -724,26 +563,12 @@ impl<'a> IccBytes<'a> {
         self.end
     }
 
-    pub(crate) fn bytes(&self) -> &'a [u8] {
-        self.bytes
-    }
-
     pub(crate) fn data_space(&self) -> &'a [u8] {
         &self.bytes[16..20]
     }
 
-    pub(crate) fn pcs_space(&self) -> &'a [u8] {
-        &self.bytes[20..24]
-    }
-
     pub(crate) fn space_name(&self) -> String {
-        String::from_utf8_lossy(self.data_space()).trim_end().into()
-    }
-
-    pub(crate) fn class_name(&self) -> String {
-        String::from_utf8_lossy(&self.bytes[12..16])
-            .trim_end()
-            .into()
+        signature(self.data_space())
     }
 
     pub(crate) fn tag(&self, sig: &[u8; 4]) -> Option<&'a [u8]> {

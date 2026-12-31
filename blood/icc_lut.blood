@@ -41,6 +41,14 @@ pub fn DeviceSpace.channels(d: DeviceSpace) -> u64 {
     }
 }
 
+pub fn DeviceSpace.name(d: DeviceSpace) -> str {
+    match d {
+        .Rgb => "rgb",
+        .Gray => "gray",
+        .Cmyk => "cmyk",
+    }
+}
+
 /// Which profile connection space a table's PCS side speaks.
 @derive(Copy, Eq)
 pub enum PcsSpace {
@@ -431,7 +439,7 @@ fn Table.bytes(t: Table, h: Held) -> u64 {
 /// curves, with no matrix and every curve linear (`is_linear`): its
 /// CLUT nodes are then the whole transform at `k / (n − 1)`, so a look
 /// can store them at their own grid (`icc_lookup`).
-fn Table.plain_grid(t: Table, h: Held) -> Option<u32> {
+pub fn Table.plain_grid(t: Table, h: Held) -> Option<u32> {
     let grid: Option<u32> = .None
     for index in t.first.to_u64()..(t.first + t.count).to_u64() {
         let stage = h.stages[index]
@@ -454,7 +462,7 @@ fn Table.plain_grid(t: Table, h: Held) -> Option<u32> {
 }
 
 /// The largest grid count of the pipeline's 3-input CLUT, if it has one.
-fn Table.clut_grid(t: Table, h: Held) -> Option<u32> {
+pub fn Table.clut_grid(t: Table, h: Held) -> Option<u32> {
     for index in t.first.to_u64()..(t.first + t.count).to_u64() {
         let stage = h.stages[index]
         if stage.kind == CLUT && stage.inputs == 3 {

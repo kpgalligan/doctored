@@ -7,7 +7,7 @@ use crate::icc_lut_oracle::D50;
 
 #[path = "icc_precision_oracle.rs"]
 mod precision;
-pub use precision::{PrecisionToneEncoder, PrecisionTransform};
+pub use precision::{LinearInk, PrecisionToneEncoder, PrecisionTransform};
 
 /// How far the COMBINED matrix `inv(b) · a` may sit from the identity, in
 /// any entry, for two profiles to count as the same colour space.

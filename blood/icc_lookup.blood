@@ -1,0 +1,221 @@
+// ICC LOOKS for Color Lookup, ported from `core/src/icc_lookup.rs`, whose module doc has what loads, what is refused and how a
+// table is stored: which look a profile is, the grid it is stored at, and its nodes, a device link's as they are and an
+// abstract's through the document's profile. The file, the parsed table's memory and the layer's params are there.
+namespace doctored.icc_lookup
+
+/// The two classes of look this reader accepts; an abstract names the PCS
+/// of each side of its table.
+@derive(Copy)
+enum Look {
+    Link
+    Abstract { input: doctored.icc_lut.PcsSpace, output: doctored.icc_lut.PcsSpace }
+}
+
+fn pcs_of(space: [u8]) -> Option<doctored.icc_lut.PcsSpace> {
+    if doctored.icc.starts(space, b"Lab ") { return .Some(.Lab) }
+    if doctored.icc.starts(space, b"XYZ ") { return .Some(.Xyz) }
+    .None
+}
+
+/// The look a profile's bytes are, and where its `A2B0` lies. An abstract over `most` bytes refuses, because
+/// its bytes are kept in the layer.
+fn look(bytes: [u8], most: u64) -> (Look, doctored.icc.Span) fails { doctored.refusal.Refused } {
+    let end = doctored.refusal.given(doctored.icc.header_end(bytes), "the file is not an ICC profile")?
+    let class = bytes[12..16]
+    let from = bytes[16..20]
+    let to = bytes[20..24]
+    let found: Option<Look> = .None
+    if doctored.icc.starts(class, b"link") {
+        if doctored.icc.starts(from, b"RGB ") && doctored.icc.starts(to, b"RGB ") { found = .Some(.Link) }
+    } else if doctored.icc.starts(class, b"abst") {
+        if pcs_of(from) is .Some(input) && pcs_of(to) is .Some(output) {
+            found = .Some(Look.Abstract { input, output })
+        }
+    }
+    let .Some(made) = found else {
+        let named = doctored.refusal.signature(class)
+        let source = doctored.refusal.signature(from)
+        let target = doctored.refusal.signature(to)
+        let why = "a \"$named\" profile from $source to $target is not a look Color Lookup can load; "
+        why.push("it loads RGB-to-RGB device links (link) and abstract profiles (abst) from Lab or XYZ to Lab or XYZ")
+        fail doctored.refusal.Refused { why }
+    }
+    if made is .Abstract { .. } && bytes.len() > most {
+        let size = bytes.len()
+        fail doctored.refusal.Refused {
+            why: "the abstract profile is too large to keep with its layer ($size bytes, max $most)",
+        }
+    }
+    let .Some(at) = doctored.icc.tag(bytes, end, b"A2B0") else {
+        fail doctored.refusal.Refused { why: doctored.icc_lut_parse.missing_table_refusal(bytes, end) }
+    }
+    (made, at)
+}
+
+/// The grid a look's table is stored at, and the grid it reports its source to have.
+/// A link whose A2B0 is a plain grid of at most `most` nodes is stored at its
+/// own grid, the nodes read exactly; anything else is sampled at `most`³
+/// (module doc, "The table").
+fn grid(table: doctored.icc_lut.Table, h: doctored.icc_lut.Held, link: bool, most: u64) -> (u64, u64) {
+    if !link { return (most, most) }
+    let plain = (table.plain_grid(h) ?? 0).to_u64()
+    let size = if plain > 0 && plain <= most { plain } else { most }
+    (size, std.num.max(size, (table.clut_grid(h) ?? 0).to_u64()))
+}
+
+/// Node `i` of a table of `size`³, red fastest, each component `k / (size − 1)`.
+fn node(i: u64, size: u64) -> [f64; 3] {
+    let step = (size - 1).to_f64()
+    [
+        (i % size).to_f64() / step,
+        (i / size % size).to_f64() / step,
+        (i / size / size).to_f64() / step,
+    ]
+}
+
+/// One PCS colour through an abstract profile's table: each side's PCS is Lab or XYZ, read from the
+/// two encodings (`input` before the table, the pipeline's own after it).
+fn edited(
+    table: doctored.icc_lut.Table,
+    h: doctored.icc_lut.Held,
+    input: doctored.icc_lut.PcsEncoding,
+    xyz: [f64; 3],
+) -> [f64; 3] needs { doctored.libm.Libm } {
+    let given = if input == .Xyz { xyz } else { doctored.icc_lut.xyz_to_lab(xyz) }
+    let raw = table.eval(h, input.encode(given))
+    let output = doctored.icc_lut.PcsEncoding.from_code(table.pcs)
+    let made = output.decode([raw[0], raw[1], raw[2]])
+    if output == .Xyz { made } else { doctored.icc_lut.lab_to_xyz(made) }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_lookup.rs`. Each answers 1; a trap answers 0, a refusal `refusal.told`'s. A look's own table crosses as
+// `icc_lut.export_table_eval` has it, and `out` holds the nodes' RGB, `size`³ of them.
+
+/// `sides` is an abstract's input and output PCS, or two 2s for a link; `at` where its `A2B0` starts, and its length.
+@export("drb_icc_look")
+pub fn export_look(bytes: [u8], most: u64, mut sides: [u32], mut at: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = look(bytes, most)?
+        at[0] = made.1.at
+        at[1] = made.1.len
+        match made.0 {
+            .Link => {
+                sides[0] = 2
+                sides[1] = 2
+            }
+            .Abstract { input, output } => {
+                sides[0] = input.code()
+                sides[1] = output.code()
+            }
+        }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `out` is `grid`'s two.
+@export("drb_icc_look_grid")
+pub fn export_grid(
+    table: [doctored.icc_lut.Table],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    link: bool,
+    most: u64,
+    mut out: [u64],
+) -> i32 {
+    let none: [f32] = []
+    let made = grid(table[0], doctored.icc_lut.held(stages, curves, tones, none), link, most)
+    out[0] = made.0
+    out[1] = made.1
+    1
+}
+
+@export("drb_icc_bake_link")
+pub fn export_bake_link(
+    table: [doctored.icc_lut.Table],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    size: u64,
+    mut out: [[f32; 3]],
+) -> i32 needs { doctored.libm.Libm } {
+    let h = doctored.icc_lut.held(stages, curves, tones, samples)
+    for i in 0..out.len() {
+        let raw = table[0].eval(h, node(i, size))
+        out[i] = [raw[0].to_f32(), raw[1].to_f32(), raw[2].to_f32()]
+    }
+    1
+}
+
+/// An abstract look through a matrix/TRC document: its columns and curves (`icc_transform.to_pcs_xyz`), its rows and its encoder
+/// (`icc_precision.export_encode_pcs`).
+@export("drb_icc_bake_matrix")
+pub fn export_bake_matrix(
+    table: [doctored.icc_lut.Table],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    input: u32,
+    to_pcs: [[f64; 3]],
+    from_pcs: [[f64; 3]],
+    trc: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    r_table: [f64],
+    g_table: [f64],
+    b_table: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    size: u64,
+    mut out: [[f32; 3]],
+) -> i32 needs { doctored.libm.Libm } {
+    let h = doctored.icc_lut.held(stages, curves, tones, samples)
+    let encoder = doctored.icc_precision.encoder(r_table, g_table, b_table, r_starts, g_starts, b_starts)
+    let columns = doctored.icc_transform.three(to_pcs)
+    let encoding = doctored.icc_lut.PcsEncoding.from_code(input)
+    for i in 0..out.len() {
+        let xyz = doctored.icc_transform.to_pcs_xyz(columns, trc, r, g, b, node(i, size))
+        out[i] = encoder.rgb(doctored.icc_lut.pcs_to_linear(from_pcs, edited(table[0], h, encoding, xyz)))
+    }
+    1
+}
+
+/// An abstract look through a document whose profile is tables, `document_facts` and what they index into. Black where they
+/// cannot answer.
+@export("drb_icc_bake_tables")
+pub fn export_bake_tables(
+    table: [doctored.icc_lut.Table],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    input: u32,
+    document_facts: [doctored.icc_lut.Facts],
+    document_stages: [doctored.icc_lut.Stage],
+    document_curves: [doctored.icc_transform.Curve],
+    document_tones: [u16],
+    document_samples: [f32],
+    size: u64,
+    mut out: [[f32; 3]],
+) -> i32 needs { doctored.libm.Libm } {
+    let h = doctored.icc_lut.held(stages, curves, tones, samples)
+    let own = doctored.icc_lut.held(document_stages, document_curves, document_tones, document_samples)
+    let encoding = doctored.icc_lut.PcsEncoding.from_code(input)
+    let relative: doctored.icc_intent.Intent = .RelativeColorimetric
+    for i in 0..out.len() {
+        let xyz = document_facts[0].to_xyz(own, node(i, size), relative) ?? [0.0, 0.0, 0.0]
+        let made = document_facts[0].from_xyz(own, edited(table[0], h, encoding, xyz), relative)
+        out[i] = match made {
+            .Some(device) => [device.0[0].to_f32(), device.0[1].to_f32(), device.0[2].to_f32()],
+            .None => [0.0, 0.0, 0.0],
+        }
+    }
+    1
+}

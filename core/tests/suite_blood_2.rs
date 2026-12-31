@@ -120,11 +120,20 @@ mod gray_working_oracle;
 #[path = "common/icc_black_point_oracle.rs"]
 mod icc_black_point_oracle;
 #[allow(dead_code)]
+#[path = "common/icc_builtin_oracle.rs"]
+mod icc_builtin_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_encode_refusal_oracle.rs"]
+mod icc_encode_refusal_oracle;
+#[allow(dead_code)]
 #[path = "common/icc_inputs.rs"]
 mod icc_inputs;
 #[allow(dead_code)]
 #[path = "common/icc_intent_oracle.rs"]
 mod icc_intent_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_lookup_oracle.rs"]
+mod icc_lookup_oracle;
 #[path = "common/icc_lut_builders.rs"]
 mod icc_lut_builders;
 #[allow(dead_code)]
@@ -401,6 +410,10 @@ mod blood_file_info;
 mod blood_icc_colours;
 #[path = "blood_icc_files.rs"]
 mod blood_icc_files;
+#[path = "blood_icc_looks.rs"]
+mod blood_icc_looks;
+#[path = "blood_icc_profiles.rs"]
+mod blood_icc_profiles;
 #[path = "blood_image_files.rs"]
 mod blood_image_files;
 #[path = "blood_indexed.rs"]

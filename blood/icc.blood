@@ -1,6 +1,6 @@
-// An ICC profile's header, its tag table and the tag types every reader of a profile shares, ported from
-// `core/src/icc.rs`, whose module doc has the rules. What a document may carry, a profile's name and its description are
-// there.
+// ICC profile bytes in: the header, the tag table, the tag types every reader of a profile shares, what a document may carry,
+// a profile's matrix/TRC model and its name, ported from `core/src/icc.rs`, whose module doc has the rules. The profile
+// itself, its memory and its description as JSON are there.
 namespace doctored.icc
 
 /// The header, and the tag count after it: the least a profile holds.
@@ -150,6 +150,326 @@ pub fn curve(data: [u8], base: u64) -> Option<doctored.icc_transform.Curve> {
     .None
 }
 
+// ----------------------------------------------------------- the document --
+
+/// What raw bytes turn out to be. Each value drives different host copy and
+/// a different set of enabled commands, which is why this is six values and
+/// not "a profile or an error".
+@derive(Copy, Eq)
+enum Inspect {
+    /// Not an ICC profile at all: no `acsp` magic, a size field outside the
+    /// buffer, or a tag table that does not fit.
+    NotIcc
+    /// An ICC profile whose data colour space is not `'RGB '` (Gray, CMYK,
+    /// Lab). Never stored on a document — its numbers are not what a
+    /// document's pixels hold.
+    NotRgb
+    /// An RGB profile whose CLASS describes something other than pixels: a
+    /// device link, an abstract transform, or a named-colour list (macOS's
+    /// own `WebSafeColors.icc`). Never stored either — see
+    /// `pixel_space_refusal` for what accepting one did.
+    NotImageProfile
+    /// An RGB profile this package cannot transform with: a LUT-based
+    /// (A2B/B2A) profile, or one missing or corrupting any of the six
+    /// matrix/TRC tags. Kept as the document's profile; only Convert
+    /// refuses.
+    RgbUnconvertible
+    /// An RGB matrix/TRC profile: full function.
+    RgbMatrix
+    /// An RGB profile with no matrix/TRC model but WITH usable A2B/B2A
+    /// tables (Phase 11C). Kept as the document's profile like
+    /// `RgbUnconvertible`, and its matrix model is still absent — so
+    /// every matrix/TRC gate keeps its meaning — but Convert to Profile and
+    /// soft proofing can read it, which is the bit
+    /// `IccProfile::can_decode` reports.
+    RgbLut
+}
+
+/// Its place in `icc::Inspect`.
+fn Inspect.code(i: Inspect) -> u32 {
+    match i {
+        .NotIcc => 0,
+        .NotRgb => 1,
+        .NotImageProfile => 2,
+        .RgbUnconvertible => 3,
+        .RgbMatrix => 4,
+        .RgbLut => 5,
+    }
+}
+
+/// Why the header at bytes 12..20 says these are NOT numbers a document's
+/// pixels can be interpreted in, or `None` when they are: an RGB data colour
+/// space, in a profile class that describes pixels.
+///
+/// The class half is not pedantry. A device-link (`link`), abstract (`abst`)
+/// or named-colour (`nmcl`) profile describes a TRANSFORM or a list of
+/// colours, not a space — its data-colour-space field names the space its
+/// INPUT is in — and macOS ships one that says `RGB `: `WebSafeColors.icc`
+/// is `nmcl` with a Lab PCS and no matrix, no TRC and no A2B. Reading the
+/// space field alone made it a storable profile, and CoreGraphics then
+/// accepted it as a tag it could not convert OUT of, so every pixel the host
+/// drew through it came out empty — a blank canvas, blank thumbnails, a
+/// blank copy and a blank print, silently, and re-embedded on export so the
+/// file stayed blank. Refusing it here, where Gray, CMYK and Lab are already
+/// refused, is the one place that cannot be worked around.
+fn pixel_space_refusal(bytes: [u8]) -> Option<Inspect> {
+    if bytes.len() < 20 || !starts(bytes[16..20], b"RGB ") { return .Some(.NotRgb) }
+    if !is_pixel_class(bytes) { return .Some(.NotImageProfile) }
+    .None
+}
+
+/// Classifies raw bytes. The host asks this before assigning so
+/// it can say WHY a profile was refused instead of reporting a bare failure.
+fn inspect(bytes: [u8]) -> Inspect {
+    let .Some(end) = header_end(bytes) else { return .NotIcc }
+    if pixel_space_refusal(bytes) is .Some(refusal) { return refusal }
+    if read_model(bytes, end).is_some() { return .RgbMatrix }
+    try {
+        let facts = doctored.icc_lut_parse.facts(bytes[0..end])?
+        if facts.can_decode() || facts.can_encode() { .RgbLut } else { .RgbUnconvertible }
+    } catch { doctored.refusal.Refused { .. } => .RgbUnconvertible }
+}
+
+/// A profile a document may carry: its own length and its matrix/TRC model.
+struct Document {
+    end: u64
+    model: Option<Model>
+}
+
+/// `None` when the bytes are not an ICC profile, not a
+/// profile a picture's pixels can be interpreted in (`inspect`'s
+/// `NotRgb` and `NotImageProfile`), or longer than `most` —
+/// the cases a document must never store. An RGB profile this package
+/// cannot model still parses, with no model.
+///
+/// The LUT half is parsed only when the matrix/TRC half is absent:
+/// a profile that HAS the six tags converts through the shipped
+/// matrix path, byte for byte, and a second model would be a second
+/// answer to one question. Tables that cannot be parsed simply leave
+/// the profile unconvertible.
+fn document(bytes: [u8], most: u64) -> Option<Document> {
+    let .Some(end) = header_end(bytes) else { return .None }
+    if end > most { return .None }
+    if pixel_space_refusal(bytes).is_some() { return .None }
+    .Some(Document { end, model: read_model(bytes, end) })
+}
+
+// --------------------------------------------------------------- the model --
+
+/// A matrix/TRC model as it crosses (`icc_transform::MatrixTrc`): the columns to the PCS, the rows back, and the curves, a
+/// sampled one's record saying where in the file its samples are.
+@repr(C)
+pub struct Model {
+    pub to_pcs: [[f64; 3]; 3]
+    pub from_pcs: [[f64; 3]; 3]
+    pub curves: [doctored.icc_transform.Curve; 3]
+    /// 0 when a curve is not as the file has it, so that nothing may be encoded through it.
+    pub compatible: u32
+    pub unused: u32
+}
+
+/// `None` when the columns are no basis (`icc_transform.invert`).
+pub fn model(to_pcs: [[f64; 3]; 3], move curves: [doctored.icc_transform.Curve; 3]) -> Option<Model> {
+    let .Some(from_pcs) = doctored.icc_transform.invert(to_pcs) else { return .None }
+    .Some(Model { to_pcs, from_pcs, curves, compatible: 1, unused: 0 })
+}
+
+/// The matrix/TRC model, present only when all six of `rXYZ`, `gXYZ`,
+/// `bXYZ`, `rTRC`, `gTRC` and `bTRC` parse and the columns are an invertible
+/// basis.
+fn read_model(bytes: [u8], end: u64) -> Option<Model> {
+    let columns: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    let names: [[u8; 4]; 3] = [b"rXYZ", b"gXYZ", b"bXYZ"]
+    for c in 0..3 {
+        let .Some(at) = tag(bytes, end, names[c]) else { return .None }
+        let .Some(column) = xyz(bytes[at.at..at.at + at.len]) else { return .None }
+        columns[c] = column
+    }
+    let linear = doctored.icc_transform.identity()
+    let curves: [doctored.icc_transform.Curve; 3] = [linear.clone(), linear.clone(), linear]
+    let compatible = true
+    let tones: [[u8; 4]; 3] = [b"rTRC", b"gTRC", b"bTRC"]
+    for c in 0..3 {
+        let .Some(at) = tag(bytes, end, tones[c]) else { return .None }
+        let data = bytes[at.at..at.at + at.len]
+        let .Some(tone) = curve(data, at.at) else { return .None }
+        curves[c] = tone
+        if repaired(data) { compatible = false }
+    }
+    let made = model(columns, move curves)
+    if made is .Some(found) && !compatible {
+        let marked = found
+        marked.compatible = 0
+        return .Some(marked)
+    }
+    made
+}
+
+/// Whether `curve` reads this tag as something else than it states: an exponent of 0, or samples that fall.
+fn repaired(data: [u8]) -> bool {
+    if !starts(data, b"curv") { return false }
+    let count = (be_u32(data, 8) ?? 0).to_u64()
+    if count == 1 { return (be_u16(data, 12) ?? 1) == 0 }
+    let before: u16 = 0
+    for i in 0..count {
+        // `curve` found them all in the tag.
+        let v = be_u16(data, 12 + i * 2) ?? before
+        if v < before { return true }
+        before = v
+    }
+    false
+}
+
+/// The `chad` tag (`s15Fixed16ArrayType`, nine values) as a row-major
+/// native→D50 matrix; `None` when absent or malformed. Advisory for
+/// conversion (the PCS white rule above); the 32-bit Photo Filter reads it
+/// (`adjust_white_balance::native_adaptation`).
+fn chromatic_adaptation(bytes: [u8]) -> Option<[[f64; 3]; 3]> {
+    let .Some(at) = tag(bytes, bytes.len(), b"chad") else { return .None }
+    let data = bytes[at.at..at.at + at.len]
+    if data.len() < 44 || !starts(data, b"sf32") { return .None }
+    let m: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for i in 0..3 {
+        for j in 0..3 {
+            let .Some(entry) = s15(data, 8 + 4 * (3 * i + j)) else { return .None }
+            m[i][j] = entry
+        }
+    }
+    .Some(m)
+}
+
+// ---------------------------------------------------------------- the name --
+
+/// Longest profile name kept, in characters. A name is chrome — a status
+/// bar, a popup, one MCP field — and a profile with a kilobyte of `desc` is
+/// not going to be described by all of it.
+const MAX_NAME_CHARS: u64 = 128
+
+/// What a profile with no readable name is called.
+const UNTITLED: str = "Untitled profile"
+
+/// The profile's display name. The tag is called `desc` in both ICC
+/// versions; only its TYPE differs — `textDescriptionType` in v2,
+/// `multiLocalizedUnicodeType` in v4 — and a few profiles put a plain
+/// `textType` there. All three are read; anything else is "Untitled
+/// profile".
+pub fn read_name(bytes: [u8], end: u64) -> str {
+    let raw: Option<str> = .None
+    if tag(bytes, end, b"desc") is .Some(at) {
+        let data = bytes[at.at..at.at + at.len]
+        raw = desc_name(data)
+        if raw.is_none() { raw = mluc_name(data) }
+        if raw.is_none() { raw = text_name(data) }
+    }
+    sanitize(raw)
+}
+
+/// `textDescriptionType`: u32 ASCII count INCLUDING its NUL, then the
+/// string. Only `12 + count <= size` is required — the 67-byte Macintosh
+/// tail is written by this build but demanding it in the READER makes real
+/// profiles with a truncated tail fall back to "Untitled profile".
+fn desc_name(data: [u8]) -> Option<str> {
+    if !starts(data, b"desc") { return .None }
+    let .Some(count) = be_u32(data, 8) else { return .None }
+    // Two u32s, so it cannot wrap.
+    let end = 12 + count.to_u64()
+    if end > data.len() { return .None }
+    .Some(latin1(data[12..end]))
+}
+
+/// `multiLocalizedUnicodeType`: record count, record size (12), then per
+/// record a language, a country, a byte length and an offset FROM THE TAG's
+/// start; the strings are UTF-16BE with no terminator. The first record is
+/// used — a profile's name is chrome, not a localization surface.
+fn mluc_name(data: [u8]) -> Option<str> {
+    if !starts(data, b"mluc") { return .None }
+    let .Some(records) = be_u32(data, 8) else { return .None }
+    let .Some(size) = be_u32(data, 12) else { return .None }
+    if records == 0 || size != 12 { return .None }
+    let .Some(len) = be_u32(data, 16 + 4) else { return .None }
+    let .Some(offset) = be_u32(data, 16 + 8) else { return .None }
+    // Two u32s, so it cannot wrap.
+    let end = offset.to_u64() + len.to_u64()
+    if end > data.len() { return .None }
+    .Some(utf16_lossy(data[offset.to_u64()..end]))
+}
+
+/// `textType`: NUL-terminated 7-bit ASCII after the signature and four
+/// reserved bytes.
+fn text_name(data: [u8]) -> Option<str> {
+    if !starts(data, b"text") || data.len() < 8 { return .None }
+    .Some(latin1(data[8..data.len()]))
+}
+
+fn latin1(bytes: [u8]) -> str {
+    let out = std.text.with_capacity(bytes.len())
+    for b in bytes { out.push_scalar(b.to_u32()) }
+    out
+}
+
+/// UTF-16BE as Rust's `String::from_utf16_lossy` reads it: a surrogate without its other half is U+FFFD, and what follows it
+/// is read on its own. A last odd byte is none of it.
+fn utf16_lossy(bytes: [u8]) -> str {
+    let out = std.text.with_capacity(bytes.len())
+    let count = bytes.len() / 2
+    let i: u64 = 0
+    while i < count {
+        let unit = (be_u16(bytes, 2 * i) ?? 0).to_u32()
+        i += 1
+        if unit < 0xD800 || unit > 0xDFFF {
+            out.push_scalar(unit)
+            continue
+        }
+        if unit <= 0xDBFF && i < count {
+            let low = (be_u16(bytes, 2 * i) ?? 0).to_u32()
+            if low >= 0xDC00 && low <= 0xDFFF {
+                i += 1
+                out.push_scalar(0x1_0000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+                continue
+            }
+        }
+        out.push_scalar(0xFFFD)
+    }
+    out
+}
+
+/// Rust's `char::is_control`.
+pub fn is_control(c: u32) -> bool { c < 0x20 || (c >= 0x7F && c < 0xA0) }
+
+/// Trims at the first NUL, replaces control characters, collapses the result
+/// and caps it; an empty or absent name becomes "Untitled profile".
+fn sanitize(raw: Option<str>) -> str {
+    let .Some(given) = raw else { return UNTITLED.clone() }
+    let kept = ""
+    let count: u64 = 0
+    for c in given.chars() {
+        if c == 0 || count == MAX_NAME_CHARS { break }
+        kept.push_scalar(if is_control(c) { 0x20 } else { c })
+        count += 1
+    }
+    let trimmed = doctored.refusal.trimmed(kept)
+    if trimmed.is_empty() { UNTITLED.clone() } else { trimmed }
+}
+
+/// The header's words for a person: the version, the class, the data colour space's own word and the PCS.
+fn words(bytes: [u8]) -> [str; 4] {
+    let major = bytes[8]
+    let minor = bytes[9] >> 4
+    let space = match doctored.refusal.signature(bytes[16..20]) {
+        "RGB" => "rgb",
+        "GRAY" => "gray",
+        "CMYK" => "cmyk",
+        "Lab" => "lab",
+        _ => "other",
+    }
+    [
+        "$major.$minor",
+        doctored.refusal.signature(bytes[12..16]),
+        space,
+        doctored.refusal.signature(bytes[20..24]),
+    ]
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/icc.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written.
 
@@ -161,10 +481,69 @@ pub fn export_header_end(bytes: [u8], mut out: u64, mut found: bool) -> i32 {
     1
 }
 
-@export("drb_icc_pixel_class")
-pub fn export_pixel_class(bytes: [u8], mut out: bool) -> i32 {
-    out = is_pixel_class(bytes)
+/// `inspect`, as its place in `icc::Inspect`.
+@export("drb_icc_inspect")
+pub fn export_inspect(bytes: [u8], mut out: u32) -> i32 {
+    out = inspect(bytes).code()
     1
+}
+
+/// `document`: `end` is 0 for bytes no document may carry, and `found` says whether `model` was written.
+@export("drb_icc_document")
+pub fn export_document(bytes: [u8], most: u64, mut end: u64, mut out: [Model], mut found: bool) -> i32 {
+    end = 0
+    found = false
+    let .Some(made) = document(bytes, most) else { return 1 }
+    end = made.end
+    if made.model is .Some(read) {
+        found = true
+        out[0] = read
+    }
+    1
+}
+
+/// The model of a profile of any class and space.
+@export("drb_icc_model")
+pub fn export_model(bytes: [u8], end: u64, mut out: [Model], mut found: bool) -> i32 {
+    let made = read_model(bytes, end)
+    found = made.is_some()
+    if made is .Some(read) { out[0] = read }
+    1
+}
+
+@export("drb_icc_chad")
+pub fn export_chad(bytes: [u8], mut out: [[f64; 3]], mut found: bool) -> i32 {
+    let made = chromatic_adaptation(bytes)
+    found = made.is_some()
+    if made is .Some(m) { for i in 0..3 { out[i] = m[i] } }
+    1
+}
+
+/// The profile's name as the lists' bytes. Answers what `refusal.handed` answers.
+@export("drb_icc_name")
+pub fn export_name(bytes: [u8], end: u64, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, read_name(bytes, end))
+}
+
+/// `words` one after another as the lists' bytes, their lengths as its counts.
+@export("drb_icc_words")
+pub fn export_words(bytes: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    let all = std.bytes.Bytes.new()
+    let lengths: [u64; 4] = [0, 0, 0, 0]
+    let made = words(bytes)
+    for i in 0..4 {
+        all.push_str(made[i])
+        lengths[i] = made[i].len()
+    }
+    let numbers: [f64] = []
+    let points: [[f64; 2]] = []
+    doctored.source.Source.lists(context, all.view_of(), lengths, numbers, points)
+}
+
+/// `refusal.signature` of four of its bytes.
+@export("drb_icc_signature")
+pub fn export_signature(bytes: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, doctored.refusal.signature(bytes))
 }
 
 /// `out` is where the tag's data starts, and its length.
@@ -187,6 +566,7 @@ pub fn export_xyz(data: [u8], mut out: [f64], mut found: bool) -> i32 {
     1
 }
 
+/// For its test: every reader here takes a curve with the rest of its profile.
 @export("drb_icc_read_curve")
 pub fn export_curve(data: [u8], mut out: [doctored.icc_transform.Curve], mut found: bool) -> i32 {
     let made = curve(data, 0)

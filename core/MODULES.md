@@ -278,14 +278,14 @@ Detail belongs in the source file's own header comment.
 - `doc_redeye.rs` — red-eye: red DOMINANCE inside a canvas rect, a component gate against the rect's shorter side, and the neutralize-then-darken correction.
 - `precision_redeye.rs` — red-eye on native source codes through byte red-eye's continuous classifier and pupil-component gate; alpha and unselected storage never quantized.
 - `rng.rs` — `SplitMix64`, the crate's ONE PRNG; the generator is `blood/rng.blood`.
-- `icc.rs` / `icc_transform.rs` / `icc_builtin.rs` — ICC RGB matrix-TRC parsing, the SIX-way inspect; curves, matrix, 8-bit transform (tags and numbers in `blood/`); four built-ins, linear twin.
+- `icc.rs` / `icc_transform.rs` / `icc_builtin.rs` — ICC profiles over `blood/icc*.blood`: the types, memory, SIX-way inspect and JSON; the 8-bit transform; four built-ins, eight Gray, the twins.
 - `icc_lut.rs` / `icc_intent.rs` / `soft_proof.rs` — LUT profiles (`LutPipeline`, `ProofProfile`), intents and BPC (`ColorPipeline`), all but the types in `blood/icc_*.blood`; soft proofing.
 - `icc_black_point.rs` — every black point BPC reads, Little CMS's two rules, SOURCE and DESTINATION (`blood/icc_black_point.blood`): which model of a profile answers.
-- `icc_lookup.rs` — Color Lookup's ICC LOOKS: a plain-grid link ≤ 33 at its own grid, others at 33³; an abstract keeps its bytes, re-baked on every profile write.
+- `icc_lookup.rs` — Color Lookup's ICC LOOKS: the file and the params (nodes in `blood/`); an abstract keeps its bytes, re-baked on every profile write.
 - `doc_look.rs` — the byte adapter of the abstract-look re-bake: `rebake_looks` from `rebind_evaluation`, `rebake_layer_meta` for a Don't-Convert paste.
 - `look_native.rs` — native word 71, one number at both depths, first inside 45/46, no table: written iff a Color Lookup meta keeps `abstract_profile`.
-- `icc_encode_refusal.rs` — the ONE home of the refusal of an encode INTO a matrix/TRC profile whose curves fail `validate_precision`: `destination_sentence`, `own_profile_sentence`.
-- `icc_precision.rs` — continuous encoding through the shared ICC forward curve: 65537 sampled positions and interpolation, no second curve formula or inverse.
+- `icc_encode_refusal.rs` — the ONE home of the refusal of an encode INTO a matrix/TRC profile whose curves fail `validate_precision` (its sentences in `blood/`): who asks.
+- `icc_precision.rs` — continuous encoding through the shared ICC forward curve: the tables' memory and accounting; the check and the search are `blood/icc_precision.blood`.
 - `adjustment_preset_file.rs` / `ffi_adjustment_preset.rs` — Photoshop adjustment PRESET files (`dr_adjustment_preset_file_decode`): `.alv`/`.ahu`/`.eap`/`.blw`/`.cha`/`.acv` to params.
 - `doc_color_policy.rs` / `precision_color_policy.rs` — Phase 11C conversion POLICY, both depths: `ConversionOptions`, the preflight and its `ConversionReport`, and the two explicit Assign workflows.
 - `ffi_output_color.rs` — output colour exports: `dr_icc_describe`, the conversion preflight and Convert with options, the Assign workflows, soft proof and gamut mask at both depths.

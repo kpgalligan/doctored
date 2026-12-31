@@ -131,8 +131,9 @@ pub enum PcsSpace {
 }
 
 impl PcsSpace {
-    fn from_code(code: u32) -> PcsSpace {
-        [PcsSpace::Lab, PcsSpace::Xyz][code as usize]
+    /// The space at a code's place here, if it has one.
+    pub(crate) fn from_code(code: u32) -> Option<PcsSpace> {
+        [PcsSpace::Lab, PcsSpace::Xyz].get(code as usize).copied()
     }
 
     pub fn name(self) -> &'static str {
@@ -369,6 +370,40 @@ impl LutPipeline {
         Some(self.facts()[2] as usize).filter(|&n| n > 0)
     }
 
+    /// The grid a look's table is stored at and the one it reports (`grid`, `blood/icc_lookup.blood`), a device `link`'s or an
+    /// abstract's, of at most `most` nodes.
+    pub(crate) fn look_grid(&self, link: bool, most: usize) -> [usize; 2] {
+        let (held, mut out) = (&*self.held, [0; 2]);
+        blood::icc_look_grid(
+            &[self.table],
+            &held.stages,
+            &held.curves,
+            &held.tones,
+            link,
+            most,
+            &mut out,
+        );
+        out
+    }
+
+    /// A device link's own nodes, `size`³ of them.
+    pub(crate) fn bake_link(&self, size: usize, out: &mut [[f32; 3]]) {
+        let held = &*self.held;
+        blood::icc_bake_link(
+            &[self.table],
+            &held.stages,
+            &held.curves,
+            &held.tones,
+            &held.samples,
+            size,
+            out,
+        );
+    }
+
+    pub(crate) fn table(&self) -> &TableRecord {
+        &self.table
+    }
+
     /// Runs the pipeline. `input` must hold [`LutPipeline::inputs`] values in
     /// [0, 1]; the result holds [`LutPipeline::outputs`] of them.
     pub fn eval(&self, input: &[f64]) -> [f64; MAX_DEVICE_CHANNELS] {
@@ -472,7 +507,7 @@ impl ProofProfile {
     }
 
     pub fn pcs(&self) -> PcsSpace {
-        PcsSpace::from_code(self.facts.pcs)
+        PcsSpace::from_code(self.facts.pcs).unwrap_or(PcsSpace::Lab)
     }
 
     /// The profile's `wtpt`, D50 when it has none. Absolute colorimetric
@@ -593,15 +628,6 @@ pub(crate) struct Lent<'a> {
     pub(crate) curves: &'a [CurveRecord],
     pub(crate) tones: &'a [u16],
     pub(crate) samples: &'a [f32],
-}
-
-/// Why a profile with no usable A2B/B2A table cannot be read. It names the
-/// element rather than saying "unsupported": the first floating-point `D2B0..D2B3`, then `B2D0..B2D3`, it carries. Shared by
-/// [`ProofProfile::parse`] and the Color Lookup profile reader (`icc_lookup`).
-pub(crate) fn missing_table_refusal(icc: &IccBytes) -> String {
-    refusable(|refusal| blood::icc_missing_table(icc.bytes(), icc.declared_len(), refusal))
-        .err()
-        .unwrap_or_default()
 }
 
 /// The table `data` holds alone, and its input side's encoding when `spaces`, its output's PCS, has its input's too.

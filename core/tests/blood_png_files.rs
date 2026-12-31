@@ -43,6 +43,13 @@ fn same_declaration(png: &[u8], case: &str) -> Result<Option<live::Declared>, St
     for gray in [true, false] {
         let got = live::declared(png, gray);
         let want = declared::declared(png, gray);
+        // The profile whole, its name's digits among it.
+        let profile = want.clone().ok().flatten().and_then(|d| match gray {
+            true => d.gamma.map(declared::gray_blob),
+            false => Some(declared::rgb_blob(&d)),
+        });
+        let made = live::declared_profile(png, gray);
+        assert_eq!(made, profile, "{case}, gray {gray}: the profile");
         let want = want.map(|d| d.map(|d| (d.gamma, d.chromaticities)));
         assert_eq!(
             declared_bits(got.clone()),
@@ -67,9 +74,9 @@ const REC709: [u32; 8] = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000]
 
 #[test]
 fn every_gamma_reads_the_same() {
-    // The usable range's two ends lie at 10,000 and 1,000,000.
-    let files = (0..30_000).chain((30_000..1_100_000).step_by(37));
-    let ends = (999_900..1_000_100).chain([u32::MAX, u32::MAX - 1, 1 << 31]);
+    // The usable range's two ends lie at 10,000 and 1,000,000, and each of its values has a name of its own.
+    let files = (0..1_000_100).chain((1_000_100..1_100_000).step_by(37));
+    let ends = [u32::MAX, u32::MAX - 1, 1 << 31];
     let mut usable = 0;
     for file in files.chain(ends) {
         let png = [&SIGNATURE[..], &gama(file)].concat();
@@ -83,7 +90,7 @@ fn every_gamma_reads_the_same() {
             );
         }
     }
-    assert!(usable > 40_000, "{usable}");
+    assert!(usable > 990_000, "{usable}");
     let edges = [
         f64::NAN,
         f64::INFINITY,

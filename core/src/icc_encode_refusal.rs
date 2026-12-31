@@ -55,62 +55,69 @@
 //! `assign_profile_refusal` and the typed `color_plan`'s `!convert` branch, ahead of any re-render
 //! or rebind. A 32-bit float document (`float_color`) words its two own: `float_model_sentence`
 //! (Assign or Convert with a profile that has no matrix/TRC model) and `float_assign_curve_sentence`.
+//!
+//! The sentences are Blood's (`blood/icc_encode_refusal.blood`); which profile asks for one is here.
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 
+/// The sentences, by their places in `blood/icc_encode_refusal.blood`'s export.
+#[derive(Clone, Copy)]
+enum Sentence {
+    Export,
+    Convert,
+    Own,
+    LinearLightAssign,
+    ArtworkAssign,
+    CalibratedAssign,
+    FloatAssign,
+    FloatConvert,
+    FloatAssignCurve,
+}
+
+/// The sentence about the profile `name`; `layer` names the one [`Sentence::CalibratedAssign`] is about.
+fn sentence(which: Sentence, name: &str, layer: &str) -> String {
+    let (name, layer) = (name.as_bytes(), layer.as_bytes());
+    refusable(|refusal| blood::icc_encode_refusal(which as u32, name, layer, refusal))
+        .err()
+        .unwrap_or_default()
+}
+
 /// The refusal of an export or convert INTO `name`; `verb` is "export" or
-/// "convert". Moved verbatim from `icc::describe_json`.
+/// "convert".
 pub(crate) fn destination_sentence(verb: &str, name: &str) -> String {
-    format!(
-        "Doctored cannot {verb} into \u{201c}{name}\u{201d} \u{2014} its matrix/TRC tone \
-         curves fail the precision check every conversion into it runs (they must be \
-         finite and monotone). Choose another profile."
-    )
+    let which = if verb == "export" {
+        Sentence::Export
+    } else {
+        Sentence::Convert
+    };
+    sentence(which, name, "")
 }
 
 /// The refusal of an edit that encodes colour into a document's own profile
 /// `name`. There is no fallback encoder: the answer is to convert.
 pub(crate) fn own_profile_sentence(name: &str) -> String {
-    format!(
-        "Doctored cannot encode colour into \u{201c}{name}\u{201d} \u{2014} its matrix/TRC \
-         tone curves fail the precision check (they must be finite and monotone). Convert \
-         the document to another profile first (Image \u{25b8} Mode \u{25b8} Convert to \
-         Profile\u{2026})."
-    )
+    sentence(Sentence::Own, name, "")
 }
 
 /// The refusal of an Assign of `name` to a `linear_light` document:
 /// its transfer would have to encode through the failing curves.
 pub(crate) fn linear_light_assign_sentence(name: &str) -> String {
-    format!(
-        "Doctored cannot assign \u{201c}{name}\u{201d} to a document that uses linear-light \
-         evaluation \u{2014} its matrix/TRC tone curves fail the precision check (they must be \
-         finite and monotone). Switch Image \u{25b8} Evaluation back to Encoded first, or \
-         choose another profile."
-    )
+    sentence(Sentence::LinearLightAssign, name, "")
 }
 
 /// The refusal of an Assign of `name` to a document holding text or shape
 /// artwork: Assign re-renders that artwork into the profile.
 pub(crate) fn artwork_assign_sentence(name: &str) -> String {
-    format!(
-        "Doctored cannot assign \u{201c}{name}\u{201d} to a document that holds text or shape \
-         layers \u{2014} its matrix/TRC tone curves fail the precision check (they must be \
-         finite and monotone), and those layers would have to render into it. Rasterize or \
-         delete them first (Layer \u{25b8} Rasterize Artwork), or choose another profile."
-    )
+    sentence(Sentence::ArtworkAssign, name, "")
 }
 
 /// The refusal of an Assign of `name` to a document holding the calibrated
 /// (`document_v2`) Exposure/White Balance layer `layer`: that layer
 /// would have to evaluate through the failing curves.
 pub(crate) fn calibrated_assign_sentence(name: &str, layer: &str) -> String {
-    format!(
-        "Doctored cannot assign \u{201c}{name}\u{201d} to a document whose layer \u{201c}{layer}\u{201d} \
-         uses calibrated Exposure/White Balance (document_v2) \u{2014} its matrix/TRC tone curves \
-         fail the precision check (they must be finite and monotone), and that layer would have \
-         to evaluate through them. Merge it down or delete it first, or choose another profile."
-    )
+    sentence(Sentence::CalibratedAssign, name, layer)
 }
 
 /// The refusal of an Assign (`convert` false) or a Convert (`convert` true)
@@ -118,27 +125,19 @@ pub(crate) fn calibrated_assign_sentence(name: &str, layer: &str) -> String {
 /// matrix/TRC model: a float document's linear values are defined by its
 /// profile's primaries, and a LUT has none.
 pub(crate) fn float_model_sentence(convert: bool, name: &str) -> String {
-    let action = if convert {
-        format!("convert a 32-bit float document into \u{201c}{name}\u{201d}")
+    let which = if convert {
+        Sentence::FloatConvert
     } else {
-        format!("assign \u{201c}{name}\u{201d} to a 32-bit float document")
+        Sentence::FloatAssign
     };
-    format!(
-        "Doctored cannot {action} \u{2014} it has no matrix/TRC model, and a float document's \
-         linear values are defined by its profile's primaries. Choose a matrix/TRC RGB profile."
-    )
+    sentence(which, name, "")
 }
 
 /// The refusal of an Assign of `name`, whose tone curves fail the precision
 /// check, to a 32-bit float document: Assign encodes nothing, but the
 /// document's display and SDR export then run those curves.
 pub(crate) fn float_assign_curve_sentence(name: &str) -> String {
-    format!(
-        "Doctored cannot assign \u{201c}{name}\u{201d} to a 32-bit float document \u{2014} its \
-         matrix/TRC tone curves fail the precision check (they must be finite and monotone), and \
-         a float document's display and 8/16-bit export encode through them. Choose another \
-         profile."
-    )
+    sentence(Sentence::FloatAssignCurve, name, "")
 }
 
 /// True when `profile` has a matrix/TRC model whose curves fail the

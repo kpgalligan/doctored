@@ -61,15 +61,16 @@
 //! `Transform`/`PrecisionTransform` and call them, which is what makes "the default conversion is
 //! byte-identical" a measured claim (`color_intent_tests`).
 //!
-//! The arithmetic is Blood's (`blood/icc_intent.blood`): the terms, the whites' scale and the way to the moved XYZ. Here are the
-//! profiles, the refusals that name one, and the encode into a matrix profile, whose [`PrecisionToneEncoder`] is Rust's.
+//! Blood has (`blood/icc_intent.blood`) which conversions run the shipped path, the refusals, the terms, the whites' scale and
+//! the way to the moved XYZ. Here are the profiles and what a prepared conversion holds.
 
 use std::sync::Arc;
 
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::icc_black_point::{black_point, destination_black_point};
-use crate::icc_lut::{self, ProofProfile, D50};
+use crate::icc_lut::{Facts, LutPipeline, PcsEncoding, ProofProfile, D50};
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, PrecisionTransform, Transform};
 
 /// The four ICC rendering intents, which cross to Blood by their places here.
@@ -202,48 +203,39 @@ impl ColorPipeline {
         intent: RenderingIntent,
         bpc: bool,
     ) -> Result<Self, String> {
+        let (matrices, mut fast) = (
+            u32::from(src.model().is_some()) | u32::from(dst.model().is_some()) << 1,
+            0,
+        );
+        refusable(|refusal| {
+            blood::icc_conversion(
+                matrices,
+                table_facts(src),
+                table_facts(dst),
+                src.name().as_bytes(),
+                dst.name().as_bytes(),
+                intent as u32,
+                bpc,
+                &mut fast,
+                refusal,
+            )
+        })?;
         // The fast path IS the shipped path: same inputs, same code, same
-        // bytes. Anything that changes the arithmetic (absolute's white
-        // scaling, BPC, a LUT on either side) leaves it.
-        if !intent.is_absolute() && !bpc {
-            if let (Some(source), Some(destination)) = (src.model(), dst.model()) {
-                let byte = Transform::between(source, destination);
-                let identity = byte.is_none();
-                let typed = PrecisionTransform::new(source, destination)?;
-                let scratch = PrecisionTransform::prepare_scratch_bytes(source, destination)
-                    + std::mem::size_of::<Transform>() as u64;
-                return Ok(ColorPipeline {
-                    fast: Some((byte, typed)),
-                    general: None,
-                    identity,
-                    scratch,
-                });
-            }
+        // bytes.
+        if let (1, Some(source), Some(destination)) = (fast, src.model(), dst.model()) {
+            let byte = Transform::between(source, destination);
+            let identity = byte.is_none();
+            let typed = PrecisionTransform::new(source, destination)?;
+            let scratch = PrecisionTransform::prepare_scratch_bytes(source, destination)
+                + std::mem::size_of::<Transform>() as u64;
+            return Ok(ColorPipeline {
+                fast: Some((byte, typed)),
+                general: None,
+                identity,
+                scratch,
+            });
         }
-        let source = side(src, "source")?;
-        let destination = side(dst, "destination")?;
-        if let Side::Lut(lut) = &destination {
-            if !lut.can_encode() {
-                return Err(format!(
-                    "the destination profile \"{}\" carries no PCS to device table",
-                    lut.name()
-                ));
-            }
-            if lut.device() != icc_lut::DeviceSpace::Rgb {
-                return Err(format!(
-                    "a {} destination profile cannot hold an RGB document",
-                    lut.device().name()
-                ));
-            }
-        }
-        if let Side::Lut(lut) = &source {
-            if !lut.can_decode() {
-                return Err(format!(
-                    "the source profile \"{}\" carries no device to PCS table",
-                    lut.name()
-                ));
-            }
-        }
+        let (source, destination) = (side(src)?, side(dst)?);
         let white = if intent.is_absolute() {
             let mut scale = [0.0; 3];
             blood::icc_white_scale(&media_white(src), &media_white(dst), &mut scale);
@@ -447,13 +439,10 @@ fn encode(
     intent: RenderingIntent,
 ) -> [f32; 3] {
     match side {
-        Side::Matrix(model) => {
-            let linear = model.from_pcs_linear(xyz);
-            match encoder {
-                Some(encoder) => encoder.rgb(linear),
-                None => [0.0, 0.0, 0.0],
-            }
-        }
+        Side::Matrix(model) => match encoder {
+            Some(encoder) => encoder.encode_pcs(model, xyz),
+            None => [0.0, 0.0, 0.0],
+        },
         Side::Lut(lut) => match lut.from_xyz(xyz, intent) {
             Some((device, _)) => std::array::from_fn(|c| device[c] as f32),
             None => [0.0, 0.0, 0.0],
@@ -475,15 +464,11 @@ impl DocumentPcs {
     /// `Err` names why the profile cannot go both ways: neither matrix/TRC
     /// nor a LUT profile this build reads, or a LUT without one direction.
     pub(crate) fn new(profile: &IccProfile) -> Result<Self, String> {
-        let side = side(profile, "document")?;
-        if let Side::Lut(lut) = &side {
-            if !lut.can_decode() || !lut.can_encode() {
-                return Err(format!(
-                    "the document profile \"{}\" cannot be converted both to and from PCS",
-                    lut.name()
-                ));
-            }
-        }
+        refusable(|refusal| {
+            let (matrix, name) = (profile.model().is_some(), profile.name().as_bytes());
+            blood::icc_bridge(matrix, table_facts(profile), name, refusal)
+        })?;
+        let side = side(profile)?;
         let encoder = profile.model().map(PrecisionToneEncoder::new).transpose()?;
         Ok(DocumentPcs { side, encoder })
     }
@@ -506,18 +491,81 @@ impl DocumentPcs {
             RenderingIntent::RelativeColorimetric,
         )
     }
+
+    /// The `size`³ nodes of an abstract profile's `table`, whose input side `input` encodes, between the two halves
+    /// (`blood/icc_lookup.blood`).
+    pub(crate) fn bake(
+        &self,
+        table: &LutPipeline,
+        input: PcsEncoding,
+        size: usize,
+        out: &mut [[f32; 3]],
+    ) {
+        let (record, held) = (std::slice::from_ref(table.table()), table.held());
+        let (stages, curves) = (&held.stages, &held.curves);
+        let (tones, samples) = (&held.tones, &held.samples);
+        match (&self.side, &self.encoder) {
+            (Side::Matrix(model), Some(encoder)) => {
+                let (trc, [r, g, b]) = model.curves();
+                let ([r_table, g_table, b_table], [r_starts, g_starts, b_starts]) = encoder.lent();
+                blood::icc_bake_matrix(
+                    record,
+                    stages,
+                    curves,
+                    tones,
+                    samples,
+                    input as u32,
+                    model.pcs_columns(),
+                    model.pcs_rows(),
+                    &trc,
+                    r,
+                    g,
+                    b,
+                    r_table,
+                    g_table,
+                    b_table,
+                    r_starts,
+                    g_starts,
+                    b_starts,
+                    size,
+                    out,
+                );
+            }
+            // A matrix side always has its encoder.
+            (Side::Matrix(_), None) => {}
+            (Side::Lut(lut), _) => {
+                let p = lut.lent();
+                blood::icc_bake_tables(
+                    record,
+                    stages,
+                    curves,
+                    tones,
+                    samples,
+                    input as u32,
+                    p.facts,
+                    p.stages,
+                    p.curves,
+                    p.tones,
+                    p.samples,
+                    size,
+                    out,
+                );
+            }
+        }
+    }
 }
 
-fn side(profile: &IccProfile, role: &str) -> Result<Side, String> {
-    if let Some(model) = profile.model() {
-        return Ok(Side::Matrix(Box::new(model.clone())));
-    }
-    match profile.lut() {
-        Some(lut) => Ok(Side::Lut(lut.clone())),
-        None => Err(format!(
-            "the {role} profile \"{}\" is neither a matrix/TRC nor a LUT profile this build can read",
-            profile.name()
-        )),
+/// What a profile read by its tables states, as it crosses; nothing for another.
+fn table_facts(profile: &IccProfile) -> &[Facts] {
+    profile.lut().map_or(&[], |lut| lut.lent().facts)
+}
+
+/// `profile`'s one side, for one Blood has not refused.
+fn side(profile: &IccProfile) -> Result<Side, String> {
+    match (profile.model(), profile.lut()) {
+        (Some(model), _) => Ok(Side::Matrix(Box::new(model.clone()))),
+        (None, Some(lut)) => Ok(Side::Lut(lut.clone())),
+        (None, None) => Err("internal error: a profile with no model was not refused".into()),
     }
 }
 

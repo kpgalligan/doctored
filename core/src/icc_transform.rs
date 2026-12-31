@@ -104,6 +104,17 @@ pub struct CurveRecord {
     pub rising: u32,
 }
 
+/// A model as it crosses (`blood/icc.blood` has each field), a sampled curve's samples still in the file.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModelRecord {
+    pub to_pcs: [[f64; 3]; 3],
+    pub from_pcs: [[f64; 3]; 3],
+    pub curves: [CurveRecord; 3],
+    pub compatible: u32,
+    pub unused: u32,
+}
+
 impl Curve {
     /// The curve as it crosses.
     pub(crate) fn lent(&self) -> (CurveRecord, &[u16]) {
@@ -169,18 +180,9 @@ impl Curve {
 
     /// The curve at `x`, clamped into [0, 1] on both sides, and 0 where its parameters produce no finite value.
     pub(crate) fn eval(&self, x: f64) -> f64 {
-        self.asked(x, false)
-    }
-
-    /// The curve's formula alone, for the strict typed validation.
-    fn raw_eval(&self, x: f64) -> f64 {
-        self.asked(x, true)
-    }
-
-    fn asked(&self, x: f64, raw: bool) -> f64 {
         let (record, table) = self.lent();
         let mut out = 0.0;
-        blood::icc_curve(&[record], table, x, raw, &mut out);
+        blood::icc_curve(&[record], table, x, false, &mut out);
         out
     }
 }
@@ -237,11 +239,14 @@ impl MatrixTrc {
         ([r.0, g.0, b.0], [r.1, g.1, b.1])
     }
 
-    /// Each channel's exponent for `document_v2` Exposure, in a profile that fails the precision check or in any.
-    fn gammas(&self, failing: bool) -> [f64; 3] {
-        let mut out = [0.0; 3];
-        blood::icc_gammas(&self.curves().0, failing, &mut out);
-        out
+    /// The model a record tells, `table` answering each sampled curve's samples.
+    pub(crate) fn of(record: &ModelRecord, table: impl Fn(&CurveRecord) -> Vec<u16>) -> MatrixTrc {
+        MatrixTrc {
+            to_pcs: record.to_pcs,
+            from_pcs: record.from_pcs,
+            trc: record.curves.each_ref().map(|c| Curve::of(c, table(c))),
+            precision_compatible: record.compatible == 1,
+        }
     }
 
     /// Builds the model from the three matrix columns and the three curves.
@@ -359,32 +364,26 @@ impl MatrixTrc {
     /// The three channels' rule-Γ exponents (`effective_gamma` in `blood/icc_transform.blood`),
     /// in r, g, b order: the per-channel domain of `document_v2` Exposure.
     pub(crate) fn effective_gammas(&self) -> [f64; 3] {
-        self.gammas(false)
+        let mut out = [0.0; 3];
+        blood::icc_gammas(&self.curves().0, false, &mut out);
+        out
     }
 
     /// The per-channel exponents `document_v2` Exposure evaluates in (#2),
-    /// or `None` where it cannot. A profile that passes
-    /// [`Self::validate_precision`] → [`Self::effective_gammas`] (rule Γ,
-    /// unchanged: ITU-2020 stays 2.2). One that fails it → `None` when its
-    /// sampled curves were repaired (`precision_compatible` false) or a
-    /// curve's own parameters are unusable (`Curve::parameters_valid`), else
-    /// each channel's class exponent (`failing_exposure_gamma`: ROMM's
-    /// pure power 1.8, ITU-709's offset curve 1.883). Exposure only needs
-    /// that one exponent per channel, never the curve's encoder, which is
-    /// why a falling branch boundary does not refuse it. These are class
-    /// exponents: Exposure binds each on the 1/256 grid
-    /// (`adjust_calibrated::ExposureDomain::new`). Its second reader is a
-    /// 16-bit Vibrance (`BoundVibrance::prepare_precision`), which decodes
-    /// and encodes through the same power, as it is, where the precision
-    /// checks fail.
+    /// or `None` where it cannot (`exposure_domain`, `blood/icc_precision.blood`).
     pub(crate) fn exposure_domain(&self) -> Option<[f64; 3]> {
-        if self.validate_precision().is_ok() {
-            return Some(self.effective_gammas());
-        }
-        if !self.precision_compatible || !self.trc.iter().all(Curve::parameters_valid) {
-            return None;
-        }
-        Some(self.gammas(true))
+        let (curves, [r, g, b]) = self.curves();
+        let (mut out, mut has) = ([0.0; 3], 0);
+        blood::icc_exposure_domain(
+            &curves,
+            r,
+            g,
+            b,
+            self.precision_compatible,
+            &mut out,
+            &mut has,
+        );
+        (has == 1).then_some(out)
     }
 
     /// Decode continuous encoded components for calibrated operations. This

@@ -1,10 +1,15 @@
 //! The ICC profiles, for `core/tests/blood_icc_{files,colours}.rs`: each through its own adapter under plain types.
 
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc::{self, IccBytes, IccProfile};
+use crate::icc_encode_refusal as refusal;
 use crate::icc_intent::{ColorPipeline, DocumentPcs};
 use crate::icc_lut::{self, LutPipeline, PcsEncoding, PcsSpace, ProofProfile, StageRecord};
-use crate::icc_transform::{Curve, CurveRecord, MatrixTrc, ToneEncoder};
+use crate::icc_transform::{
+    Curve, CurveRecord, LinearInk, MatrixTrc, PrecisionToneEncoder, ToneEncoder,
+};
+use crate::{gray_working::GrayWorkingSpace, icc_builtin, icc_lookup};
 
 /// One stage of a table as it was read.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +75,9 @@ pub fn proof_refusal(profile: &ProofProfile, bytes: &[u8]) -> Option<String> {
 
 /// `None` for bytes that are no profile.
 pub fn missing_table(bytes: &[u8]) -> Option<String> {
-    IccBytes::new(bytes).map(|view| icc_lut::missing_table_refusal(&view))
+    let end = IccBytes::new(bytes)?.declared_len();
+    let refused = refusable(|refusal| blood::icc_missing_table(bytes, end, refusal));
+    refused.err()
 }
 
 /// A profile's declared length and the tags `sigs`.
@@ -85,7 +92,9 @@ pub fn xyz(data: &[u8]) -> Option<[f64; 3]> {
 }
 
 pub fn curve(data: &[u8]) -> Option<Curve> {
-    icc::curve(data)
+    let (mut record, mut found) = ([CurveRecord::default()], false);
+    blood::icc_read_curve(data, &mut record, &mut found);
+    found.then(|| Curve::of(&record[0], icc::read_table(data, &record[0])))
 }
 
 /// A curve at `x`, and its formula alone.
@@ -146,4 +155,77 @@ impl Bridge {
     pub fn from_xyz(&self, xyz: [f64; 3]) -> [f32; 3] {
         self.0.from_xyz(xyz)
     }
+}
+
+pub fn chromatic_adaptation(profile: &IccProfile) -> Option<[[f64; 3]; 3]> {
+    profile.chromatic_adaptation()
+}
+
+/// The built-in Gray profiles, in their spaces' order, and the Lab twin.
+pub fn gray_builtins() -> Vec<&'static [u8]> {
+    let grays = GrayWorkingSpace::ALL.map(icc_builtin::gray_blob);
+    grays.to_vec()
+}
+
+pub fn lab_twin() -> &'static [u8] {
+    icc_builtin::lab_twin_blob()
+}
+
+pub fn gray_twin(gray_icc: &[u8]) -> Result<Vec<u8>, String> {
+    icc_builtin::twin_blob(gray_icc)
+}
+
+pub fn linear_twin(profile: &IccProfile) -> Vec<u8> {
+    icc_builtin::linear_twin(profile)
+}
+
+/// The built-in's and the Gray space's place.
+pub fn linear_twin_source(profile: &IccProfile) -> Option<usize> {
+    icc_builtin::linear_twin_source(profile).map(|which| which as usize)
+}
+
+pub fn gray_linear_twin(gray_icc: &[u8]) -> Vec<u8> {
+    icc_builtin::gray_linear_twin(gray_icc)
+}
+
+pub fn gray_linear_twin_source(gray_icc: &[u8]) -> Option<usize> {
+    icc_builtin::gray_linear_twin_source(gray_icc).map(|space| space as usize)
+}
+
+pub fn look(bytes: &[u8], document: Option<&IccProfile>) -> Result<String, String> {
+    icc_lookup::bake_profile_bytes(bytes, document)
+}
+
+/// Every refusal of a profile called `name`, `layer` a calibrated layer's.
+pub fn refusals(name: &str, layer: &str) -> [String; 9] {
+    [
+        refusal::destination_sentence("export", name),
+        refusal::destination_sentence("convert", name),
+        refusal::own_profile_sentence(name),
+        refusal::linear_light_assign_sentence(name),
+        refusal::artwork_assign_sentence(name),
+        refusal::calibrated_assign_sentence(name, layer),
+        refusal::float_model_sentence(false, name),
+        refusal::float_model_sentence(true, name),
+        refusal::float_assign_curve_sentence(name),
+    ]
+}
+
+/// A colour through a model's own curves and through the matrix to another's linear light, or undecoded.
+pub fn ink(source: &MatrixTrc, to: Option<&MatrixTrc>, rgb: [f32; 3]) -> [[f64; 3]; 2] {
+    let ink = to.map_or_else(
+        || LinearInk::decoding(source),
+        |to| LinearInk::new(source, to),
+    );
+    [ink.linear(rgb), ink.undecoded(rgb)]
+}
+
+/// An encoder's tables and their indexes, a channel at a time.
+pub fn encoder_tables(encoder: &PrecisionToneEncoder) -> [(&[f64], &[u32]); 3] {
+    let (tables, starts) = encoder.lent();
+    std::array::from_fn(|c| (tables[c], starts[c]))
+}
+
+pub fn white_slope(encoder: &PrecisionToneEncoder) -> [f64; 3] {
+    encoder.white_slope()
 }

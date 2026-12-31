@@ -1,5 +1,4 @@
-//! What `blood/icc.blood` replaced of `core/src/icc.rs`, kept as its oracle: the core's own code as it stood, with the rest
-//! that reads a profile's model and its name, and as much of `IccProfile` as a conversion asks for.
+//! What `blood/icc.blood` replaced of `core/src/icc.rs`, kept as its oracle: the core's own code as it stood.
 
 use std::sync::Arc;
 
@@ -9,27 +8,79 @@ use crate::icc_transform_replaced_oracle::{Curve, MatrixTrc};
 const MAX_NAME_CHARS: usize = 128;
 const UNTITLED: &str = "Untitled profile";
 
+/// `drdc::MAX_DRDC_BLOB_LEN`.
+pub const MAX_DRDC_BLOB_LEN: usize = 16 * 1024 * 1024;
+
 pub struct IccProfile {
+    bytes: Vec<u8>,
     name: String,
     model: Option<MatrixTrc>,
     lut: Option<Arc<ProofProfile>>,
 }
 
+/// What raw bytes turn out to be. Each value drives different host copy and
+/// a different set of enabled commands, which is why this is five values and
+/// not "a profile or an error".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Inspect {
+    /// Not an ICC profile at all: no `acsp` magic, a size field outside the
+    /// buffer, or a tag table that does not fit.
+    NotIcc,
+    /// An ICC profile whose data colour space is not `'RGB '` (Gray, CMYK,
+    /// Lab). Never stored on a document — its numbers are not what a
+    /// document's pixels hold.
+    NotRgb,
+    /// An RGB profile whose CLASS describes something other than pixels: a
+    /// device link, an abstract transform, or a named-colour list (macOS's
+    /// own `WebSafeColors.icc`). Never stored either — see
+    /// [`pixel_space_refusal`] for what accepting one did.
+    NotImageProfile,
+    /// An RGB profile this crate cannot transform with: a LUT-based
+    /// (A2B/B2A) profile, or one missing or corrupting any of the six
+    /// matrix/TRC tags. Kept as the document's profile; only Convert
+    /// refuses.
+    RgbUnconvertible,
+    /// An RGB matrix/TRC profile: full function.
+    RgbMatrix,
+    /// An RGB profile with no matrix/TRC model but WITH usable A2B/B2A
+    /// tables (Phase 11C). Kept as the document's profile like
+    /// [`Inspect::RgbUnconvertible`], and `model()` is still absent — so
+    /// every matrix/TRC gate keeps its meaning — but Convert to Profile and
+    /// soft proofing can read it, which is the bit
+    /// [`IccProfile::can_decode`] reports.
+    RgbLut,
+}
+
 impl IccProfile {
-    /// `parse` of an RGB profile's bytes.
     pub fn parse(bytes: &[u8]) -> Option<IccProfile> {
         let end = header_end(bytes)?;
+        if end > MAX_DRDC_BLOB_LEN {
+            return None;
+        }
+        if pixel_space_refusal(bytes).is_some() {
+            return None;
+        }
         let bytes = &bytes[..end];
         let model = read_model(bytes, end);
+        // The LUT half is parsed only when the matrix/TRC half is absent:
+        // a profile that HAS the six tags converts through the shipped
+        // matrix path, byte for byte, and a second model would be a second
+        // answer to one question. Tables that cannot be parsed simply leave
+        // the profile unconvertible, exactly as before this phase.
         let lut = match model {
             Some(_) => None,
             None => ProofProfile::parse(bytes).ok().map(Arc::new),
         };
         Some(IccProfile {
+            bytes: bytes.to_vec(),
             name: read_name(bytes, end),
             model,
             lut,
         })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
     }
     pub fn name(&self) -> &str {
         &self.name
@@ -39,6 +90,155 @@ impl IccProfile {
     }
     pub fn lut(&self) -> Option<&Arc<ProofProfile>> {
         self.lut.as_ref()
+    }
+    pub fn chromatic_adaptation(&self) -> Option<[[f64; 3]; 3]> {
+        let data = tag(&self.bytes[..], self.bytes.len(), b"chad")?;
+        if data.len() < 44 || &data[0..4] != b"sf32" {
+            return None;
+        }
+        let mut m = [[0.0f64; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, entry) in row.iter_mut().enumerate() {
+                *entry = s15(data, 8 + 4 * (3 * i + j))?;
+            }
+        }
+        Some(m)
+    }
+}
+
+/// Classifies raw bytes and, for anything that IS an ICC profile, writes the
+/// display name through `name_out`. The host asks this before assigning so
+/// it can say WHY a profile was refused instead of reporting a bare failure.
+pub fn inspect(bytes: &[u8], name_out: &mut String) -> Inspect {
+    let Some(end) = header_end(bytes) else {
+        return Inspect::NotIcc;
+    };
+    *name_out = read_name(bytes, end);
+    if let Some(refusal) = pixel_space_refusal(bytes) {
+        return refusal;
+    }
+    if read_model(bytes, end).is_some() {
+        Inspect::RgbMatrix
+    } else if ProofProfile::parse(&bytes[..end]).is_ok_and(|l| l.can_decode() || l.can_encode()) {
+        Inspect::RgbLut
+    } else {
+        Inspect::RgbUnconvertible
+    }
+}
+
+/// Everything a host can say about profile bytes, as one JSON object — the
+/// `dr_icc_describe` payload (Phase 11C). Unlike [`inspect`] this reads ANY
+/// profile, including the Gray and CMYK ones a document may not carry but a
+/// proof setup may name, and states its refusal instead of a bare class.
+///
+/// Two keys answer narrower questions than `refusal`: `proof_refusal` is why
+/// the profile cannot be proofed through (null exactly when `proofable`; it
+/// names the missing A2B/B2A direction and its floating-point twin, or is
+/// the parser's own sentence), and `high_depth_destination` is whether every
+/// typed Convert, 32-bit float included, accepts it as a destination —
+/// `precision_model`'s answer, asked only of a profile with a matrix/TRC
+/// model (a 16-bit Convert also accepts a LUT profile that can encode).
+pub fn describe_json(bytes: &[u8]) -> serde_json::Value {
+    use crate::icc_intent_oracle::RenderingIntent;
+    use serde_json::{json, Value};
+
+    let Some(end) = header_end(bytes) else {
+        return json!({ "refusal": "the file is not an ICC profile" });
+    };
+    let data = &bytes[..end];
+    let lut = ProofProfile::parse(data);
+    let model = read_model(data, end);
+    let (space, class, pcs) = (
+        String::from_utf8_lossy(&data[16..20])
+            .trim_end()
+            .to_string(),
+        String::from_utf8_lossy(&data[12..16])
+            .trim_end()
+            .to_string(),
+        String::from_utf8_lossy(&data[20..24])
+            .trim_end()
+            .to_string(),
+    );
+    let proof_refusal = match &lut {
+        Ok(l) => l.proof_refusal(data),
+        Err(reason) => Some(reason.clone()),
+    };
+    let high_depth_destination = model.is_some()
+        && IccProfile::parse(data)
+            .and_then(|p| p.model)
+            .is_some_and(|m| m.validate_precision().is_ok());
+    // The refusal of an encode INTO a matrix profile whose curves fail the
+    // precision check: the very sentence the core's export and convert
+    // preflights refuse with (`icc_encode_refusal`).
+    let destination_refusal = |verb: &str| {
+        (model.is_some() && !high_depth_destination).then(|| {
+            crate::icc_encode_refusal_oracle::destination_sentence(verb, &read_name(data, end))
+        })
+    };
+    let can_decode = model.is_some() || lut.as_ref().is_ok_and(|l| l.can_decode());
+    let can_encode = model.is_some() || lut.as_ref().is_ok_and(|l| l.can_encode());
+    json!({
+        "name": read_name(data, end),
+        "version": format!("{}.{}", data[8], data[9] >> 4),
+        "class": class,
+        "space": match space.as_str() {
+            "RGB" => "rgb",
+            "GRAY" => "gray",
+            "CMYK" => "cmyk",
+            "Lab" => "lab",
+            _ => "other",
+        },
+        "pcs": pcs,
+        "model": if model.is_some() { "matrix" } else if lut.is_ok() { "lut" } else { "none" },
+        "can_decode": can_decode,
+        "can_encode": can_encode,
+        "intents": {
+            "perceptual": lut.as_ref().is_ok_and(|l| l.has_table(RenderingIntent::Perceptual))
+                || model.is_some(),
+            "relative": lut.as_ref().is_ok_and(|l| l.has_table(RenderingIntent::RelativeColorimetric))
+                || model.is_some(),
+            "saturation": lut.as_ref().is_ok_and(|l| l.has_table(RenderingIntent::Saturation))
+                || model.is_some(),
+        },
+        "media_white": lut.as_ref().map(|l| l.media_white()).unwrap_or(crate::icc_lut_replaced_oracle::D50),
+        "proofable": lut.as_ref().is_ok_and(|l| l.can_decode() && l.can_encode()),
+        "refusal": match &lut {
+            Ok(_) => Value::Null,
+            Err(reason) if model.is_some() => {
+                // A matrix/TRC profile with no tables is fully usable for
+                // conversion; only PROOFING through it is unavailable.
+                Value::String(reason.clone())
+            }
+            Err(reason) => Value::String(reason.clone()),
+        },
+        "proof_refusal": proof_refusal,
+        "high_depth_destination": high_depth_destination,
+        "export_refusal": destination_refusal("export"),
+        "convert_refusal": destination_refusal("convert"),
+    })
+}
+
+/// True when `a` and `b` are both matrix/TRC profiles describing the SAME
+/// colour space — exactly the question `DrDocument::convert_to_profile`
+/// refuses on, asked without a document so a host can DISABLE a command
+/// instead of discovering the refusal as a bare nil.
+///
+/// Byte equality is not the same question, and the gap is the common case
+/// rather than a corner: the "sRGB IEC61966-2.1" blob Photoshop, GIMP and
+/// most cameras embed is 3144 bytes against this build's 2568, and the two
+/// describe one space. A host that gated a Convert command on the bytes
+/// therefore offered a conversion the core would always refuse.
+///
+/// False when either side is not an ICC RGB profile or is one this crate
+/// cannot model — those are DIFFERENT refusals, each with its own sentence,
+/// and [`inspect`] is what names them.
+pub fn describes_same_space(a: &[u8], b: &[u8]) -> bool {
+    match (IccProfile::parse(a), IccProfile::parse(b)) {
+        (Some(a), Some(b)) => match (a.model(), b.model()) {
+            (Some(a), Some(b)) => a.approx_eq(b),
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -73,10 +273,35 @@ fn header_end(bytes: &[u8]) -> Option<usize> {
 /// written as.
 const PIXEL_CLASSES: [&[u8; 4]; 4] = [b"scnr", b"mntr", b"prtr", b"spac"];
 
+/// Why the header at bytes 12..20 says these are NOT numbers a document's
+/// pixels can be interpreted in, or `None` when they are: an RGB data colour
+/// space, in a profile class that describes pixels.
+///
+/// The class half is not pedantry. A device-link (`link`), abstract (`abst`)
+/// or named-colour (`nmcl`) profile describes a TRANSFORM or a list of
+/// colours, not a space — its data-colour-space field names the space its
+/// INPUT is in — and macOS ships one that says `RGB `: `WebSafeColors.icc`
+/// is `nmcl` with a Lab PCS and no matrix, no TRC and no A2B. Reading the
+/// space field alone made it a storable profile, and CoreGraphics then
+/// accepted it as a tag it could not convert OUT of, so every pixel the host
+/// drew through it came out empty — a blank canvas, blank thumbnails, a
+/// blank copy and a blank print, silently, and re-embedded on export so the
+/// file stayed blank. Refusing it here, where Gray, CMYK and Lab are already
+/// refused, is the one place that cannot be worked around.
+fn pixel_space_refusal(bytes: &[u8]) -> Option<Inspect> {
+    if bytes.len() < 20 || &bytes[16..20] != b"RGB " {
+        return Some(Inspect::NotRgb);
+    }
+    if !PIXEL_CLASSES.iter().any(|c| bytes[12..16] == **c) {
+        return Some(Inspect::NotImageProfile);
+    }
+    None
+}
+
 /// The data of the first tag with signature `sig`, or `None` when it is
 /// absent or its extent is not a 4-aligned range inside the profile. A bad
 /// tag makes the TAG absent, not the profile.
-pub(crate) fn tag<'a>(bytes: &'a [u8], end: usize, sig: &[u8; 4]) -> Option<&'a [u8]> {
+pub fn tag<'a>(bytes: &'a [u8], end: usize, sig: &[u8; 4]) -> Option<&'a [u8]> {
     let count = be_u32(bytes, 128)? as usize;
     for i in 0..count {
         let entry = 132 + 12 * i;
@@ -97,19 +322,19 @@ pub(crate) fn tag<'a>(bytes: &'a [u8], end: usize, sig: &[u8; 4]) -> Option<&'a 
     None
 }
 
-pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
+pub fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
     let slice = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(slice.try_into().ok()?))
 }
 
-pub(crate) fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
+pub fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
     let slice = bytes.get(at..at.checked_add(2)?)?;
     Some(u16::from_be_bytes(slice.try_into().ok()?))
 }
 
 /// An s15Fixed16Number: a SIGNED 32-bit fixed point with 16 fractional bits.
 /// Negative values are normal — Display P3's red primary has a negative Z.
-pub(crate) fn s15(bytes: &[u8], at: usize) -> Option<f64> {
+pub fn s15(bytes: &[u8], at: usize) -> Option<f64> {
     Some(f64::from(be_u32(bytes, at)? as i32) / 65536.0)
 }
 
@@ -147,7 +372,7 @@ fn read_model(bytes: &[u8], end: usize) -> Option<MatrixTrc> {
 }
 
 /// `XYZType`: the signature, four reserved bytes, three s15Fixed16.
-pub(crate) fn xyz(data: &[u8]) -> Option<[f64; 3]> {
+pub fn xyz(data: &[u8]) -> Option<[f64; 3]> {
     if data.len() < 20 || &data[0..4] != b"XYZ " {
         return None;
     }
@@ -155,7 +380,7 @@ pub(crate) fn xyz(data: &[u8]) -> Option<[f64; 3]> {
 }
 
 /// `curveType` or `parametricCurveType`.
-pub(crate) fn curve(data: &[u8]) -> Option<Curve> {
+pub fn curve(data: &[u8]) -> Option<Curve> {
     match data.get(0..4)? {
         b"curv" => {
             let count = be_u32(data, 8)? as usize;
@@ -320,7 +545,7 @@ fn sanitize(raw: Option<String>) -> String {
 /// without the RGB-only policy [`IccProfile::parse`] applies. `icc_lut` reads
 /// Gray and CMYK profiles through this, so the header walk and the tag lookup
 /// have exactly one implementation.
-pub(crate) struct IccBytes<'a> {
+pub struct IccBytes<'a> {
     bytes: &'a [u8],
     end: usize,
 }
@@ -328,30 +553,30 @@ pub(crate) struct IccBytes<'a> {
 impl<'a> IccBytes<'a> {
     /// `None` for anything that is not an ICC profile (the [`header_end`]
     /// rule).
-    pub(crate) fn new(bytes: &'a [u8]) -> Option<IccBytes<'a>> {
+    pub fn new(bytes: &'a [u8]) -> Option<IccBytes<'a>> {
         let end = header_end(bytes)?;
         Some(IccBytes { bytes, end })
     }
 
     /// The profile's own declared size — [`header_end`]'s value, which
     /// [`IccProfile::parse`] compares against the blob cap.
-    pub(crate) fn declared_len(&self) -> usize {
+    pub fn declared_len(&self) -> usize {
         self.end
     }
 
-    pub(crate) fn data_space(&self) -> &'a [u8] {
+    pub fn data_space(&self) -> &'a [u8] {
         &self.bytes[16..20]
     }
 
-    pub(crate) fn pcs_space(&self) -> &'a [u8] {
+    pub fn pcs_space(&self) -> &'a [u8] {
         &self.bytes[20..24]
     }
 
-    pub(crate) fn space_name(&self) -> String {
+    pub fn space_name(&self) -> String {
         String::from_utf8_lossy(self.data_space()).trim_end().into()
     }
 
-    pub(crate) fn class_name(&self) -> String {
+    pub fn class_name(&self) -> String {
         String::from_utf8_lossy(&self.bytes[12..16])
             .trim_end()
             .into()
@@ -359,15 +584,15 @@ impl<'a> IccBytes<'a> {
 
     /// True for the four classes whose data colour space describes pixels —
     /// [`PIXEL_CLASSES`], the same table `pixel_space_refusal` reads.
-    pub(crate) fn is_pixel_class(&self) -> bool {
+    pub fn is_pixel_class(&self) -> bool {
         PIXEL_CLASSES.iter().any(|c| self.bytes[12..16] == **c)
     }
 
-    pub(crate) fn tag(&self, sig: &[u8; 4]) -> Option<&'a [u8]> {
+    pub fn tag(&self, sig: &[u8; 4]) -> Option<&'a [u8]> {
         tag(self.bytes, self.end, sig)
     }
 
-    pub(crate) fn name(&self) -> String {
+    pub fn name(&self) -> String {
         read_name(self.bytes, self.end)
     }
 
@@ -376,12 +601,12 @@ impl<'a> IccBytes<'a> {
     /// the whole major number (2 or 4), byte 9's high nibble the minor one.
     /// Reading byte 8's high nibble instead makes every v4 profile look like
     /// v0, which silently moves the perceptual black-point rule.
-    pub(crate) fn major_version(&self) -> u8 {
+    pub fn major_version(&self) -> u8 {
         self.bytes[8]
     }
 
     /// The `wtpt` tag, `None` when absent or malformed.
-    pub(crate) fn media_white(&self) -> Option<[f64; 3]> {
+    pub fn media_white(&self) -> Option<[f64; 3]> {
         self.tag(b"wtpt").and_then(xyz)
     }
 }

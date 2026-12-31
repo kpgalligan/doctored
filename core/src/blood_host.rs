@@ -146,6 +146,17 @@ impl Lists {
         let answer = host.settle(answer)?;
         Ok((answer, lists.into_inner()))
     }
+
+    /// The bytes a kernel that only hands them over hands over; none when it hands over nothing.
+    pub(crate) fn bytes(kernel: impl FnOnce(u64) -> i32) -> Vec<u8> {
+        // Taking a list refuses nothing.
+        Lists::taken(kernel).map_or_else(|_| Vec::new(), |(_, lists)| lists.bytes)
+    }
+
+    /// The text such a kernel hands over (`blood/refusal.blood`'s `handed`).
+    pub(crate) fn text(kernel: impl FnOnce(u64) -> i32) -> String {
+        String::from_utf8(Lists::bytes(kernel)).unwrap_or_default()
+    }
 }
 
 /// The bytes of a stored file at an offset, or why they cannot be read.

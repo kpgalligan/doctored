@@ -31,7 +31,7 @@
 //!
 //! # The profiles
 //!
-//! RGB ([`rgb_blob`]): a v4.3 `mntr` RGB/XYZ matrix profile with `desc` and
+//! RGB (`declared_rgb_blob`): a v4.3 `mntr` RGB/XYZ matrix profile with `desc` and
 //! `cprt` as `mluc`, `wtpt` D50, the three columns, three TRC tags sharing one
 //! curve, and `chad`. The columns are the file's primaries adapted from its
 //! white to D50 by Bradford (`float_primaries::rgb_to_xyz` and
@@ -42,19 +42,19 @@
 //! count 1 would hold the exponent as u8Fixed8 only, 1/0.45455 as 563/256,
 //! which is up to about 8 codes of 65535 off at mid-tone. `para` is a v4 tag
 //! type, so the header is v4.3, not the built-ins' v2.1.0. Gray
-//! ([`gray_blob`]): a v4.3 GRAY/XYZ profile with `desc`, `cprt`, `wtpt` and
+//! (`declared_gray_blob`): a v4.3 GRAY/XYZ profile with `desc`, `cprt`, `wtpt` and
 //! that same `para` as its `kTRC`, the shape of `icc_builtin::gray_blob`.
 //!
 //! The name says where the profile came from: "PNG gamma 2.2000" (the decode
 //! exponent to four places), with ", file primaries" when a `cHRM` was read,
 //! and "PNG sRGB curve, file primaries" for a `cHRM` with no `gAMA`.
 //!
-//! The chunks, the values and the columns are Blood's (`blood/png_declared.blood`); the names, the sentences and the
-//! profiles' tags are here.
+//! All of it is Blood's (`blood/png_declared.blood`, the profiles' names and tags in `blood/icc_builtin.blood`) but the
+//! refusals' sentences.
 
 use crate::blood;
+use crate::blood_host::Lists;
 use crate::exr_float::Chromaticities;
-use crate::icc_builtin::{assemble, curv_tag, mluc_tag, para_tag, trc_table, xyz_tag, Builtin};
 
 /// What a PNG declares about its colour, each half `None` when the file does
 /// not declare it.
@@ -99,83 +99,6 @@ pub(crate) fn declared(png: &[u8], gray: bool) -> Result<Option<Declared>, Strin
 /// declaration, an `iCCP` or `sRGB` chunk, an unusable value, or a gray
 /// image with no `gAMA`.
 pub(crate) fn profile(png: &[u8], gray: bool) -> Option<Vec<u8>> {
-    let declared = declared(png, gray).ok()??;
-    if gray {
-        declared.gamma.map(gray_blob)
-    } else {
-        Some(rgb_blob(&declared))
-    }
+    let made = Lists::bytes(|context| blood::png_profile(png, gray, context));
+    (!made.is_empty()).then_some(made)
 }
-
-/// The three D50 columns and the `chad` of `chromaticities` as raw
-/// s15Fixed16; `None` when they are not a basis or a value does not fit.
-fn adapted_columns(chromaticities: &Chromaticities) -> Option<([[i32; 3]; 3], [i32; 9])> {
-    let (mut columns, mut chad, mut found) = ([[0; 3]; 3], [0; 9], false);
-    blood::png_columns(chromaticities, &mut columns, &mut chad, &mut found);
-    found.then_some((columns, chad))
-}
-
-/// The profile's name (module doc).
-fn name(declared: &Declared) -> String {
-    let curve = match declared.gamma {
-        Some(gamma) => format!("PNG gamma {gamma:.4}"),
-        None => "PNG sRGB curve".to_string(),
-    };
-    match declared.chromaticities {
-        Some(_) => format!("{curve}, file primaries"),
-        None => curve,
-    }
-}
-
-/// The decode exponent as a `para` function type 0.
-fn gamma_tag(gamma: f64) -> Vec<u8> {
-    let mut fixed = 0;
-    blood::png_gamma_fixed(gamma, &mut fixed);
-    para_tag(fixed)
-}
-
-/// The RGB matrix profile of `declared` (module doc). A `cHRM` that
-/// [`declared`] admitted always has columns; were it not to, sRGB's stand.
-pub(crate) fn rgb_blob(declared: &Declared) -> Vec<u8> {
-    let srgb = (Builtin::Srgb.columns(), Builtin::Srgb.chad());
-    let (columns, chad) = declared
-        .chromaticities
-        .and_then(|c| adapted_columns(&c))
-        .unwrap_or(srgb);
-    let curve = match declared.gamma {
-        Some(gamma) => gamma_tag(gamma),
-        None => curv_tag(&trc_table()),
-    };
-    let chad_tag = crate::icc_builtin::sf32_tag(&chad);
-    let tags: [(&[u8; 4], Vec<u8>); 10] = [
-        (b"desc", mluc_tag(&name(declared))),
-        (b"cprt", mluc_tag("Public Domain")),
-        (b"wtpt", xyz_tag(crate::icc_builtin::D50)),
-        (b"rXYZ", xyz_tag(columns[0])),
-        (b"gXYZ", xyz_tag(columns[1])),
-        (b"bXYZ", xyz_tag(columns[2])),
-        (b"rTRC", curve.clone()),
-        (b"gTRC", curve.clone()),
-        (b"bTRC", curve),
-        (b"chad", chad_tag),
-    ];
-    assemble(&tags, V4_3, b"RGB ", b"XYZ ")
-}
-
-/// The Gray profile of a gray PNG's decode exponent `gamma` (module doc).
-pub(crate) fn gray_blob(gamma: f64) -> Vec<u8> {
-    let declared = Declared {
-        gamma: Some(gamma),
-        chromaticities: None,
-    };
-    let tags: [(&[u8; 4], Vec<u8>); 4] = [
-        (b"desc", mluc_tag(&name(&declared))),
-        (b"cprt", mluc_tag("Public Domain")),
-        (b"wtpt", xyz_tag(crate::icc_builtin::D50)),
-        (b"kTRC", gamma_tag(gamma)),
-    ];
-    assemble(&tags, V4_3, b"GRAY", b"XYZ ")
-}
-
-/// ICC version 4.3.0, the header version both profiles carry.
-const V4_3: [u8; 4] = [0x04, 0x30, 0x00, 0x00];

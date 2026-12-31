@@ -22,7 +22,7 @@
 //! The space is an app preference (`ColorSettings.workingGray`), passed per
 //! call; nothing here reads a document.
 //!
-//! The curves are Blood's (`blood/gray_working.blood`); the names are here.
+//! The curves are Blood's (`blood/gray_working.blood`); the wire names are here.
 
 use serde::Deserialize;
 
@@ -78,21 +78,6 @@ impl GrayWorkingSpace {
             GrayWorkingSpace::GrayGamma18 => "gray_gamma_18",
             GrayWorkingSpace::GrayGamma22 => "gray_gamma_22",
             GrayWorkingSpace::SGray => "sgray",
-        }
-    }
-
-    /// The name Color Settings shows, which is also the built-in
-    /// Gray profile's `desc` (`icc_builtin::gray_blob`).
-    pub(crate) fn display_name(self) -> &'static str {
-        match self {
-            GrayWorkingSpace::DotGain10 => "Dot Gain 10%",
-            GrayWorkingSpace::DotGain15 => "Dot Gain 15%",
-            GrayWorkingSpace::DotGain20 => "Dot Gain 20%",
-            GrayWorkingSpace::DotGain25 => "Dot Gain 25%",
-            GrayWorkingSpace::DotGain30 => "Dot Gain 30%",
-            GrayWorkingSpace::GrayGamma18 => "Gray Gamma 1.8",
-            GrayWorkingSpace::GrayGamma22 => "Gray Gamma 2.2",
-            GrayWorkingSpace::SGray => "sGray",
         }
     }
 

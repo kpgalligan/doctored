@@ -26,20 +26,43 @@ pub fn told(refusal: u64, why: str) -> i32 needs { doctored.source.Source } {
     REFUSED
 }
 
+/// Hands the host a text, as the bytes of its `Lists` (`Lists::text` in `blood_host.rs`). The export answers what this answers.
+pub fn handed(context: u64, text: str) -> i32 needs { doctored.source.Source } {
+    bytes_handed(context, std.bytes.of_str(text))
+}
+
+/// The same of bytes that are no text.
+pub fn bytes_handed(context: u64, bytes: [u8]) -> i32 needs { doctored.source.Source } {
+    let counts: [u64] = []
+    let numbers: [f64] = []
+    let points: [[f64; 2]] = []
+    doctored.source.Source.lists(context, bytes, counts, numbers, points)
+}
+
 /// Whether Rust's `char::is_whitespace` takes `c`: Unicode's White_Space.
 fn is_white(c: u32) -> bool {
     (c >= 0x09 && c <= 0x0D) || (c >= 0x2000 && c <= 0x200A)
         || c is 0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
 }
 
-/// A signature of a file as a sentence names it: Rust's `String::from_utf8_lossy(bytes).trim_end()`.
-pub fn signature(bytes: [u8]) -> str {
-    let text = std.text.from_utf8_lossy(bytes)
+/// `text` as Rust's `trim_end` leaves it, or with `both` its `trim`.
+fn cut(text: str, both: bool) -> str {
+    let first: Option<u64> = .None
     let kept: u64 = 0
     let at: u64 = 0
     for c in text.chars() {
+        let from = at
         at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x1_0000 { 3 } else { 4 }
-        if !is_white(c) { kept = at }
+        if is_white(c) { continue }
+        if first.is_none() { first = .Some(from) }
+        kept = at
     }
-    text[0..kept].clone()
+    let start = if both { first ?? 0 } else { 0 }
+    text[start..kept].clone()
 }
+
+/// Rust's `trim`: `std`'s trims ASCII alone.
+pub fn trimmed(text: str) -> str { cut(text, true) }
+
+/// A signature of a file as a sentence names it: Rust's `String::from_utf8_lossy(bytes).trim_end()`.
+pub fn signature(bytes: [u8]) -> str { cut(std.text.from_utf8_lossy(bytes), false) }

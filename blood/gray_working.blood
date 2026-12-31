@@ -1,10 +1,10 @@
 // The Gray working spaces' two curves, ported from `core/src/gray_working.rs`, whose module doc has the take that
-// measured them. The spaces' names are there.
+// measured them. Their wire names are there.
 namespace doctored.gray_working
 
 /// The eight Gray working spaces (Color Settings' seven and sGray).
 @derive(Copy)
-enum GrayWorkingSpace {
+pub enum GrayWorkingSpace {
     DotGain10
     DotGain15
     DotGain20
@@ -16,7 +16,7 @@ enum GrayWorkingSpace {
 }
 
 /// The space at `code`'s place in the enum.
-fn GrayWorkingSpace.from_code(code: u32) -> GrayWorkingSpace {
+pub fn GrayWorkingSpace.from_code(code: u32) -> GrayWorkingSpace {
     match code {
         0 => .DotGain10,
         1 => .DotGain15,
@@ -26,6 +26,21 @@ fn GrayWorkingSpace.from_code(code: u32) -> GrayWorkingSpace {
         5 => .GrayGamma18,
         6 => .GrayGamma22,
         _ => .SGray,
+    }
+}
+
+/// The name Color Settings shows, which is also the built-in
+/// Gray profile's `desc` (`icc_builtin.gray_blob`).
+pub fn GrayWorkingSpace.display_name(space: GrayWorkingSpace) -> str {
+    match space {
+        .DotGain10 => "Dot Gain 10%",
+        .DotGain15 => "Dot Gain 15%",
+        .DotGain20 => "Dot Gain 20%",
+        .DotGain25 => "Dot Gain 25%",
+        .DotGain30 => "Dot Gain 30%",
+        .GrayGamma18 => "Gray Gamma 1.8",
+        .GrayGamma22 => "Gray Gamma 2.2",
+        .SGray => "sGray",
     }
 }
 
@@ -63,7 +78,7 @@ fn GrayWorkingSpace.gray(space: GrayWorkingSpace, given: f64) -> f64 needs { doc
 /// The forward curve, `gray`'s inverse: the relative luminance a
 /// gray code `v` in [0, 1] carries (`v^(1/exponent)`; for sGray the IEC
 /// decode).
-fn GrayWorkingSpace.linear(space: GrayWorkingSpace, given: f64) -> f64
+pub fn GrayWorkingSpace.linear(space: GrayWorkingSpace, given: f64) -> f64
     needs { doctored.libm.Libm }
 {
     let v = std.f64.clamp(given, 0.0, 1.0)

@@ -32,7 +32,7 @@ fn value(random: &mut Random) -> f64 {
     }
 }
 
-fn values<const N: usize>(random: &mut Random) -> [f64; N] {
+pub fn values<const N: usize>(random: &mut Random) -> [f64; N] {
     std::array::from_fn(|_| value(random))
 }
 
@@ -43,12 +43,10 @@ fn proofs(seed: u64, made: usize) -> Vec<(String, ProofProfile, lut::ProofProfil
     from.extend((0..made).map(|i| (format!("made {i}"), profile(&mut random))));
     from.into_iter()
         .filter_map(|(name, bytes)| {
-            let got = ProofProfile::parse(&bytes).ok()?;
-            Some((
-                name,
-                got,
-                lut::ProofProfile::parse(&bytes).expect("both read it"),
-            ))
+            let got = ProofProfile::parse(&bytes).ok();
+            let want = lut::ProofProfile::parse(&bytes).ok();
+            assert_eq!(got.is_some(), want.is_some(), "{name}: whether it is read");
+            Some((name, got?, want?))
         })
         .collect()
 }
@@ -84,6 +82,7 @@ fn blood_runs_a_profiles_tables_as_rust_did() {
                 (got.to_pcs(intent), want.to_pcs(wanted)),
                 (got.from_pcs(intent), want.from_pcs(wanted)),
             ] {
+                assert_eq!(table.is_some(), wants.is_some(), "{name}: {intent:?}");
                 let (Some(table), Some(wants)) = (table, wants) else {
                     continue;
                 };
@@ -224,7 +223,7 @@ fn blood_turns_a_pcs_triple_as_rust_did() {
 }
 
 /// A curve of any variant, whole or with parameters no file is parsed to.
-fn curve(random: &mut Random) -> (Curve, transform::Curve) {
+pub fn curve(random: &mut Random) -> (Curve, transform::Curve) {
     let sound = random.below(3) > 0;
     let near = [
         2.4,
@@ -447,10 +446,10 @@ fn blood_calls_two_spaces_one_where_rust_did() {
     assert!(agreed[0] > 1_000 && agreed[1] > 1_000, "{agreed:?}");
 }
 
-type Pair = (String, Arc<IccProfile>, icc::IccProfile);
+pub type Pair = (String, Arc<IccProfile>, icc::IccProfile);
 
 /// RGB profiles as a document holds them: every one here, the built-ins, and made ones of both models.
-fn documents(seed: u64, made: usize) -> Vec<Pair> {
+pub fn documents(seed: u64, made: usize) -> Vec<Pair> {
     let mut random = Random(seed);
     let mut from = profiles();
     for built in [
@@ -479,8 +478,10 @@ fn documents(seed: u64, made: usize) -> Vec<Pair> {
     }
     from.into_iter()
         .filter_map(|(name, bytes)| {
-            let got = Arc::new(IccProfile::parse(&bytes)?);
-            Some((name, got, icc::IccProfile::parse(&bytes)?))
+            let got = IccProfile::parse(&bytes);
+            let want = icc::IccProfile::parse(&bytes);
+            assert_eq!(got.is_some(), want.is_some(), "{name}: whether it is read");
+            Some((name, Arc::new(got?), want?))
         })
         .collect()
 }

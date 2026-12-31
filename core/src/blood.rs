@@ -45,7 +45,7 @@ use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
 use crate::hdr_toning::Statistics;
 use crate::icc_lut::{Facts as ProfileFacts, StageRecord, TableRecord};
-use crate::icc_transform::CurveRecord;
+use crate::icc_transform::{CurveRecord, ModelRecord};
 use crate::job_control::JobContext;
 use crate::landmark_region::{LoopRecord, RegionRecord};
 use crate::lens_db::Met;
@@ -1958,12 +1958,83 @@ exports! {
 
     // `blood/icc.blood`.
     fn icc_header_end = drb_icc_header_end(slice bytes: u8, out out: u64, out found: bool);
-    fn icc_pixel_class = drb_icc_pixel_class(slice bytes: u8, out out: bool);
+    fn icc_inspect = drb_icc_inspect(slice bytes: u8, out out: u32);
+    fn icc_document = drb_icc_document(
+        slice bytes: u8, val most: usize, out end: usize, edit model: ModelRecord, out found: bool);
+    fn icc_model = drb_icc_model(slice bytes: u8, val end: usize, edit model: ModelRecord, out found: bool);
+    fn icc_chad = drb_icc_chad(slice bytes: u8, edit out: [f64; 3], out found: bool);
+    // Texts and whole profiles go out through `context` (`blood_host::Lists`).
+    fn icc_name = drb_icc_name(slice bytes: u8, val end: usize, val context: u64);
+    fn icc_words = drb_icc_words(slice bytes: u8, val context: u64);
+    fn icc_signature = drb_icc_signature(slice bytes: u8, val context: u64);
     fn icc_tag = drb_icc_tag(
         slice bytes: u8, val end: usize, slice sig: u8, edit out: usize, out found: bool);
     fn icc_xyz = drb_icc_xyz(slice data: u8, edit out: f64, out found: bool);
     fn icc_read_curve = drb_icc_read_curve(
         slice data: u8, edit out: CurveRecord, out found: bool);
+
+    // `blood/icc_builtin.blood`.
+    fn icc_builtin = drb_icc_builtin(val which: u32, val context: u64);
+    fn icc_builtin_model = drb_icc_builtin_model(val which: u32, edit model: ModelRecord, out found: bool);
+    fn icc_trc_table = drb_icc_trc_table(edit out: u16);
+    fn icc_gray_builtin = drb_icc_gray_builtin(val space: u32, val context: u64);
+    fn icc_gray_twin = drb_icc_gray_twin(slice gray_icc: u8, val context: u64, val refusal: u64);
+    fn icc_lab_twin = drb_icc_lab_twin(val context: u64);
+    fn icc_linear_twin = drb_icc_linear_twin(slice bytes: u8, val modelled: bool, val context: u64);
+    fn icc_gray_linear_twin = drb_icc_gray_linear_twin(slice gray_icc: u8, val context: u64);
+    fn icc_linear_twin_source = drb_icc_linear_twin_source(
+        slice name: u8, slice to_pcs: [f64; 3], slice curves: CurveRecord, slice r: u16, slice g: u16,
+        slice b: u16, out which: u32);
+    fn icc_gray_linear_twin_source = drb_icc_gray_linear_twin_source(slice gray_icc: u8, out space: u32);
+
+    // `blood/icc_encode_refusal.blood` and `blood/icc_precision.blood`. An encoder crosses as its three tables and their
+    // three indexes.
+    fn icc_encode_refusal = drb_icc_encode_refusal(
+        val which: u32, slice profile: u8, slice layer: u8, val refusal: u64);
+    fn icc_validate = drb_icc_validate(
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, val compatible: bool,
+        val refusal: u64);
+    fn icc_exposure_domain = drb_icc_exposure_domain(
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, val compatible: bool,
+        edit out: f64, out has: u32);
+    fn icc_encoder_fill = drb_icc_encoder_fill(
+        slice curve: CurveRecord, slice samples: u16, edit table: f64, edit starts: u32, val refusal: u64);
+    fn icc_encode_rgb = drb_icc_encode_rgb(
+        slice r: f64, slice g: f64, slice b: f64, slice r_starts: u32, slice g_starts: u32,
+        slice b_starts: u32, slice linear: f64, edit out: f32);
+    fn icc_encode_pcs = drb_icc_encode_pcs(
+        slice rows: [f64; 3], slice r: f64, slice g: f64, slice b: f64, slice r_starts: u32,
+        slice g_starts: u32, slice b_starts: u32, slice xyz: f64, edit out: f32);
+    fn icc_white_slope = drb_icc_white_slope(slice r: f64, slice g: f64, slice b: f64, edit out: f64);
+    fn icc_ink = drb_icc_ink(
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, slice matrix: [f64; 3],
+        slice rgb: f32, edit out: f64);
+    fn icc_convert_typed = drb_icc_convert_typed(
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, slice matrix: [f64; 3],
+        slice r_table: f64, slice g_table: f64, slice b_table: f64, slice r_starts: u32,
+        slice g_starts: u32, slice b_starts: u32, slice rgb: f32, edit out: f32);
+
+    // `blood/icc_lookup.blood`. A look's table crosses as `icc_table_eval`'s; an abstract's document as its model and its
+    // encoder, or as its `Facts` and what they index into.
+    fn icc_look = drb_icc_look(
+        slice bytes: u8, val most: usize, edit sides: u32, edit at: usize, val refusal: u64);
+    fn icc_look_grid = drb_icc_look_grid(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, val link: bool, val most: usize, edit out: usize);
+    fn icc_bake_link = drb_icc_bake_link(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, slice samples: f32, val size: usize, edit out: [f32; 3]);
+    fn icc_bake_matrix = drb_icc_bake_matrix(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, slice samples: f32, val input: u32, slice to_pcs: [f64; 3],
+        slice from_pcs: [f64; 3], slice trc: CurveRecord, slice r: u16, slice g: u16, slice b: u16,
+        slice r_table: f64, slice g_table: f64, slice b_table: f64, slice r_starts: u32,
+        slice g_starts: u32, slice b_starts: u32, val size: usize, edit out: [f32; 3]);
+    fn icc_bake_tables = drb_icc_bake_tables(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, slice samples: f32, val input: u32, slice document_facts: ProfileFacts,
+        slice document_stages: StageRecord, slice document_curves: CurveRecord,
+        slice document_tones: u16, slice document_samples: f32, val size: usize, edit out: [f32; 3]);
 
     // `blood/icc_lut_parse.blood` and `blood/icc_lut.blood`. A parsed profile crosses as its `Facts` and the slices of
     // `icc_lut::Held`; what may be refused takes `refusal` (`blood_host::refusable`).
@@ -1998,6 +2069,12 @@ exports! {
 
     // `blood/icc_intent.blood` and `blood/icc_black_point.blood`.
     fn icc_intent_table = drb_icc_intent_table(val intent: u32, out out: usize);
+    fn icc_conversion = drb_icc_conversion(
+        val matrices: u32, slice source: ProfileFacts, slice destination: ProfileFacts,
+        slice source_name: u8, slice destination_name: u8, val intent: u32, val bpc: bool,
+        out fast: u32, val refusal: u64);
+    fn icc_bridge = drb_icc_bridge(
+        val matrix: bool, slice facts: ProfileFacts, slice name: u8, val refusal: u64);
     fn icc_bpc_terms = drb_icc_bpc_terms(slice source: f64, slice destination: f64, edit out: [f64; 2]);
     fn icc_white_scale = drb_icc_white_scale(slice source: f64, slice destination: f64, edit out: f64);
     fn icc_matrix_moved = drb_icc_matrix_moved(
@@ -2516,6 +2593,7 @@ exports! {
     fn png_chunk = drb_png_chunk(slice head: u8, val at: usize, out size: usize, out found: bool);
     fn png_declared = drb_png_declared(
         slice png: u8, val gray: bool, out gamma: f64, edit chromaticities: [f32; 2], out has: u32);
+    fn png_profile = drb_png_profile(slice png: u8, val gray: bool, val context: u64);
     fn png_columns = drb_png_columns(
         slice chromaticities: [f32; 2], edit columns: [i32; 3], edit chad: i32, out found: bool);
     fn png_gamma_fixed = drb_png_gamma_fixed(val gamma: f64, out out: i32);

@@ -19,7 +19,7 @@ impl Curve {
     /// parameters, a positive g, a positive a (types 1-4) and a non-negative
     /// linear-toe slope c (types 3-4). The per-curve gate of
     /// [`MatrixTrc::validate_precision`] and of `MatrixTrc::exposure_domain`.
-    pub(crate) fn parameters_valid(&self) -> bool {
+    pub fn parameters_valid(&self) -> bool {
         match self {
             Curve::Identity => true,
             Curve::Gamma(g) => g.is_finite() && *g > 0.0,
@@ -52,7 +52,7 @@ impl MatrixTrc {
             && self.trc == other.trc
             && self.precision_compatible == other.precision_compatible
     }
-    pub(crate) fn mark_precision_incompatible(&mut self) {
+    pub fn mark_precision_incompatible(&mut self) {
         self.precision_compatible = false;
     }
     pub fn validate_precision(&self) -> Result<(), String> {
@@ -103,10 +103,10 @@ impl MatrixTrc {
 
 #[derive(Clone)]
 pub struct PrecisionToneEncoder {
-    tables: Arc<[Vec<f64>; 3]>,
+    pub tables: Arc<[Vec<f64>; 3]>,
     /// `starts[c][b] = tables[c].partition_point(|&x| x < b / INDEX_BUCKETS)`
     /// for `b` in `0..=INDEX_BUCKETS`.
-    starts: Arc<[Vec<u32>; 3]>,
+    pub starts: Arc<[Vec<u32>; 3]>,
 }
 impl PrecisionToneEncoder {
     pub fn new(destination: &MatrixTrc) -> Result<Self, String> {
@@ -201,7 +201,7 @@ impl PrecisionToneEncoder {
     /// t[c][INTERVALS − 1])`. `display_encoding` continues the curve above 1
     /// at this slope, so the join is C1 for any profile. Infinite where the
     /// table is flat at its end (`display_encoding` refuses that).
-    pub(crate) fn white_slope(&self) -> [f64; 3] {
+    pub fn white_slope(&self) -> [f64; 3] {
         std::array::from_fn(|c| {
             let t = &self.tables[c];
             (1.0 / INTERVALS as f64) / (t[INTERVALS] - t[INTERVALS - 1])
@@ -215,13 +215,13 @@ impl PrecisionToneEncoder {
 /// it, a float document's sRGB Fill ink (`float_paint`) reads it there, and a
 /// float document's layer-style colours (`style_float`) hold one directly.
 #[derive(Clone)]
-pub(crate) struct LinearInk {
+pub struct LinearInk {
     source: MatrixTrc,
     matrix: [[f64; 3]; 3],
 }
 
 impl LinearInk {
-    pub(crate) fn new(source: &MatrixTrc, destination: &MatrixTrc) -> Self {
+    pub fn new(source: &MatrixTrc, destination: &MatrixTrc) -> Self {
         Self {
             source: source.clone(),
             matrix: source.combined_with(destination),
@@ -232,7 +232,7 @@ impl LinearInk {
     /// each component is its curve's value bit for bit — the ink of a colour
     /// already in `profile`'s numbers (`float_paint`'s document space, and a
     /// style colour on a document `MatrixTrc::approx_eq` calls sRGB).
-    pub(crate) fn decoding(profile: &MatrixTrc) -> Self {
+    pub fn decoding(profile: &MatrixTrc) -> Self {
         Self {
             source: profile.clone(),
             matrix: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
@@ -241,7 +241,7 @@ impl LinearInk {
 
     /// `rgb` decoded through the source's curves, then carried into the
     /// destination's LINEAR components by the combined matrix.
-    pub(crate) fn linear(&self, rgb: [f32; 3]) -> [f64; 3] {
+    pub fn linear(&self, rgb: [f32; 3]) -> [f64; 3] {
         let linear = self.source.decode_rgb(rgb);
         self.matrix
             .map(|row| (0..3).map(|c| row[c] * linear[c]).sum())
@@ -252,7 +252,7 @@ impl LinearInk {
     /// — a 32-bit float document's type and shape colour, whose stored
     /// numbers Photoshop 26.10.0 renders as linear light (H-raw;
     /// `artwork_render`).
-    pub(crate) fn undecoded(&self, rgb: [f32; 3]) -> [f64; 3] {
+    pub fn undecoded(&self, rgb: [f32; 3]) -> [f64; 3] {
         self.matrix
             .map(|row| (0..3).map(|c| row[c] * f64::from(rgb[c])).sum())
     }

@@ -1,0 +1,359 @@
+// CONTINUOUS encoding into a matrix/TRC profile, ported from `core/src/icc_precision.rs`, whose module doc has the method and
+// its error: the check a profile's curves pass before anything encodes through them, the forward tables with their bucket
+// index, the search in them, and the way from one profile's codes to the other's. The tables' memory is the host's.
+//
+// AN ENCODER CROSSES as six slices, each channel's table and then each channel's `starts`.
+namespace doctored.icc_precision
+
+const INTERVALS: u64 = 65536
+/// Buckets of the search index over [0, 1]. A power of two, so `v * 4096`
+/// and `b / 4096` are exact in f64 and a bucket's bounds are exactly the
+/// values `starts` was built from.
+const INDEX_BUCKETS: u64 = 4096
+
+/// Whether the curve's own parameters are usable, before any boundary or
+/// monotonicity check: a positive finite gamma, a non-decreasing sampled
+/// table of at least two entries, a `para` of a known type with finite
+/// parameters, a positive g, a positive a (types 1-4) and a non-negative
+/// linear-toe slope c (types 3-4). The per-curve gate of
+/// `validate` and of `exposure_domain`.
+fn parameters_valid(curve: doctored.icc_transform.Curve, table: [u16]) -> bool {
+    let g = curve.p[0]
+    if curve.kind == doctored.icc_transform.IDENTITY { return true }
+    if curve.kind == doctored.icc_transform.GAMMA { return g.is_finite() && g > 0.0 }
+    if curve.kind == doctored.icc_transform.SAMPLED {
+        if table.len() < 2 { return false }
+        for i in 1..table.len() { if table[i - 1] > table[i] { return false } }
+        return true
+    }
+    for v in curve.p { if !v.is_finite() { return false } }
+    curve.function <= 4 && g > 0.0 && (curve.function == 0 || curve.p[1] > 0.0)
+        && (curve.function < 3 || curve.p[3] >= 0.0)
+}
+
+/// Refuses a curve nothing may be encoded through.
+fn validate_curve(curve: doctored.icc_transform.Curve, table: [u16]) needs { doctored.libm.Libm }
+    fails { doctored.refusal.Refused }
+{
+    if !parameters_valid(curve, table) {
+        fail doctored.refusal.Refused { why: "high-depth profile requires finite monotone RGB tone curves" }
+    }
+    // Include parametric branch boundaries explicitly; a narrow falling
+    // branch must not hide between neighboring encoded grid positions.
+    if curve.kind == doctored.icc_transform.PARA {
+        let a = curve.p[1]
+        let b = curve.p[2]
+        let d = curve.p[4]
+        let split = if curve.function < 3 && curve.function > 0 { -b / a } else { d }
+        if curve.function >= 3 && d <= 1.0 && a * doctored.float.max64(d, 0.0) + b < 0.0 {
+            fail doctored.refusal.Refused { why: "high-depth profile has an undefined parametric power base" }
+        }
+        if split >= 0.0 && split <= 1.0 {
+            let before = doctored.icc_transform.eval(curve, table, doctored.float.max64(split - 1e-12, 0.0))
+            if before > doctored.icc_transform.eval(curve, table, split) {
+                fail doctored.refusal.Refused { why: "high-depth profile has a decreasing parametric boundary" }
+            }
+        }
+    }
+    let previous = std.f64.NEG_INFINITY
+    for i in 0..=INTERVALS {
+        let raw = doctored.icc_transform.raw_eval(curve, table, i.to_f64() / INTERVALS.to_f64())
+        let value = std.f64.clamp(raw, 0.0, 1.0)
+        if !raw.is_finite() || value < previous {
+            fail doctored.refusal.Refused {
+                why: "high-depth profile requires finite monotone forward tone curves",
+            }
+        }
+        previous = value
+    }
+}
+
+/// Refuses a model nothing may be encoded into. `compatible` is false for one whose sampled curves the reader repaired.
+fn validate(curves: [doctored.icc_transform.Curve], r: [u16], g: [u16], b: [u16], compatible: bool)
+    needs { doctored.libm.Libm }
+    fails { doctored.refusal.Refused }
+{
+    if !compatible {
+        fail doctored.refusal.Refused { why: "high-depth profile has decreasing sampled tone curves" }
+    }
+    validate_curve(curves[0], r)?
+    validate_curve(curves[1], g)?
+    validate_curve(curves[2], b)?
+}
+
+/// The per-channel exponents `document_v2` Exposure evaluates in (#2),
+/// or `None` where it cannot. A profile that passes
+/// `validate` → `effective_gamma` of each (rule Γ,
+/// unchanged: ITU-2020 stays 2.2). One that fails it → `None` when its
+/// sampled curves were repaired (`compatible` false) or a
+/// curve's own parameters are unusable (`parameters_valid`), else
+/// each channel's class exponent (`failing_exposure_gamma`: ROMM's
+/// pure power 1.8, ITU-709's offset curve 1.883). Exposure only needs
+/// that one exponent per channel, never the curve's encoder, which is
+/// why a falling branch boundary does not refuse it. These are class
+/// exponents: Exposure binds each on the 1/256 grid
+/// (`adjust_calibrated::ExposureDomain::new`). Its second reader is a
+/// 16-bit Vibrance (`BoundVibrance::prepare_precision`), which decodes
+/// and encodes through the same power, as it is, where the precision
+/// checks fail.
+fn exposure_domain(
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    compatible: bool,
+) -> Option<[f64; 3]> needs { doctored.libm.Libm } {
+    let passes = try {
+        validate(curves, r, g, b, compatible)?
+        true
+    } catch { doctored.refusal.Refused { .. } => false }
+    if passes {
+        return .Some([
+            doctored.icc_transform.effective_gamma(curves[0]),
+            doctored.icc_transform.effective_gamma(curves[1]),
+            doctored.icc_transform.effective_gamma(curves[2]),
+        ])
+    }
+    if !compatible { return .None }
+    if !parameters_valid(curves[0], r) || !parameters_valid(curves[1], g) || !parameters_valid(curves[2], b) {
+        return .None
+    }
+    .Some([
+        doctored.icc_transform.failing_exposure_gamma(curves[0]),
+        doctored.icc_transform.failing_exposure_gamma(curves[1]),
+        doctored.icc_transform.failing_exposure_gamma(curves[2]),
+    ])
+}
+
+/// How many of a rising table's first values are below `v`: Rust's `partition_point`.
+fn below(values: [f64], v: f64) -> u64 {
+    let low: u64 = 0
+    let high = values.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        if values[mid] < v { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// One channel's forward samples at the 65,537 encoded positions, and its bucket index:
+/// `starts[b]` is how many of them are below `b / INDEX_BUCKETS`, for `b` in `0..=INDEX_BUCKETS`.
+fn fill(curve: doctored.icc_transform.Curve, samples: [u16], mut table: [f64], mut starts: [u32])
+    needs { doctored.libm.Libm }
+    fails { doctored.refusal.Refused }
+{
+    let previous = std.f64.NEG_INFINITY
+    for i in 0..=INTERVALS {
+        let value = doctored.icc_transform.eval(curve, samples, i.to_f64() / INTERVALS.to_f64())
+        if !value.is_finite() || value < previous {
+            fail doctored.refusal.Refused { why: "high-depth profile has a nonmonotone encoding curve" }
+        }
+        table[i] = value
+        previous = value
+    }
+    for b in 0..=INDEX_BUCKETS {
+        let bound = b.to_f64() / INDEX_BUCKETS.to_f64()
+        starts[b] = below(table, bound).to_u32()
+    }
+}
+
+/// `linear` encoded through one channel's forward table. The search for the first
+/// sample not below `v` is narrowed to `v`'s bucket: every sample before
+/// `starts[b]` is below `b / 4096 <= v`, every sample from
+/// `starts[b + 1]` on is at least `(b + 1) / 4096 > v` (or, in the last
+/// bucket, at least 1 >= v), so the narrowed search answers the index the
+/// whole-table search answers and the output bits are
+/// the same. A NaN lands in bucket 0, whose start is 0
+/// (every sample is in [0, 1]), and answers 0.
+fn encode(values: [f64], starts: [u32], linear: f64) -> f32 {
+    let v = std.f64.clamp(linear, 0.0, 1.0)
+    if v <= values[0] { return 0.0 }
+    if v > values[INTERVALS] { return 1.0 }
+    let b = std.num.min((v * INDEX_BUCKETS.to_f64()).to_u64(), INDEX_BUCKETS - 1)
+    let first = starts[b].to_u64()
+    let last = starts[b + 1].to_u64()
+    let upper = first + below(values[first..last], v)
+    if upper == 0 { return 0.0 }
+    let low = upper - 1
+    let fraction = (v - values[low]) / (values[upper] - values[low])
+    ((low.to_f64() + fraction) / INTERVALS.to_f64()).to_f32()
+}
+
+/// A destination's three tables and their indexes.
+pub struct Encoder {
+    pub r: view [f64]
+    pub g: view [f64]
+    pub b: view [f64]
+    pub r_starts: view [u32]
+    pub g_starts: view [u32]
+    pub b_starts: view [u32]
+}
+
+pub fn encoder(
+    r: view [f64],
+    g: view [f64],
+    b: view [f64],
+    r_starts: view [u32],
+    g_starts: view [u32],
+    b_starts: view [u32],
+) -> Encoder from { r, g, b, r_starts, g_starts, b_starts } {
+    Encoder { r, g, b, r_starts, g_starts, b_starts }
+}
+
+pub fn Encoder.rgb(e: Encoder, linear: [f64; 3]) -> [f32; 3] {
+    [
+        encode(e.r, e.r_starts, linear[0]),
+        encode(e.g, e.g_starts, linear[1]),
+        encode(e.b, e.b_starts, linear[2]),
+    ]
+}
+
+/// A channel's slope of encoded value against linear light at diffuse
+/// white, read off the forward table's last interval: one grid step over
+/// the linear step it spans, `(1/INTERVALS) / (t[INTERVALS] −
+/// t[INTERVALS − 1])`. `display_encoding` continues the curve above 1
+/// at this slope, so the join is C1 for any profile. Infinite where the
+/// table is flat at its end (`display_encoding` refuses that).
+fn white_slope(t: [f64]) -> f64 { (1.0 / INTERVALS.to_f64()) / (t[INTERVALS] - t[INTERVALS - 1]) }
+
+/// `rgb` decoded through the source's curves, then carried into the
+/// destination's LINEAR components by the combined matrix.
+fn ink(curves: [doctored.icc_transform.Curve], r: [u16], g: [u16], b: [u16], matrix: [[f64; 3]], rgb: [f32])
+    -> [f64; 3]
+    needs { doctored.libm.Libm }
+{
+    let codes: [f64; 3] = [rgb[0].to_f64(), rgb[1].to_f64(), rgb[2].to_f64()]
+    doctored.icc_lut.pcs_to_linear(matrix, doctored.icc_transform.decode_rgb(curves, r, g, b, codes))
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_precision.rs`. Each answers 1; a trap answers 0, a refusal `refusal.told`'s.
+
+@export("drb_icc_validate")
+pub fn export_validate(
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    compatible: bool,
+    refusal: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    try {
+        validate(curves, r, g, b, compatible)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `has` is 1 when `out` was written.
+@export("drb_icc_exposure_domain")
+pub fn export_exposure_domain(
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    compatible: bool,
+    mut out: [f64],
+    mut has: u32,
+) -> i32 needs { doctored.libm.Libm } {
+    let made = exposure_domain(curves, r, g, b, compatible)
+    has = if made.is_some() { 1 } else { 0 }
+    if made is .Some(domain) { for c in 0..3 { out[c] = domain[c] } }
+    1
+}
+
+/// One channel's `table`, 65,537 of them, and its `starts`, 4,097.
+@export("drb_icc_encoder_fill")
+pub fn export_fill(
+    curve: [doctored.icc_transform.Curve],
+    samples: [u16],
+    mut table: [f64],
+    mut starts: [u32],
+    refusal: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    try {
+        fill(curve[0], samples, mut table, mut starts)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_icc_encode_rgb")
+pub fn export_encode_rgb(
+    r: [f64],
+    g: [f64],
+    b: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    linear: [f64],
+    mut out: [f32],
+) -> i32 {
+    let made = encoder(r, g, b, r_starts, g_starts, b_starts).rgb([linear[0], linear[1], linear[2]])
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+/// A PCS XYZ colour through the destination's `rows` (`icc_lut.pcs_to_linear`) and its encoder.
+@export("drb_icc_encode_pcs")
+pub fn export_encode_pcs(
+    rows: [[f64; 3]],
+    r: [f64],
+    g: [f64],
+    b: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    xyz: [f64],
+    mut out: [f32],
+) -> i32 {
+    let linear = doctored.icc_lut.pcs_to_linear(rows, [xyz[0], xyz[1], xyz[2]])
+    let made = encoder(r, g, b, r_starts, g_starts, b_starts).rgb(linear)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_icc_white_slope")
+pub fn export_white_slope(r: [f64], g: [f64], b: [f64], mut out: [f64]) -> i32 {
+    out[0] = white_slope(r)
+    out[1] = white_slope(g)
+    out[2] = white_slope(b)
+    1
+}
+
+/// `rgb` through a source's curves and the combined `matrix`.
+@export("drb_icc_ink")
+pub fn export_ink(
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    matrix: [[f64; 3]],
+    rgb: [f32],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let made = ink(curves, r, g, b, matrix, rgb)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+/// The same, then through the destination's encoder: one colour from the source's codes to the destination's.
+@export("drb_icc_convert_typed")
+pub fn export_convert(
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    matrix: [[f64; 3]],
+    r_table: [f64],
+    g_table: [f64],
+    b_table: [f64],
+    r_starts: [u32],
+    g_starts: [u32],
+    b_starts: [u32],
+    rgb: [f32],
+    mut out: [f32],
+) -> i32 needs { doctored.libm.Libm } {
+    let e = encoder(r_table, g_table, b_table, r_starts, g_starts, b_starts)
+    let made = e.rgb(ink(curves, r, g, b, matrix, rgb))
+    for c in 0..3 { out[c] = made[c] }
+    1
+}

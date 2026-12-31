@@ -163,9 +163,8 @@ phases take, and the times. Since:
   the two curve tags.
   - Settled for the batches after it: how a refusal and a parsed file cross (`blood/CLAUDE.md`, "A format module refuses with its
     sentence" and "A parsed file crosses as records").
-  - Still Rust in them: the types and the memory, a profile's name, the choice between a profile's two models, `ColorPipeline`'s
-    fast path and the refusals that name a profile. `icc_precision`'s encoder and its precision check are 4.2's, and ask Blood for
-    their curve one value at a time until then.
+  - Still Rust in them: the types and the memory, and until 4.2 a profile's name, the choice between its two models, `icc_precision`
+    and the refusals that name a profile.
   - No difference from Rust is excused, and no input was left out.
   - Tested: `core/tests/blood_icc_{files,colours}.rs` in `suite_blood_2`: every profile of the fixtures and of ColorSync, 300,000
     spoilt ones, each tag and each file cut at every length, 200,000 headers, each limit from both sides, and the numbers as bits
@@ -175,7 +174,30 @@ phases take, and the times. Since:
     where the all-Rust app does. The CMYK files and 10B drives did not run, their fixtures being absent or changed.
   - Time against Rust, best of 9: a CMYK profile parsed 0.4 (0.11 ms), a colour through its tables 1.7 either way (0.1 µs), a destination
     black 1.2; an 8-bit matrix transform 2.7 (29 ms at 1.5 megapixels); one colour through a pipeline 1.6 to 2.4, as bytes on the fast
-    path 4.8 (31 ns); a pipeline prepared 3.2 (6.6 ms), which 4.2 should win back.
+    path 4.8 (31 ns); a pipeline prepared 3.2 (6.6 ms), which 4.2 won back.
+
+- 4.2, ICC profiles: `icc`, `icc_builtin`, `icc_lookup`, `icc_encode_refusal`, `icc_precision`; with them what `png_declared` (3p) had
+  left, its profiles and their names, since they are assembled from `icc_builtin`'s tags; and of 4.1's `icc_intent`, which conversions take
+  the shipped path and the refusals that name a profile.
+  - Still Rust in them: the types and the memory, what is built once, the description and a look's params as JSON, a look file's own
+    reads, `rebake_meta` (a layer's JSON), which profile is asked for which refusal, and `exact_eq`, a comparison of the Rust types.
+    `ColorPipeline` still holds its fast path's two transforms, each colour through them one call.
+  - For later batches: a text or a file made in Blood goes out with `refusal.handed` or `bytes_handed` and comes in with
+    `blood_host::Lists::text` or `bytes`; `refusal.trimmed` is Rust's `trim`, `icc.is_control` its `is_control`, `icc.utf16_lossy` its
+    `from_utf16_lossy` over big-endian bytes, `std.text.fmt_f64_fixed_ties_even` its `{:.N}`, and `below` in `icc_precision` its
+    `partition_point`. An integer's `to_u32()` keeps the low bits, as Rust's `as` does.
+  - No difference from Rust is excused, and no input was left out.
+  - Tested: `core/tests/blood_icc_{profiles,looks}.rs` in `suite_blood_2`: the twelve built-ins and the Lab twin byte for byte, 300,000
+    spoilt profiles with their twins (one in 97 with its description), files cut at every length, 400,000 names of malformed UTF-16 and Latin-1, the
+    16 MiB, 4 MiB and 33-node limits from both sides, 1,800 looks, an encoder's tables, index and colours as bits, and every refusal;
+    in `blood_png_files.rs`, the profile of every `gAMA` a PNG may state. `make gate`; and on the Release app the CMYK mode, colour,
+    export and adjustment, LUT document colours, proof presets, 12H conversion, 11E, 8E, 11A, 11B, export depth, float gaps, 16-bit,
+    untagged CMYK, canvas size colour, 12C-2, locked re-render, mode loss, action files, Fade, masks and fills, Indexed, Grayscale and
+    Lab drives (Lab without its fixture checks). 11F (F36; its other gates but F46 pass), 11D (D6), 9F, Duotone (the Bitmap sentence), gradient fill PSD and PSD exchange
+    (AUTHORED) fail at the checks the all-Rust app is known to fail. The Camera RAW output drive did not run: its NEF is absent.
+  - Time against Rust, best of 9: a pipeline prepared 1.13 (0.8 ms, where 4.1 left it at 3.2), the precision check 0.95, a profile parsed
+    1.25 (5 µs), a link baked 1.35 (2 ms), an abstract 1.23 (8 ms); one colour 3.2 (0.09 µs), as the continuous encoder now
+    crosses for each.
 
 ## Open, upstream
 

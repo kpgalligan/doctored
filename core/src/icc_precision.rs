@@ -18,8 +18,13 @@
 //!
 //! `icc_precision.rs` specializes the shared forward curve evaluator for continuous encoding and
 //! exact model identity, preserving the old byte thresholds and approximate equality.
+//!
+//! The precision check, the tables and every colour through them are Blood's (`blood/icc_precision.blood`); the types, their
+//! memory and its accounting are here.
 
 use super::{Curve, MatrixTrc};
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::resources::Inventory;
 use std::sync::Arc;
 
@@ -32,38 +37,6 @@ const INDEX_BUCKETS: usize = 4096;
 pub const ENCODER_PAYLOAD_BYTES: u64 =
     ((INTERVALS + 1) * 3 * 8 + (INDEX_BUCKETS + 1) * 3 * 4) as u64;
 
-impl Curve {
-    /// Whether the curve's own parameters are usable, before any boundary or
-    /// monotonicity check: a positive finite gamma, a non-decreasing sampled
-    /// table of at least two entries, a `para` of a known type with finite
-    /// parameters, a positive g, a positive a (types 1-4) and a non-negative
-    /// linear-toe slope c (types 3-4). The per-curve gate of
-    /// [`MatrixTrc::validate_precision`] and of `MatrixTrc::exposure_domain`.
-    pub(crate) fn parameters_valid(&self) -> bool {
-        match self {
-            Curve::Identity => true,
-            Curve::Gamma(g) => g.is_finite() && *g > 0.0,
-            Curve::Sampled(values) => values.len() >= 2 && values.windows(2).all(|v| v[0] <= v[1]),
-            Curve::Para {
-                kind,
-                g,
-                a,
-                b,
-                c,
-                d,
-                e,
-                f,
-            } => {
-                *kind <= 4
-                    && [g, a, b, c, d, e, f].iter().all(|v| v.is_finite())
-                    && *g > 0.0
-                    && (*kind == 0 || *a > 0.0)
-                    && (*kind < 3 || *c >= 0.0)
-            }
-        }
-    }
-}
-
 impl MatrixTrc {
     /// Exact numeric model identity, independent of names/metadata and the
     /// legacy approximate-equivalence tolerances. No epsilon hides a typed edit.
@@ -72,43 +45,13 @@ impl MatrixTrc {
             && self.trc == other.trc
             && self.precision_compatible == other.precision_compatible
     }
-    pub(crate) fn mark_precision_incompatible(&mut self) {
-        self.precision_compatible = false;
-    }
+    /// Refuses a model nothing may be encoded into.
     pub fn validate_precision(&self) -> Result<(), String> {
-        if !self.precision_compatible {
-            return Err("high-depth profile has decreasing sampled tone curves".into());
-        }
-        for curve in &self.trc {
-            if !curve.parameters_valid() {
-                return Err("high-depth profile requires finite monotone RGB tone curves".into());
-            }
-            // Include parametric branch boundaries explicitly; a narrow falling
-            // branch must not hide between neighboring encoded grid positions.
-            if let Curve::Para { kind, a, b, d, .. } = curve {
-                let split = if *kind < 3 && *kind > 0 { -b / a } else { *d };
-                if *kind >= 3 && *d <= 1.0 && a * d.max(0.0) + b < 0.0 {
-                    return Err("high-depth profile has an undefined parametric power base".into());
-                }
-                if (0.0..=1.0).contains(&split)
-                    && curve.eval((split - 1e-12).max(0.0)) > curve.eval(split)
-                {
-                    return Err("high-depth profile has a decreasing parametric boundary".into());
-                }
-            }
-            let mut previous = f64::NEG_INFINITY;
-            for i in 0..=INTERVALS {
-                let raw = curve.raw_eval(i as f64 / INTERVALS as f64);
-                let value = raw.clamp(0.0, 1.0);
-                if !raw.is_finite() || value < previous {
-                    return Err(
-                        "high-depth profile requires finite monotone forward tone curves".into(),
-                    );
-                }
-                previous = value;
-            }
-        }
-        Ok(())
+        let (curves, [r, g, b]) = self.curves();
+        refusable(|refusal| {
+            blood::icc_validate(&curves, r, g, b, self.precision_compatible, refusal)
+        })
+        .map(|_| ())
     }
     fn payload_bytes(&self) -> u64 {
         self.trc
@@ -137,22 +80,15 @@ impl PrecisionToneEncoder {
             table
                 .try_reserve_exact(INTERVALS + 1)
                 .map_err(|_| "could not allocate high-depth ICC encoding table")?;
-            let mut previous = f64::NEG_INFINITY;
-            for i in 0..=INTERVALS {
-                let value = curve.eval(i as f64 / INTERVALS as f64);
-                if !value.is_finite() || value < previous {
-                    return Err("high-depth profile has a nonmonotone encoding curve".into());
-                }
-                table.push(value);
-                previous = value;
-            }
             start
                 .try_reserve_exact(INDEX_BUCKETS + 1)
                 .map_err(|_| "could not allocate high-depth ICC encoding table")?;
-            for b in 0..=INDEX_BUCKETS {
-                let bound = b as f64 / INDEX_BUCKETS as f64;
-                start.push(table.partition_point(|&x| x < bound) as u32);
-            }
+            table.resize(INTERVALS + 1, 0.0);
+            start.resize(INDEX_BUCKETS + 1, 0);
+            let (record, samples) = curve.lent();
+            refusable(|refusal| {
+                blood::icc_encoder_fill(&[record], samples, table, start, refusal)
+            })?;
         }
         Ok(Self {
             tables: Arc::new(tables),
@@ -162,35 +98,29 @@ impl PrecisionToneEncoder {
     pub fn scratch_bytes() -> u64 {
         ENCODER_PAYLOAD_BYTES + 4096
     }
-    /// `linear` encoded through the forward tables. The search for the first
-    /// sample not below `v` is narrowed to `v`'s bucket: every sample before
-    /// `starts[b]` is below `b / 4096 <= v`, every sample from
-    /// `starts[b + 1]` on is at least `(b + 1) / 4096 > v` (or, in the last
-    /// bucket, at least 1 >= v), so the narrowed search answers the index the
-    /// whole-table search answers and the output bits are
-    /// [`Self::rgb_reference`]'s. A NaN lands in bucket 0, whose start is 0
-    /// (every sample is in [0, 1]), and answers 0 as before.
+    /// The tables and their indexes as they cross.
+    pub(crate) fn lent(&self) -> ([&[f64]; 3], [&[u32]; 3]) {
+        (
+            self.tables.each_ref().map(Vec::as_slice),
+            self.starts.each_ref().map(Vec::as_slice),
+        )
+    }
+
+    /// `linear` encoded through the forward tables, bit for bit as [`Self::rgb_reference`] does.
     pub fn rgb(&self, linear: [f64; 3]) -> [f32; 3] {
-        std::array::from_fn(|c| {
-            let values = &self.tables[c];
-            let v = linear[c].clamp(0.0, 1.0);
-            if v <= values[0] {
-                return 0.0;
-            }
-            if v > values[INTERVALS] {
-                return 1.0;
-            }
-            let starts = &self.starts[c];
-            let b = ((v * INDEX_BUCKETS as f64) as usize).min(INDEX_BUCKETS - 1);
-            let (first, last) = (starts[b] as usize, starts[b + 1] as usize);
-            let upper = first + values[first..last].partition_point(|&x| x < v);
-            if upper == 0 {
-                return 0.0;
-            }
-            let low = upper - 1;
-            let fraction = (v - values[low]) / (values[upper] - values[low]);
-            ((low as f64 + fraction) / INTERVALS as f64) as f32
-        })
+        let ([r, g, b], [r_starts, g_starts, b_starts]) = self.lent();
+        let mut out = [0.0; 3];
+        blood::icc_encode_rgb(r, g, b, r_starts, g_starts, b_starts, &linear, &mut out);
+        out
+    }
+
+    /// A PCS XYZ colour encoded into `model`, whose encoder this is.
+    pub(crate) fn encode_pcs(&self, model: &MatrixTrc, xyz: [f64; 3]) -> [f32; 3] {
+        let ([r, g, b], [r_starts, g_starts, b_starts]) = self.lent();
+        let rows = model.pcs_rows();
+        let mut out = [0.0; 3];
+        blood::icc_encode_pcs(rows, r, g, b, r_starts, g_starts, b_starts, &xyz, &mut out);
+        out
     }
     /// The former [`Self::rgb`] verbatim — the binary search over the whole
     /// table — kept as the bit-exactness oracle for the bucket index
@@ -216,16 +146,12 @@ impl PrecisionToneEncoder {
         })
     }
     /// Each channel's slope of encoded value against linear light at diffuse
-    /// white, read off the forward table's last interval: one grid step over
-    /// the linear step it spans, `(1/INTERVALS) / (t[c][INTERVALS] −
-    /// t[c][INTERVALS − 1])`. `display_encoding` continues the curve above 1
-    /// at this slope, so the join is C1 for any profile. Infinite where the
-    /// table is flat at its end (`display_encoding` refuses that).
+    /// white (`white_slope`, `blood/icc_precision.blood`).
     pub(crate) fn white_slope(&self) -> [f64; 3] {
-        std::array::from_fn(|c| {
-            let t = &self.tables[c];
-            (1.0 / INTERVALS as f64) / (t[INTERVALS] - t[INTERVALS - 1])
-        })
+        let ([r, g, b], _) = self.lent();
+        let mut out = [0.0; 3];
+        blood::icc_white_slope(r, g, b, &mut out);
+        out
     }
     pub(crate) fn record_resources(&self, inventory: &mut Inventory) {
         inventory.object(&*self.tables, "precision_icc_tables", false);
@@ -272,9 +198,10 @@ impl LinearInk {
     /// `rgb` decoded through the source's curves, then carried into the
     /// destination's LINEAR components by the combined matrix.
     pub(crate) fn linear(&self, rgb: [f32; 3]) -> [f64; 3] {
-        let linear = self.source.decode_rgb(rgb);
-        self.matrix
-            .map(|row| (0..3).map(|c| row[c] * linear[c]).sum())
+        let (curves, [r, g, b]) = self.source.curves();
+        let mut out = [0.0; 3];
+        blood::icc_ink(&curves, r, g, b, &self.matrix, &rgb, &mut out);
+        out
     }
 
     /// `rgb` taken as LINEAR components already (no source decode), carried
@@ -283,8 +210,9 @@ impl LinearInk {
     /// numbers Photoshop 26.10.0 renders as linear light (H-raw;
     /// `artwork_render`).
     pub(crate) fn undecoded(&self, rgb: [f32; 3]) -> [f64; 3] {
-        self.matrix
-            .map(|row| (0..3).map(|c| row[c] * f64::from(rgb[c])).sum())
+        let mut out = [0.0; 3];
+        blood::pcs_to_linear(&self.matrix, &rgb.map(f64::from), &mut out);
+        out
     }
 }
 
@@ -324,7 +252,25 @@ impl PrecisionTransform {
         let Some(encoder) = &self.encoder else {
             return rgb;
         };
-        encoder.rgb(self.linear(rgb))
+        let (curves, [r, g, b]) = self.ink.source.curves();
+        let ([r_table, g_table, b_table], [r_starts, g_starts, b_starts]) = encoder.lent();
+        let mut out = [0.0; 3];
+        blood::icc_convert_typed(
+            &curves,
+            r,
+            g,
+            b,
+            &self.ink.matrix,
+            r_table,
+            g_table,
+            b_table,
+            r_starts,
+            g_starts,
+            b_starts,
+            &rgb,
+            &mut out,
+        );
+        out
     }
     /// `rgb` decoded through the source's own curves, then carried into the
     /// destination's LINEAR components by the combined matrix — the half of

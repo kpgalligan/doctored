@@ -1,0 +1,807 @@
+// The ICC profiles this build WRITES, ported from `core/src/icc_builtin.rs`, whose module doc has where their numbers come from,
+// why they are v2.1.0 with a 1024-entry `curv`, and why their date is a constant: the four built-ins, the eight Gray ones, the
+// twins of a document's profile, and the profile a PNG's bare declaration describes (`png_declared`). Each is byte-identical
+// on every call. What is built once is kept there.
+namespace doctored.icc_builtin
+
+/// Which of the four profiles this build can write.
+@derive(Copy)
+enum Builtin {
+    Srgb
+    DisplayP3
+    AdobeRgb
+    ProPhotoRgb
+}
+
+const BUILTINS: [Builtin; 4] = [.Srgb, .DisplayP3, .AdobeRgb, .ProPhotoRgb]
+
+/// The `desc` text, which is also the name the UI shows.
+fn Builtin.display_name(which: Builtin) -> str {
+    match which {
+        .Srgb => "sRGB IEC61966-2.1",
+        .DisplayP3 => "Display P3",
+        .AdobeRgb => "Adobe RGB (1998)",
+        .ProPhotoRgb => "ProPhoto RGB",
+    }
+}
+
+/// The `curv` tag's entries: the 1024-entry IEC table for sRGB and
+/// Display P3, the one u8Fixed8 gamma exponent for Adobe RGB and for
+/// ProPhoto (a count of 1 is the gamma form). The module doc says where
+/// each comes from.
+fn Builtin.curv_entries(which: Builtin) -> Vec<u16> needs { doctored.libm.Libm } {
+    match which {
+        .Srgb | .DisplayP3 => trc_table(),
+        // 563/256 = 2.19921875, as in Adobe's `AdobeRGB1998.icc`.
+        .AdobeRgb => [0x0233],
+        // 461/256 = 1.80078125, as in Kodak's `ProPhoto.icm`.
+        .ProPhotoRgb => [0x01CD],
+    }
+}
+
+/// The `chad` tag's nine values: the Bradford D65→D50 adaptation for the
+/// three built-ins whose native white is D65, the identity for ProPhoto,
+/// whose native white is the PCS D50 and whose columns are therefore not
+/// adapted at all.
+fn Builtin.chad(which: Builtin) -> [i32; 9] {
+    match which {
+        .Srgb | .DisplayP3 | .AdobeRgb => CHAD,
+        .ProPhotoRgb => [0x0001_0000, 0, 0, 0, 0x0001_0000, 0, 0, 0, 0x0001_0000],
+    }
+}
+
+/// The three D50 matrix columns as raw s15Fixed16 values, in r, g, b
+/// order. Recomputed from the published xy primaries — through the
+/// Bradford D65→D50 adaptation for every built-in but ProPhoto, whose
+/// white is D50 already — by
+/// `color_tests::builtin_matrix_columns_match_the_published_primaries`
+/// and `builtin_wide_profiles`.
+fn Builtin.columns(which: Builtin) -> [[i32; 3]; 3] {
+    match which {
+        // 0.436035  0.222485  0.013916
+        // 0.385117  0.716888  0.097061
+        // 0.143036  0.060608  0.713928
+        .Srgb => [
+            [0x0000_6FA0, 0x0000_38F5, 0x0000_0390],
+            [0x0000_6297, 0x0000_B787, 0x0000_18D9],
+            [0x0000_249F, 0x0000_0F84, 0x0000_B6C3],
+        ],
+        // 0.515121  0.241196 -0.001053
+        // 0.291977  0.692245  0.041885
+        // 0.157104  0.066574  0.784073
+        //
+        // Byte-identical to Apple's `Display P3.icc` at offsets 400, 420
+        // and 440.
+        .DisplayP3 => [
+            [0x0000_83DF, 0x0000_3DBF, -0x45],
+            [0x0000_4ABF, 0x0000_B137, 0x0000_0AB9],
+            [0x0000_2838, 0x0000_110B, 0x0000_C8B9],
+        ],
+        // 0.609741  0.311111  0.019470
+        // 0.205276  0.625671  0.060867
+        // 0.149185  0.063217  0.744568
+        //
+        // The values in Adobe's `AdobeRGB1998.icc`.
+        .AdobeRgb => [
+            [0x0000_9C18, 0x0000_4FA5, 0x0000_04FC],
+            [0x0000_348D, 0x0000_A02C, 0x0000_0F95],
+            [0x0000_2631, 0x0000_102F, 0x0000_BE9C],
+        ],
+        // 0.797668  0.288040  0.000000
+        // 0.135193  0.711884  0.000000
+        // 0.031342  0.000092  0.824905
+        //
+        // The values in Kodak's `ProPhoto.icm`.
+        .ProPhotoRgb => [
+            [0x0000_CC34, 0x0000_49BD, 0x0000_0000],
+            [0x0000_229C, 0x0000_B63E, 0x0000_0000],
+            [0x0000_0806, 0x0000_0006, 0x0000_D32D],
+        ],
+    }
+}
+
+/// The D50 PCS white point, fixed by the ICC spec and identical in every
+/// profile macOS ships: 0.9642, 1.0, 0.8249 as s15Fixed16.
+const D50: [i32; 3] = [0x0000_F6D6, 0x0001_0000, 0x0000_D32D]
+
+/// The Bradford chromatic adaptation from D65 to D50, row-major s15Fixed16 —
+///
+/// ```text
+///  1.047886   0.022919  -0.050216
+///  0.029582   0.990484  -0.017079
+/// -0.009252   0.015073   0.751678
+/// ```
+///
+/// The `chad` tag is ADVISORY to conversion: this package's model reader
+/// ignores it (see `MatrixTrc`'s doc for why a matrix/TRC profile's PCS
+/// white is always D50), and it is written because a v2 display profile
+/// whose native white is not D50 is expected to record the adaptation it
+/// applied. Three of these entries differ from Apple's by one raw unit
+/// (Apple has `FFFFF326`, `FFFFFBA2`, `FFFFFDA3`): the Bradford product is
+/// rounded here rather than copied. Its one reader is the 32-bit Photo
+/// Filter's native basis (`adjust_float`), where one raw unit is 1.5e-5.
+const CHAD: [i32; 9] = [
+    0x0001_0C42,
+    0x0000_05DE,
+    // FFFFF325, and below FFFFFBA1 and FFFFFDA2.
+    -0xCDB,
+    0x0000_0793,
+    0x0000_FD90,
+    -0x45F,
+    -0x25E,
+    0x0000_03DC,
+    0x0000_C06E,
+]
+
+/// Entries in the `curv` TRC table. 1024 is what Apple's own sRGB profile
+/// uses, and the table below reproduces that file exactly.
+const TRC_ENTRIES: u64 = 1024
+
+/// The IEC 61966-2.1 electro-optical transfer function — the sRGB curve,
+/// which Display P3 shares (P3 differs only in its red and green
+/// primaries). Maps an encoded value to a linear one.
+fn srgb_transfer(x: f64) -> f64 needs { doctored.libm.Libm } {
+    if x <= 0.04045 { x / 12.92 } else { doctored.libm.Libm.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+/// A linear value as a `curv` sample.
+fn curv_sample(linear: f64) -> u16 { (linear * 65535.0).round().to_u16() }
+
+/// The 1024 16-bit TRC samples sRGB and Display P3 share.
+///
+/// Anchors a reviewer can spot-check against Apple's shipped
+/// `sRGB Profile.icc`: `[0] = 0x0000`, `[1] = 0x0005`, `[2] = 0x000A`,
+/// `[256] = 0x0D0D`, `[512] = 0x36E9`, `[1023] = 0xFFFF`.
+fn trc_table() -> Vec<u16> needs { doctored.libm.Libm } {
+    let out: Vec<u16> = Vec.with_capacity(TRC_ENTRIES)
+    for i in 0..TRC_ENTRIES { out.push(curv_sample(srgb_transfer(i.to_f64() / (TRC_ENTRIES - 1).to_f64()))) }
+    out
+}
+
+/// The profile's canonical bytes, built once per built-in and byte-identical
+/// on every call and every run.
+fn blob(which: Builtin) -> Vec<u8> needs { doctored.libm.Libm } {
+    let curv = curv_tag(which.curv_entries())
+    build_v2_matrix_profile(which.display_name(), which.columns(), move curv, which.chad())
+}
+
+/// The transformable model, built from the SAME constants as `blob`, so
+/// there is one source of truth for what each built-in means. A sampled curve is `trc_table`.
+fn builtin_model(which: Builtin) -> Option<doctored.icc.Model> needs { doctored.libm.Libm } {
+    let entries = which.curv_entries()
+    let curve = if entries.len() == 1 {
+        // What `icc`'s reader makes of a count-1 `curv`: `raw / 256`.
+        doctored.icc_transform.gamma(entries[0].to_f64() / 256.0)
+    } else {
+        doctored.icc_transform.sampled(0, entries.len(), 2, false)
+    }
+    doctored.icc.model(fixed_columns(which), [curve.clone(), curve.clone(), curve])
+}
+
+fn fixed_columns(which: Builtin) -> [[f64; 3]; 3] {
+    let raw = which.columns()
+    let out: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for c in 0..3 { for i in 0..3 { out[c][i] = raw[c][i].to_f64() / 65536.0 } }
+    out
+}
+
+/// Entries in a built-in Gray profile's power-curve `kTRC` table.
+const GRAY_TRC_ENTRIES: u64 = 4096
+
+/// The built-in Gray profile of `space` (#1's Grayscale mode): a v2.1.0
+/// `mntr` GRAY profile with an XYZ PCS whose tags are `desc` (the space's
+/// `display_name`), `cprt`, `wtpt` (D50) and `kTRC`, a 4096-entry `curv` of
+/// `space.linear` — except sGray, whose `kTRC` is sRGB's own 1024-entry IEC
+/// table (`trc_table`). Byte-identical every run.
+fn gray_blob(space: doctored.gray_working.GrayWorkingSpace) -> Vec<u8> needs { doctored.libm.Libm } {
+    let entries: Vec<u16> = match space {
+        .SGray => trc_table(),
+        _ => {
+            let made: Vec<u16> = Vec.with_capacity(GRAY_TRC_ENTRIES)
+            for i in 0..GRAY_TRC_ENTRIES {
+                let v = i.to_f64() / (GRAY_TRC_ENTRIES - 1).to_f64()
+                made.push(curv_sample(space.linear(v)))
+            }
+            made
+        }
+    }
+    let tags: Vec<Tag> = [
+        Tag { sig: b"desc", data: desc_tag(space.display_name()) },
+        Tag { sig: b"cprt", data: text_tag("Public Domain") },
+        Tag { sig: b"wtpt", data: xyz_tag(D50) },
+        Tag { sig: b"kTRC", data: curv_tag(entries) },
+    ]
+    assemble(tags, V2_1, b"GRAY", b"XYZ ")
+}
+
+/// The RGB TWIN of a Gray profile (#1): the RGB matrix/TRC profile a Gray
+/// document's storage and view are in — sRGB's D50 columns and `chad`, the
+/// Gray profile's `desc` and `kTRC` tag bytes verbatim as its `desc` and its
+/// three TRCs, and the Gray profile's header version — so an R = G = B
+/// pixel in it is neutral and its luminance is the Gray profile's
+/// `kTRC(code)`. Refused when `gray_icc` is not a profile or has no `kTRC`.
+fn twin_blob(gray_icc: [u8]) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let header = doctored.icc.header_end(gray_icc)
+    let end = doctored.refusal.given(header, "the Gray profile is not an ICC profile")?
+    if !doctored.icc.starts(gray_icc[16..20], b"GRAY") {
+        fail doctored.refusal.Refused { why: "the Gray profile is not a GRAY profile" }
+    }
+    let trc = doctored.refusal.given(copied(gray_icc, end, b"kTRC"), "the Gray profile has no kTRC tone curve")?
+    let desc = match copied(gray_icc, end, b"desc") {
+        .Some(tag) => tag,
+        .None => desc_tag(doctored.icc.read_name(gray_icc, end)),
+    }
+    let version: [u8; 4] = [gray_icc[8], gray_icc[9], gray_icc[10], gray_icc[11]]
+    matrix_profile(move desc, Builtin.Srgb.columns(), move trc, Builtin.Srgb.chad(), version)
+}
+
+/// The Lab TWIN (#1's Lab Color mode): the profile a Lab document's storage
+/// and view are in. A v4.3 `mntr` profile whose data colour space is `RGB `
+/// and whose PCS is `Lab `, with tags `desc` (mluc "Lab Color"), `cprt`
+/// (mluc, the built-ins' text), `wtpt` D50, and `A2B0` (`mAB `) and `B2A0`
+/// (`mBA `), each 3 in / 3 out with three `curv` count-0 (identity) B curves
+/// and every other element offset 0. A device value IS therefore the ICC v4
+/// Lab encoding (L\* = 100·v, a\*/b\* = 255·v − 128; an 8-bit code c is the
+/// 16-bit c×257, and a\* = b\* = 0 is 0x8080), so the RGB compositor's linear
+/// mix of R, G, B mixes L\*, a\*, b\*, while `IccProfile::parse` keeps the
+/// profile as `RgbLut`. The host draws the core's Display P3 view of it
+/// (`lab_convert::lab_display`), never the twin itself. Byte-identical every
+/// run.
+fn lab_twin_blob() -> Vec<u8> {
+    let tags: Vec<Tag> = [
+        Tag { sig: b"desc", data: mluc_tag("Lab Color") },
+        Tag { sig: b"cprt", data: mluc_tag("Public Domain") },
+        Tag { sig: b"wtpt", data: xyz_tag(D50) },
+        Tag { sig: b"A2B0", data: identity_lut(b"mAB ") },
+        Tag { sig: b"B2A0", data: identity_lut(b"mBA ") },
+    ]
+    assemble(tags, V4_3, b"RGB ", b"Lab ")
+}
+
+/// `lutAtoBType` / `lutBtoAType` (ICC.1:2010 10.10/10.11): signature,
+/// reserved, in, out, two pad bytes, then the B, matrix, M, CLUT and A
+/// offsets from the tag's start; the B curves follow the 32-byte head.
+fn identity_lut(signature: [u8; 4]) -> Vec<u8> {
+    let t = std.bytes.Bytes.with_capacity(32 + 36)
+    t.push_bytes(signature)
+    zeros(mut t, 4)
+    t.push_bytes([3, 3, 0, 0])
+    t.push_u32_be(32)
+    zeros(mut t, 16)
+    let none: Vec<u16> = []
+    for _ in 0..3 { t.push_bytes(curv_tag(none)) }
+    std.bytes.Bytes.into_vec(move t)
+}
+
+// ------------------------------------------------------------- assembly --
+
+/// The header version of the built-ins, 2.1.0, and of the profiles with a v4 tag type, 4.3.0.
+const V2_1: [u8; 4] = [0x02, 0x10, 0x00, 0x00]
+const V4_3: [u8; 4] = [0x04, 0x30, 0x00, 0x00]
+
+/// One tag of a profile to write.
+struct Tag {
+    sig: [u8; 4]
+    data: Vec<u8>
+}
+
+/// Assembles a complete ICC v2.1.0 RGB matrix/TRC display profile:
+/// the 128-byte header, a 10-entry tag table (`desc`, `cprt`, `wtpt`,
+/// `rXYZ`, `gXYZ`, `bXYZ`, `rTRC`, `gTRC`, `bTRC`, `chad`), then the tag
+/// data, each blob padded to a 4-byte boundary (padding is NOT counted in a
+/// tag's size) and IDENTICAL blobs shared — the three TRC tags all point at
+/// one `curv` (2060 bytes for the IEC table, 14 for a gamma), exactly as
+/// both Apple profiles do.
+fn build_v2_matrix_profile(desc: str, cols: [[i32; 3]; 3], move curv: Vec<u8>, chad: [i32; 9]) -> Vec<u8> {
+    let name = desc_tag(desc)
+    matrix_profile(move name, cols, move curv, chad, V2_1)
+}
+
+/// `build_v2_matrix_profile` with the `desc` tag's bytes and the header
+/// version given: the one assembly the built-ins and `twin_blob` share.
+fn matrix_profile(
+    move desc: Vec<u8>,
+    cols: [[i32; 3]; 3],
+    move curv: Vec<u8>,
+    chad: [i32; 9],
+    version: [u8; 4],
+) -> Vec<u8> {
+    let copyright = text_tag("Public Domain")
+    assemble(matrix_tags(move desc, move copyright, cols, move curv, chad), version, b"RGB ", b"XYZ ")
+}
+
+/// The ten tags of an RGB matrix/TRC profile, its copyright's bytes given too.
+fn matrix_tags(
+    move desc: Vec<u8>,
+    move cprt: Vec<u8>,
+    cols: [[i32; 3]; 3],
+    move curv: Vec<u8>,
+    chad: [i32; 9],
+) -> Vec<Tag> {
+    [
+        Tag { sig: b"desc", data: desc },
+        Tag { sig: b"cprt", data: cprt },
+        Tag { sig: b"wtpt", data: xyz_tag(D50) },
+        Tag { sig: b"rXYZ", data: xyz_tag(cols[0]) },
+        Tag { sig: b"gXYZ", data: xyz_tag(cols[1]) },
+        Tag { sig: b"bXYZ", data: xyz_tag(cols[2]) },
+        Tag { sig: b"rTRC", data: curv.clone() },
+        Tag { sig: b"gTRC", data: curv.clone() },
+        Tag { sig: b"bTRC", data: curv },
+        Tag { sig: b"chad", data: sf32_tag(chad) },
+    ]
+}
+
+/// The suffix Photoshop appends to a profile's name when it embeds the
+/// profile's linear-light twin in a 32-bit file (take1's `ps32.psd`
+/// carries "sRGB IEC61966-2.1 (Linear RGB Profile)").
+const LINEAR_TWIN_SUFFIX: str = " (Linear RGB Profile)"
+
+/// The bytes of the tag `sig`.
+fn copied(bytes: [u8], end: u64, sig: [u8; 4]) -> Option<Vec<u8>> {
+    let .Some(at) = doctored.icc.tag(bytes, end, sig) else { return .None }
+    .Some(bytes[at.at..at.at + at.len].to_vec())
+}
+
+/// Whether the tag `sig` is there and is an `identity_curv`.
+fn identity_tag(bytes: [u8], end: u64, sig: [u8; 4]) -> bool {
+    let .Some(at) = doctored.icc.tag(bytes, end, sig) else { return false }
+    identity_curv(bytes[at.at..at.at + at.len])
+}
+
+/// The profile's own copyright when it is a `text`, else the built-ins'.
+fn own_copyright(bytes: [u8], end: u64) -> Vec<u8> {
+    if doctored.icc.tag(bytes, end, b"cprt") is .Some(at) {
+        let data = bytes[at.at..at.at + at.len]
+        if doctored.icc.starts(data, b"text") { return data.to_vec() }
+    }
+    text_tag("Public Domain")
+}
+
+/// The `desc` of a twin: `name` and `suffix`. `desc_tag` writes 7-bit ASCII; anything else in a name becomes '?'.
+fn twin_desc(name: str, suffix: str) -> Vec<u8> {
+    let out = ""
+    for c in name.chars() { out.push_scalar(if c < 0x80 && !doctored.icc.is_control(c) { c } else { 0x3F }) }
+    out.push(suffix)
+    desc_tag(out)
+}
+
+/// The linear-light twin of a matrix/TRC `profile`, the profile Photoshop
+/// embeds in a 32-bit document: the same colour space with every tone
+/// curve a `curv` gamma of exactly 1.0 (`0x0100`), because a 32-bit file's
+/// samples are linear light. Built the way Photoshop's own twin is, tag by
+/// tag (take1's `ps32.psd`, 520 bytes): `cprt`, `desc` (the source's name plus
+/// `LINEAR_TWIN_SUFFIX`), `rXYZ`, `gXYZ`, `bXYZ`, `wtpt`, and the three TRC
+/// tags sharing one 14-byte gamma `curv`. Where it differs from
+/// Photoshop's: the colorant and `wtpt` tags are the SOURCE's own bytes
+/// (Photoshop recomputes them: against macOS sRGB's, its columns and white
+/// differ by up to 12/65536, `bXYZ` Z); `cprt` is the source's `text`
+/// copyright (else "Public Domain") rather than Adobe's; a source `chad` is
+/// carried after the TRC tags (take1's source had none); and the header is
+/// this module's deterministic v2.1.0 one, not Photoshop's v2.4.0 with an
+/// `ADBE` creator and the save's date.
+///
+/// A profile whose three TRC tags are already the identity (`curv` with a
+/// count of 0, or 1 and `0x0100`) — Photoshop's own twin, read back — is
+/// left unchanged: `None`, and so is a profile with no matrix/TRC model (a float
+/// document refuses one before any save gets here). `modelled` says whether `bytes`, a
+/// document's profile, has one.
+fn linear_twin(bytes: [u8], modelled: bool) -> Option<Vec<u8>> {
+    let .Some(end) = doctored.icc.header_end(bytes) else { return .None }
+    if !modelled { return .None }
+    if identity_tag(bytes, end, b"rTRC") && identity_tag(bytes, end, b"gTRC") && identity_tag(bytes, end, b"bTRC") {
+        return .None
+    }
+    let .Some(red) = copied(bytes, end, b"rXYZ") else { return .None }
+    let .Some(green) = copied(bytes, end, b"gXYZ") else { return .None }
+    let .Some(blue) = copied(bytes, end, b"bXYZ") else { return .None }
+    let gamma = curv_tag([0x0100])
+    let tags: Vec<Tag> = [
+        Tag { sig: b"cprt", data: own_copyright(bytes, end) },
+        Tag { sig: b"desc", data: twin_desc(doctored.icc.read_name(bytes, end), LINEAR_TWIN_SUFFIX) },
+        Tag { sig: b"rXYZ", data: red },
+        Tag { sig: b"gXYZ", data: green },
+        Tag { sig: b"bXYZ", data: blue },
+        Tag { sig: b"wtpt", data: copied(bytes, end, b"wtpt") ?? xyz_tag(D50) },
+        Tag { sig: b"rTRC", data: gamma.clone() },
+        Tag { sig: b"gTRC", data: gamma.clone() },
+        Tag { sig: b"bTRC", data: gamma },
+    ]
+    if copied(bytes, end, b"chad") is .Some(chad) { tags.push(Tag { sig: b"chad", data: chad.clone() }) }
+    .Some(assemble(tags, V2_1, b"RGB ", b"XYZ "))
+}
+
+/// The built-in whose linear twin `profile` is, or None — the inverse of
+/// `linear_twin` for the four built-ins, so a reopened 32-bit PSD can take
+/// back the gamma profile its twin was made from.
+///
+/// Both the NAME and the SPACE must match, and either alone is not enough.
+/// The space alone (the source's matrix with three identity curves) would
+/// also claim a profile someone authored as a genuinely linear working space
+/// under its own name, and relabelling that as, say, sRGB would change what
+/// an 8-bit export of it encodes. The name alone would claim a profile that
+/// only says it is a twin: a hand-edited or foreign file whose colorants are
+/// another space's, which the built-in would then misdescribe. Requiring the
+/// source's name plus `LINEAR_TWIN_SUFFIX` AND a model within
+/// `MatrixTrc::approx_eq` of the built-in's matrix over identity curves
+/// accepts exactly the twins this module and Photoshop write: Doctored's
+/// twin of a built-in, its twin of macOS's sRGB (the same name, colorants
+/// about 2.6e-4 apart combined) and Photoshop's recomputed twin (columns up to
+/// 12/65536 off). Anything else returns `None`; no bytes can panic here. `name`, `to_pcs`,
+/// the curves and their samples are the profile's.
+fn linear_twin_source(
+    name: [u8],
+    to_pcs: [[f64; 3]; 3],
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+) -> Option<u64> needs { doctored.libm.Libm } {
+    let straight = doctored.icc_transform.identity()
+    let none: [u16] = []
+    for which in 0..BUILTINS.len() {
+        let built = BUILTINS[which]
+        let own = built.display_name()
+        if !named(name, "$own$LINEAR_TWIN_SUFFIX") { continue }
+        let .Some(from_pcs) = doctored.icc_transform.invert(fixed_columns(built)) else { continue }
+        let near = doctored.icc_transform.near_identity(doctored.icc_transform.combined(to_pcs, from_pcs))
+        if near && doctored.icc_transform.curves_agree(curves[0], r, straight, none)
+            && doctored.icc_transform.curves_agree(curves[1], g, straight, none)
+            && doctored.icc_transform.curves_agree(curves[2], b, straight, none)
+        {
+            return .Some(which)
+        }
+    }
+    .None
+}
+
+fn named(name: [u8], text: str) -> bool { doctored.tiff_layers.same(name, std.bytes.of_str(text)) }
+
+/// The suffix of a 32-bit Gray PSD's embedded profile (#1 phase 3c):
+/// Photoshop's own is "Linear Grayscale Profile" (take2's `layers32.psd`),
+/// and the twin of a named Gray profile carries that name plus this.
+const GRAY_LINEAR_TWIN_SUFFIX: str = " (Linear Grayscale Profile)"
+
+/// True for a `curv` tag that is the identity: a count of 0, or a count of 1
+/// whose u8Fixed8 gamma is exactly 1.0 (`0x0100`).
+fn identity_curv(data: [u8]) -> bool {
+    if !doctored.icc.starts(data, b"curv") { return false }
+    let .Some(count) = doctored.icc.be_u32(data, 8) else { return false }
+    if count == 0 { return true }
+    count == 1 && (doctored.icc.be_u16(data, 12) ?? 0) == 0x0100
+}
+
+/// The linear-light twin of a Gray profile, the profile a 32-bit Gray PSD
+/// embeds (#1 phase 3c), as `linear_twin` is for RGB: a 32-bit file's
+/// samples are linear `Y`, so its profile's `kTRC` is a `curv` gamma of
+/// exactly 1.0. A v2.1.0 `mntr` GRAY/XYZ profile with the tags `desc` (the
+/// source's name plus `GRAY_LINEAR_TWIN_SUFFIX`, non-ASCII as '?'), `cprt`
+/// (the source's `text` copyright, else "Public Domain"), `wtpt` (the
+/// source's, else D50) and `kTRC` (`curv` count 1, `0x0100`). A profile whose
+/// `kTRC` is already the identity (Photoshop's 384-byte "Linear Grayscale
+/// Profile") is left unchanged: `None`, and so are bytes that are not a Gray
+/// profile with a `kTRC`.
+fn gray_linear_twin(gray_icc: [u8]) -> Option<Vec<u8>> {
+    let .Some(end) = doctored.icc.header_end(gray_icc) else { return .None }
+    if !doctored.icc.starts(gray_icc[16..20], b"GRAY") { return .None }
+    if doctored.icc.tag(gray_icc, end, b"kTRC").is_none() || identity_tag(gray_icc, end, b"kTRC") { return .None }
+    let tags: Vec<Tag> = [
+        Tag { sig: b"desc", data: twin_desc(doctored.icc.read_name(gray_icc, end), GRAY_LINEAR_TWIN_SUFFIX) },
+        Tag { sig: b"cprt", data: own_copyright(gray_icc, end) },
+        Tag { sig: b"wtpt", data: copied(gray_icc, end, b"wtpt") ?? xyz_tag(D50) },
+        Tag { sig: b"kTRC", data: curv_tag([0x0100]) },
+    ]
+    .Some(assemble(tags, V2_1, b"GRAY", b"XYZ "))
+}
+
+/// The built-in Gray working space whose linear twin `gray_icc` is, or None
+/// — the inverse of `gray_linear_twin` for the eight built-ins, so a
+/// reopened 32-bit Gray PSD of ours takes back the profile its twin was made
+/// from. As for `linear_twin_source`, the NAME (the space's
+/// `display_name` plus `GRAY_LINEAR_TWIN_SUFFIX`) AND the curve (an
+/// identity `kTRC`) must both match: Photoshop's own "Linear Grayscale
+/// Profile" names no built-in and is kept verbatim. No bytes can panic here.
+fn gray_linear_twin_source(gray_icc: [u8]) -> Option<u32> {
+    let .Some(end) = doctored.icc.header_end(gray_icc) else { return .None }
+    if !doctored.icc.starts(gray_icc[16..20], b"GRAY") || !identity_tag(gray_icc, end, b"kTRC") { return .None }
+    let name = std.bytes.of_str(doctored.icc.read_name(gray_icc, end))
+    for code in 0..8 {
+        let own = doctored.gray_working.GrayWorkingSpace.from_code(code.to_u32()).display_name()
+        if named(name, "$own$GRAY_LINEAR_TWIN_SUFFIX") { return .Some(code.to_u32()) }
+    }
+    .None
+}
+
+/// The header, tag table and tag data of a `mntr` profile over `space` with
+/// the `pcs` connection space (`XYZ ` for every built-in but the Lab twin):
+/// each blob padded to a 4-byte boundary (padding is NOT counted in a tag's
+/// size) and IDENTICAL blobs shared. `png_declared`'s two profiles are
+/// built through it too.
+fn assemble(tags: [Tag], version: [u8; 4], space: [u8; 4], pcs: [u8; 4]) -> Vec<u8> {
+    let table_start: u64 = 132
+    let payload_start = table_start + 12 * tags.len()
+    let table = std.bytes.Bytes.with_capacity(12 * tags.len())
+    let payload = std.bytes.Bytes.new()
+    // Each tag's offset, so an identical blob reuses the first one's.
+    let placed: Vec<u32> = Vec.with_capacity(tags.len())
+    for i in 0..tags.len() {
+        let seen: Option<u32> = .None
+        for k in 0..i {
+            if doctored.tiff_layers.same(tags[k].data, tags[i].data) {
+                seen = .Some(placed[k])
+                break
+            }
+        }
+        // A profile of more than a u32's bytes would wrap here, as the Rust did.
+        let offset = seen ?? (payload_start + payload.len()).to_u32()
+        if seen.is_none() {
+            payload.push_bytes(tags[i].data)
+            // Pad to the next 4-byte boundary; the padding is not part
+            // of the tag's declared size.
+            while payload.len() % 4 != 0 { payload.push_byte(0) }
+        }
+        placed.push(offset)
+        table.push_bytes(tags[i].sig)
+        table.push_u32_be(offset)
+        table.push_u32_be(tags[i].data.len().to_u32())
+    }
+
+    let total = payload_start + payload.len()
+    let out = std.bytes.Bytes.with_capacity(total)
+    // --- the 128-byte header ---
+    out.push_u32_be(total.to_u32()) //    0 profile size
+    zeros(mut out, 4) //                  4 preferred CMM: none
+    out.push_bytes(version) //            8 version (2.1.0 for the built-ins)
+    out.push_bytes(b"mntr") //           12 display device class
+    out.push_bytes(space) //             16 data colour space
+    out.push_bytes(pcs) //               20 PCS
+    //                                   24 creation date, a CONSTANT: 2026-01-01T00:00:00Z
+    let date: [u16; 6] = [2026, 1, 1, 0, 0, 0]
+    for field in date { out.push_u16_be(field) }
+    out.push_bytes(b"acsp") //           36 magic
+    zeros(mut out, 4) //                 40 primary platform: none
+    zeros(mut out, 4) //                 44 profile flags
+    zeros(mut out, 4) //                 48 device manufacturer
+    zeros(mut out, 4) //                 52 device model
+    zeros(mut out, 8) //                 56 device attributes
+    zeros(mut out, 4) //                 64 rendering intent: perceptual
+    for v in D50 { out.push_u32_be(v.to_u32()) } // 68 PCS illuminant, fixed by spec
+    zeros(mut out, 4) //                 80 profile creator
+    zeros(mut out, 16) //                84 profile ID (zero is accepted in practice)
+    zeros(mut out, 28) //               100 reserved
+    // --- tag table and data ---
+    out.push_u32_be(tags.len().to_u32())
+    out.push_bytes(table.view_of())
+    out.push_bytes(payload.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn zeros(mut t: std.bytes.Bytes, count: u64) { for _ in 0..count { t.push_byte(0) } }
+
+/// A tag's signature and its four reserved zero bytes.
+fn tagged(sig: [u8; 4], room: u64) -> std.bytes.Bytes {
+    let t = std.bytes.Bytes.with_capacity(room)
+    t.push_bytes(sig)
+    zeros(mut t, 4)
+    t
+}
+
+/// `XYZType`: signature, four reserved zero bytes, three s15Fixed16.
+fn xyz_tag(v: [i32; 3]) -> Vec<u8> {
+    let t = tagged(b"XYZ ", 20)
+    for c in v { t.push_u32_be(c.to_u32()) }
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `curveType`: signature, reserved, u32 count, then that many big-endian
+/// u16 samples. A count of 1 is the gamma form: its one entry is a u8Fixed8
+/// exponent.
+fn curv_tag(table: [u16]) -> Vec<u8> {
+    let t = tagged(b"curv", 12 + 2 * table.len())
+    t.push_u32_be(table.len().to_u32())
+    for v in table { t.push_u16_be(v) }
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `parametricCurveType` of function type 0, `Y = X^g`: signature,
+/// reserved, u16 function type, u16 reserved, then `g` as raw s15Fixed16. A
+/// v4 tag type (module doc), so only a v4 header carries it
+/// (`png_declared`).
+fn para_tag(g: i32) -> Vec<u8> {
+    let t = tagged(b"para", 16)
+    zeros(mut t, 4)
+    t.push_u32_be(g.to_u32())
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `s15Fixed16ArrayType`: the `chad` matrix, row-major.
+fn sf32_tag(v: [i32; 9]) -> Vec<u8> {
+    let t = tagged(b"sf32", 8 + 36)
+    for c in v { t.push_u32_be(c.to_u32()) }
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `textType`: signature, reserved, NUL-terminated 7-bit ASCII.
+fn text_tag(s: str) -> Vec<u8> {
+    let t = tagged(b"text", 8 + s.len() + 1)
+    t.push_str(s)
+    t.push_byte(0)
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `textDescriptionType`, the v2 name tag: signature, reserved, u32 ASCII
+/// count INCLUDING its NUL, the string, then the fixed tail — u32 Unicode
+/// language, u32 Unicode count (0), u16 ScriptCode, u8 Macintosh count, and
+/// a 67-byte Macintosh buffer that is present even when unused. Total size
+/// is `ascii + 90`. This build WRITES the full tail; the reader deliberately
+/// does not REQUIRE it (real profiles ship truncated ones).
+fn desc_tag(s: str) -> Vec<u8> {
+    let ascii = s.len() + 1
+    let t = tagged(b"desc", ascii + 90)
+    t.push_u32_be(ascii.to_u32())
+    t.push_str(s)
+    t.push_byte(0)
+    zeros(mut t, 4) // Unicode language code
+    zeros(mut t, 4) // Unicode count: no Unicode string
+    zeros(mut t, 2) // ScriptCode code
+    t.push_byte(0) // Macintosh string count
+    zeros(mut t, 67) // Macintosh string buffer
+    std.bytes.Bytes.into_vec(move t)
+}
+
+/// `multiLocalizedUnicodeType`, the v4 text tag: signature, reserved, one
+/// record of 12 bytes (language "en", country "US", the string's byte length
+/// and its offset from the tag's start, 28), then the string as UTF-16BE
+/// with no terminator.
+fn mluc_tag(s: str) -> Vec<u8> {
+    let units: Vec<u16> = []
+    for c in s.chars() {
+        if c < 0x1_0000 {
+            units.push(c.to_u16())
+        } else {
+            units.push((0xD800 + ((c - 0x1_0000) >> 10)).to_u16())
+            units.push((0xDC00 + ((c - 0x1_0000) & 0x3FF)).to_u16())
+        }
+    }
+    let t = tagged(b"mluc", 28 + 2 * units.len())
+    t.push_u32_be(1)
+    t.push_u32_be(12)
+    t.push_bytes(b"enUS")
+    t.push_u32_be((2 * units.len()).to_u32())
+    t.push_u32_be(28)
+    for unit in units { t.push_u16_be(unit) }
+    std.bytes.Bytes.into_vec(move t)
+}
+
+// ------------------------------------------------- a PNG's bare declaration --
+
+/// The name of the profile a PNG declares (`png_declared`'s module doc): `gamma` its decode exponent.
+fn declared_name(gamma: Option<f64>, primaries: bool) -> str {
+    let curve = match gamma {
+        .Some(exponent) => {
+            // Rust's `{:.4}`.
+            let places = std.text.fmt_f64_fixed_ties_even(exponent, 4)
+            "PNG gamma $places"
+        }
+        .None => "PNG sRGB curve",
+    }
+    if primaries { "$curve, file primaries" } else { curve }
+}
+
+/// The decode exponent as a `para` function type 0.
+fn gamma_tag(gamma: f64) -> Vec<u8> { para_tag((gamma * 65536.0).round().to_i32()) }
+
+/// The RGB matrix profile of a PNG's declaration, `made` its primaries' columns and `chad`; without them, sRGB's stand.
+pub fn declared_rgb_blob(gamma: Option<f64>, made: Option<([[i32; 3]; 3], [i32; 9])>) -> Vec<u8>
+    needs { doctored.libm.Libm }
+{
+    let (columns, chad) = made ?? (Builtin.Srgb.columns(), Builtin.Srgb.chad())
+    let curve = match gamma {
+        .Some(exponent) => gamma_tag(exponent),
+        .None => curv_tag(trc_table()),
+    }
+    let desc = mluc_tag(declared_name(gamma, made.is_some()))
+    let copyright = mluc_tag("Public Domain")
+    assemble(matrix_tags(move desc, move copyright, columns, move curve, chad), V4_3, b"RGB ", b"XYZ ")
+}
+
+/// The Gray profile of a gray PNG's decode exponent `gamma`.
+pub fn declared_gray_blob(gamma: f64) -> Vec<u8> {
+    let tags: Vec<Tag> = [
+        Tag { sig: b"desc", data: mluc_tag(declared_name(.Some(gamma), false)) },
+        Tag { sig: b"cprt", data: mluc_tag("Public Domain") },
+        Tag { sig: b"wtpt", data: xyz_tag(D50) },
+        Tag { sig: b"kTRC", data: gamma_tag(gamma) },
+    ]
+    assemble(tags, V4_3, b"GRAY", b"XYZ ")
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_builtin.rs`. Each answers 1; a trap answers 0, a refusal `refusal.told`'s. Bytes go out as the lists'
+// (`refusal.bytes_handed`).
+
+/// The four built-ins by their place in `icc_builtin::Builtin`.
+@export("drb_icc_builtin")
+pub fn export_builtin(which: u32, context: u64) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, blob(BUILTINS[which.to_u64()]))
+}
+
+/// `found` says whether `out` was written. A sampled curve is `trc_table`.
+@export("drb_icc_builtin_model")
+pub fn export_builtin_model(which: u32, mut out: [doctored.icc.Model], mut found: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = builtin_model(BUILTINS[which.to_u64()])
+    found = made.is_some()
+    if made is .Some(model) { out[0] = model }
+    1
+}
+
+/// `trc_table`, 1024 entries.
+@export("drb_icc_trc_table")
+pub fn export_trc_table(mut out: [u16]) -> i32 needs { doctored.libm.Libm } {
+    let made = trc_table()
+    for i in 0..TRC_ENTRIES { out[i] = made[i] }
+    1
+}
+
+/// The Gray space by its place in `gray_working::GrayWorkingSpace`.
+@export("drb_icc_gray_builtin")
+pub fn export_gray_builtin(space: u32, context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    doctored.refusal.bytes_handed(context, gray_blob(doctored.gray_working.GrayWorkingSpace.from_code(space)))
+}
+
+@export("drb_icc_gray_twin")
+pub fn export_twin(gray_icc: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        doctored.refusal.bytes_handed(context, twin_blob(gray_icc)?)
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_icc_lab_twin")
+pub fn export_lab_twin(context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, lab_twin_blob())
+}
+
+/// `linear_twin` of an RGB profile whose model is there when `modelled`. Nothing is handed over when it stays as it is.
+@export("drb_icc_linear_twin")
+pub fn export_linear_twin(bytes: [u8], modelled: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    match linear_twin(bytes, modelled) {
+        .Some(twin) => doctored.refusal.bytes_handed(context, twin),
+        .None => 1,
+    }
+}
+
+/// `gray_linear_twin`, in the same way.
+@export("drb_icc_gray_linear_twin")
+pub fn export_gray_linear_twin(gray_icc: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    match gray_linear_twin(gray_icc) {
+        .Some(twin) => doctored.refusal.bytes_handed(context, twin),
+        .None => 1,
+    }
+}
+
+/// `which` is the built-in's place, or 4 for none.
+@export("drb_icc_linear_twin_source")
+pub fn export_linear_twin_source(
+    name: [u8],
+    to_pcs: [[f64; 3]],
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    mut which: u32,
+) -> i32 needs { doctored.libm.Libm } {
+    let made = linear_twin_source(name, doctored.icc_transform.three(to_pcs), curves, r, g, b)
+    which = (made ?? BUILTINS.len()).to_u32()
+    1
+}
+
+/// `space` is the Gray space's place, or 8 for none.
+@export("drb_icc_gray_linear_twin_source")
+pub fn export_gray_linear_twin_source(gray_icc: [u8], mut space: u32) -> i32 {
+    space = gray_linear_twin_source(gray_icc) ?? 8
+    1
+}

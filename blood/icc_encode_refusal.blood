@@ -1,0 +1,98 @@
+// The refusals of an encode INTO a matrix/TRC profile whose tone curves fail the precision check (`icc_precision.validate`), and
+// of a float document's profile with no such model, ported from `core/src/icc_encode_refusal.rs`, whose module doc has the
+// cases and who asks which. Whether a profile fails is asked there.
+namespace doctored.icc_encode_refusal
+
+/// The refusal of an export or convert INTO `name`; `verb` is "export" or
+/// "convert".
+fn destination_sentence(verb: str, name: str) -> str {
+    let out = "Doctored cannot $verb into “$name” — its matrix/TRC tone curves fail the precision check every "
+    out.push("conversion into it runs (they must be finite and monotone). Choose another profile.")
+    out
+}
+
+/// The refusal of an edit that encodes colour into a document's own profile
+/// `name`. There is no fallback encoder: the answer is to convert.
+fn own_profile_sentence(name: str) -> str {
+    let out = "Doctored cannot encode colour into “$name” — its matrix/TRC tone curves fail the precision check (they "
+    out.push("must be finite and monotone). Convert the document to another profile first (Image ▸ Mode ▸ Convert to ")
+    out.push("Profile…).")
+    out
+}
+
+/// The refusal of an Assign of `name` to a `linear_light` document:
+/// its transfer would have to encode through the failing curves.
+fn linear_light_assign_sentence(name: str) -> str {
+    let out = "Doctored cannot assign “$name” to a document that uses linear-light evaluation — its matrix/TRC tone "
+    out.push("curves fail the precision check (they must be finite and monotone). Switch Image ▸ Evaluation back to ")
+    out.push("Encoded first, or choose another profile.")
+    out
+}
+
+/// The refusal of an Assign of `name` to a document holding text or shape
+/// artwork: Assign re-renders that artwork into the profile.
+fn artwork_assign_sentence(name: str) -> str {
+    let out = "Doctored cannot assign “$name” to a document that holds text or shape layers — its matrix/TRC tone "
+    out.push("curves fail the precision check (they must be finite and monotone), and those layers would have to ")
+    out.push("render into it. Rasterize or delete them first (Layer ▸ Rasterize Artwork), or choose another profile.")
+    out
+}
+
+/// The refusal of an Assign of `name` to a document holding the calibrated
+/// (`document_v2`) Exposure/White Balance layer `layer`: that layer
+/// would have to evaluate through the failing curves.
+fn calibrated_assign_sentence(name: str, layer: str) -> str {
+    let out = "Doctored cannot assign “$name” to a document whose layer “$layer” uses calibrated Exposure/White Balance "
+    out.push("(document_v2) — its matrix/TRC tone curves fail the precision check (they must be finite and monotone), ")
+    out.push("and that layer would have to evaluate through them. Merge it down or delete it first, or choose another ")
+    out.push("profile.")
+    out
+}
+
+/// The refusal of an Assign (`convert` false) or a Convert (`convert` true)
+/// of a 32-bit float document with the profile `name`, which has no
+/// matrix/TRC model: a float document's linear values are defined by its
+/// profile's primaries, and a LUT has none.
+fn float_model_sentence(convert: bool, name: str) -> str {
+    let action = if convert {
+        "convert a 32-bit float document into “$name”"
+    } else {
+        "assign “$name” to a 32-bit float document"
+    }
+    let out = "Doctored cannot $action — it has no matrix/TRC model, and a float document's linear values are defined "
+    out.push("by its profile's primaries. Choose a matrix/TRC RGB profile.")
+    out
+}
+
+/// The refusal of an Assign of `name`, whose tone curves fail the precision
+/// check, to a 32-bit float document: Assign encodes nothing, but the
+/// document's display and SDR export then run those curves.
+fn float_assign_curve_sentence(name: str) -> str {
+    let out = "Doctored cannot assign “$name” to a 32-bit float document — its matrix/TRC tone curves fail the "
+    out.push("precision check (they must be finite and monotone), and a float document's display and 8/16-bit export ")
+    out.push("encode through them. Choose another profile.")
+    out
+}
+
+// ------------------------------------------------------------- the export --
+
+/// For `core/src/icc_encode_refusal.rs`: refuses with sentence `which` of the order above, the first and the sixth taking two
+/// places each (an export's, then a convert's; an Assign's, then a Convert's). `layer` is the calibrated layer's name.
+@export("drb_icc_encode_refusal")
+pub fn export_sentence(which: u32, profile: [u8], layer: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let name = std.text.from_utf8_lossy(profile)
+    let why = match which {
+        0 => destination_sentence("export", name),
+        1 => destination_sentence("convert", name),
+        2 => own_profile_sentence(name),
+        3 => linear_light_assign_sentence(name),
+        4 => artwork_assign_sentence(name),
+        5 => calibrated_assign_sentence(name, std.text.from_utf8_lossy(layer)),
+        6 => float_model_sentence(false, name),
+        7 => float_model_sentence(true, name),
+        _ => float_assign_curve_sentence(name),
+    }
+    doctored.refusal.told(refusal, why)
+}

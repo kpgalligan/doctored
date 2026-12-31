@@ -56,6 +56,11 @@ pub fn columns(chromaticities: &Chromaticities) -> Option<([[i32; 3]; 3], [i32; 
     found.then_some((columns, chad))
 }
 
+/// The profile a PNG's bare declaration describes.
+pub fn declared_profile(png: &[u8], gray: bool) -> Option<Vec<u8>> {
+    png_declared::profile(png, gray)
+}
+
 pub fn gamma_fixed(gamma: f64) -> i32 {
     let mut out = 0;
     blood::png_gamma_fixed(gamma, &mut out);
