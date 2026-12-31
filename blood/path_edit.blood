@@ -1,0 +1,434 @@
+// What the Pen and the two selection tools ask of a shape, ported from `core/src/path_edit.rs`: the hit test, the
+// subpath whose fill lies under a point, inserting an anchor on a segment and converting one between corner and smooth.
+namespace doctored.path_edit
+
+/// How many evenly spaced parameters `hit` tries on a curved
+/// segment before refining around the nearest. A cubic's distance to a point
+/// has at most five local minima along the curve, so 32 samples leave each
+/// basin several samples wide.
+const HIT_SAMPLES: u64 = 32
+
+/// The flatten tolerance `subpath_at` judges an outline at, in
+/// pixels. A click is aimed at a pixel, so an answer that can be wrong only
+/// within 1/64 px of the outline is exact for every press a person can make,
+/// and the polyline stays a few hundred points for a canvas-sized curve.
+const SUBPATH_FLATNESS: f64 = 1.0 / 64.0
+
+/// The winding number of the closed polygon `points` (its last point joined
+/// back to its first) around `at`: the signed count of edges crossing the
+/// horizontal ray to the right of `at`, each counted on the side of its
+/// half-open vertical span, so a vertex on the ray counts once. This is the
+/// crate's only point-in-outline test: `artwork_coverage` decides the same
+/// nonzero question per pixel row from summed edge areas, never for a point.
+fn winding(points: [[f64; 2]], at: [f64; 2]) -> i32 {
+    let n = points.len()
+    let count: i32 = 0
+    for i in 0..n {
+        let a = points[i]
+        let b = points[(i + 1) % n]
+        // Positive when `at` lies left of the edge a → b.
+        let side = (b[0] - a[0]) * (at[1] - a[1]) - (at[0] - a[0]) * (b[1] - a[1])
+        if a[1] <= at[1] {
+            if b[1] > at[1] && side > 0.0 { count += 1 }
+        } else if b[1] <= at[1] && side < 0.0 {
+            count -= 1
+        }
+    }
+    count
+}
+
+/// The cubic `p` at `t`, by de Casteljau.
+fn cubic_at(p: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let a = doctored.path_geometry.lerp(p[0], p[1], t)
+    let b = doctored.path_geometry.lerp(p[1], p[2], t)
+    let c = doctored.path_geometry.lerp(p[2], p[3], t)
+    doctored.path_geometry.lerp(
+        doctored.path_geometry.lerp(a, b, t),
+        doctored.path_geometry.lerp(b, c, t),
+        t,
+    )
+}
+
+/// `core/src/path_geometry.rs`'s `PathHit`: `kind` is `MISS`, `ANCHOR`, `HANDLE_IN`, `HANDLE_OUT` or
+/// `SEGMENT`, the one with a `t`.
+@repr(C) @derive(Copy)
+pub struct Hit {
+    kind: u64
+    subpath: u64
+    index: u64
+    t: f64
+}
+
+const MISS: u64 = 0
+const ANCHOR: u64 = 1
+const HANDLE_IN: u64 = 2
+const HANDLE_OUT: u64 = 3
+const SEGMENT: u64 = 4
+
+/// The nearest candidate of one kind within `hit`'s tolerance;
+/// a tie keeps the earlier one.
+@derive(Copy)
+struct Nearest {
+    tolerance: f64
+    distance: f64
+    best: Hit
+}
+
+fn Nearest.offer(mut n: Nearest, distance: f64, hit: Hit) {
+    if distance <= n.tolerance && (n.best.kind == MISS || distance < n.distance) {
+        n.distance = distance
+        n.best = hit
+    }
+}
+
+fn gap(p: [f64; 2], at: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.hypot(p[0] - at[0], p[1] - at[1])
+}
+
+/// The parameter of the point of the cubic `p` nearest `at`, and its
+/// distance: the nearest of `HIT_SAMPLES` even samples, refined by a
+/// ternary search over the two sample intervals around it.
+fn nearest_on_cubic(p: [[f64; 2]; 4], at: [f64; 2]) -> (f64, f64) needs { doctored.libm.Libm } {
+    let step = 1.0 / HIT_SAMPLES.to_f64()
+    let best_t: f64 = 0.0
+    let best = gap(cubic_at(p, 0.0), at)
+    for i in 1..=HIT_SAMPLES {
+        let t = i.to_f64() * step
+        let d = gap(cubic_at(p, t), at)
+        if d < best {
+            best_t = t
+            best = d
+        }
+    }
+    let low = doctored.float.max64(best_t - step, 0.0)
+    let high = doctored.float.min64(best_t + step, 1.0)
+    // Each round keeps two thirds of the interval: 40 rounds take 1/16 to
+    // below 1e-8 of the parameter range.
+    for _ in 0..40 {
+        let a = low + (high - low) / 3.0
+        let b = high - (high - low) / 3.0
+        if gap(cubic_at(p, a), at) <= gap(cubic_at(p, b), at) { high = b } else { low = a }
+    }
+    let t = (low + high) * 0.5
+    let d = gap(cubic_at(p, t), at)
+    if d < best { (t, d) } else { (best_t, best) }
+}
+
+/// Whether `at` is further than `tolerance` from the curve's control box along `axis`.
+fn outside(curve: [[f64; 2]; 4], at: [f64; 2], axis: u64, tolerance: f64) -> bool {
+    let low = std.f64.MAX
+    let high = std.f64.MIN
+    for p in curve {
+        low = doctored.float.min64(low, p[axis])
+        high = doctored.float.max64(high, p[axis])
+    }
+    at[axis] < low - tolerance || at[axis] > high + tolerance
+}
+
+/// What lies within `tolerance` pixels of `at`, nearest first within
+/// each kind and the kinds in this order: an ANCHOR's point; with
+/// `handles`, a HANDLE that is off its point (one sitting on its point
+/// cannot be picked apart from the anchor); a SEGMENT, with the
+/// parameter of its nearest point. So an anchor wins over the segments
+/// that end on it. `handles` false never answers a handle: a press that
+/// cannot grab one (the Pen's plain click) must reach the segment a
+/// handle tip lies near. A miss, a negative or NaN tolerance
+/// and a non-finite point answer `MISS`. The distance beside it is the found one's.
+fn hit(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    at: [f64; 2],
+    tolerance: f64,
+    handles: bool,
+) -> (Hit, f64) needs { doctored.libm.Libm } {
+    let miss = Hit { kind: MISS, subpath: 0, index: 0, t: 0.0 }
+    if tolerance.is_nan() || tolerance < 0.0 || !at[0].is_finite() || !at[1].is_finite() {
+        return (miss, 0.0)
+    }
+    let nearest = Nearest { tolerance, distance: 0.0, best: miss }
+    let from: u64 = 0
+    for s in 0..subpaths.len() {
+        for index in 0..subpaths[s].count {
+            let a = anchors[from + index]
+            nearest.offer(gap(a.point, at), Hit { kind: ANCHOR, subpath: s, index, t: 0.0 })
+        }
+        from += subpaths[s].count
+    }
+    if nearest.best.kind != MISS { return (nearest.best, nearest.distance) }
+    if handles {
+        from = 0
+        for s in 0..subpaths.len() {
+            for index in 0..subpaths[s].count {
+                let a = anchors[from + index]
+                if !doctored.artwork_coverage.same(a.handle_in, a.point) {
+                    nearest.offer(
+                        gap(a.handle_in, at),
+                        Hit { kind: HANDLE_IN, subpath: s, index, t: 0.0 },
+                    )
+                }
+                if !doctored.artwork_coverage.same(a.handle_out, a.point) {
+                    nearest.offer(
+                        gap(a.handle_out, at),
+                        Hit { kind: HANDLE_OUT, subpath: s, index, t: 0.0 },
+                    )
+                }
+            }
+            from += subpaths[s].count
+        }
+        if nearest.best.kind != MISS { return (nearest.best, nearest.distance) }
+    }
+    from = 0
+    for s in 0..subpaths.len() {
+        let path = doctored.path_geometry.contour(
+            anchors[from..from + subpaths[s].count],
+            subpaths[s].closed,
+        )
+        from += subpaths[s].count
+        for index in 0..path.segment_count() {
+            let (a, b) = path.segment(index)
+            let curve: [[f64; 2]; 4] = [a.point, a.handle_out, b.handle_in, b.point]
+            // The curve lies in its control box: one further than
+            // `tolerance` from the box cannot be hit.
+            if outside(curve, at, 0, tolerance) || outside(curve, at, 1, tolerance) { continue }
+            let (t, distance) = if doctored.path_geometry.is_line(a, b) {
+                let dx = b.point[0] - a.point[0]
+                let dy = b.point[1] - a.point[1]
+                let length = dx * dx + dy * dy
+                let t = if length == 0.0 {
+                    0.0
+                } else {
+                    std.f64.clamp(
+                        ((at[0] - a.point[0]) * dx + (at[1] - a.point[1]) * dy) / length,
+                        0.0,
+                        1.0,
+                    )
+                }
+                (t, gap(doctored.path_geometry.lerp(a.point, b.point, t), at))
+            } else {
+                nearest_on_cubic(curve, at)
+            }
+            nearest.offer(distance, Hit { kind: SEGMENT, subpath: s, index, t })
+        }
+    }
+    (nearest.best, nearest.distance)
+}
+
+/// The subpath whose FILL lies under `at`. Each subpath is judged ALONE,
+/// whatever the shape's fill rule, by the nonzero winding of its outline
+/// flattened at `SUBPATH_FLATNESS`; an open subpath is closed by the
+/// straight line a fill adds. Among the subpaths that enclose the point
+/// the answer is the one with the smallest control box (the innermost: a
+/// hole drawn inside a blob is reachable whichever was drawn first), a tie
+/// going to the later subpath, which draws on top. `None`: nothing
+/// encloses the point, the point is not finite, or the shape flattens past
+/// the flattener's point cap.
+fn subpath_at(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    at: [f64; 2],
+) -> Option<u64> needs { doctored.libm.Libm } {
+    if !at[0].is_finite() || !at[1].is_finite() { return .None }
+    let .Ok(polylines) = try doctored.path_flatten.flattened(anchors, subpaths, SUBPATH_FLATNESS) else {
+        return .None
+    }
+    // One polyline per subpath: a stored shape has no empty subpath.
+    if polylines.ends.len() != subpaths.len() { return .None }
+    let best: Option<u64> = .None
+    let smallest: f64 = 0.0
+    let from: u64 = 0
+    for index in 0..subpaths.len() {
+        let own = anchors[from..from + subpaths[index].count]
+        from += subpaths[index].count
+        if winding(polylines.line(index), at) == 0 { continue }
+        let .Some(b) = doctored.path_geometry.bounds(own) else { continue }
+        let area = (b[2] - b[0]) * (b[3] - b[1])
+        if best.is_none() || area <= smallest {
+            best = .Some(index)
+            smallest = area
+        }
+    }
+    best
+}
+
+/// One more anchor ON segment `segment` of the subpath `anchors`, at
+/// parameter `t` (a segment `hit`'s), the outline unchanged: a
+/// curved segment is split by de Casteljau — the new anchor is smooth,
+/// and the two anchors it sits between have the handle facing it
+/// shortened — and a straight one gets a corner at that fraction of its
+/// length. `None` (nothing to insert): no such segment, a `t`
+/// that is NaN or not strictly between 0 and 1, or a shape already at
+/// `MAX_PATH_ANCHORS`, `held` being its anchors. The outline is kept to the model's four
+/// decimals. The new anchor goes after `segment`; the caller puts it there.
+fn inserting_anchor(
+    mut anchors: [doctored.path_geometry.Anchor],
+    closed: bool,
+    held: u64,
+    segment: u64,
+    t: f64,
+) -> Option<doctored.path_geometry.Anchor> {
+    if t.is_nan() || t <= 0.0 || t >= 1.0 || held >= doctored.path_geometry.MAX_PATH_ANCHORS {
+        return .None
+    }
+    let count = doctored.path_geometry.contour(anchors, if closed { 1 } else { 0 }).segment_count()
+    if segment >= count { return .None }
+    let next = (segment + 1) % anchors.len()
+    let a = anchors[segment]
+    let b = anchors[next]
+    if doctored.path_geometry.is_line(a, b) {
+        let on = doctored.path_geometry.lerp(a.point, b.point, t)
+        return .Some(doctored.path_geometry.Anchor.corner(doctored.path_geometry.stored_point(on)))
+    }
+    let q0 = doctored.path_geometry.lerp(a.point, a.handle_out, t)
+    let q1 = doctored.path_geometry.lerp(a.handle_out, b.handle_in, t)
+    let q2 = doctored.path_geometry.lerp(b.handle_in, b.point, t)
+    let r0 = doctored.path_geometry.lerp(q0, q1, t)
+    let r1 = doctored.path_geometry.lerp(q1, q2, t)
+    anchors[segment].handle_out = doctored.path_geometry.stored_point(q0)
+    anchors[next].handle_in = doctored.path_geometry.stored_point(q2)
+    .Some(doctored.path_geometry.Anchor {
+        point: doctored.path_geometry.stored_point(doctored.path_geometry.lerp(r0, r1, t)),
+        handle_in: doctored.path_geometry.stored_point(r0),
+        handle_out: doctored.path_geometry.stored_point(r1),
+        smooth: 1,
+    })
+}
+
+/// Anchor `anchor` of the subpath `path` converted. To a CORNER
+/// (`smooth` false): both handles go onto the point. To a SMOOTH anchor:
+/// the handles are laid along the line from the previous anchor to the
+/// next one (the neighbours a closed subpath wraps to), each a third of
+/// the way to its neighbour — the usual automatic handle; an end of an
+/// open subpath has one neighbour and gets the one handle facing it, and
+/// when both neighbours are the same point the handles lie across the
+/// line to it. `None`: no such anchor, an anchor that is
+/// already exactly that (an identical shape would be a phantom edit), or
+/// a smooth request with no neighbour at a different point to aim at.
+fn converting_anchor(path: doctored.path_geometry.Contour, anchor: u64, smooth: bool)
+    -> Option<doctored.path_geometry.Anchor> needs { doctored.libm.Libm }
+{
+    let n = path.anchors.len
+    if anchor >= n { return .None }
+    let current = path.anchors[anchor]
+    let p = current.point
+    let converted = if smooth {
+        let wraps = path.closed && n > 1
+        let previous: Option<[f64; 2]> = if anchor > 0 {
+            .Some(path.anchors[anchor - 1].point)
+        } else if wraps {
+            .Some(path.anchors[n - 1].point)
+        } else {
+            .None
+        }
+        let next: Option<[f64; 2]> = if anchor + 1 < n {
+            .Some(path.anchors[anchor + 1].point)
+        } else if wraps {
+            .Some(path.anchors[0].point)
+        } else {
+            .None
+        }
+        let from = previous ?? p
+        let to = next ?? p
+        let along: [f64; 2] = [to[0] - from[0], to[1] - from[1]]
+        if along[0] == 0.0 && along[1] == 0.0 {
+            // Both neighbours are one point: lie across the line to it.
+            if previous.is_none() && next.is_none() { return .None }
+            let q = previous ?? to
+            along = [-(q[1] - p[1]), q[0] - p[0]]
+        }
+        let length = doctored.libm.Libm.hypot(along[0], along[1])
+        if length == 0.0 { return .None }
+        let unit: [f64; 2] = [along[0] / length, along[1] / length]
+        let back = reach(previous, p)
+        let ahead = reach(next, p)
+        doctored.path_geometry.Anchor {
+            point: p,
+            handle_in: doctored.path_geometry.stored_point([
+                p[0] - unit[0] * back,
+                p[1] - unit[1] * back,
+            ]),
+            handle_out: doctored.path_geometry.stored_point([
+                p[0] + unit[0] * ahead,
+                p[1] + unit[1] * ahead,
+            ]),
+            smooth: 1,
+        }
+    } else {
+        doctored.path_geometry.Anchor.corner(p)
+    }
+    let unchanged = doctored.artwork_coverage.same(converted.point, current.point)
+        && doctored.artwork_coverage.same(converted.handle_in, current.handle_in)
+        && doctored.artwork_coverage.same(converted.handle_out, current.handle_out)
+        && converted.smooth == current.smooth
+    if unchanged { .None } else { .Some(converted) }
+}
+
+/// A third of the way from `p` to the neighbour `q`.
+fn reach(q: Option<[f64; 2]>, p: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    if q is .Some(there) { gap(there, p) / 3.0 } else { 0.0 }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/path_edit.rs`. Each answers 1; a trap answers 0.
+
+/// `press` is the point and the tolerance. `distance` is what the hit compared, for the tests.
+@export("drb_path_hit")
+pub fn export_hit(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    press: [f64],
+    handles: bool,
+    mut out: [Hit],
+    mut distance: f64,
+) -> i32 needs { doctored.libm.Libm } {
+    let (found, away) = hit(anchors, subpaths, [press[0], press[1]], press[2], handles)
+    out[0] = found
+    distance = away
+    1
+}
+
+@export("drb_path_subpath_at")
+pub fn export_subpath_at(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    at: [f64],
+    mut out: u64,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let index = subpath_at(anchors, subpaths, [at[0], at[1]])
+    found = index.is_some()
+    out = index ?? 0
+    1
+}
+
+/// `held` is the shape's anchors, `anchors` one subpath's and `closed` its record's.
+@export("drb_path_insert")
+pub fn export_insert(
+    mut anchors: [doctored.path_geometry.Anchor],
+    closed: u64,
+    held: u64,
+    segment: u64,
+    t: f64,
+    mut added: [doctored.path_geometry.Anchor],
+    mut found: bool,
+) -> i32 {
+    let anchor = inserting_anchor(mut anchors, closed != 0, held, segment, t)
+    found = anchor.is_some()
+    if anchor is .Some(a) { added[0] = a }
+    1
+}
+
+/// `anchors` is one subpath's; `flags` is 1 for a closed one, with 2 to make a smooth anchor.
+@export("drb_path_convert")
+pub fn export_convert(
+    anchors: [doctored.path_geometry.Anchor],
+    flags: u32,
+    anchor: u64,
+    mut converted: [doctored.path_geometry.Anchor],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let path = doctored.path_geometry.contour(anchors, (flags & 1).to_u64())
+    let answer = converting_anchor(path, anchor, flags & 2 != 0)
+    found = answer.is_some()
+    if answer is .Some(a) { converted[0] = a }
+    1
+}

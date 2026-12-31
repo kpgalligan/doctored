@@ -40,9 +40,11 @@ pub(crate) fn q4(v: f64) -> f32 {
 ///
 /// A magnitude large enough that `v * 1e4` overflows answers infinity rather
 /// than panicking; every caller either clamps into the canvas afterwards or
-/// range-checks and refuses.
+/// range-checks and refuses. It runs in `blood/style_json.blood`.
 pub(crate) fn q4_f64(v: f64) -> f64 {
-    (v * 1e4).round() / 1e4
+    let mut out = 0.0;
+    crate::blood::q4(v, &mut out);
+    out
 }
 
 /// An inclusive clamp range for one numeric key; [`Range::apply`] is the

@@ -1,0 +1,87 @@
+// The window of an artwork component that owns a sample plane, ported from `core/src/artwork_window.rs`, whose module
+// doc has what a window is and the bound. The refusals' sentences are there.
+namespace doctored.artwork_window
+
+/// A validated window: its origin and size in raster pixels.
+@repr(C) @derive(Copy)
+pub struct Window {
+    x: u64
+    y: u64
+    width: u64
+    height: u64
+}
+
+const NOT_INSIDE: i32 = 2
+const TOO_LARGE: i32 = 3
+
+fn inside(origin: i64, size: i64, extent: i64) -> bool {
+    origin >= 0 && size >= 1 && origin.saturating_add(size) <= extent
+}
+
+/// The window's pixel count.
+fn Window.pixels(w: Window) -> u64 { w.width * w.height }
+
+/// Raster pixel `(x, y)`'s index inside the window, row-major, or `None`
+/// outside it. The whole-raster window answers `y·width + x`.
+pub fn Window.at(w: Window, x: u64, y: u64) -> Option<u64> {
+    if x < w.x || y < w.y { return .None }
+    let dx = x - w.x
+    let dy = y - w.y
+    if dx < w.width && dy < w.height { .Some(dy * w.width + dx) } else { .None }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/artwork_window.rs`. A trap answers 0.
+
+/// The window `declared` (x, y, w, h) over a `raster` (width, height);
+/// each pixel holds `per_pixel` samples
+/// (1 for coverage, 4 for intrinsic RGBA8), a component at most `most`. Answers 1, 2 for a window that is
+/// empty or not inside the raster and 3 for one over the bound.
+@export("drb_window_place")
+pub fn export_place(
+    declared: [i64],
+    raster: [u32],
+    per_pixel: u64,
+    most: u64,
+    mut out: [Window],
+) -> i32 {
+    if !inside(declared[0], declared[2], raster[0].to_i64())
+        || !inside(declared[1], declared[3], raster[1].to_i64())
+    {
+        return NOT_INSIDE
+    }
+    let window = Window {
+        x: declared[0].to_u64(),
+        y: declared[1].to_u64(),
+        width: declared[2].to_u64(),
+        height: declared[3].to_u64(),
+    }
+    // Neither product passes 64 bits before it is judged: each side is a u32's.
+    if per_pixel != 0 && window.pixels() > most / per_pixel { return TOO_LARGE }
+    out[0] = window
+    1
+}
+
+/// Answers 1.
+@export("drb_window_at")
+pub fn export_at(window: [Window], x: u64, y: u64, mut out: u64, mut found: bool) -> i32 {
+    let index = window[0].at(x, y)
+    found = index.is_some()
+    out = index ?? 0
+    1
+}
+
+/// The sample and intrinsic-byte totals of a component list's windows, in
+/// order: whether each is intrinsic is in `rgba`. What the caller's buffers must hold exactly.
+/// Answers 1.
+@export("drb_window_totals")
+pub fn export_totals(windows: [Window], rgba: [bool], mut out: [u64]) -> i32 {
+    let samples: u64 = 0
+    let intrinsic: u64 = 0
+    for i in 0..windows.len() {
+        if rgba[i] { intrinsic += windows[i].pixels() * 4 } else { samples += windows[i].pixels() }
+    }
+    out[0] = samples
+    out[1] = intrinsic
+    1
+}

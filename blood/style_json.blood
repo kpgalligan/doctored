@@ -1,0 +1,13 @@
+// The four-decimal quantizer of `core/src/style_json.rs`; the JSON is Rust.
+namespace doctored.style_json
+
+/// Four decimals, the crate's one quantizer (`style_json::q4_f64` has why it is one). A
+/// magnitude large enough that `v * 1e4` overflows answers infinity.
+pub fn q4(v: f64) -> f64 { (v * 1e4).round() / 1e4 }
+
+/// For `core/src/style_json.rs`. Answers 1.
+@export("drb_q4")
+pub fn export_q4(v: f64, mut out: f64) -> i32 {
+    out = q4(v)
+    1
+}

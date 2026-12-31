@@ -2,7 +2,7 @@
 //! (`artwork_coverage::rasterize`, reached through the unchanged
 //! `dr_artwork_path_coverage`), whose row body is itself a y-ordered pair and
 //! interval sweep. The oracle is the retained FULL SCAN,
-//! `artwork_coverage::reference_rasterize` (the pre-13A-6b every-edge-per-row
+//! `common/artwork_coverage_oracle.rs`'s `reference_rasterize` (the pre-13A-6b every-edge-per-row
 //! scan over a row band, running the earlier all-pairs row body): within the
 //! work cap the sweep equals it sample for sample; beyond it (the full scan
 //! refuses with the work-limit sentence) the sweep finishes at the canvas
@@ -30,13 +30,13 @@
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
-use doctored_core::artwork_coverage::reference_rasterize;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_artwork::dr_artwork_path_coverage;
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 
+use crate::artwork_coverage_oracle::reference_rasterize;
 use crate::common;
 use common::probe::*;
 

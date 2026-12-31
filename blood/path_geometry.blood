@@ -1,0 +1,359 @@
+// The Bézier path model's geometry, ported from `core/src/path_geometry.rs`, whose module doc has the model, its
+// JSON, the quantization, the caps and the segments' numbering. The JSON, the refusals' sentences and the shape
+// itself are Rust's.
+//
+// THE SHAPE HERE is the records it crosses as: every anchor of every subpath in one slice, and one `Subpath` each
+// that counts its own. `contour` cuts a subpath's anchors out.
+namespace doctored.path_geometry
+
+/// The most anchors one shape may hold.
+pub const MAX_PATH_ANCHORS: u64 = 32_768
+/// The largest magnitude a coordinate may have.
+const MAX_COORDINATE: f64 = 1_000_000.0
+/// The finest flatten tolerance, in pixels: `artwork_coverage`'s own
+/// flatness. A smaller request is flattened at this.
+pub const MIN_FLATTEN_TOLERANCE: f64 = 1.0 / 4096.0
+
+/// One anchor: its point and the two handles of the segments that meet at it.
+@repr(C) @derive(Copy)
+pub struct Anchor {
+    pub point: [f64; 2]
+    /// The second control point of the segment ARRIVING at this anchor.
+    pub handle_in: [f64; 2]
+    /// The first control point of the segment LEAVING this anchor.
+    pub handle_out: [f64; 2]
+    /// An editing hint, 0 or 1: the host keeps the two handles collinear.
+    pub smooth: u64
+}
+
+/// A corner anchor: both handles on the point.
+pub fn Anchor.corner(point: [f64; 2]) -> Anchor {
+    Anchor { point, handle_in: point, handle_out: point, smooth: 0 }
+}
+
+/// One contour: how many of the shape's anchors are its own, after the contours' before it.
+@repr(C) @derive(Copy)
+pub struct Subpath {
+    pub count: u64
+    pub closed: u64
+}
+
+/// One contour's anchors.
+@derive(Copy)
+pub struct Contour {
+    pub anchors: view [Anchor]
+    pub closed: bool
+}
+
+/// The contour of one subpath's anchors; `closed` is its record's.
+pub fn contour(anchors: view [Anchor], closed: u64) -> Contour from { anchors } {
+    Contour { anchors, closed: closed != 0 }
+}
+
+pub fn lerp(a: [f64; 2], b: [f64; 2], t: f64) -> [f64; 2] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// Whether the segment between two anchors is a straight line: both handles
+/// sit on their points. `commands` draws it with a line verb.
+pub fn is_line(a: Anchor, b: Anchor) -> bool {
+    doctored.artwork_coverage.same(a.handle_out, a.point)
+        && doctored.artwork_coverage.same(b.handle_in, b.point)
+}
+
+/// How many segments the subpath has (the module doc's rule).
+pub fn Contour.segment_count(c: Contour) -> u64 {
+    let n = c.anchors.len
+    if n == 0 { return 0 }
+    if n == 1 && c.closed {
+        let only = c.anchors[0]
+        let loops = !doctored.artwork_coverage.same(only.handle_out, only.point)
+            || !doctored.artwork_coverage.same(only.handle_in, only.point)
+        return if loops { 1 } else { 0 }
+    }
+    if c.closed { n } else { n - 1 }
+}
+
+/// The two anchors segment `index` joins, `index` below `segment_count`.
+pub fn Contour.segment(c: Contour, index: u64) -> (Anchor, Anchor) {
+    (c.anchors[index], c.anchors[(index + 1) % c.anchors.len])
+}
+
+/// A coordinate as the model stores it: quantized, with `-0.0` folded into
+/// `0.0` so the printed form has one spelling.
+pub fn stored(v: f64) -> f64 {
+    let q = doctored.style_json.q4(v)
+    if q == 0.0 { 0.0 } else { q }
+}
+
+/// A MAPPED coordinate as the model stores it. A map can send a point past
+/// the coordinate wall or, for a projective map, to no finite value at all; a
+/// path is never dropped, so such a coordinate is put on the wall (0 for a
+/// NaN). This is float safety at ±1,000,000 px, not a clamp into the canvas.
+fn stored_mapped(v: f64) -> f64 {
+    if v.is_nan() { return 0.0 }
+    stored(std.f64.clamp(v, -MAX_COORDINATE, MAX_COORDINATE))
+}
+
+pub fn stored_point(p: [f64; 2]) -> [f64; 2] { [stored(p[0]), stored(p[1])] }
+
+const TOO_MANY_SUBPATHS: i32 = 2
+const OPS_MISMATCH: i32 = 3
+const EMPTY_SUBPATH: i32 = 4
+const TOO_MANY_ANCHORS: i32 = 5
+const OUTSIDE: i32 = 6
+
+/// Why this shape may not be stored, as `core/src/path_geometry.rs`'s `refusal` words it, or 1. `held` is
+/// how many operations it holds, −1 for none.
+fn refusal(anchors: [Anchor], subpaths: [Subpath], held: i64) -> i32 {
+    if subpaths.len() > doctored.artwork_ops_coverage.MAX_SUBPATHS { return TOO_MANY_SUBPATHS }
+    if held >= 0 && held.to_u64() != subpaths.len() { return OPS_MISMATCH }
+    for s in subpaths { if s.count == 0 { return EMPTY_SUBPATH } }
+    if anchors.len() > MAX_PATH_ANCHORS { return TOO_MANY_ANCHORS }
+    for a in anchors {
+        if !inside(a.point) || !inside(a.handle_in) || !inside(a.handle_out) { return OUTSIDE }
+    }
+    1
+}
+
+fn inside(p: [f64; 2]) -> bool {
+    p[0].is_finite() && stored(p[0]).abs() <= MAX_COORDINATE
+        && p[1].is_finite() && stored(p[1]).abs() <= MAX_COORDINATE
+}
+
+/// The FILL outline as `artwork_coverage`'s verbs (0 move, 1 line, 3
+/// cubic, 4 close) and their points, shifted so `origin` becomes (0, 0).
+/// A segment whose two handles sit on their points is a line. Every
+/// subpath ends with a close: a closed one after its closing segment, an
+/// open one in place of it (the straight closure a fill uses).
+fn commands(
+    anchors: [Anchor],
+    subpaths: [Subpath],
+    origin: [f64; 2],
+    mut verbs: Vec<u8>,
+    mut points: Vec<[f64; 2]>,
+) {
+    let from: u64 = 0
+    for s in subpaths {
+        let path = contour(anchors[from..from + s.count], s.closed)
+        from += s.count
+        if s.count == 0 { continue }
+        verbs.push(0)
+        points.push(shifted(path.anchors[0].point, origin))
+        // A one-anchor closed subpath has a closing segment only when
+        // a handle makes it a loop.
+        for index in 0..path.segment_count() {
+            let (a, b) = path.segment(index)
+            if is_line(a, b) {
+                verbs.push(1)
+                points.push(shifted(b.point, origin))
+            } else {
+                verbs.push(3)
+                points.push(shifted(a.handle_out, origin))
+                points.push(shifted(b.handle_in, origin))
+                points.push(shifted(b.point, origin))
+            }
+        }
+        verbs.push(4)
+    }
+}
+
+fn shifted(p: [f64; 2], origin: [f64; 2]) -> [f64; 2] { [p[0] - origin[0], p[1] - origin[1]] }
+
+/// The box `[min x, min y, max x, max y]` of every point and handle — the
+/// control hull, which contains the curve. `None` for an empty shape.
+pub fn bounds(anchors: [Anchor]) -> Option<[f64; 4]> {
+    if anchors.len() == 0 { return .None }
+    let first = anchors[0].point
+    let b: [f64; 4] = [first[0], first[1], first[0], first[1]]
+    for a in anchors {
+        let corners: [[f64; 2]; 3] = [a.point, a.handle_in, a.handle_out]
+        for p in corners {
+            b[0] = doctored.float.min64(b[0], p[0])
+            b[1] = doctored.float.min64(b[1], p[1])
+            b[2] = doctored.float.max64(b[2], p[0])
+            b[3] = doctored.float.max64(b[3], p[1])
+        }
+    }
+    .Some(b)
+}
+
+/// How a shape is filled: under which rule, and by which operations it holds, if it holds any.
+@derive(Copy)
+pub struct Fill {
+    pub even_odd: bool
+    pub held: bool
+}
+
+/// The shape's FILL as u16 area coverage over the window of `size`
+/// whose top-left pixel is canvas pixel `origin`, into the row-major `output`:
+/// 65535 is a wholly covered pixel. It is `artwork_coverage.rasterize`
+/// over `commands` under the shape's fill rule — the crate's one
+/// coverage rasterizer — or, for a shape holding operations,
+/// `artwork_ops_coverage.rasterize_ops` over the same commands. An empty shape covers nothing.
+pub fn coverage(
+    anchors: [Anchor],
+    subpaths: [Subpath],
+    ops: [u8],
+    fill: Fill,
+    origin: [i32; 2],
+    size: [u32; 2],
+    mut output: [u16],
+    job: doctored.job.JobContext,
+)
+    needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused }
+{
+    let verbs: Vec<u8> = []
+    let points: Vec<[f64; 2]> = []
+    commands(anchors, subpaths, [origin[0].to_f64(), origin[1].to_f64()], mut verbs, mut points)
+    if fill.held {
+        doctored.artwork_ops_coverage.rasterize_ops(
+            verbs,
+            points,
+            ops,
+            size,
+            fill.even_odd,
+            mut output,
+            job,
+            { _, _ => {} },
+        )?
+    } else {
+        doctored.artwork_coverage.rasterize(
+            verbs,
+            points,
+            size,
+            fill.even_odd,
+            mut output,
+            job,
+            { _, _ => {} },
+        )?
+    }
+}
+
+/// Each sample cut at one half: 32768 and above is
+/// 65535, anything less 0.
+fn harden(mut coverage: [u16]) {
+    for i in 0..coverage.len() { coverage[i] = if coverage[i] >= 32768 { 65535 } else { 0 } }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/path_geometry.rs`. A trap answers 0; each answers 1 unless it says more.
+
+@export("drb_path_stored")
+pub fn export_stored(v: f64, mut out: f64) -> i32 {
+    out = stored(v)
+    1
+}
+
+/// Every point and handle as the model stores it.
+@export("drb_path_store")
+pub fn export_store(mut anchors: [Anchor]) -> i32 {
+    for a in mut anchors {
+        a.point = stored_point(a.point)
+        a.handle_in = stored_point(a.handle_in)
+        a.handle_out = stored_point(a.handle_out)
+    }
+    1
+}
+
+/// Every mapped point and handle as the model stores it.
+@export("drb_path_store_mapped")
+pub fn export_store_mapped(mut points: [[f64; 2]]) -> i32 {
+    for p in mut points { p = [stored_mapped(p[0]), stored_mapped(p[1])] }
+    1
+}
+
+/// Every point and handle through the affine `m = [a, b, c, d, tx, ty]` (`x' = a·x + c·y + tx`,
+/// `y' = b·x + d·y + ty`), as the model stores it.
+@export("drb_path_transform")
+pub fn export_transform(m: [f64], mut anchors: [Anchor]) -> i32 {
+    for a in mut anchors {
+        a.point = through(m, a.point)
+        a.handle_in = through(m, a.handle_in)
+        a.handle_out = through(m, a.handle_out)
+    }
+    1
+}
+
+fn through(m: [f64], p: [f64; 2]) -> [f64; 2] {
+    [
+        stored_mapped(m[0] * p[0] + m[2] * p[1] + m[4]),
+        stored_mapped(m[1] * p[0] + m[3] * p[1] + m[5]),
+    ]
+}
+
+/// Answers 1 or why the shape is refused (`refusal`).
+@export("drb_path_refusal")
+pub fn export_refusal(anchors: [Anchor], subpaths: [Subpath], held: i64) -> i32 {
+    refusal(anchors, subpaths, held)
+}
+
+/// `counts` are each subpath's segments.
+@export("drb_path_segment_counts")
+pub fn export_segment_counts(anchors: [Anchor], subpaths: [Subpath], mut counts: [u64]) -> i32 {
+    let from: u64 = 0
+    for i in 0..subpaths.len() {
+        counts[i] = contour(anchors[from..from + subpaths[i].count], subpaths[i].closed).segment_count()
+        from += subpaths[i].count
+    }
+    1
+}
+
+/// The verbs and points go to `context`, a `Lists`: its bytes and its points. Answers 2 when the host refused them.
+@export("drb_path_commands")
+pub fn export_commands(anchors: [Anchor], subpaths: [Subpath], origin: [f64], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let verbs: Vec<u8> = []
+    let points: Vec<[f64; 2]> = []
+    commands(anchors, subpaths, [origin[0], origin[1]], mut verbs, mut points)
+    try {
+        doctored.source.lists(context, verbs, [], [], points)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_path_bounds")
+pub fn export_bounds(anchors: [Anchor], mut out: [f64], mut found: bool) -> i32 {
+    let b = bounds(anchors)
+    found = b.is_some()
+    if b is .Some(v) { for k in 0..4 { out[k] = v[k] } }
+    1
+}
+
+/// `rule` is 1 for even-odd, with 2 for a shape holding `ops`, with 4 for a hard edge. `output` is the window's
+/// plane, or empty where Rust could not allocate it. Answers 1, 2 when cancelled or an `artwork_coverage.Refused`'s
+/// reason.
+@export("drb_path_coverage")
+pub fn export_coverage(
+    anchors: [Anchor],
+    subpaths: [Subpath],
+    ops: [u8],
+    rule: u32,
+    origin: [i32],
+    size: [u32],
+    mut output: [u16],
+    job: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    let fill = Fill { even_odd: rule & 1 != 0, held: rule & 2 != 0 }
+    try {
+        coverage(
+            anchors,
+            subpaths,
+            ops,
+            fill,
+            [origin[0], origin[1]],
+            [size[0], size[1]],
+            mut output,
+            doctored.job.JobContext { host: job },
+        )?
+        if rule & 4 != 0 { harden(mut output) }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.artwork_coverage.Refused { why } => why,
+    }
+}

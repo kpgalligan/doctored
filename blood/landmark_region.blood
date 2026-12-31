@@ -1,0 +1,337 @@
+// Landmark regions, ported from `core/src/landmark_region.rs`, whose module doc has the request, the curve, the
+// coverage and what degenerate input covers: smooth u16 coverage of regions described by point loops. The request's
+// JSON, its caps, the refusals' sentences and the planes, whose allocation may fail, are there.
+namespace doctored.landmark_region
+
+/// Points closer than this, in pixels, are one point: far below anything a
+/// detector resolves, and far enough above zero that every knot interval of
+/// the spline (its square root, 1e-3) is a safe divisor.
+const MERGE_DISTANCE: f64 = 1e-6
+
+/// One loop of a region, counting its own of the request's points: a closed outline, or, `banded`, an open
+/// line whose region is the band of `half_width` around it.
+@repr(C) @derive(Copy)
+pub struct Loop {
+    count: u64
+    banded: u64
+    half_width: f64
+}
+
+/// One region: `include × clip × (1 − exclude)`, each list a union, counting its loops in that
+/// order: `include`, `exclude`, `clip`.
+@repr(C) @derive(Copy)
+pub struct Landmarks {
+    include: u64
+    exclude: u64
+    clip: u64
+}
+
+/// The product of two u16 coverages, rounded to nearest — the convention of
+/// every coverage product in the crate (`scoped_auto::mul` is the same
+/// expression; `ffi_path::dr_path_coverage`'s clip uses this one).
+fn product(a: u16, b: u16) -> u16 { ((a.to_u64() * b.to_u64() + 32767) / 65535).to_u16() }
+
+fn distance(a: [f64; 2], b: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.hypot(a[0] - b[0], a[1] - b[1])
+}
+
+/// The points with each one closer than `MERGE_DISTANCE` to the last kept
+/// one dropped; `cyclic` also drops trailing points that close onto the first.
+fn merged(points: [[f64; 2]], cyclic: bool) -> Vec<[f64; 2]> needs { doctored.libm.Libm } {
+    let out: Vec<[f64; 2]> = Vec.with_capacity(points.len())
+    for p in points {
+        let n = out.len()
+        if n == 0 || distance(p, out[n - 1]) >= MERGE_DISTANCE { out.push(p) }
+    }
+    if cyclic {
+        while out.len() > 1 && distance(out[0], out[out.len() - 1]) < MERGE_DISTANCE {
+            out.truncate(out.len() - 1)
+        }
+    }
+    out
+}
+
+/// Twice the signed (shoelace) area of the closed polygon through `points`.
+fn signed_area2(points: [[f64; 2]]) -> f64 {
+    let n = points.len()
+    let sum: f64 = -0.0
+    for i in 0..n {
+        let a = points[i]
+        let b = points[(i + 1) % n]
+        sum += a[0] * b[1] - b[0] * a[1]
+    }
+    sum
+}
+
+/// The closed outline of the band of `half_width` around the open line
+/// through `points`: each point offset by `half_width` along its normal —
+/// the normal of the central difference `P[i+1] − P[i−1]`, one-sided at the
+/// two ends — the `+` side in order, then the `−` side reversed. Points must
+/// be pairwise distinct from their neighbours (two at least); a central
+/// difference of zero (a line doubling straight back) falls back to the
+/// forward one.
+fn band_outline(points: [[f64; 2]], half_width: f64) -> Vec<[f64; 2]> needs { doctored.libm.Libm } {
+    let n = points.len()
+    if n < 2 { return [] }
+    let normals: Vec<[f64; 2]> = Vec.with_capacity(n)
+    for i in 0..n { normals.push(normal(points, i)) }
+    let outline: Vec<[f64; 2]> = Vec.with_capacity(2 * n)
+    for i in 0..n {
+        outline.push([
+            points[i][0] + half_width * normals[i][0],
+            points[i][1] + half_width * normals[i][1],
+        ])
+    }
+    for k in 0..n {
+        let i = n - 1 - k
+        outline.push([
+            points[i][0] - half_width * normals[i][0],
+            points[i][1] - half_width * normals[i][1],
+        ])
+    }
+    outline
+}
+
+/// `band_outline`'s normal at point `i`.
+fn normal(points: [[f64; 2]], i: u64) -> [f64; 2] needs { doctored.libm.Libm } {
+    let n = points.len()
+    let before = points[if i > 0 { i - 1 } else { 0 }]
+    let after = points[std.num.min(i + 1, n - 1)]
+    let t: [f64; 2] = [after[0] - before[0], after[1] - before[1]]
+    let length = doctored.libm.Libm.hypot(t[0], t[1])
+    if length < MERGE_DISTANCE {
+        let from = if i + 1 < n { i } else { i - 1 }
+        let a = points[from]
+        let b = points[from + 1]
+        t = [b[0] - a[0], b[1] - a[1]]
+        length = doctored.float.max64(doctored.libm.Libm.hypot(t[0], t[1]), MERGE_DISTANCE)
+    }
+    [-t[1] / length, t[0] / length]
+}
+
+/// The closed centripetal Catmull–Rom spline through `points` (in order,
+/// wrapping) as a closed subpath of cubic anchors, one per point, added to `anchors`. Segment
+/// `P1 → P2`, with neighbours `P0` and `P3`, has knot intervals
+/// `dᵢ = |Pᵢ₊₁ − Pᵢ|^½` and end tangents (per unit knot)
+/// `M1 = (P1−P0)/d0 − (P2−P0)/(d0+d1) + (P2−P1)/d1` and
+/// `M2 = (P2−P1)/d1 − (P3−P1)/(d1+d2) + (P3−P2)/d2`, which are the ends of
+/// the Barry–Goldman pyramid's derivative; over an interval of length `d1`
+/// the Bézier handles are `P1 + M1·d1/3` and `P2 − M2·d1/3`. Points must be
+/// distinct from their cyclic neighbours (every `dᵢ` positive); fewer than
+/// three add none.
+fn spline_subpath(points: [[f64; 2]], mut anchors: Vec<doctored.path_geometry.Anchor>)
+    needs { doctored.libm.Libm }
+{
+    let n = points.len()
+    if n < 3 { return }
+    // d[i] is the knot interval of segment i → i + 1.
+    let d: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n { d.push(distance(points[i], points[(i + 1) % n]).sqrt()) }
+    for i in 0..n {
+        // The tangent at point i, between segments i − 1 and i.
+        let last = (i + n - 1) % n
+        let p0 = points[last]
+        let p = points[i]
+        let p2 = points[(i + 1) % n]
+        let d0 = d[last]
+        let d1 = d[i]
+        let m: [f64; 2] = [0.0, 0.0]
+        for k in 0..2 {
+            m[k] = (p[k] - p0[k]) / d0 - (p2[k] - p0[k]) / (d0 + d1) + (p2[k] - p[k]) / d1
+        }
+        let before = d0 / 3.0
+        let after = d1 / 3.0
+        anchors.push(doctored.path_geometry.Anchor {
+            point: p,
+            handle_in: [p[0] - m[0] * before, p[1] - m[1] * before],
+            handle_out: [p[0] + m[0] * after, p[1] + m[1] * after],
+            smooth: 1,
+        })
+    }
+}
+
+/// The nonzero union of a list's loops, those that are not degenerate (the module doc).
+struct Shape {
+    anchors: Vec<doctored.path_geometry.Anchor>
+    subpaths: Vec<doctored.path_geometry.Subpath>
+}
+
+/// Adds the subpath of the loop `own`, unless it is degenerate.
+fn Shape.add_loop(mut s: Shape, own: [[f64; 2]], l: Loop) needs { doctored.libm.Libm } {
+    let points: Vec<[f64; 2]> = []
+    if l.banded != 0 {
+        let line = merged(own, false)
+        if line.len() < 2 { return }
+        points = merged(band_outline(line, l.half_width), true)
+    } else {
+        points = merged(own, true)
+    }
+    if points.len() < 3 { return }
+    if signed_area2(points) < 0.0 { points.reverse() }
+    let before = s.anchors.len()
+    spline_subpath(points, mut s.anchors)
+    s.subpaths.push(doctored.path_geometry.Subpath { count: s.anchors.len() - before, closed: 1 })
+}
+
+/// The shape of `loops`, whose points start at `at`, which moves past them; one of no subpath when every
+/// loop is degenerate (or the list is empty).
+fn list_shape(points: [[f64; 2]], loops: [Loop], mut at: u64) -> Shape needs { doctored.libm.Libm } {
+    let shape = Shape { anchors: [], subpaths: [] }
+    for l in loops {
+        shape.add_loop(points[at..at + l.count], l)
+        at += l.count
+    }
+    shape
+}
+
+/// The integer box `[x0, y0, x1, y1]` of the shape's control points clipped
+/// to the canvas, or `None` when it covers no pixel of it.
+fn window(anchors: [doctored.path_geometry.Anchor], size: [u32; 2]) -> Option<[u32; 4]> {
+    let .Some(b) = doctored.path_geometry.bounds(anchors) else { return .None }
+    let x0 = std.f64.clamp(b[0].floor(), 0.0, size[0].to_f64()).to_u32()
+    let x1 = std.f64.clamp(b[2].ceil(), 0.0, size[0].to_f64()).to_u32()
+    let y0 = std.f64.clamp(b[1].floor(), 0.0, size[1].to_f64()).to_u32()
+    let y1 = std.f64.clamp(b[3].ceil(), 0.0, size[1].to_f64()).to_u32()
+    if x1 > x0 && y1 > y0 { .Some([x0, y0, x1, y1]) } else { .None }
+}
+
+/// The nonzero coverage of `shape` over the window `at` into `plane`, whose first pixels are the window's; an empty
+/// one is a plane Rust could not allocate.
+fn covered(shape: Shape, at: [u32; 4], mut plane: [u16], job: doctored.job.JobContext)
+    needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused }
+{
+    let size: [u32; 2] = [at[2] - at[0], at[3] - at[1]]
+    let n = std.num.min(size[0].to_u64() * size[1].to_u64(), plane.len())
+    doctored.path_geometry.coverage(
+        shape.anchors,
+        shape.subpaths,
+        [],
+        doctored.path_geometry.Fill { even_odd: false, held: false },
+        [at[0].to_i32(), at[1].to_i32()],
+        size,
+        mut plane[0..n],
+        job,
+    )?
+}
+
+/// The u16 coverage (65535 = covered) of `regions` over a canvas of `size`, row-major, into `output`, which comes as
+/// zeros: the per-sample max of each region's
+/// `include × clip × (65535 − exclude)` (the module doc). An empty list
+/// covers nothing. Fails for the rasterizer's own
+/// refusals (its edge and work caps) or a cancellation. `plane` and `other` have room for the canvas.
+fn landmark_coverage(
+    points: [[f64; 2]],
+    loops: [Loop],
+    regions: [Landmarks],
+    size: [u32; 2],
+    mut plane: [u16],
+    mut other: [u16],
+    mut output: [u16],
+    whole: doctored.job.JobContext,
+)
+    needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused }
+{
+    let count = std.num.max(regions.len(), 1).to_f64()
+    let from: u64 = 0
+    let at: u64 = 0
+    for index in 0..regions.len() {
+        whole.check()?
+        let job = whole.range(index.to_f64() / count, (index + 1).to_f64() / count)
+        let r = regions[index]
+        let include = list_shape(points, loops[from..from + r.include], mut at)
+        from += r.include
+        let exclude = list_shape(points, loops[from..from + r.exclude], mut at)
+        from += r.exclude
+        let clip = list_shape(points, loops[from..from + r.clip], mut at)
+        from += r.clip
+        if include.subpaths.len() == 0 { continue }
+        let .Some(area) = window(include.anchors, size) else { continue }
+        if r.clip > 0 && clip.subpaths.len() == 0 { continue }
+        let w = (area[2] - area[0]).to_u64()
+        let h = (area[3] - area[1]).to_u64()
+        covered(include, area, mut plane, job.range(0.0, 1.0 / 3.0))?
+        if r.clip > 0 {
+            covered(clip, area, mut other, job.range(1.0 / 3.0, 2.0 / 3.0))?
+            for i in 0..w * h { plane[i] = product(plane[i], other[i]) }
+        }
+        if exclude.subpaths.len() > 0 {
+            covered(exclude, area, mut other, job.range(2.0 / 3.0, 1.0))?
+            for i in 0..w * h { plane[i] = product(plane[i], 65535 - other[i]) }
+        }
+        for row in 0..h {
+            let start = (area[1].to_u64() + row) * size[0].to_u64() + area[0].to_u64()
+            for x in 0..w { output[start + x] = std.num.max(output[start + x], plane[row * w + x]) }
+        }
+    }
+    whole.check()?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/landmark_region.rs`. A trap answers 0; each answers 1 unless it says more.
+
+/// `out` is `product` of itself and `by`, sample for sample.
+@export("drb_coverage_product")
+pub fn export_product(mut out: [u16], by: [u16]) -> i32 {
+    for i in 0..out.len() { out[i] = product(out[i], by[i]) }
+    1
+}
+
+/// The outline goes to `context`, a `Lists`: its points. Answers 2 when the host refused them.
+@export("drb_landmark_band")
+pub fn export_band(points: [[f64; 2]], half_width: f64, context: u64) -> i32
+    needs { doctored.libm.Libm, doctored.source.Source }
+{
+    try {
+        doctored.source.lists(context, [], [], [], band_outline(points, half_width))?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `out` has an anchor for each point; `count` is how many are written, all or none.
+@export("drb_landmark_spline")
+pub fn export_spline(
+    points: [[f64; 2]],
+    mut out: [doctored.path_geometry.Anchor],
+    mut count: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    let anchors: Vec<doctored.path_geometry.Anchor> = []
+    spline_subpath(points, mut anchors)
+    count = anchors.len()
+    for i in 0..count { out[i] = anchors[i] }
+    1
+}
+
+/// `points` are the loops' in order, `loops` the regions'. `plane`, `other` and `output` are each the canvas's, or
+/// empty where Rust could not allocate one. Answers 1, 2 when cancelled or an `artwork_coverage.Refused`'s reason.
+@export("drb_landmark_coverage")
+pub fn export_coverage(
+    points: [[f64; 2]],
+    loops: [Loop],
+    regions: [Landmarks],
+    size: [u32],
+    mut plane: [u16],
+    mut other: [u16],
+    mut output: [u16],
+    job: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    try {
+        landmark_coverage(
+            points,
+            loops,
+            regions,
+            [size[0], size[1]],
+            mut plane,
+            mut other,
+            mut output,
+            doctored.job.JobContext { host: job },
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.artwork_coverage.Refused { why } => why,
+    }
+}

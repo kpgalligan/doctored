@@ -1,6 +1,70 @@
-// The one distance to a segment, ported from `core/src/artwork_coverage.rs`; the outlines and their
-// coverage are Rust.
+// The analytic area coverage of an outline, ported from `core/src/artwork_coverage.rs`, whose module doc has the
+// active-edge sweep, its x-clusters, the charge and why the samples are exact. The refusals' sentences and the plane
+// the samples are written to, whose allocation may fail, are there.
 namespace doctored.artwork_coverage
+
+pub const MAX_PATH_POINTS: u64 = 262_144
+/// The flattened outline's edge bound, and each row's breakpoint bound
+/// (`core/src/artwork_coverage.rs` has why it is this).
+const MAX_PATH_EDGES: u64 = 524_288
+/// The work one `rasterize` call may charge (`charge`): the window's pixel
+/// count up front, then each visited row's active edges and the row body's
+/// pair and interval terms (module doc, MONOTONICITY).
+const MAX_SCAN_WORK: u64 = 256_000_000
+/// The largest coordinate magnitude an outline point may have (`core/src/outline_limits.rs`).
+pub const MAX_OUTLINE_COORDINATE: f64 = 1e9
+
+/// Why an outline is refused, as `core/src/artwork_coverage.rs`'s `refused` words it.
+@derive(Copy)
+pub struct Refused { pub why: i32 }
+
+pub const BOUNDS: i32 = 3
+pub const UNKNOWN_COMMAND: i32 = 4
+pub const POINT_COUNT: i32 = 5
+pub const NEEDS_MOVE: i32 = 6
+pub const UNUSED_POINTS: i32 = 7
+const EDGE_LIMIT: i32 = 8
+const SUBDIVISION_LIMIT: i32 = 9
+const WORK_LIMIT: i32 = 10
+const BREAK_LIMIT: i32 = 11
+/// The plane for the samples was not allocated.
+pub const NO_PLANE: i32 = 12
+
+pub fn refuse(why: i32) fails { Refused } { fail Refused { why } }
+
+fn midpoint(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
+}
+
+pub fn same(a: [f64; 2], b: [f64; 2]) -> bool { a[0] == b[0] && a[1] == b[1] }
+
+/// The flattened outline under construction: its edges and, beside each, its
+/// tag. By loop (`outline`), the tag is the index of the CLOSED LOOP the edge
+/// belongs to — a new index at every move and after every close, the
+/// implicit close belonging to its own loop. By subpath
+/// (`outline_by_subpath`), it is the moves seen before the edge less one, so
+/// a close starts no new index and the implicit close at a move belongs to
+/// the subpath it closes.
+pub struct Outline {
+    pub edges: Vec<[[f64; 2]; 2]>
+    pub tags: Vec<u32>
+    current: u32
+    pub moves: u32
+    by_subpath: bool
+}
+
+fn edge(mut outline: Outline, a: [f64; 2], b: [f64; 2]) fails { Refused } {
+    if outline.edges.len() >= MAX_PATH_EDGES { refuse(EDGE_LIMIT)? }
+    if !same(a, b) && a[1] != b[1] {
+        outline.edges.push([a, b])
+        let tag = if outline.by_subpath {
+            if outline.moves > 0 { outline.moves - 1 } else { 0 }
+        } else {
+            outline.current
+        }
+        outline.tags.push(tag)
+    }
+}
 
 /// From `p` to the segment `a`–`b`.
 pub fn distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
@@ -15,9 +79,741 @@ pub fn distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 needs { doctored.l
     doctored.libm.Libm.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
 }
 
-/// For `core/src/artwork_coverage.rs`: `points` are `p`, `a` and `b`. Answers 1.
+fn cubic(mut edges: Outline, p: [[f64; 2]; 4], depth: u32, job: doctored.job.JobContext)
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled, Refused }
+{
+    job.every(edges.edges.len())?
+    let away = doctored.float.max64(distance(p[1], p[0], p[3]), distance(p[2], p[0], p[3]))
+    if away <= 1.0 / 4096.0 {
+        edge(mut edges, p[0], p[3])?
+        return
+    }
+    if depth >= 20 { refuse(SUBDIVISION_LIMIT)? }
+    let a = midpoint(p[0], p[1])
+    let b = midpoint(p[1], p[2])
+    let c = midpoint(p[2], p[3])
+    let d = midpoint(a, b)
+    let e = midpoint(b, c)
+    let f = midpoint(d, e)
+    cubic(mut edges, [p[0], a, d, f], depth + 1, job)?
+    cubic(mut edges, [f, e, c, p[3]], depth + 1, job)?
+}
+
+/// A quadratic from `a` with control `p` to `q`, raised to a cubic: its two controls.
+pub fn raised(a: [f64; 2], p: [f64; 2], q: [f64; 2]) -> [[f64; 2]; 2] {
+    [
+        [a[0] + (p[0] - a[0]) * 2.0 / 3.0, a[1] + (p[1] - a[1]) * 2.0 / 3.0],
+        [q[0] + (p[0] - q[0]) * 2.0 / 3.0, q[1] + (p[1] - q[1]) * 2.0 / 3.0],
+    ]
+}
+
+/// Whether an outline is too long or has a point no raster is drawn from.
+pub fn exceeds_bounds(commands: [u8], points: [[f64; 2]]) -> bool {
+    if commands.len() > MAX_PATH_POINTS || points.len() > MAX_PATH_POINTS { return true }
+    for p in points {
+        for v in p {
+            if !v.is_finite() || v.abs() > MAX_OUTLINE_COORDINATE { return true }
+        }
+    }
+    false
+}
+
+/// How many points `command` takes.
+pub fn arity(command: u8) -> u64 fails { Refused } {
+    match command {
+        0 | 1 => 1,
+        2 => 2,
+        3 => 3,
+        4 => 0,
+        _ => {
+            refuse(UNKNOWN_COMMAND)?
+            0
+        },
+    }
+}
+
+/// Verbs 0 move, 1 line, 2 quadratic, 3 cubic, 4 close. Points are already in
+/// output pixel coordinates. Nonfinite/excessive geometry refuses before work.
+/// The edges, beside each its closed loop's index.
+fn outline(commands: [u8], points: [[f64; 2]], job: doctored.job.JobContext) -> Outline
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled, Refused }
+{
+    walk(commands, points, false, job)?
+}
+
+/// `outline`'s one walk, tagging each edge by its SUBPATH instead (the
+/// moves seen before it, less one). `artwork_ops_coverage` folds the subpaths by these.
+pub fn outline_by_subpath(commands: [u8], points: [[f64; 2]], job: doctored.job.JobContext) -> Outline
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled, Refused }
+{
+    walk(commands, points, true, job)?
+}
+
+/// The flattening walk `outline` and `outline_by_subpath` share, tagging
+/// by loop or by subpath (`Outline`).
+fn walk(commands: [u8], points: [[f64; 2]], by_subpath: bool, job: doctored.job.JobContext) -> Outline
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled, Refused }
+{
+    if exceeds_bounds(commands, points) { refuse(BOUNDS)? }
+    let edges = Outline { edges: [], tags: [], current: 0, moves: 0, by_subpath }
+    let index: u64 = 0
+    // The pen and its subpath's start, once there is a move.
+    let moved = false
+    let start: [f64; 2] = [0.0, 0.0]
+    let current: [f64; 2] = [0.0, 0.0]
+    for command in commands {
+        job.check()?
+        let n = arity(command)?
+        let end = index + n
+        if end > points.len() { refuse(POINT_COUNT)? }
+        let p = points[index..end]
+        if command != 0 && !moved { refuse(NEEDS_MOVE)? }
+        match command {
+            0 => {
+                if moved { edge(mut edges, current, start)? }
+                edges.current += 1
+                edges.moves += 1
+                start = p[0]
+                current = start
+                moved = true
+            },
+            1 => {
+                edge(mut edges, current, p[0])?
+                current = p[0]
+            },
+            2 => {
+                let c = raised(current, p[0], p[1])
+                cubic(mut edges, [current, c[0], c[1], p[1]], 0, job)?
+                current = p[1]
+            },
+            3 => {
+                cubic(mut edges, [current, p[0], p[1], p[2]], 0, job)?
+                current = p[2]
+            },
+            _ => {
+                edge(mut edges, current, start)?
+                edges.current += 1
+                current = start
+            },
+        }
+        index = end
+    }
+    if index != points.len() { refuse(UNUSED_POINTS)? }
+    if moved { edge(mut edges, current, start)? }
+    edges
+}
+
+pub fn span(left: f64, right: f64, weight: f64, width: u64, mut ends: [f64], mut fills: [f64]) {
+    let a = std.f64.clamp(left, 0.0, width.to_f64())
+    let b = std.f64.clamp(right, 0.0, width.to_f64())
+    if b <= a { return }
+    let first = a.floor().to_u64()
+    let last = b.ceil().to_u64() - 1
+    if first == last {
+        ends[first] += (b - a) * weight
+        return
+    }
+    ends[first] += (first.to_f64() + 1.0 - a) * weight
+    ends[last] += (b - last.to_f64()) * weight
+    if first + 1 < last {
+        fills[first + 1] += weight
+        fills[last] -= weight
+    }
+}
+
+pub fn charge(mut work: u64, amount: u64) fails { Refused } {
+    work = work.saturating_add(amount)
+    if work > MAX_SCAN_WORK { refuse(WORK_LIMIT)? }
+}
+
+pub fn x_at(e: [[f64; 2]; 2], y: f64) -> f64 {
+    e[0][0] + (y - e[0][1]) * (e[1][0] - e[0][0]) / (e[1][1] - e[0][1])
+}
+
+pub fn min_y(e: [[f64; 2]; 2]) -> f64 { doctored.float.min64(e[0][1], e[1][1]) }
+
+pub fn max_y(e: [[f64; 2]; 2]) -> f64 { doctored.float.max64(e[0][1], e[1][1]) }
+
+/// 1 for an edge that runs down, −1 for one that runs up.
+pub fn direction(e: [[f64; 2]; 2]) -> i32 { if e[1][1] > e[0][1] { 1 } else { -1 } }
+
+pub fn add_break(mut breaks: Vec<f64>, y: f64, top: f64, bottom: f64) fails { Refused } {
+    if y > top && y < bottom {
+        if breaks.len() >= MAX_PATH_EDGES { refuse(BREAK_LIMIT)? }
+        breaks.push(y)
+    }
+}
+
+/// Where an edge crosses an interval's middle, the edge's direction and its subpath
+/// (`artwork_ops_coverage`'s; 0 in a scan by loop).
+@derive(Copy)
+pub struct Crossing {
+    pub x: f64
+    pub direction: i32
+    pub subpath: u32
+}
+
+/// One loop's x-extent within a row and its entries in the grouping's order.
+@repr(C) @derive(Copy)
+pub struct Extent {
+    lo: f64
+    hi: f64
+    from: u32
+    to: u32
+}
+
+/// The per-cluster working buffers, reused across clusters and rows: the
+/// pair stage's (`artwork_pair_sweep.PairScratch`) and the interval sweep's
+/// spanning list (indices into the cluster's edges), the breakpoints, the
+/// per-interval intersections and the two accumulation planes (shared by
+/// every cluster of a row).
+struct BodyScratch {
+    pairs: doctored.artwork_pair_sweep.PairScratch
+    spanning: Vec<u32>
+    breaks: Vec<f64>
+    intersections: Vec<Crossing>
+    ends: Vec<f64>
+    fills: Vec<f64>
+}
+
+/// One row's working buffers, reused across rows: the active edges (filled by
+/// the caller) and each one's loop index (`loops`, kept in
+/// step by the caller); the x-cluster grouping (`order`: (loop, then cluster;
+/// active index), `extents`: one loop's x-extent and its `order` range,
+/// `cluster`: one cluster's edges in `min y` order); and the body buffers.
+struct RowScratch {
+    active: Vec<[[f64; 2]; 2]>
+    loops: Vec<u32>
+    order: Vec<(u32, u32)>
+    extents: Vec<Extent>
+    cluster: Vec<[[f64; 2]; 2]>
+    body: BodyScratch
+}
+
+fn RowScratch.new(width: u64, edges: u64) -> RowScratch {
+    RowScratch {
+        active: Vec.with_capacity(edges),
+        loops: Vec.with_capacity(edges),
+        order: Vec.with_capacity(edges),
+        extents: Vec.with_capacity(edges),
+        cluster: Vec.with_capacity(edges),
+        body: BodyScratch {
+            pairs: doctored.artwork_pair_sweep.PairScratch.new(edges),
+            spanning: Vec.with_capacity(edges),
+            breaks: [],
+            intersections: Vec.with_capacity(edges),
+            ends: Vec.filled(width, 0.0),
+            fills: Vec.filled(width + 1, 0.0),
+        },
+    }
+}
+
+/// The row bounds, every edge of `active`'s clipped ends and its column
+/// crossings (charged per crossing, as before 13A-6b) into a cleared
+/// `breaks`, unsorted. Shared by `cluster_coverage` (one x-cluster's edges) and by
+/// `artwork_ops_coverage`'s one-cluster row.
+pub fn edge_breaks(
+    top: f64,
+    bottom: f64,
+    width: u32,
+    active: [[[f64; 2]; 2]],
+    mut breaks: Vec<f64>,
+    mut work: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    breaks.clear()
+    breaks.push(top)
+    breaks.push(bottom)
+    for i in 0..active.len() {
+        job.every(i)?
+        let e = active[i]
+        let low = doctored.float.max64(min_y(e), top)
+        let high = doctored.float.min64(max_y(e), bottom)
+        if high <= low { continue }
+        add_break(mut breaks, low, top, bottom)?
+        add_break(mut breaks, high, top, bottom)?
+        let a = x_at(e, low)
+        let b = x_at(e, high)
+        if a != b {
+            let least = doctored.float.max64(doctored.float.min64(a, b), 0.0)
+            let most = doctored.float.min64(doctored.float.max64(a, b), width.to_f64())
+            let start = least.ceil().to_i64()
+            let end = most.floor().to_i64()
+            if end >= start {
+                charge(mut work, (end - start + 1).to_u64())?
+                for column in start..=end {
+                    let y = low + (column.to_f64() - a) * (high - low) / (b - a)
+                    add_break(mut breaks, y, low, high)?
+                }
+            }
+        }
+    }
+}
+
+/// `breaks` in order, each once.
+pub fn ordered(mut breaks: Vec<f64>) {
+    breaks.sort_unstable_by { a, b => doctored.float.total_order64(a).cmp(doctored.float.total_order64(b)) }
+    breaks.dedup_by { a, b => a == b }
+}
+
+/// Crossings in x's order, `total_cmp`'s.
+pub fn sort_crossings(mut crossings: Vec<Crossing>) {
+    crossings.sort_unstable_by { a, b =>
+        doctored.float.total_order64(a.x).cmp(doctored.float.total_order64(b.x))
+    }
+}
+
+/// One interval's intersections (any order) sorted by x, then the winding
+/// walk spanning each inside run at `weight`.
+fn accumulate_interval(
+    mut intersections: Vec<Crossing>,
+    weight: f64,
+    even_odd: bool,
+    width: u64,
+    mut ends: [f64],
+    mut fills: [f64],
+) {
+    sort_crossings(mut intersections)
+    let winding: i32 = 0
+    let previous: f64 = 0.0
+    for c in intersections {
+        if (if even_odd { winding % 2 != 0 } else { winding != 0 }) {
+            span(previous, c.x, weight, width, mut ends, mut fills)
+        }
+        winding += c.direction
+        previous = c.x
+    }
+}
+
+/// The accumulated row as u16 samples.
+pub fn emit_row(ends: [f64], fills: [f64], mut output: [u16]) {
+    let interior: f64 = 0.0
+    for x in 0..ends.len() {
+        interior += fills[x]
+        output[x] = (std.f64.clamp(ends[x] + interior, 0.0, 1.0) * 65535.0).round().to_u16()
+    }
+}
+
+/// Rows no edge reaches.
+pub fn constant_rows(mut rows: [u16], constant: u16) { rows.fill(constant) }
+
+/// THE row body (see the module doc). `scratch.active` holds
+/// exactly the edges overlapping `[row, row + 1)`, SORTED BY `min y` (ties in
+/// any order), and `scratch.loops` each one's loop index. The active edges are
+/// grouped into X-CLUSTERS — each loop's x-extent within the row, strictly
+/// overlapping extents merged — and each cluster, its edges still in `min y`
+/// order, is integrated on its own by `cluster_coverage` into the shared
+/// accumulation planes (charged 1 per cluster); then the row's u16 samples are
+/// written to `output`. The grouping's sorts are uncharged: at most
+/// `active·log₂(active)` comparisons, under the row's charged `active`.
+/// `reference_row_coverage` (`core/tests/common/artwork_coverage_oracle.rs`) is its independent all-pairs
+/// oracle.
+///
+/// Extents that start together stay in the order Rust's `sort_unstable_by` leaves them (`Source.sort_extents`):
+/// one of no width is a cluster of its own or a part of the next one by that order, and the clusters are charged
+/// and polled.
+fn row_coverage(
+    row: u64,
+    width: u32,
+    even_odd: bool,
+    mut scratch: RowScratch,
+    mut output: [u16],
+    mut work: u64,
+    job: doctored.job.JobContext,
+    seen: ([f64], [Crossing]) -> (),
+) needs { doctored.job.Host, doctored.source.Source } fails { doctored.job.Cancelled, Refused } {
+    let top = row.to_f64()
+    let bottom = top + 1.0
+    for v in mut scratch.body.ends { v = 0.0 }
+    for v in mut scratch.body.fills { v = 0.0 }
+    // Group by loop, then each loop's x-extent within the row: the x of each
+    // of its edges at the edge's clipped ends (an edge is linear in y).
+    scratch.order.clear()
+    for i in 0..scratch.loops.len() { scratch.order.push((scratch.loops[i], i.to_u32())) }
+    scratch.order.sort_unstable()
+    scratch.extents.clear()
+    let count = scratch.order.len()
+    let start: u64 = 0
+    while start < count {
+        job.every(start)?
+        let id = scratch.order[start].0
+        let lo = std.f64.INFINITY
+        let hi = std.f64.NEG_INFINITY
+        let end = start
+        while end < count && scratch.order[end].0 == id {
+            let e = scratch.active[scratch.order[end].1.to_u64()]
+            let ys: [f64; 2] =
+                [doctored.float.max64(min_y(e), top), doctored.float.min64(max_y(e), bottom)]
+            for y in ys {
+                let x = x_at(e, y)
+                lo = doctored.float.min64(lo, x)
+                hi = doctored.float.max64(hi, x)
+            }
+            end += 1
+        }
+        scratch.extents.push(Extent { lo, hi, from: start.to_u32(), to: end.to_u32() })
+        start = end
+    }
+    // Merge STRICTLY overlapping extents into clusters, relabelling each
+    // loop's `order` entries with its cluster, then order by (cluster, active
+    // index): the active index keeps `min y` order inside a cluster.
+    let _ = doctored.source.Source.sort_extents(mut scratch.extents)
+    let id: u32 = 0
+    let reach = std.f64.NEG_INFINITY
+    for k in 0..scratch.extents.len() {
+        let extent = scratch.extents[k]
+        if k > 0 && extent.lo >= reach {
+            id += 1
+            reach = extent.hi
+        } else {
+            reach = doctored.float.max64(reach, extent.hi)
+        }
+        for at in extent.from.to_u64()..extent.to.to_u64() { scratch.order[at] = (id, scratch.order[at].1) }
+    }
+    scratch.order.sort_unstable()
+    start = 0
+    while start < count {
+        let cluster = scratch.order[start].0
+        scratch.cluster.clear()
+        while start < count && scratch.order[start].0 == cluster {
+            scratch.cluster.push(scratch.active[scratch.order[start].1.to_u64()])
+            start += 1
+        }
+        charge(mut work, 1)?
+        cluster_coverage(
+            top,
+            width,
+            even_odd,
+            scratch.cluster,
+            mut scratch.body,
+            mut work,
+            job,
+            seen,
+        )?
+    }
+    seen(scratch.body.ends, [])
+    seen(scratch.body.fills, [])
+    emit_row(scratch.body.ends, scratch.body.fills, mut output)
+}
+
+/// One x-cluster of a row (the y-ordered sweep body, run per cluster): `edges`
+/// SORTED BY `min y` (ties in any order); the cluster's own edge breakpoints,
+/// then the PAIR STAGE for its pairwise crossings
+/// (`artwork_pair_sweep.pair_breaks`: the open-list sweep for pairs with a
+/// partial edge, the inversion sweep for full × full pairs) and an INTERVAL
+/// SWEEP over its own breakpoints (each interval charged `|spanning|`),
+/// accumulated into `body`'s planes.
+fn cluster_coverage(
+    top: f64,
+    width: u32,
+    even_odd: bool,
+    edges: [[[f64; 2]; 2]],
+    mut body: BodyScratch,
+    mut work: u64,
+    job: doctored.job.JobContext,
+    seen: ([f64], [Crossing]) -> (),
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    let w = width.to_u64()
+    let bottom = top + 1.0
+    edge_breaks(top, bottom, width, edges, mut body.breaks, mut work, job)?
+    doctored.artwork_pair_sweep.pair_breaks(top, edges, mut body.pairs, mut body.breaks, mut work, job)?
+    ordered(mut body.breaks)
+    seen(body.breaks, [])
+    body.spanning.clear()
+    let cursor: u64 = 0
+    for k in 1..body.breaks.len() {
+        job.check()?
+        let from = body.breaks[k - 1]
+        let to = body.breaks[k]
+        let y = (from + to) * 0.5
+        let weight = to - from
+        while cursor < edges.len() && min_y(edges[cursor]) <= y {
+            body.spanning.push(cursor.to_u32())
+            cursor += 1
+        }
+        charge(mut work, body.spanning.len())?
+        body.spanning.retain { e => max_y(edges[e.to_u64()]) > y }
+        body.intersections.clear()
+        for index in body.spanning {
+            let e = edges[index.to_u64()]
+            body.intersections.push(Crossing { x: x_at(e, y), direction: direction(e), subpath: 0 })
+        }
+        accumulate_interval(
+            mut body.intersections,
+            weight,
+            even_odd,
+            w,
+            mut body.ends,
+            mut body.fills,
+        )
+        seen([], body.intersections)
+    }
+}
+
+/// The edges' order by their top, a permutation so each keeps its tag. Edges that start together stay in the
+/// order Rust's `sort_unstable_by` leaves them.
+pub fn by_top(edges: [[[f64; 2]; 2]]) -> Vec<u32> needs { doctored.source.Source } {
+    let sorted: Vec<u32> = Vec.with_capacity(edges.len())
+    for i in 0..edges.len() { sorted.push(i.to_u32()) }
+    let _ = doctored.source.Source.sort_tops(edges, mut sorted)
+    sorted
+}
+
+/// The rows the outline reaches, of `h`: its first and the one after its last.
+pub fn rows_of(edges: [[[f64; 2]; 2]], sorted: [u32], h: f64) -> (u64, u64) {
+    let top = min_y(edges[sorted[0].to_u64()])
+    let bottom = std.f64.NEG_INFINITY
+    for e in edges { bottom = doctored.float.max64(bottom, max_y(e)) }
+    (
+        std.f64.clamp(top.floor(), 0.0, h).to_u64(),
+        std.f64.clamp(bottom.ceil(), 0.0, h).to_u64(),
+    )
+}
+
+/// The active list moves on to row `row`: the edges that start above its bottom join it, then those that end at or
+/// above its top leave. The two lists in step, order kept, so `active` stays sorted by `min y`.
+pub fn advance(
+    row: u64,
+    edges: [[[f64; 2]; 2]],
+    tags: [u32],
+    sorted: [u32],
+    mut cursor: u64,
+    mut active: Vec<[[f64; 2]; 2]>,
+    mut active_tags: Vec<u32>,
+) {
+    let next = (row + 1).to_f64()
+    while cursor < sorted.len() && min_y(edges[sorted[cursor].to_u64()]) < next {
+        let index = sorted[cursor].to_u64()
+        active.push(edges[index])
+        active_tags.push(tags[index])
+        cursor += 1
+    }
+    let top = row.to_f64()
+    let kept: u64 = 0
+    for i in 0..active.len() {
+        if max_y(active[i]) > top {
+            active[kept] = active[i]
+            active_tags[kept] = active_tags[i]
+            kept += 1
+        }
+    }
+    active.truncate(kept)
+    active_tags.truncate(kept)
+}
+
+/// The active-edge sweep (13A-6b; see the module doc) into `output`, `size` its width and height: charges its
+/// pixels up front,
+/// then per visited row the active count and the row body's charges. Rows
+/// outside the outline's `[first, last)` are zero and only report. `seen` is given each cluster's breakpoints,
+/// each interval's crossings and each row's two accumulation planes.
+pub fn rasterize(
+    commands: [u8],
+    points: [[f64; 2]],
+    size: [u32; 2],
+    even_odd: bool,
+    mut output: [u16],
+    job: doctored.job.JobContext,
+    seen: ([f64], [Crossing]) -> (),
+)
+    needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled, Refused }
+{
+    let w = size[0].to_u64()
+    let n = w * size[1].to_u64()
+    let found = outline(commands, points, job)?
+    let work: u64 = 0
+    charge(mut work, n)?
+    if output.len() != n { refuse(NO_PLANE)? }
+    let h = size[1].to_f64()
+    if found.edges.len() == 0 {
+        constant_rows(mut output, 0)
+        job.check()?
+        job.report(1.0, 5)?
+        return
+    }
+    // Uncharged: at most E·log₂E comparisons, bounded by `MAX_PATH_EDGES`.
+    let sorted = by_top(found.edges)
+    let (first, last) = rows_of(found.edges, sorted, h)
+    if first > 0 {
+        constant_rows(mut output[0..first * w], 0)
+        job.check()?
+        job.report(first.to_f64() / h, 5)?
+    }
+    let scratch = RowScratch.new(w, found.edges.len())
+    let cursor: u64 = 0
+    for row in first..last {
+        job.check()?
+        advance(
+            row,
+            found.edges,
+            found.tags,
+            sorted,
+            mut cursor,
+            mut scratch.active,
+            mut scratch.loops,
+        )
+        charge(mut work, scratch.active.len())?
+        row_coverage(
+            row,
+            size[0],
+            even_odd,
+            mut scratch,
+            mut output[row * w..(row + 1) * w],
+            mut work,
+            job,
+            seen,
+        )?
+        job.report((row + 1).to_f64() / h, 5)?
+    }
+    if last < size[1].to_u64() {
+        constant_rows(mut output[last * w..n], 0)
+        job.check()?
+        job.report(1.0, 5)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/artwork_coverage.rs`. A trap answers 0.
+
+/// `points` are `p`, `a` and `b`. Answers 1.
 @export("drb_segment_distance")
 pub fn export_distance(points: [[f64; 2]], mut out: f64) -> i32 needs { doctored.libm.Libm } {
     out = distance(points[0], points[1], points[2])
     1
+}
+
+/// `rule` is 1 for even-odd, with 2 for subpaths folded by `ops`. `output` is the window's plane, or empty where
+/// Rust could not allocate it. Answers 1, 2 when cancelled or a `Refused`'s reason.
+@export("drb_artwork_rasterize")
+pub fn export_rasterize(
+    commands: [u8],
+    points: [[f64; 2]],
+    ops: [u8],
+    rule: u32,
+    size: [u32],
+    mut output: [u16],
+    job: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    let control = doctored.job.JobContext { host: job }
+    let window: [u32; 2] = [size[0], size[1]]
+    let even_odd = rule & 1 != 0
+    try {
+        if rule & 2 != 0 {
+            doctored.artwork_ops_coverage.rasterize_ops(
+                commands,
+                points,
+                ops,
+                window,
+                even_odd,
+                mut output,
+                control,
+                { _, _ => {} },
+            )?
+        } else {
+            rasterize(commands, points, window, even_odd, mut output, control, { _, _ => {} })?
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Refused { why } => why,
+    }
+}
+
+/// For the tests, all the samples hide. The numbers that go to `context`, a `Lists`, are each cluster's breakpoints,
+/// each interval's crossings (x, direction, subpath; those at one x by the rest) and each row's two planes, every list
+/// after its length.
+@export("drb_artwork_scan")
+pub fn export_scan(
+    commands: [u8],
+    points: [[f64; 2]],
+    ops: [u8],
+    rule: u32,
+    size: [u32],
+    mut output: [u16],
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    let window: [u32; 2] = [size[0], size[1]]
+    let even_odd = rule & 1 != 0
+    let log: Vec<f64> = []
+    let seen: Vec<Crossing> = []
+    try {
+        if rule & 2 != 0 {
+            doctored.artwork_ops_coverage.rasterize_ops(
+                commands,
+                points,
+                ops,
+                window,
+                even_odd,
+                mut output,
+                doctored.job.NONE,
+                { values, crossings => note(values, crossings, mut seen, mut log) },
+            )?
+        } else {
+            rasterize(
+                commands,
+                points,
+                window,
+                even_odd,
+                mut output,
+                doctored.job.NONE,
+                { values, crossings => note(values, crossings, mut seen, mut log) },
+            )?
+        }
+        doctored.source.lists(context, [], [], log, [])?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Refused { why } => why,
+    }
+}
+
+fn note(values: [f64], crossings: [Crossing], mut seen: Vec<Crossing>, mut log: Vec<f64>) {
+    log.push((values.len() + 3 * crossings.len()).to_f64())
+    for v in values { log.push(v) }
+    seen.clear()
+    for c in crossings { seen.push(c) }
+    seen.sort_by { a, b =>
+        let first = doctored.float.total_order64(a.x)
+        let second = doctored.float.total_order64(b.x)
+        if first != second { return first.cmp(second) }
+        if a.direction != b.direction { return a.direction.cmp(b.direction) }
+        a.subpath.cmp(b.subpath)
+    }
+    for c in seen {
+        log.push(c.x)
+        log.push(c.direction.to_f64())
+        log.push(c.subpath.to_f64())
+    }
+}
+
+/// For the tests, the flattened outline: each edge's tag and then the moves go to `context`, a `Lists`, as its counts,
+/// and the edges' ends as its points.
+@export("drb_artwork_outline")
+pub fn export_outline(
+    commands: [u8],
+    points: [[f64; 2]],
+    by_subpath: bool,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    try {
+        let found = walk(commands, points, by_subpath, doctored.job.JobContext { host: job })?
+        let tags: Vec<u64> = []
+        for t in found.tags { tags.push(t.to_u64()) }
+        tags.push(found.moves.to_u64())
+        let ends: Vec<[f64; 2]> = []
+        for e in found.edges {
+            ends.push(e[0])
+            ends.push(e[1])
+        }
+        doctored.source.lists(context, [], tags, [], ends)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Refused { why } => why,
+    }
 }

@@ -1,0 +1,534 @@
+// Path tracing, ported from `core/src/path_trace.rs`, whose module doc has the three steps: a u16 coverage plane to
+// closed Bézier subpaths. The tolerance's range, the memory of the visited edges, the refusals' sentences and the
+// shape's last check are there.
+namespace doctored.path_trace
+
+/// The most contour points one trace follows, over every loop (`core/src/path_trace.rs`).
+const MAX_CONTOUR_POINTS: u64 = 2_097_152
+
+/// A sample at or above this is inside (one half, rounded up).
+const INSIDE: u16 = 32768
+/// The level a crossing is interpolated to: between 32767 and `INSIDE`.
+const LEVEL: f64 = 32767.5
+/// The cosine of the largest turn a smooth vertex may make (45°).
+const CORNER_COSINE: f64 = 0.707106781186547524400844362104849039
+
+const TOP: u32 = 0
+const RIGHT: u32 = 1
+const BOTTOM: u32 = 2
+const LEFT: u32 = 3
+
+/// Why a plane is not traced.
+@derive(Copy)
+struct Refused { why: i32 }
+
+const TOO_INTRICATE: i32 = 3
+const TOO_MANY: i32 = 4
+
+/// The arc length a tangent or a corner is judged over: long enough to
+/// average the grid's half-pixel bevels and stair steps, and never shorter
+/// than the error allowed.
+pub fn window(tolerance: f64) -> f64 { doctored.float.max64(tolerance, 2.0) }
+
+/// The coverage plane ringed with zeros. Ringed sample `(sx, sy)` is plane
+/// sample `(sx − 1, sy − 1)` and sits at canvas point `(sx − 0.5, sy − 0.5)`.
+@derive(Copy)
+struct Grid {
+    coverage: view [u16]
+    width: u64
+    height: u64
+}
+
+fn Grid.new(coverage: view [u16], width: u64, height: u64) -> Grid from { coverage } {
+    Grid { coverage, width, height }
+}
+
+fn Grid.value(g: Grid, sx: u64, sy: u64) -> u16 {
+    if sx == 0 || sy == 0 || sx > g.width || sy > g.height {
+        0
+    } else {
+        g.coverage[(sy - 1) * g.width + sx - 1]
+    }
+}
+
+/// The four corners of cell `(cx, cy)` — top-left, top-right,
+/// bottom-right, bottom-left — as inside bits 1, 2, 4, 8, and whether
+/// their mean is inside (the saddle rule).
+fn Grid.cell(g: Grid, cx: u64, cy: u64) -> (u32, bool) {
+    let corners: [u16; 4] = [
+        g.value(cx, cy),
+        g.value(cx + 1, cy),
+        g.value(cx + 1, cy + 1),
+        g.value(cx, cy + 1),
+    ]
+    let mask: u32 = 0
+    let sum: u32 = 0
+    let bit: u32 = 1
+    for value in corners {
+        if value >= INSIDE { mask |= bit }
+        sum += value.to_u32()
+        bit <<= 1
+    }
+    (mask, sum >= 4 * INSIDE.to_u32())
+}
+
+/// The two ringed samples a side of cell `(cx, cy)` joins.
+fn ends(cx: u64, cy: u64, side: u32) -> [[u64; 2]; 2] {
+    match side {
+        0 => [[cx, cy], [cx + 1, cy]],
+        1 => [[cx + 1, cy], [cx + 1, cy + 1]],
+        2 => [[cx, cy + 1], [cx + 1, cy + 1]],
+        _ => [[cx, cy], [cx, cy + 1]],
+    }
+}
+
+/// Where the half level falls on a crossed side.
+fn Grid.crossing(g: Grid, cx: u64, cy: u64, side: u32) -> [f64; 2] {
+    let e = ends(cx, cy, side)
+    let va = g.value(e[0][0], e[0][1]).to_f64()
+    let vb = g.value(e[1][0], e[1][1]).to_f64()
+    // One sample is at most 32767 and the other at least 32768.
+    let t = (LEVEL - va) / (vb - va)
+    let pa: [f64; 2] = [e[0][0].to_f64() - 0.5, e[0][1].to_f64() - 0.5]
+    let pb: [f64; 2] = [e[1][0].to_f64() - 0.5, e[1][1].to_f64() - 0.5]
+    [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t]
+}
+
+/// One bit per grid edge, so a loop is followed once: the edge leaving
+/// ringed sample `(x, y)` rightwards is bit `2·(y·W + x)`, downwards the
+/// bit after it.
+fn Grid.edge_bit(g: Grid, cx: u64, cy: u64, side: u32) -> u64 {
+    let a = ends(cx, cy, side)[0]
+    2 * (a[1] * (g.width + 2) + a[0]) + (if side == RIGHT || side == LEFT { 1 } else { 0 })
+}
+
+/// Whether a contour ENTERS a cell through `side`, under the one orientation
+/// every loop is followed in: across a side whose first corner (reading
+/// left-to-right or top-to-bottom) is inside and second outside, travel is
+/// downwards or leftwards; with the corners the other way round it is
+/// upwards or rightwards.
+fn enters(mask: u32, side: u32) -> bool {
+    let tl = mask & 1 != 0
+    let tr = mask & 2 != 0
+    let br = mask & 4 != 0
+    let bl = mask & 8 != 0
+    match side {
+        0 => tl && !tr,
+        1 => tr && !br,
+        2 => !bl && br,
+        _ => !tl && bl,
+    }
+}
+
+/// The side a contour that entered through `entry` leaves by. A cell with
+/// one inside diagonal (masks 5 and 10) holds two contours and joins them
+/// through its centre when the centre is inside.
+fn exit_of(mask: u32, centre: bool, entry: u32) -> u32 {
+    if mask == 5 {
+        return if (centre && entry == TOP) || (!centre && entry == BOTTOM) { RIGHT } else { LEFT }
+    }
+    if mask == 10 {
+        return if (centre && entry == LEFT) || (!centre && entry == RIGHT) { TOP } else { BOTTOM }
+    }
+    let tl = mask & 1 != 0
+    let tr = mask & 2 != 0
+    let br = mask & 4 != 0
+    let bl = mask & 8 != 0
+    if !tl && tr {
+        TOP
+    } else if !tr && br {
+        RIGHT
+    } else if bl && !br {
+        BOTTOM
+    } else {
+        LEFT
+    }
+}
+
+/// Follows the loop that enters cell `(cx, cy)` through `side`, marking each
+/// crossing in `seen`, and returns its points in order (the first is not
+/// repeated). `room` is what is left of `MAX_CONTOUR_POINTS`.
+fn follow(
+    grid: Grid,
+    from: (u64, u64, u32),
+    mut seen: [u8],
+    mut room: u64,
+    job: doctored.job.JobContext,
+) -> Vec<[f64; 2]> needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    let points: Vec<[f64; 2]> = []
+    let (cx, cy, entry) = from
+    loop {
+        job.every(points.len())?
+        if room == 0 { fail Refused { why: TOO_INTRICATE } }
+        room -= 1
+        let bit = grid.edge_bit(cx, cy, entry)
+        seen[bit / 8] |= (1u32 << (bit % 8).to_u32()).to_u8()
+        points.push(grid.crossing(cx, cy, entry))
+        let (mask, centre) = grid.cell(cx, cy)
+        // A crossed side is never on the ring's outer edge (both of its
+        // samples would be the ring's zeros), so the neighbour exists.
+        match exit_of(mask, centre, entry) {
+            0 => {
+                cy -= 1
+                entry = BOTTOM
+            },
+            1 => {
+                cx += 1
+                entry = LEFT
+            },
+            2 => {
+                cy += 1
+                entry = TOP
+            },
+            _ => {
+                cx -= 1
+                entry = RIGHT
+            },
+        }
+        if cx == from.0 && cy == from.1 && entry == from.2 { return points }
+    }
+}
+
+/// How many steps from `from` along the ring `d` (forwards or backwards) it
+/// takes to walk `span` pixels, at most `limit`. A run that is not a ring is
+/// walked with a `limit` that stops at its end.
+pub fn steps(d: [[f64; 2]], from: u64, forward: bool, span: f64, limit: u64) -> u64
+    needs { doctored.libm.Libm }
+{
+    let n = d.len()
+    let walked: f64 = 0.0
+    let at = from
+    let taken: u64 = 0
+    while taken < limit && walked < span {
+        let next = if forward { (at + 1) % n } else { (at + n - 1) % n }
+        walked += doctored.path_fit.length(doctored.path_fit.sub(d[next], d[at]))
+        at = next
+        taken += 1
+    }
+    taken
+}
+
+/// Douglas–Peucker over the closed loop `ring`: the indices kept, ascending.
+/// The loop is opened at its first point and at the point farthest from it,
+/// and each half is reduced on its own.
+fn reduced(ring: [[f64; 2]], tolerance: f64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let n = ring.len()
+    // The last of the farthest, as Rust's `max_by` has it.
+    let far: u64 = 0
+    let farthest: i64 = std.i64.MIN
+    for i in 1..n {
+        let away = doctored.path_fit.length(doctored.path_fit.sub(ring[i], ring[0]))
+        let order = doctored.float.total_order64(away)
+        if order >= farthest {
+            farthest = order
+            far = i
+        }
+    }
+    let keep: Vec<bool> = Vec.filled(n, false)
+    keep[0] = true
+    keep[far] = true
+    // A span's end may be `n`, the first point again.
+    let spans: Vec<(u64, u64)> = [(0, far), (far, n)]
+    let polled: u64 = 0
+    while spans.try_pop() is .Some(span) {
+        let (first, last) = span
+        let a = ring[first]
+        let b = ring[last % n]
+        let worst = tolerance
+        let split: Option<u64> = .None
+        for i in first + 1..last {
+            polled += 1
+            job.every(polled)?
+            let d = doctored.artwork_coverage.distance(ring[i], a, b)
+            if d > worst {
+                worst = d
+                split = .Some(i)
+            }
+        }
+        if split is .Some(i) {
+            keep[i] = true
+            spans.push((first, i))
+            spans.push((i, last))
+        }
+    }
+    let kept: Vec<u64> = []
+    for i in 0..n { if keep[i] { kept.push(i) } }
+    kept
+}
+
+/// The cosine of the loop's turn at `at`: the angle between the chord
+/// arriving over the last `span` pixels of arc and the one leaving over the
+/// next. 1 is straight on.
+fn turn_cosine(ring: [[f64; 2]], at: u64, span: f64) -> f64 needs { doctored.libm.Libm } {
+    let n = ring.len()
+    // Under half the loop each way, so the two chords never share a far end.
+    let back = steps(ring, at, false, span, (n - 1) / 2)
+    let ahead = steps(ring, at, true, span, (n - 1) / 2)
+    let arriving = doctored.path_fit.sub(ring[at], ring[(at + n - back) % n])
+    let leaving = doctored.path_fit.sub(ring[(at + ahead) % n], ring[at])
+    let scale = doctored.path_fit.length(arriving) * doctored.path_fit.length(leaving)
+    if scale > 0.0 { doctored.path_fit.dot(arriving, leaving) / scale } else { 1.0 }
+}
+
+/// The corners of the loop, ascending and distinct. A reduced vertex only
+/// lands NEAR a corner (anywhere within `tolerance` of the polygon will do
+/// for Douglas–Peucker), so each vertex walks to the sharpest turn within
+/// one `span` of arc either side of it, and again from there until no
+/// sharper turn is in reach, and is a corner when that turn is past 45°. Two
+/// vertices by one corner therefore land on the same point, and a point a
+/// pixel short of a corner (whose own windowed turn can pass 45°) is never
+/// taken for a second one.
+fn corners(ring: [[f64; 2]], vertices: [u64], span: f64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.libm.Libm, doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let n = ring.len()
+    let found: Vec<u64> = []
+    for index in 0..vertices.len() {
+        job.every(index * 64)?
+        let at = vertices[index]
+        let turn = turn_cosine(ring, at, span)
+        // Each move is to a strictly sharper turn, so the walk ends; the
+        // bound only keeps a pathological loop from costing more.
+        for _ in 0..16 {
+            let back = steps(ring, at, false, span, (n - 1) / 2)
+            let ahead = steps(ring, at, true, span, (n - 1) / 2)
+            // The first of the sharpest, as Rust's `min_by` has it.
+            let next = at
+            let sharpest = turn
+            for k in 0..=back + ahead {
+                let i = (at + n - back + k) % n
+                let cosine = turn_cosine(ring, i, span)
+                let sharper = doctored.float.total_order64(cosine)
+                    < doctored.float.total_order64(sharpest)
+                if k == 0 || sharper {
+                    next = i
+                    sharpest = cosine
+                }
+            }
+            if !(sharpest < turn) { break }
+            at = next
+            turn = sharpest
+        }
+        if turn < CORNER_COSINE { found.push(at) }
+    }
+    found.sort_unstable()
+    found.dedup()
+    found
+}
+
+/// How far the loop reaches along `axis`.
+fn extent(ring: [[f64; 2]], axis: u64) -> f64 {
+    let low = std.f64.MAX
+    let high = std.f64.MIN
+    for p in ring {
+        low = doctored.float.min64(low, p[axis])
+        high = doctored.float.max64(high, p[axis])
+    }
+    high - low
+}
+
+/// `ring`'s points from `from`, `count` steps on.
+fn run_of(ring: [[f64; 2]], from: u64, count: u64) -> Vec<[f64; 2]> {
+    let run: Vec<[f64; 2]> = Vec.with_capacity(count + 1)
+    for i in 0..=count { run.push(ring[(from + i) % ring.len()]) }
+    run
+}
+
+fn straight(run: [[f64; 2]], tolerance: f64) -> bool needs { doctored.libm.Libm } {
+    let a = run[0]
+    let b = run[run.len() - 1]
+    for p in run { if !(doctored.artwork_coverage.distance(p, a, b) <= tolerance) { return false } }
+    true
+}
+
+/// One traced loop as a closed subpath, its anchors added to `anchors`; none is when it is smaller than
+/// `tolerance` on both sides.
+fn subpath(
+    ring: [[f64; 2]],
+    tolerance: f64,
+    mut anchors: Vec<doctored.path_geometry.Anchor>,
+    job: doctored.job.JobContext,
+) needs { doctored.libm.Libm, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = ring.len()
+    if n < 3 || (extent(ring, 0) <= tolerance && extent(ring, 1) <= tolerance) { return }
+    let span = window(tolerance)
+    let vertices = reduced(ring, tolerance, job)?
+    let turns = corners(ring, vertices, span, job)?
+
+    // The cubics around the loop, and whether each STARTS at a corner.
+    let cubics: Vec<[[f64; 2]; 4]> = []
+    let starts_at_corner: Vec<bool> = []
+    if turns.len() == 0 {
+        // One smooth closed run from the first vertex round to itself, its
+        // two end tangents one line so the join is smooth too.
+        let start = vertices[0]
+        let run = run_of(ring, start, n)
+        let back = std.num.max(steps(ring, start, false, span / 2.0, n / 2), 1)
+        let ahead = std.num.max(steps(ring, start, true, span / 2.0, n / 2), 1)
+        let line = doctored.path_fit.unit(
+            doctored.path_fit.sub(ring[(start + ahead) % n], ring[(start + n - back) % n]),
+        )
+        if line.is_none() {
+            line = doctored.path_fit.unit(doctored.path_fit.sub(ring[(start + 1) % n], ring[start]))
+        }
+        let tangent: [f64; 2] = line ?? [1.0, 0.0]
+        doctored.path_fit.fit(
+            run,
+            tangent,
+            [-tangent[0], -tangent[1]],
+            tolerance,
+            mut cubics,
+            job,
+        )?
+        while starts_at_corner.len() < cubics.len() { starts_at_corner.push(false) }
+    } else {
+        for k in 0..turns.len() {
+            job.check()?
+            let from = turns[k]
+            let to = turns[(k + 1) % turns.len()]
+            // The run's length in steps; a lone corner runs the whole loop.
+            let apart = (to + n - from) % n
+            let count = if apart == 0 { n } else { apart }
+            let run = run_of(ring, from, count)
+            let last = run.len() - 1
+            // A lone corner's run returns to it: a chord of no length.
+            if !(count < n && straight(run, tolerance)) {
+                let ahead = std.num.max(steps(run, 0, true, span, last), 1)
+                let back = std.num.max(steps(run, last, false, span, last), 1)
+                let t1 = doctored.path_fit.unit(doctored.path_fit.sub(run[ahead], run[0]))
+                    ?? [1.0, 0.0]
+                let t2 = doctored.path_fit.unit(doctored.path_fit.sub(run[last - back], run[last]))
+                    ?? [-1.0, 0.0]
+                doctored.path_fit.fit(run, t1, t2, tolerance, mut cubics, job)?
+            } else {
+                cubics.push([run[0], run[0], run[last], run[last]])
+            }
+            let first = true
+            while starts_at_corner.len() < cubics.len() {
+                starts_at_corner.push(first)
+                first = false
+            }
+        }
+    }
+    let count = cubics.len()
+    for k in 0..count {
+        let leaving = cubics[k]
+        let arriving = cubics[(k + count - 1) % count]
+        let point = leaving[0]
+        let handle_in = arriving[2]
+        let handle_out = leaving[1]
+        let smooth = !starts_at_corner[k]
+            && !doctored.artwork_coverage.same(handle_in, point)
+            && !doctored.artwork_coverage.same(handle_out, point)
+        anchors.push(doctored.path_geometry.Anchor {
+            point,
+            handle_in,
+            handle_out,
+            smooth: if smooth { 1 } else { 0 },
+        })
+    }
+}
+
+/// Traces the region of `coverage` (row-major, `width` x `height`, one u16
+/// per pixel) at or above one half into closed Bézier subpaths under the
+/// even-odd rule, each within `tolerance` pixels of the half-coverage
+/// contour (the module doc's three steps): their anchors and where each one's end. A plane with nothing at or above
+/// one half answers an empty shape. `seen` is zeros, `seen_bytes` of them; `ring_seen` is given each loop before
+/// it is fitted.
+///
+/// Fails on an outline of more than `MAX_CONTOUR_POINTS` points,
+/// a result of more than `MAX_SUBPATHS` loops or `MAX_PATH_ANCHORS` anchors and a cancellation.
+fn trace(
+    grid: Grid,
+    tolerance: f64,
+    mut seen: [u8],
+    mut anchors: Vec<doctored.path_geometry.Anchor>,
+    mut subpath_ends: Vec<u64>,
+    job: doctored.job.JobContext,
+    ring_seen: [[f64; 2]] -> (),
+) needs { doctored.libm.Libm, doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    let rows = grid.height + 1
+    let room = MAX_CONTOUR_POINTS
+    for cy in 0..rows {
+        job.report(cy.to_f64() / rows.to_f64(), 6)?
+        for cx in 0..grid.width + 1 {
+            let mask = grid.cell(cx, cy).0
+            if mask == 0 || mask == 15 { continue }
+            for side in 0u32..4 {
+                let bit = grid.edge_bit(cx, cy, side)
+                let marked = seen[bit / 8].to_u32() & (1u32 << (bit % 8).to_u32()) != 0
+                if !enters(mask, side) || marked { continue }
+                let ring = follow(grid, (cx, cy, side), mut seen, mut room, job)?
+                ring_seen(ring)
+                let before = anchors.len()
+                subpath(ring, tolerance, mut anchors, job)?
+                if anchors.len() == before { continue }
+                let full = subpath_ends.len() >= doctored.artwork_ops_coverage.MAX_SUBPATHS
+                if full || anchors.len() > doctored.path_geometry.MAX_PATH_ANCHORS {
+                    fail Refused { why: TOO_MANY }
+                }
+                subpath_ends.push(anchors.len())
+            }
+        }
+    }
+    job.report(1.0, 6)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/path_trace.rs`. A trap answers 0.
+
+/// `size` is the plane's. The anchors go to `context`, a `Lists`: whether each is smooth, where each subpath's end
+/// and three points each. With `loops` it is each loop's own points instead, for the tests. Answers 1, 2 when
+/// cancelled, 3 where the outline has too many points and 4 where the result has too many subpaths or anchors.
+@export("drb_path_trace")
+pub fn export_trace(
+    coverage: [u16],
+    size: [u32],
+    tolerance: f64,
+    mut seen: [u8],
+    loops: bool,
+    context: u64,
+    job: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source } {
+    let anchors: Vec<doctored.path_geometry.Anchor> = []
+    let subpath_ends: Vec<u64> = []
+    let rings: Vec<[f64; 2]> = []
+    let ring_ends: Vec<u64> = []
+    try {
+        trace(
+            Grid.new(coverage, size[0].to_u64(), size[1].to_u64()),
+            tolerance,
+            mut seen,
+            mut anchors,
+            mut subpath_ends,
+            doctored.job.JobContext { host: job },
+            { ring =>
+                if loops {
+                    for p in ring { rings.push(p) }
+                    ring_ends.push(rings.len())
+                }
+            },
+        )?
+        if loops {
+            doctored.source.lists(context, [], ring_ends, [], rings)?
+        } else {
+            let smooth: Vec<u8> = Vec.with_capacity(anchors.len())
+            let points: Vec<[f64; 2]> = Vec.with_capacity(3 * anchors.len())
+            for a in anchors {
+                smooth.push(a.smooth.to_u8())
+                points.push(a.point)
+                points.push(a.handle_in)
+                points.push(a.handle_out)
+            }
+            doctored.source.lists(context, smooth, subpath_ends, [], points)?
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Refused { why } => why,
+    }
+}

@@ -1,0 +1,231 @@
+// Warp Text's envelope, ported from `core/src/outline_envelope.rs`, whose module doc has the formulas, the rule
+// outside the box and why the bounds are exact. The styles' names and the refusals' sentences are there.
+namespace doctored.outline_envelope
+
+/// Below this `|bend|`, `arc` is the identity: its radius would pass
+/// `w·3·10⁵` and its sagitta would round away.
+const ARC_IDENTITY_BEND: f64 = 1e-6
+
+/// The nine envelope styles, in `EnvelopeStyle`'s order.
+const ARCH: u64 = 0
+const UPPER: u64 = 1
+const LOWER: u64 = 2
+const BULGE: u64 = 3
+const SQUEEZE: u64 = 4
+const INFLATE: u64 = 5
+const FLAG: u64 = 6
+const RISE: u64 = 7
+const ARC: u64 = 8
+
+/// The critical fractions across the box (`u`) at which the pure map's
+/// coordinates turn (module doc, "Bounds").
+fn critical_u(style: u64) -> Vec<f64> {
+    match style {
+        6 => [0.25, 0.75],
+        4 | 7 => [],
+        _ => [0.5],
+    }
+}
+
+/// The critical fractions down the box (`v`): `p(d)`'s turn at `½`.
+fn critical_v(style: u64) -> Vec<f64> {
+    if style == SQUEEZE || style == INFLATE { [0.5] } else { [] }
+}
+
+/// One envelope: a style over a box, with its bend and distortions.
+@repr(C) @derive(Copy)
+pub struct Envelope {
+    style: u64
+    x0: f64
+    y0: f64
+    w: f64
+    h: f64
+    bend: f64
+    horizontal: f64
+    vertical: f64
+}
+
+/// `t` clamped to `0..=1`.
+fn unit(t: f64) -> f64 { std.f64.clamp(t, 0.0, 1.0) }
+
+/// `p(t) = 1 − t²`.
+fn p(t: f64) -> f64 { 1.0 - t * t }
+
+fn Envelope.centre(e: Envelope) -> [f64; 2] { [e.x0 + e.w * 0.5, e.y0 + e.h * 0.5] }
+
+/// A point's UNCLAMPED fractions across and down the box.
+fn Envelope.fractions(e: Envelope, q: [f64; 2]) -> (f64, f64) {
+    ((q[0] - e.x0) / e.w, (q[1] - e.y0) / e.h)
+}
+
+/// The image of `q` under the style alone (distortions 0).
+fn Envelope.pure(e: Envelope, q: [f64; 2]) -> [f64; 2] needs { doctored.libm.Libm } {
+    let x = q[0]
+    let y = q[1]
+    let (u, v) = e.fractions(q)
+    let uc = unit(u)
+    let vc = unit(v)
+    let c = 2.0 * uc - 1.0
+    let d = 2.0 * vc - 1.0
+    let centre = e.centre()
+    let xc = centre[0]
+    let yc = centre[1]
+    let b = e.bend
+    let h2 = e.h * 0.5
+    match e.style {
+        0 => [x, y - b * h2 * p(c)],
+        1 => [x, y - b * h2 * p(c) * (1.0 - vc)],
+        2 => [x, y + b * h2 * p(c) * vc],
+        3 => [x, yc + (y - yc) * (1.0 + 0.75 * b * p(c))],
+        4 => [xc + (x - xc) * (1.0 - 0.75 * b * p(d)), y],
+        5 => [
+            xc + (x - xc) * (1.0 + 0.5 * b * p(d)),
+            yc + (y - yc) * (1.0 + 0.5 * b * p(c)),
+        ],
+        6 => [x, y + b * h2 * doctored.libm.Libm.sin(std.f64.TAU * uc)],
+        7 => [x, y - b * h2 * doctored.libm.Libm.sin(std.f64.PI * (uc - 0.5))],
+        _ => {
+            assert e.style == ARC
+            e.arc(q, u, v)
+        },
+    }
+}
+
+/// `arc` with the outside-the-box rule (module doc): `θ` at `u` clamped,
+/// the radius from `v` on the outer side and `R²/(R + e)` on the inner,
+/// and an end residual along the end's tangent.
+fn Envelope.arc(s: Envelope, q: [f64; 2], u: f64, v: f64) -> [f64; 2] needs { doctored.libm.Libm } {
+    let b = s.bend
+    if b.abs() < ARC_IDENTITY_BEND { return q }
+    let x = q[0]
+    let magnitude = b.abs()
+    let radius = s.w / (std.f64.PI * magnitude)
+    let theta = std.f64.PI * magnitude * (unit(u) - 0.5)
+    // How far the point lies PAST the inner edge (the one on R), as a
+    // fraction of the height: `v − 1` below the box for b > 0, `−v`
+    // above it for b < 0; negative on the outer side and inside.
+    let past_inner = if b > 0.0 { v - 1.0 } else { -v }
+    let centre_y = if b > 0.0 { s.y0 + s.h + radius } else { s.y0 - radius }
+    let sign: f64 = if b > 0.0 { -1.0 } else { 1.0 }
+    let r = if past_inner > 0.0 {
+        let e = s.h * past_inner
+        radius * radius / (radius + e)
+    } else {
+        radius - s.h * past_inner
+    }
+    let residual = x - (s.x0 + unit(u) * s.w)
+    let turn = doctored.libm.Libm.sin_cos(theta)
+    // n = (sin θ, ∓cos θ) and τ = dn/dθ = (cos θ, ±sin θ), y down.
+    [
+        s.x0 + s.w * 0.5 + r * turn.sin + residual * turn.cos,
+        centre_y + sign * r * turn.cos - sign * residual * turn.sin,
+    ]
+}
+
+/// The two distortion factors at `q`'s clamped fractions: across x
+/// (`vertical`, down the box) and across y (`horizontal`, across it).
+fn Envelope.factors(e: Envelope, q: [f64; 2]) -> [f64; 2] {
+    let (u, v) = e.fractions(q)
+    let c = 2.0 * unit(u) - 1.0
+    let d = 2.0 * unit(v) - 1.0
+    [1.0 + 0.75 * e.vertical * d, 1.0 + 0.75 * e.horizontal * c]
+}
+
+/// The image of one point (module doc): the style, then the distortions.
+pub fn Envelope.point(e: Envelope, q: [f64; 2]) -> [f64; 2] needs { doctored.libm.Libm } {
+    let at = e.pure(q)
+    let centre = e.centre()
+    let f = e.factors(q)
+    [centre[0] + (at[0] - centre[0]) * f[0], centre[1] + (at[1] - centre[1]) * f[1]]
+}
+
+/// The candidate coordinates per axis: the region's ends, then each
+/// breakpoint and critical fraction strictly inside it.
+fn candidates(lo: f64, size: f64, origin: f64, extent: f64, critical: [f64]) -> Vec<f64> {
+    let hi = lo + size
+    let out: Vec<f64> = [lo, hi]
+    for k in 0..critical.len() + 2 {
+        let f = if k == 0 { 0.0 } else if k == 1 { 1.0 } else { critical[k - 2] }
+        let at = origin + f * extent
+        if at > lo && at < hi { out.push(at) }
+    }
+    out
+}
+
+const BAD_REGION: i32 = 2
+const NOT_FINITE: i32 = 3
+
+/// `[min_x, min_y, max_x, max_y]` holding the image of every point of
+/// `region` (`[x, y, w, h]`, `w, h >= 0`), into `out`: exact when both distortions
+/// are 0, a cover otherwise (module doc, "Bounds"). Answers 1, or `BAD_REGION` for a region
+/// not finite, negative in size or past `MAX_OUTLINE_COORDINATE`, and `NOT_FINITE` for a
+/// result that is not finite.
+fn Envelope.bounds(e: Envelope, area: [f64; 4], mut out: [f64; 4]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let most = doctored.artwork_coverage.MAX_OUTLINE_COORDINATE
+    for v in area { if !v.is_finite() || v.abs() > most { return BAD_REGION } }
+    let rx = area[0]
+    let ry = area[1]
+    let rw = area[2]
+    let rh = area[3]
+    if rw < 0.0 || rh < 0.0 || (rx + rw).abs() > most || (ry + rh).abs() > most {
+        return BAD_REGION
+    }
+    let xs = candidates(rx, rw, e.x0, e.w, critical_u(e.style))
+    let ys = candidates(ry, rh, e.y0, e.h, critical_v(e.style))
+    let low: [f64; 2] = [std.f64.INFINITY, std.f64.INFINITY]
+    let high: [f64; 2] = [std.f64.NEG_INFINITY, std.f64.NEG_INFINITY]
+    for x in xs {
+        for y in ys {
+            let image = e.pure([x, y])
+            for axis in 0..2 {
+                low[axis] = doctored.float.min64(low[axis], image[axis])
+                high[axis] = doctored.float.max64(high[axis], image[axis])
+            }
+        }
+    }
+    // Each axis's distortion factor is linear in a clamped fraction, so
+    // its range over the region is its value at the region's two ends.
+    let f0 = e.factors([rx, ry])
+    let f1 = e.factors([rx + rw, ry + rh])
+    let centre = e.centre()
+    for axis in 0..2 {
+        let a = low[axis] - centre[axis]
+        let b = high[axis] - centre[axis]
+        let products: [f64; 4] = [a * f0[axis], a * f1[axis], b * f0[axis], b * f1[axis]]
+        let min = std.f64.INFINITY
+        let max = std.f64.NEG_INFINITY
+        for v in products {
+            min = doctored.float.min64(min, v)
+            max = doctored.float.max64(max, v)
+        }
+        out[axis] = centre[axis] + min
+        out[axis + 2] = centre[axis] + max
+    }
+    for v in out { if !v.is_finite() { return NOT_FINITE } }
+    1
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/outline_envelope.rs`. A trap answers 0.
+
+/// The images of `points`, in their place. Answers 1.
+@export("drb_envelope_points")
+pub fn export_points(envelope: [Envelope], mut points: [[f64; 2]]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for q in mut points { q = envelope[0].point(q) }
+    1
+}
+
+/// Answers 1, 2 for a region that is refused and 3 for bounds that are not finite.
+@export("drb_envelope_bounds")
+pub fn export_bounds(envelope: [Envelope], area: [f64], mut out: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let b: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let answer = envelope[0].bounds([area[0], area[1], area[2], area[3]], mut b)
+    for k in 0..4 { out[k] = b[k] }
+    answer
+}

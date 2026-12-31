@@ -67,6 +67,14 @@ pub extern service Source {
     /// through its encoder.
     fn pcs(context: u64, at: [u64], mut out: [[f64; 3]]) -> i32 = "drb_host_pcs";
     fn encoded(context: u64, linear: [[f64; 3]], mut out: [[f32; 3]]) -> i32 = "drb_host_encoded";
+    /// Lists of a kernel's result whose lengths the caller could not know (`blood_host::Lists`), what each holds
+    /// being the export's to say.
+    fn lists(context: u64, bytes: [u8], counts: [u64], numbers: [f64], points: [[f64; 2]]) -> i32
+        = "drb_host_lists";
+    /// Rust's own `sort_unstable_by`, which leaves equal keys in an order no other sort does: the edges `order`
+    /// names by their top, and a row's extents by their left end (`artwork_coverage`).
+    fn sort_tops(edges: [[[f64; 2]; 2]], mut order: [u32]) -> i32 = "drb_host_sort_tops";
+    fn sort_extents(mut extents: [doctored.artwork_coverage.Extent]) -> i32 = "drb_host_sort_extents";
     /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
     fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }
@@ -149,6 +157,13 @@ pub fn component(context: u64, pixels: [u32], bounds: [u32; 4]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.component(context, pixels, bounds))?
+}
+
+pub fn lists(context: u64, bytes: [u8], counts: [u64], numbers: [f64], points: [[f64; 2]])
+    needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.lists(context, bytes, counts, numbers, points))?
 }
 
 pub fn stream(context: u64, again: bool, mut out: [[f32; 4]]) -> u64 needs { Source }

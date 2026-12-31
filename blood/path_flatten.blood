@@ -1,0 +1,126 @@
+// Path flattening, ported from `core/src/path_flatten.rs`: each subpath as a polyline within a tolerance, for what
+// FOLLOWS the outline. The master copy of the subdivision is `artwork_coverage.cubic`, which flattens for coverage
+// at a fixed 1/4096 px and emits edges, not points.
+namespace doctored.path_flatten
+
+/// The most points `flattened` answers over all subpaths (`core/src/path_geometry.rs`).
+const MAX_FLATTENED_POINTS: u64 = 1_048_576
+
+/// The subdivision depth at which a curve piece is emitted as its chord
+/// whatever its flatness. Each level quarters the control distance, so 20
+/// levels take the widest curve the wall allows (4·10⁶ px) to 4·10⁻⁶ px,
+/// below `MIN_FLATTEN_TOLERANCE`: the cap is never what ends a
+/// subdivision, it only bounds the recursion.
+const FLATTEN_DEPTH: u32 = 20
+
+/// The shape needs more than `MAX_FLATTENED_POINTS` points.
+@derive(Copy)
+pub struct TooManyPoints {}
+
+/// The polylines of a shape's subpaths, one after another: where each ends in `points` and whether it is closed.
+pub struct Polylines {
+    pub points: Vec<[f64; 2]>
+    pub ends: Vec<u64>
+    pub closed: Vec<u8>
+}
+
+/// Polyline `index`'s points.
+pub fn Polylines.line(p: Polylines, index: u64) -> [[f64; 2]] {
+    p.points[if index == 0 { 0 } else { p.ends[index - 1] }..p.ends[index]]
+}
+
+/// Appends the cubic `p` WITHOUT its first point: split in half until both
+/// control points lie within `tolerance` of the chord, measured to the chord
+/// SEGMENT so a control that doubles back cannot pass as flat. The curve lies
+/// in its control hull and distance to a segment is convex, so every point of
+/// an emitted piece is within `tolerance` of its chord.
+fn flatten_cubic(
+    p: [[f64; 2]; 4],
+    tolerance: f64,
+    depth: u32,
+    mut out: Vec<[f64; 2]>,
+    mut room: u64,
+) needs { doctored.libm.Libm } fails { TooManyPoints } {
+    let away = doctored.float.max64(
+        doctored.artwork_coverage.distance(p[1], p[0], p[3]),
+        doctored.artwork_coverage.distance(p[2], p[0], p[3]),
+    )
+    if away <= tolerance || depth >= FLATTEN_DEPTH {
+        push_flat(mut out, p[3], mut room)?
+        return
+    }
+    let a = doctored.path_geometry.lerp(p[0], p[1], 0.5)
+    let b = doctored.path_geometry.lerp(p[1], p[2], 0.5)
+    let c = doctored.path_geometry.lerp(p[2], p[3], 0.5)
+    let d = doctored.path_geometry.lerp(a, b, 0.5)
+    let e = doctored.path_geometry.lerp(b, c, 0.5)
+    let f = doctored.path_geometry.lerp(d, e, 0.5)
+    flatten_cubic([p[0], a, d, f], tolerance, depth + 1, mut out, mut room)?
+    flatten_cubic([f, e, c, p[3]], tolerance, depth + 1, mut out, mut room)?
+}
+
+fn push_flat(mut out: Vec<[f64; 2]>, point: [f64; 2], mut room: u64) fails { TooManyPoints } {
+    if room == 0 { fail TooManyPoints {} }
+    room -= 1
+    out.push(point)
+}
+
+/// Each subpath as a polyline and its `closed` flag, every point within
+/// `tolerance` pixels of the curve and the curve within `tolerance` of
+/// the polyline (clamped up to `MIN_FLATTEN_TOLERANCE`; a NaN is that
+/// floor). The polyline starts at the first anchor and passes through
+/// every anchor in order. A CLOSED subpath's polyline covers its closing
+/// segment and does NOT repeat the first point at its end — the flag
+/// says so; an open one ends on its last anchor (the straight closure a
+/// fill adds is not followed). Fails when the whole shape needs more
+/// than `MAX_FLATTENED_POINTS` points.
+pub fn flattened(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    tolerance: f64,
+) -> Polylines needs { doctored.libm.Libm } fails { TooManyPoints } {
+    let within = doctored.float.max64(tolerance, doctored.path_geometry.MIN_FLATTEN_TOLERANCE)
+    let room = MAX_FLATTENED_POINTS
+    let out = Polylines { points: [], ends: [], closed: [] }
+    let from: u64 = 0
+    for s in subpaths {
+        let path = doctored.path_geometry.contour(anchors[from..from + s.count], s.closed)
+        from += s.count
+        if s.count == 0 { continue }
+        push_flat(mut out.points, path.anchors[0].point, mut room)?
+        let segments = path.segment_count()
+        for index in 0..segments {
+            let (a, b) = path.segment(index)
+            if doctored.path_geometry.is_line(a, b) {
+                push_flat(mut out.points, b.point, mut room)?
+            } else {
+                let curve: [[f64; 2]; 4] = [a.point, a.handle_out, b.handle_in, b.point]
+                flatten_cubic(curve, within, 0, mut out.points, mut room)?
+            }
+        }
+        // The closing segment ended on the first point again.
+        if path.closed && segments > 0 { out.points.truncate(out.points.len() - 1) }
+        out.ends.push(out.points.len())
+        out.closed.push(if path.closed { 1 } else { 0 })
+    }
+    out
+}
+
+/// For `core/src/path_flatten.rs`: the closed flags, the ends and the points go to `context`, a `Lists`. Answers 1,
+/// 2 when the host refused them or 3 where the shape needs too many points; a trap answers 0.
+@export("drb_path_flattened")
+pub fn export_flattened(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    tolerance: f64,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    try {
+        let flat = flattened(anchors, subpaths, tolerance)?
+        doctored.source.lists(context, flat.closed, flat.ends, [], flat.points)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        TooManyPoints {} => 3,
+    }
+}

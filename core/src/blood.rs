@@ -23,6 +23,7 @@ use crate::align_distortion_match::{Candidate, Tap};
 use crate::align_projection::LayerProjection;
 use crate::align_vignette::{Frame, PairGrid, Radial, Sample};
 use crate::art_history_stroke::ArtRecord;
+use crate::artwork_window::Window;
 use crate::bayesian_color;
 use crate::bayesian_matting;
 use crate::brush_colour::ColourDynamics;
@@ -39,6 +40,7 @@ use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
 use crate::hdr_toning::Statistics;
 use crate::job_control::JobContext;
+use crate::landmark_region::{LoopRecord, RegionRecord};
 use crate::lens_db::Met;
 use crate::lens_interp::Between;
 use crate::lens_model::ProfileRecord;
@@ -49,7 +51,11 @@ use crate::merge_hdr::{Counts, FrameSample, Ghost};
 use crate::neural_colorize::Adjust;
 use crate::neural_tiling::{Tile as TileRecord, TileGrid};
 use crate::ops_spatial;
+use crate::outline_envelope::Envelope;
 use crate::panorama_seam::{Bounds, Grid as SeamGrid};
+use crate::path_along::Frame as PathFrame;
+use crate::path_edit::HitRecord;
+use crate::path_geometry::{AnchorRecord, SubpathRecord};
 use crate::pattern_tile::Placed;
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
@@ -483,9 +489,86 @@ exports! {
     fn gaussian_working_rows = drb_gaussian_working_rows(
         val h: usize, val sigma: f64, slice range: RangeRecord, out out: usize);
 
-    // `blood/artwork_coverage.blood`, `blood/raw_local_coverage.blood`, `blood/layer_rect.blood` and
+    // `blood/artwork_coverage.blood` and the paths (`blood/path_*.blood`, `outline_*.blood`, `artwork_*.blood`,
+    // `landmark_region.blood`, `vector_mask_combine.blood`), `blood/raw_local_coverage.blood`, `blood/layer_rect.blood` and
     // `blood/pattern_tile.blood`. `sizes` are the canvas's and the plane's width and height.
     fn segment_distance = drb_segment_distance(slice points: [f64; 2], out out: f64);
+    // A shape crosses as `path_geometry::Records`, an operation as its FFI code, a list whose length only the
+    // kernel knows through a context (`blood_host::Lists`).
+    fn artwork_rasterize = drb_artwork_rasterize(
+        slice commands: u8, slice points: [f64; 2], slice ops: u8, val rule: u32, slice size: u32,
+        edit output: u16, val job: u64);
+    fn artwork_scan = drb_artwork_scan(
+        slice commands: u8, slice points: [f64; 2], slice ops: u8, val rule: u32, slice size: u32,
+        edit output: u16, val context: u64);
+    fn artwork_outline = drb_artwork_outline(
+        slice commands: u8, slice points: [f64; 2], val by_subpath: bool, val context: u64,
+        val job: u64);
+    fn ops_hold_outside = drb_ops_hold_outside(slice ops: u8, out out: bool);
+    fn op_from_word = drb_op_from_word(val word: i16, out out: u8, out found: bool);
+    fn word_of_op = drb_word_of_op(val op: u8, out out: i16);
+    fn window_place = drb_window_place(
+        slice declared: i64, slice raster: u32, val per_pixel: usize, val most: usize,
+        edit out: Window);
+    fn window_at = drb_window_at(
+        slice window: Window, val x: usize, val y: usize, out out: usize, out found: bool);
+    fn window_totals = drb_window_totals(slice windows: Window, slice rgba: bool, edit out: usize);
+    fn q4 = drb_q4(val v: f64, out out: f64);
+    fn path_stored = drb_path_stored(val v: f64, out out: f64);
+    fn path_store = drb_path_store(edit anchors: AnchorRecord);
+    fn path_store_mapped = drb_path_store_mapped(edit points: [f64; 2]);
+    fn path_transform = drb_path_transform(slice m: f64, edit anchors: AnchorRecord);
+    fn path_refusal = drb_path_refusal(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, val held: i64);
+    fn path_segment_counts = drb_path_segment_counts(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, edit counts: u64);
+    fn path_commands = drb_path_commands(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice origin: f64,
+        val context: u64);
+    fn path_bounds = drb_path_bounds(slice anchors: AnchorRecord, edit out: f64, out found: bool);
+    fn path_coverage = drb_path_coverage(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice ops: u8, val rule: u32,
+        slice origin: i32, slice size: u32, edit output: u16, val job: u64);
+    fn path_flattened = drb_path_flattened(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, val tolerance: f64,
+        val context: u64);
+    fn path_hit = drb_path_hit(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice press: f64,
+        val handles: bool, edit out: HitRecord, out distance: f64);
+    fn path_subpath_at = drb_path_subpath_at(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice at: f64, out out: usize,
+        out found: bool);
+    fn path_insert = drb_path_insert(
+        edit anchors: AnchorRecord, val closed: u64, val held: usize, val segment: usize, val t: f64,
+        edit added: AnchorRecord, out found: bool);
+    fn path_convert = drb_path_convert(
+        slice anchors: AnchorRecord, val flags: u32, val anchor: usize,
+        edit converted: AnchorRecord, out found: bool);
+    fn path_trace = drb_path_trace(
+        slice coverage: u16, slice size: u32, val tolerance: f64, edit seen: u8, val loops: bool,
+        val context: u64, val job: u64);
+    fn along_measured = drb_along_measured(
+        slice anchors: AnchorRecord, val closed: u64, val reversed: bool, val context: u64);
+    fn along_frames = drb_along_frames(
+        slice points: [f64; 2], slice lengths: f64, val flags: u32, slice distances: f64,
+        edit frames: PathFrame);
+    fn envelope_points = drb_envelope_points(slice envelope: Envelope, edit points: [f64; 2]);
+    fn envelope_bounds = drb_envelope_bounds(
+        slice envelope: Envelope, slice area: f64, edit out: f64);
+    fn outline_map_along = drb_outline_map_along(
+        slice commands: u8, slice points: [f64; 2], slice along: [f64; 2], slice lengths: f64,
+        val closed: bool, slice offsets: f64, val tolerance: f64, val context: u64);
+    fn outline_map_envelope = drb_outline_map_envelope(
+        slice commands: u8, slice points: [f64; 2], slice envelope: Envelope, val tolerance: f64,
+        val context: u64);
+    fn coverage_product = drb_coverage_product(edit out: u16, slice by: u16);
+    fn landmark_band = drb_landmark_band(
+        slice points: [f64; 2], val half_width: f64, val context: u64);
+    fn landmark_spline = drb_landmark_spline(
+        slice points: [f64; 2], edit out: AnchorRecord, out count: usize);
+    fn landmark_coverage = drb_landmark_coverage(
+        slice points: [f64; 2], slice loops: LoopRecord, slice regions: RegionRecord,
+        slice size: u32, edit plane: u16, edit other: u16, edit output: u16, val job: u64);
     fn radial = drb_radial(slice places: [f64; 2], val hardness: f64, out out: f64);
     fn plane_clip = drb_plane_clip(
         slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
@@ -1806,6 +1889,10 @@ pub mod probe_edges;
 #[doc(hidden)]
 #[path = "blood_probe_fill.rs"]
 pub mod probe_fill;
+
+#[doc(hidden)]
+#[path = "blood_probe_paths.rs"]
+pub mod probe_paths;
 
 #[doc(hidden)]
 #[path = "blood_probe_ops.rs"]

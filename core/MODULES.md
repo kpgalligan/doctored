@@ -625,10 +625,9 @@ Detail belongs in the source file's own header comment.
 - `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form RGBA8/gray PNG spans and raw masks into tiles; the band figure.
 - `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, read in an `iCCP`'s place by every PNG open.
 - `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, with no whole-plane decode buffer beside them.
-- `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage; ink assembly into RGBA16 (linear f32 at 32 bits); a document-depth publication.
-- `artwork_pair_sweep.rs` — KERNEL: an artwork row cluster's pair crossings: open-list sweep for partial edges, inversion sweep for full × full pairs (charged only when they cross).
-- `artwork_ops_coverage.rs` — KERNEL: `rasterize_ops`, a path whose subpaths fold by held ops: one cluster per row, a winding per subpath, the fold per run; `ops_coverage` test seam.
-- `artwork_window.rs` — KERNEL: a coverage/intrinsic component's `window` (the pixels its plane covers), the per-component 64M bound and the windows' sample totals.
+- `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage (scan, pair stage in `blood/`); ink assembly into RGBA16 (f32 at 32 bits); a publication.
+- `artwork_ops_coverage.rs` — KERNEL: `rasterize_ops`, a path whose subpaths fold by held ops, one cluster per row (`blood/artwork_ops_coverage.blood`); `ops_coverage` test seam.
+- `artwork_window.rs` — KERNEL: a coverage/intrinsic component's `window`, the per-component 64M bound and the windows' sample totals (`blood/artwork_window.blood`).
 - `authored_color.rs` / `ffi_authored_color.rs` — the one sRGB ↔ document decision for authored colours (`LabTwin` converts tiles), wide colours in and out.
 - `artwork_native.rs` and the typed native reader/writer — v20 postorder `ADSC` references and bounded opaque UTF-8 descriptions; source bindings and descriptions are mutually exclusive.
 - `ffi.rs` / `ffi_doc.rs` / `ffi_filters.rs` / `ffi_agent.rs` / `ffi_style.rs` / `ffi_color.rs` / `ffi_heal.rs` — thin shims only; shared plumbing lives in `ffi_util.rs`, never copy-pasted.
@@ -636,26 +635,25 @@ Detail belongs in the source file's own header comment.
 - `doc_cutout_render.rs` / `ffi_cutout.rs` — the internal byte cutout's one visible plain root/default mask, validated, then `doc::composite_layer_into` and `doc::quantize` in ≤4096-pixel chunks.
 - `trim_bounds.rs` / `ffi_trim.rs` — Image ▸ Trim: the kept rect past transparent or corner-equal rows and columns, at u8, u16, f32 and CMYK; the scan is `blood/trim_bounds.blood`.
 - `perspective_crop.rs` / `doc_perspective_crop.rs` / `precision_perspective_crop.rs` — Perspective Crop: request (maps: `blood/perspective_crop.blood`), byte and typed adapters.
-- `path_geometry.rs` — KERNEL: `PathShape` (anchors, subpaths, fill rule, held `ops`), `SubpathOp`'s one home, `PathHit`, JSON, caps, validation, commands, maps, coverage.
-- `path_flatten.rs` — KERNEL: `PathShape::flattened`, each subpath as a polyline within a tolerance (`flatten_cubic`), beside `path_geometry`.
-- `path_edit.rs` — KERNEL: the Pen's geometry, `PathShape::hit`, `subpath_at` (`winding`), `inserting_anchor`, `converting_anchor` (`nearest_on_cubic`), beside `path_geometry`.
-- `path_trace.rs` — KERNEL: `trace`, u16 coverage to a `PathShape` (50 % contour, Douglas–Peucker corners); the fit is `path_fit`.
-- `path_fit.rs` — KERNEL: `path_trace`'s step 3, Schneider's cubic fit (`fit`, `generate`, `reparameterize`), and the point helpers both use.
-- `path_along.rs` — KERNEL: `Along`, one subpath's arc length and frames (point, unit tangent) over its 1/64 px flattening; closed wraps, `reversed`.
-- `outline_map.rs` — KERNEL: `map_outline`, an outline through a non-linear `OutlineMap` (`Along`: text on a path; `Envelope`: Warp Text) as moves, lines, closes.
-- `outline_envelope.rs` — KERNEL: Warp Text's `Envelope`, nine styles' point map (outside-the-box rule) and its exact `bounds` over a region; formulas in the module doc.
+- `path_geometry.rs` — KERNEL: `PathShape`, `SubpathOp`'s one home, `PathHit`, JSON, caps; `Records`, a shape as `blood/path_geometry.blood` takes it (commands, maps, coverage).
+- `path_flatten.rs` — KERNEL: `PathShape::flattened`, each subpath as a polyline within a tolerance (`blood/path_flatten.blood`), beside `path_geometry`.
+- `path_edit.rs` — KERNEL: the Pen's geometry, `PathShape::hit`, `subpath_at`, `inserting_anchor`, `converting_anchor` (`blood/path_edit.blood`), beside `path_geometry`.
+- `path_trace.rs` — KERNEL: `trace`, u16 coverage to a `PathShape` (50 % contour, corners, Schneider's fit: `blood/path_trace.blood`, `blood/path_fit.blood`); refusals, plan.
+- `path_along.rs` — KERNEL: `Along`, one subpath's arc length and frames over its 1/64 px flattening; closed wraps, `reversed` (`blood/path_along.blood`).
+- `outline_map.rs` — KERNEL: `map_outline`, an outline through a non-linear `OutlineMap` (`Along`, `Envelope`) as moves, lines, closes (`blood/outline_map.blood`).
+- `outline_envelope.rs` — KERNEL: Warp Text's `Envelope`, nine styles' names and checks; point map and exact `bounds` in `blood/outline_envelope.blood`; formulas in the module doc.
 - `outline_limits.rs` — leaf: `MAX_OUTLINE_COORDINATE` (1e9), the coordinate bound of `artwork_coverage`, `outline_map` and `outline_envelope`.
 - `doc_path.rs` / `precision_path.rs` — PATHS at both depths: `PathEntry`, `DocPaths` / `TypedPaths`, `list_refusal` (the one home of the list rules), `with_paths`.
 - `path_native.rs` — the native `PATH` table, words 74 (byte) / 75 (typed): the path list and the vector-mask section with its raster planes; `op` keys licensed by 116.
 - `doc_vector_mask.rs` / `precision_vector_mask.rs` — VECTOR MASKS: a shape baked into the layer's ordinary mask; records, live or dead, bake, expose/rebake, edits.
-- `vector_mask_combine.rs` (KERNEL) — a PSD path's per-subpath operation words (`op_from_word`, `word_of`) and the rule their fold starts by.
+- `vector_mask_combine.rs` (KERNEL, `blood/`) — a PSD path's per-subpath operation words (`op_from_word`, `word_of`) and the rule their fold starts by.
 - `vector_mask_common.rs` — vector masks' depth-neutral half: `VectorMaskView` and its JSON, `VectorMaskSeed`, `bake_rect`, `slot_outside`, `anchor_refusal`, `table_mask_agrees`.
 - `doc_vector_mask_carry.rs` — byte vector masks carried across ops: seeds, the follow hook, the native table written and `adopted_records`.
 - `precision_vector_mask_carry.rs` — typed vector masks carried across ops: seeds, `following_geometry`, the native table and `adopt_vector_masks`.
 - `ffi_path.rs` — the exports: path lists, `dr_path_coverage` / `_flatten` / `_trace` / `_hit` / `_insert_anchor` / `_convert_anchor`.
 - `ffi_path_along.rs` — `dr_path_length`, `dr_path_frames` (writes the caller's buffer), `dr_outline_map` and `dr_outline_map_bounds`, over `path_along` / `outline_map`.
 - `ffi_vector_mask.rs` — the vector-mask exports at both depths: `dr_doc_vector_mask_json`, set, remove, properties, and their `dr_precision_doc_*` twins.
-- `landmark_region.rs` — Face Parts KERNEL: landmark point loops to closed centripetal Catmull–Rom subpaths, include × clip × (1 − exclude) u16 coverage via `PathShape::coverage`.
+- `landmark_region.rs` — Face Parts KERNEL: landmark loops' request and caps; closed centripetal Catmull–Rom subpaths, include × clip × (1 − exclude) u16 coverage in `blood/`.
 - `ffi_landmark.rs` — `dr_landmark_coverage`: landmark regions JSON to a canvas u16 coverage plane, admitted and cancellable like `dr_path_coverage`.
 - `model_mask.rs` — KERNEL: a model's channel-major output plane to canvas u16 coverage (`blood/`: bilinear, logit or probability, × clip).
 - `ffi_model_mask.rs` — `dr_model_mask_coverage`: model plane + frame JSON to canvas u16 coverage and a covered count, admitted like landmarks.

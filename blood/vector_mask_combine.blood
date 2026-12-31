@@ -1,0 +1,44 @@
+// A PSD path's per-subpath operation words, ported from `core/src/vector_mask_combine.rs`, whose module doc has how
+// the subpaths fold: 1 unites (combine), 2 subtracts, 3 intersects and 0 excludes (xor). An operation is its code
+// (`artwork_ops_coverage`).
+namespace doctored.vector_mask_combine
+
+/// The operation a length record's operation word names
+/// (`psd_path_records`), `None` for an unknown one.
+pub fn op_from_word(word: i16) -> Option<u8> {
+    match word {
+        0 => .Some(doctored.artwork_ops_coverage.EXCLUDE),
+        1 => .Some(doctored.artwork_ops_coverage.UNITE),
+        2 => .Some(doctored.artwork_ops_coverage.SUBTRACT),
+        3 => .Some(doctored.artwork_ops_coverage.INTERSECT),
+        _ => .None,
+    }
+}
+
+/// `op_from_word`'s inverse: the length record's word for `op`.
+pub fn word_of(op: u8) -> i16 {
+    match op {
+        0 => 1,
+        1 => 2,
+        2 => 3,
+        _ => {
+            assert op == doctored.artwork_ops_coverage.EXCLUDE
+            0
+        },
+    }
+}
+
+/// For `core/src/vector_mask_combine.rs`. Both answer 1.
+@export("drb_op_from_word")
+pub fn export_op_from_word(word: i16, mut out: u8, mut found: bool) -> i32 {
+    let op = op_from_word(word)
+    found = op.is_some()
+    out = op ?? 0
+    1
+}
+
+@export("drb_word_of_op")
+pub fn export_word_of(op: u8, mut out: i16) -> i32 {
+    out = word_of(op)
+    1
+}

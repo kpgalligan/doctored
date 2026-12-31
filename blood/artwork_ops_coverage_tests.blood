@@ -1,0 +1,17 @@
+namespace doctored.artwork_ops_coverage
+
+test "a fold holds outside only when it starts by subtracting and never intersects" {
+    assert !holds_outside([])
+    assert !holds_outside([UNITE, SUBTRACT])
+    assert holds_outside([SUBTRACT])
+    assert holds_outside([SUBTRACT, UNITE, EXCLUDE])
+    assert !holds_outside([SUBTRACT, INTERSECT, UNITE])
+}
+
+test "a run folds the visited subpaths in order under either rule" {
+    let ops: [u8; 3] = [UNITE, UNITE, EXCLUDE]
+    let visited: [u32; 3] = [0, 1, 2]
+    let windings: [i32; 3] = [2, 0, 1]
+    assert !Fold.new(ops, false).at(false, visited, windings)
+    assert Fold.new(ops, true).at(false, visited, windings)
+}

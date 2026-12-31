@@ -1,0 +1,230 @@
+// The pairwise-crossing stage of one x-cluster of an artwork row
+// (`artwork_coverage.cluster_coverage`), ported from the Rust core's `artwork_pair_sweep.rs`: every crossing of two of the
+// cluster's edges strictly inside the row, pushed as a breakpoint.
+//
+// A FULL edge spans the whole row (`min y ≤ top` and `max y ≥ top + 1`); a
+// PARTIAL edge has a vertex inside it. The earlier stage crossed every edge
+// with every OPEN edge (the y-ordered open list), charged `2·|open| + 1` an
+// edge, which is `active²` whenever the cluster's edges all overlap in y,
+// crossing or not: an outline of a few hundred parallel edges per row (a
+// frame around a line of text, a plate with holes, a hatch) refused at
+// `MAX_SCAN_WORK` with no crossing to find. Now:
+//
+// * a PARTIAL edge `b` is crossed, as before, with every open edge: the open
+//   partial edges (dropped as before) and every full edge before it (a full
+//   edge is never dropped, because its clipped bottom is the row's bottom,
+//   below every later floor);
+// * a FULL edge `b` is crossed with the open partial edges only;
+// * FULL × FULL pairs come from an INVERSION SWEEP: each full edge's x at
+//   the row's top and bottom, `x0` and `x1`; the full edges sorted by `(x0,
+//   x1)`; then a bottom-up merge sort on `x1` that, when it takes an element
+//   from a right run, reports every element still in the left run: exactly
+//   the pairs whose `x1` order is STRICTLY the reverse of their `x0` order.
+//   Each reported pair runs the reference's own crossing expression.
+//
+// EXACTNESS: the breakpoint set is the reference's, so every sample is. For
+// two full edges the reference's `low` is `top` and its `high` is `bottom`,
+// so `high − low` is exactly 1 (rows are integers below 2⁵³) and the break is
+// `top − fl(d0 / D)`, `D = fl(d1 − d0)`, where `d0 = fl(x0_a − x0_b)` and `d1
+// = fl(x1_a − x1_b)` are differences of the per-edge values above. A float
+// difference has its operands' order's sign and is zero only for equal
+// operands. When `d0` and `d1` have the same strict sign the reference adds
+// no break: for `|d1| < |d0|`, `|D| ≤ |d0|` (rounding is monotone and `|d0|`
+// is a float), so `fl(d0 / D) ≤ −1` and the break lands at or past `bottom`;
+// for `|d1| > |d0|`, `D` has `d0`'s sign, `fl(d0 / D) > 0` and the break lands
+// at or before `top`; `add_break` rejects both. `d0 = 0` gives exactly `top`,
+// `d1 = 0` exactly `top + 1 = bottom`, and `d0 = d1` is skipped. So a full
+// pair yields a break only when `x0` and `x1` order it strictly oppositely,
+// which is the reported set, and its value is the reference's (the
+// expression is exact under operand swap: IEEE negation is exact). Pairs with
+// a partial edge are the open-list sweep's set (`core/src/artwork_coverage.rs`'s module
+// doc). The breakpoints are sorted and deduplicated before use, so the order
+// they are found in is irrelevant.
+//
+// WORK: a partial `b` is charged `2·|walked| + 1` before its walk, the
+// earlier `2·|open| + 1`; a full `b` `2·|open partials| + 1`; each reported
+// full pair 2, before it runs. The earlier stage charged `2·C(F, 2)` for a
+// cluster's `F` full edges' pairs, and at most `C(F, 2)` are reported, so
+// this stage never charges more than the earlier one and
+// `artwork_coverage`'s MONOTONICITY argument holds as written. The two sorts
+// are uncharged, at most `F·log₂F` comparisons each under the row's charged
+// `active`. A genuinely quadratic cluster, every full pair crossing, is still
+// charged `F·(F − 1)` and still refuses.
+//
+namespace doctored.artwork_pair_sweep
+
+/// The stage's buffers, reused across clusters and rows: the open partial
+/// edges, the full edges (cluster indices, in `min y` order and then sorted),
+/// the merge sort's other buffer, and each full edge's `x0` and `x1` by
+/// cluster index. Each holds at most one entry per edge of the outline
+/// (`MAX_PATH_EDGES`), which `dr_artwork_path_coverage` reserves.
+pub struct PairScratch {
+    open: Vec<u32>
+    fulls: Vec<u32>
+    merge: Vec<u32>
+    x0: Vec<f64>
+    x1: Vec<f64>
+}
+
+pub fn PairScratch.new(edges: u64) -> PairScratch {
+    PairScratch {
+        open: Vec.with_capacity(edges),
+        fulls: Vec.with_capacity(edges),
+        merge: Vec.with_capacity(edges),
+        x0: Vec.with_capacity(edges),
+        x1: Vec.with_capacity(edges),
+    }
+}
+
+/// The pair-test counter: polls every 4096 tests (module doc).
+fn next(mut tests: u64, job: doctored.job.JobContext) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    tests += 1
+    job.every(tests)?
+}
+
+/// The reference's crossing of `a` and `b` inside the row `[top, bottom)`,
+/// pushed when it lies strictly inside the pair's shared span.
+fn cross(a: [[f64; 2]; 2], b: [[f64; 2]; 2], top: f64, bottom: f64, mut breaks: Vec<f64>)
+    fails { doctored.artwork_coverage.Refused }
+{
+    let low = doctored.float.max64(
+        doctored.float.max64(top, doctored.artwork_coverage.min_y(a)),
+        doctored.artwork_coverage.min_y(b),
+    )
+    let high = doctored.float.min64(
+        doctored.float.min64(bottom, doctored.artwork_coverage.max_y(a)),
+        doctored.artwork_coverage.max_y(b),
+    )
+    if high <= low { return }
+    let d0 = doctored.artwork_coverage.x_at(a, low) - doctored.artwork_coverage.x_at(b, low)
+    let d1 = doctored.artwork_coverage.x_at(a, high) - doctored.artwork_coverage.x_at(b, high)
+    if d0 != d1 {
+        doctored.artwork_coverage.add_break(mut breaks, low - d0 * (high - low) / (d1 - d0), low, high)?
+    }
+}
+
+/// Pushes every crossing of two of `edges` (one x-cluster, SORTED BY `min y`,
+/// ties in any order) strictly inside the row `[top, top + 1)` into `breaks`,
+/// charging `work` (module doc).
+pub fn pair_breaks(
+    top: f64,
+    edges: [[[f64; 2]; 2]],
+    mut scratch: PairScratch,
+    mut breaks: Vec<f64>,
+    mut work: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused } {
+    let bottom = top + 1.0
+    scratch.open.clear()
+    scratch.fulls.clear()
+    scratch.x0.clear()
+    scratch.x1.clear()
+    for _ in 0..edges.len() {
+        scratch.x0.push(0.0)
+        scratch.x1.push(0.0)
+    }
+    let tests: u64 = 0
+    for i in 0..edges.len() {
+        job.every(i)?
+        let b = edges[i]
+        let full = doctored.artwork_coverage.min_y(b) <= top && doctored.artwork_coverage.max_y(b) >= bottom
+        let walked = if full { scratch.open.len() } else { scratch.open.len() + scratch.fulls.len() }
+        doctored.artwork_coverage.charge(mut work, 2 * walked + 1)?
+        let floor = doctored.float.max64(doctored.artwork_coverage.min_y(b), top)
+        scratch.open.retain { a =>
+            doctored.float.min64(doctored.artwork_coverage.max_y(edges[a.to_u64()]), bottom) > floor
+        }
+        if !full {
+            for a in scratch.fulls {
+                next(mut tests, job)?
+                cross(edges[a.to_u64()], b, top, bottom, mut breaks)?
+            }
+        }
+        for a in scratch.open {
+            next(mut tests, job)?
+            cross(edges[a.to_u64()], b, top, bottom, mut breaks)?
+        }
+        if full {
+            scratch.x0[i] = doctored.artwork_coverage.x_at(b, top)
+            scratch.x1[i] = doctored.artwork_coverage.x_at(b, bottom)
+            scratch.fulls.push(i.to_u32())
+        } else {
+            scratch.open.push(i.to_u32())
+        }
+    }
+    inversions(edges, top, mut scratch, mut breaks, mut work, mut tests, job)?
+}
+
+/// Sorts `fulls` by `(x0, x1)`, then merge-sorts it on `x1` through
+/// `merge`, crossing every strictly inverted pair (module doc).
+fn inversions(
+    edges: [[[f64; 2]; 2]],
+    top: f64,
+    mut scratch: PairScratch,
+    mut breaks: Vec<f64>,
+    mut work: u64,
+    mut tests: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused } {
+    let count = scratch.fulls.len()
+    if count < 2 { return }
+    let bottom = top + 1.0
+    let from = std.mem.take(mut scratch.fulls)
+    let to = std.mem.take(mut scratch.merge)
+    from.sort_unstable_by { a, b =>
+        let first = doctored.float.total_order64(scratch.x0[a.to_u64()])
+        let second = doctored.float.total_order64(scratch.x0[b.to_u64()])
+        if first != second {
+            first.cmp(second)
+        } else {
+            doctored.float.total_order64(scratch.x1[a.to_u64()])
+                .cmp(doctored.float.total_order64(scratch.x1[b.to_u64()]))
+        }
+    }
+    to.clear()
+    for _ in 0..count { to.push(0) }
+    let run: u64 = 1
+    while run < count {
+        let start: u64 = 0
+        while start < count {
+            let mid = std.num.min(start + run, count)
+            let end = std.num.min(start + 2 * run, count)
+            let i = start
+            let j = mid
+            let k = start
+            while i < mid && j < end {
+                let right = from[j]
+                if scratch.x1[right.to_u64()] < scratch.x1[from[i].to_u64()] {
+                    doctored.artwork_coverage.charge(mut work, 2 * (mid - i))?
+                    for at in i..mid {
+                        next(mut tests, job)?
+                        cross(edges[from[at].to_u64()], edges[right.to_u64()], top, bottom, mut breaks)?
+                    }
+                    to[k] = right
+                    j += 1
+                } else {
+                    to[k] = from[i]
+                    i += 1
+                }
+                k += 1
+            }
+            while i < mid {
+                to[k] = from[i]
+                i += 1
+                k += 1
+            }
+            while j < end {
+                to[k] = from[j]
+                j += 1
+                k += 1
+            }
+            start = end
+        }
+        std.mem.swap(mut from, mut to)
+        run *= 2
+    }
+    scratch.fulls = from
+    scratch.merge = to
+}

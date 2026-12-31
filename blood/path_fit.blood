@@ -1,0 +1,226 @@
+// Path fitting, step 3 of `path_trace`, ported from the Rust core's `path_fit.rs`: Schneider's cubic fit ("An
+// Algorithm for Automatically Fitting Digitized Curves", Graphics Gems 1990)
+// of a run of traced contour points between two corners, every point within
+// `tolerance` of the fitted curve at its parameter. It also holds the point
+// helpers both halves use. The one caller is `path_trace`, whose Rust module's doc describes all three steps and
+// whose `window` and `steps` measure the arc a split tangent is taken over.
+namespace doctored.path_fit
+
+/// Newton–Raphson rounds per fit before a run is split (Schneider's 4).
+const REPARAMETERIZE_ROUNDS: u64 = 4
+
+pub fn sub(a: [f64; 2], b: [f64; 2]) -> [f64; 2] { [a[0] - b[0], a[1] - b[1]] }
+
+pub fn dot(a: [f64; 2], b: [f64; 2]) -> f64 { a[0] * b[0] + a[1] * b[1] }
+
+pub fn length(a: [f64; 2]) -> f64 needs { doctored.libm.Libm } {
+    doctored.libm.Libm.hypot(a[0], a[1])
+}
+
+fn along(a: [f64; 2], direction: [f64; 2], by: f64) -> [f64; 2] {
+    [a[0] + direction[0] * by, a[1] + direction[1] * by]
+}
+
+/// `a` at unit length, or `None` for a zero vector.
+pub fn unit(a: [f64; 2]) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    let l = length(a)
+    if l > 0.0 { .Some([a[0] / l, a[1] / l]) } else { .None }
+}
+
+fn cubic_at(c: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let s = 1.0 - t
+    let b0 = s * s * s
+    let b1 = 3.0 * s * s * t
+    let b2 = 3.0 * s * t * t
+    let b3 = t * t * t
+    [
+        b0 * c[0][0] + b1 * c[1][0] + b2 * c[2][0] + b3 * c[3][0],
+        b0 * c[0][1] + b1 * c[1][1] + b2 * c[2][1] + b3 * c[3][1],
+    ]
+}
+
+/// Schneider's `GenerateBezier`: the least-squares handle lengths along the
+/// two end tangents for the points `d` at parameters `u`. When the system is
+/// singular or a length comes out non-positive or longer than the whole
+/// chord several times over (an ill-conditioned run), both fall back to a
+/// third of the chord, the Wu–Barsky heuristic the paper uses.
+fn generate(d: [[f64; 2]], u: [f64], t1: [f64; 2], t2: [f64; 2]) -> [[f64; 2]; 4]
+    needs { doctored.libm.Libm }
+{
+    let first = d[0]
+    let last = d[d.len() - 1]
+    let c00: f64 = 0.0
+    let c01: f64 = 0.0
+    let c11: f64 = 0.0
+    let x0: f64 = 0.0
+    let x1: f64 = 0.0
+    for i in 0..d.len() {
+        let p = d[i]
+        let t = u[i]
+        let s = 1.0 - t
+        let b0 = s * s * s
+        let b1 = 3.0 * s * s * t
+        let b2 = 3.0 * s * t * t
+        let b3 = t * t * t
+        let a1: [f64; 2] = [t1[0] * b1, t1[1] * b1]
+        let a2: [f64; 2] = [t2[0] * b2, t2[1] * b2]
+        c00 += dot(a1, a1)
+        c01 += dot(a1, a2)
+        c11 += dot(a2, a2)
+        let rest: [f64; 2] = [
+            p[0] - (first[0] * (b0 + b1) + last[0] * (b2 + b3)),
+            p[1] - (first[1] * (b0 + b1) + last[1] * (b2 + b3)),
+        ]
+        x0 += dot(a1, rest)
+        x1 += dot(a2, rest)
+    }
+    let determinant = c00 * c11 - c01 * c01
+    let chord = length(sub(last, first))
+    let left: f64 = 0.0
+    let right: f64 = 0.0
+    if determinant.abs() > 1e-12 {
+        left = (x0 * c11 - x1 * c01) / determinant
+        right = (c00 * x1 - c01 * x0) / determinant
+    }
+    if !sound(left, chord) || !sound(right, chord) {
+        left = chord / 3.0
+        right = chord / 3.0
+    }
+    [first, along(first, t1, left), along(last, t2, right), last]
+}
+
+fn sound(v: f64, chord: f64) -> bool {
+    v.is_finite() && v > 1e-6 * chord && v <= 3.0 * doctored.float.max64(chord, 1.0)
+}
+
+/// The largest squared distance from a point of `d` to the curve at its
+/// parameter, and that point's index (never an end).
+fn worst(d: [[f64; 2]], u: [f64], c: [[f64; 2]; 4]) -> (f64, u64) {
+    let most: f64 = 0.0
+    let at = d.len() / 2
+    for i in 1..d.len() - 1 {
+        let gap = sub(cubic_at(c, u[i]), d[i])
+        let squared = dot(gap, gap)
+        if squared >= most {
+            most = squared
+            at = i
+        }
+    }
+    (most, at)
+}
+
+/// Schneider's `Reparameterize`: one Newton–Raphson step of each parameter
+/// towards the foot of its point on the curve, kept inside `[0, 1]`.
+fn reparameterize(d: [[f64; 2]], mut u: [f64], c: [[f64; 2]; 4]) {
+    let first: [[f64; 2]; 3] = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
+    for i in 0..3 {
+        first[i] = [3.0 * (c[i + 1][0] - c[i][0]), 3.0 * (c[i + 1][1] - c[i][1])]
+    }
+    let second: [[f64; 2]; 2] = [[0.0, 0.0], [0.0, 0.0]]
+    for i in 0..2 {
+        second[i] = [
+            2.0 * (first[i + 1][0] - first[i][0]),
+            2.0 * (first[i + 1][1] - first[i][1]),
+        ]
+    }
+    for i in 0..d.len() {
+        let t = u[i]
+        let s = 1.0 - t
+        let q = cubic_at(c, t)
+        let q1: [f64; 2] = [
+            s * s * first[0][0] + 2.0 * s * t * first[1][0] + t * t * first[2][0],
+            s * s * first[0][1] + 2.0 * s * t * first[1][1] + t * t * first[2][1],
+        ]
+        let q2: [f64; 2] = [
+            s * second[0][0] + t * second[1][0],
+            s * second[0][1] + t * second[1][1],
+        ]
+        let gap = sub(q, d[i])
+        let denominator = dot(q1, q1) + dot(gap, q2)
+        if denominator != 0.0 {
+            let next = t - dot(gap, q1) / denominator
+            if next.is_finite() { u[i] = std.f64.clamp(next, 0.0, 1.0) }
+        }
+    }
+}
+
+/// A run still to fit: its first and last points and the two end tangents.
+@derive(Copy)
+struct Run {
+    first: u64
+    last: u64
+    t1: [f64; 2]
+    t2: [f64; 2]
+}
+
+/// Schneider's `FitCubic` over the run `d`, start tangent `t1` and end
+/// tangent `t2` (each pointing INTO the run): the cubics in order, every
+/// point of `d` within `tolerance` of its piece. Splits are kept on an
+/// explicit stack — a run can be millions of points long.
+pub fn fit(
+    d: [[f64; 2]],
+    t1: [f64; 2],
+    t2: [f64; 2],
+    tolerance: f64,
+    mut out: Vec<[[f64; 2]; 4]>,
+    job: doctored.job.JobContext,
+) needs { doctored.libm.Libm, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let allowed = tolerance * tolerance
+    let span = doctored.path_trace.window(tolerance) / 2.0
+    let pending: Vec<Run> = [Run { first: 0, last: d.len() - 1, t1, t2 }]
+    let u: Vec<f64> = []
+    while pending.try_pop() is .Some(piece) {
+        job.check()?
+        let run = d[piece.first..piece.last + 1]
+        if run.len() == 2 {
+            let third = length(sub(run[1], run[0])) / 3.0
+            out.push([
+                run[0],
+                along(run[0], piece.t1, third),
+                along(run[1], piece.t2, third),
+                run[1],
+            ])
+            continue
+        }
+        // Chord-length parameters.
+        u.clear()
+        u.push(0.0)
+        for i in 1..run.len() {
+            let reached = u[i - 1] + length(sub(run[i], run[i - 1]))
+            u.push(reached)
+        }
+        let total = u[u.len() - 1]
+        if total == 0.0 {
+            out.push([run[0], run[0], run[0], run[0]])
+            continue
+        }
+        for t in mut u { t /= total }
+        let curve = generate(run, u, piece.t1, piece.t2)
+        let (error, split) = worst(run, u, curve)
+        // Within four times the error: better parameters may close the gap.
+        if error >= allowed && error < 16.0 * allowed {
+            for _ in 0..REPARAMETERIZE_ROUNDS {
+                reparameterize(run, mut u, curve)
+                curve = generate(run, u, piece.t1, piece.t2)
+                let again = worst(run, u, curve)
+                error = again.0
+                split = again.1
+                if error < allowed { break }
+            }
+        }
+        if error < allowed {
+            out.push(curve)
+            continue
+        }
+        // Split at the worst point; the tangent there is taken across it,
+        // over half a window each way, so the two pieces join smoothly.
+        let at = piece.first + split
+        let back = std.num.max(doctored.path_trace.steps(d, at, false, span, at), 1)
+        let ahead = std.num.max(doctored.path_trace.steps(d, at, true, span, d.len() - 1 - at), 1)
+        let across = unit(sub(d[at - back], d[at + ahead]))
+        if across.is_none() { across = unit(sub(d[at - 1], d[at])) }
+        let centre: [f64; 2] = across ?? [1.0, 0.0]
+        pending.push(Run { first: at, last: piece.last, t1: [-centre[0], -centre[1]], t2: piece.t2 })
+        pending.push(Run { first: piece.first, last: at, t1: piece.t1, t2: centre })
+    }
+}

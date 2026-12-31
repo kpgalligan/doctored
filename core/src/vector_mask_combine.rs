@@ -8,27 +8,22 @@
 //! `authored_exchange` family's `Ve`); a vector mask whose flags say
 //! inverted is inverted last. The bake of a mask Doctored does not carry
 //! draws that fold as one coverage of the shape (`psd_vector_mask_bake`).
+//! Both run in `blood/vector_mask_combine.blood`.
 
+use crate::blood;
 use crate::path_geometry::SubpathOp;
 
 /// The operation a length record's operation word names
 /// (`psd_path_records`), `None` for an unknown one.
 pub(crate) fn op_from_word(word: i16) -> Option<SubpathOp> {
-    match word {
-        0 => Some(SubpathOp::Exclude),
-        1 => Some(SubpathOp::Unite),
-        2 => Some(SubpathOp::Subtract),
-        3 => Some(SubpathOp::Intersect),
-        _ => None,
-    }
+    let (mut code, mut found) = (0, false);
+    blood::op_from_word(word, &mut code, &mut found);
+    found.then(|| SubpathOp::from_code(code))?
 }
 
 /// [`op_from_word`]'s inverse: the length record's word for `op`.
 pub(crate) fn word_of(op: SubpathOp) -> i16 {
-    match op {
-        SubpathOp::Exclude => 0,
-        SubpathOp::Unite => 1,
-        SubpathOp::Subtract => 2,
-        SubpathOp::Intersect => 3,
-    }
+    let mut word = 0;
+    blood::word_of_op(op as u8, &mut word);
+    word
 }

@@ -1,0 +1,11 @@
+namespace doctored.vector_mask_combine
+
+test "a word names an operation and an operation its word" {
+    for word in 0i16..4 {
+        let op = op_from_word(word)
+        assert op.is_some()
+        assert word_of(op ?? 9) == word
+    }
+    assert op_from_word(-1).is_none()
+    assert op_from_word(4).is_none()
+}

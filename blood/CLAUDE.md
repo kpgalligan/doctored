@@ -74,7 +74,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A step that compares bits can turn a NaN's payload into a number** (`DisplayEncoding::decode_changed`): of two
   NaNs in one pixel, which an operation answers is the compiler's choice, and Rust's own builds differ, so
   such a test gives every NaN of its input one payload, and says so.
-- The port's tests from batch 3e on are mounted in `core/tests/suite_blood.rs`.
+- The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2) and `suite_blood_2.rs` (3l on).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
@@ -99,6 +99,13 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.
 - **Memory a kernel fills as it goes** (an edge map's tiles) is allocated by Rust at its most, zeroed and so untouched,
   and lent with a count of what is used; Rust marks it lent, so a trap drops what it held (`edge_map.rs`).
+- **`sort_unstable_by` leaves equal keys in an order of its own.** Where that order shows (in a charge, a checkpoint count),
+  Rust sorts for the kernel (`Source.sort_extents`); elsewhere any sort will do, and the test puts equal keys in one order
+  before it compares.
+- **A result whose length the caller cannot know** goes out through `source.lists` (`blood_host::Lists`): bytes, counts,
+  numbers and points. A plane Rust failed to allocate is lent empty, and the kernel refuses when it comes to it.
+- **A slice cut inside a struct literal "escapes"**: cut it at the call, and build the struct from the whole parameter
+  (`path_geometry.contour`).
 - **`select_nth_unstable` leaves its two sides in an order of its own.** A Hoare selection stands for it only where
   the sides are split again to the end by keys no two of which are equal (`matting_samples`), or are never read.
 - **Constants**: an f32 literal takes its `f32` suffix (an annotated one can round wrong, issue 535)

@@ -1,0 +1,29 @@
+namespace doctored.path_geometry
+
+test "a stored coordinate has four decimals and no negative zero" {
+    assert stored(1.23456) == 1.2346
+    assert stored(-0.00001).to_bits() == 0
+    assert stored_mapped(std.f64.NAN) == 0.0
+    assert stored_mapped(std.f64.INFINITY) == MAX_COORDINATE
+}
+
+priv fn segments(anchors: [Anchor], closed: u64) -> u64 { contour(anchors, closed).segment_count() }
+
+test "a subpath's segments follow its anchors and its closing" {
+    let a = Anchor.corner([1.0, 2.0])
+    let b = Anchor.corner([4.0, 2.0])
+    let bent = Anchor { handle_out: [3.0, 9.0], ..a }
+    assert segments([a, b], 0) == 1
+    assert segments([a, b], 1) == 2
+    assert segments([a], 1) == 0
+    assert segments([bent], 1) == 1
+    assert segments([bent], 0) == 0
+    let verbs: Vec<u8> = []
+    let points: Vec<[f64; 2]> = []
+    let one: [Subpath; 1] = [Subpath { count: 2, closed: 1 }]
+    commands([bent, b], one, [1.0, 1.0], mut verbs, mut points)
+    let want: [u8; 4] = [0, 3, 1, 4]
+    assert verbs.len() == 4
+    for i in 0..4 { assert verbs[i] == want[i] }
+    assert points[1][1] == 8.0
+}

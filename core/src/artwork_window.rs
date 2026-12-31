@@ -24,10 +24,14 @@
 //! Refusals: a width or height below 1, a window not inside the raster, a
 //! component over the bound, and buffers whose lengths differ from what the
 //! windows name.
+//!
+//! Placing, indexing and summing run in `blood/artwork_window.blood`.
 use crate::artwork_render::MAX_COMPONENT_SAMPLES;
+use crate::blood;
 
 /// A validated window: its origin and size in raster pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Window {
     x: usize,
     y: usize,
@@ -45,32 +49,15 @@ impl Window {
         raster: (u32, u32),
         per_pixel: usize,
     ) -> Result<Self, String> {
-        let (x, y, w, h) = match declared {
-            None => (0, 0, i64::from(raster.0), i64::from(raster.1)),
-            Some([x, y, w, h]) => (x, y, w, h),
-        };
-        let inside = |origin: i64, size: i64, extent: u32| {
-            origin >= 0 && size >= 1 && origin.saturating_add(size) <= i64::from(extent)
-        };
-        if !inside(x, w, raster.0) || !inside(y, h, raster.1) {
-            return Err(
-                "artwork component window must have a positive size inside the raster".into(),
-            );
+        let declared = declared.unwrap_or([0, 0, i64::from(raster.0), i64::from(raster.1)]);
+        let raster = [raster.0, raster.1];
+        let mut window = [Self::default()];
+        let most = MAX_COMPONENT_SAMPLES;
+        match blood::window_place(&declared, &raster, per_pixel, most, &mut window) {
+            2 => Err("artwork component window must have a positive size inside the raster".into()),
+            3 => Err("artwork component exceeds 64,000,000 samples".into()),
+            _ => Ok(window[0]),
         }
-        let window = Self {
-            x: x as usize,
-            y: y as usize,
-            width: w as usize,
-            height: h as usize,
-        };
-        if window
-            .pixels()
-            .checked_mul(per_pixel)
-            .is_none_or(|samples| samples > MAX_COMPONENT_SAMPLES)
-        {
-            return Err("artwork component exceeds 64,000,000 samples".into());
-        }
-        Ok(window)
     }
 
     /// A plane-owning component's window and whether its plane is RGBA8
@@ -86,14 +73,15 @@ impl Window {
 
     /// The window's pixel count.
     pub(crate) fn pixels(&self) -> usize {
-        self.width * self.height
+        totals([(*self, false)]).0
     }
 
     /// Raster pixel `(x, y)`'s index inside the window, row-major, or `None`
     /// outside it. The whole-raster window answers `y·width + x`.
     pub(crate) fn at(&self, x: usize, y: usize) -> Option<usize> {
-        let (dx, dy) = (x.checked_sub(self.x)?, y.checked_sub(self.y)?);
-        (dx < self.width && dy < self.height).then(|| dy * self.width + dx)
+        let (mut index, mut found) = (0, false);
+        blood::window_at(std::slice::from_ref(self), x, y, &mut index, &mut found);
+        found.then_some(index)
     }
 }
 
@@ -101,13 +89,8 @@ impl Window {
 /// order: `windows` yields each plane-owning component's window and whether it
 /// is intrinsic. What the caller's buffers must hold exactly.
 pub(crate) fn totals(windows: impl IntoIterator<Item = (Window, bool)>) -> (usize, usize) {
-    windows
-        .into_iter()
-        .fold((0, 0), |(samples, intrinsic), (window, rgba)| {
-            if rgba {
-                (samples, intrinsic + window.pixels() * 4)
-            } else {
-                (samples + window.pixels(), intrinsic)
-            }
-        })
+    let (windows, rgba): (Vec<Window>, Vec<bool>) = windows.into_iter().unzip();
+    let mut out = [0; 2];
+    blood::window_totals(&windows, &rgba, &mut out);
+    out.into()
 }

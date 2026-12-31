@@ -492,10 +492,13 @@ pub(crate) fn extended_pixel(pixel: [f32; 4]) -> bool {
         & (pixel[3] <= 1.0)
 }
 
+/// [`reserved_vec`]'s refusal.
+pub(crate) const NO_ROOM: &str = "could not allocate precision output";
+
 pub(crate) fn reserved_vec<T>(count: usize) -> Result<Vec<T>, String> {
     let mut out = Vec::new();
     out.try_reserve_exact(count)
-        .map_err(|_| "could not allocate precision output".to_string())?;
+        .map_err(|_| NO_ROOM.to_string())?;
     Ok(out)
 }
 

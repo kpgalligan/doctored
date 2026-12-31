@@ -11,6 +11,12 @@ mod align_distortion_pair_oracle;
 mod align_projection_oracle;
 #[path = "common/align_vignette_oracle.rs"]
 mod align_vignette_oracle;
+#[allow(dead_code)]
+#[path = "common/artwork_coverage_oracle.rs"]
+mod artwork_coverage_oracle;
+#[allow(dead_code)]
+#[path = "common/artwork_pair_sweep_oracle.rs"]
+mod artwork_pair_sweep_oracle;
 mod common;
 #[path = "common/feature_points_oracle.rs"]
 mod feature_points_oracle;

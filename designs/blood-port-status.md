@@ -70,10 +70,10 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 144 are ported (thirteen
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 157 are ported (fifteen
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
-`patchmatch_nnf`, `edge_trace_corridor` and `edge_trace_cost`, are Blood alone).
+`patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep` and `path_fit`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -317,9 +317,29 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Time against Rust, best of 5 to 7: a trace 0.8 and, through a warm map, 1.3 (12 ms at the budget, inside its frame),
   Art History's strokes 0.55 and their painting 1.35, Colorize 1.05, its adjusted plane 1.4 and its input 2.3, a tile's stitch
   1.9 and its input 3 (under 1 ms).
+- 3l, paths: `path_geometry`, `path_flatten`, `path_edit`, `path_fit`, `path_trace`, `path_along`, `outline_envelope`,
+  `outline_map`, `artwork_ops_coverage`, `artwork_pair_sweep`, `artwork_window`, `landmark_region`, `vector_mask_combine`.
+  With them, what they call: `artwork_coverage`'s outline and scan, and `style_json`'s quantizer. The scan's full-scan
+  reference moved to `core/tests/common/artwork_coverage_oracle.rs`, with the Rust it shares.
+  Still Rust in them: JSON, names, refusals' sentences, caps, plans and planes; a map given as a closure (its points cross
+  at once to be stored); and two sorts, an outline's edges by top and a row's loops by left end: `sort_unstable_by`'s order
+  of equal keys decides the clusters, their charge and their checkpoints, so Blood asks Rust for it (`Source.sort_tops`,
+  `sort_extents`) until Phase 7.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: a shape crosses as `path_geometry::Records`, `path_geometry.coverage` fills a shape into a lent
+  plane, `blood_host::Lists` takes results of unknown length, `style_json.q4` is the quantizer.
+  Tested: `core/tests/blood_{coverage,paths,path_trace,outlines}.rs` in the new `suite_blood_2` (edges, breakpoints,
+  crossings, accumulated areas, contours, fitted anchors, frames and maps in binary64), `make gate`, and on the Release app
+  the paths, path combine, path shape layer and outline, held operations, Text on a Path, Warp Text, bounded artwork, CMYK
+  artwork, channels and export, masks and fills, 8E, 9E, 12E, 12F and 12H geometry, font, action, 16-bit, float, Indexed, Bitmap,
+  Grayscale and Lab drives (Lab without its fixture checks). PSD exchange (its AUTHORED case, word for word), Duotone and
+  11F (F36; its other gates pass) each fail at a check the all-Rust app fails too.
+  Time against Rust, best of 6: a shape's coverage 1.8 (71 ms for 300 curved subpaths on 1.5 megapixels), with held
+  operations 2.0, a landmark region 1.35, a trace 0.95, a flattening 0.9, Warp Text's map 0.7, a hit 1.9 (14 µs). One
+  crossing a pixel: a component window's index 5.6 ns against 0.4.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: paths, style and the rest.
+- Next: style and the rest.
 
 ## Open, upstream
 

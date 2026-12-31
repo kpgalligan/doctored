@@ -208,13 +208,8 @@ pub unsafe extern "C" fn dr_path_frames(
                 // from it.
                 let wanted = std::slice::from_raw_parts(distances, count);
                 let mut values = Vec::with_capacity(count * 4);
-                for &d in wanted {
-                    match along.frame(d) {
-                        Some(f) => {
-                            values.extend([f.point[0], f.point[1], f.tangent[0], f.tangent[1]])
-                        }
-                        None => values.extend([f64::NAN; 4]),
-                    }
+                for f in along.frames(wanted) {
+                    values.extend([f.point[0], f.point[1], f.tangent[0], f.tangent[1]]);
                 }
                 std::slice::from_raw_parts_mut(frames, count * 4).copy_from_slice(&values);
                 Ok(())

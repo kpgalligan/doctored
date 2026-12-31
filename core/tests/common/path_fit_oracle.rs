@@ -1,38 +1,32 @@
-//! PATH FITTING — step 3 of `path_trace`: Schneider's cubic fit ("An
-//! Algorithm for Automatically Fitting Digitized Curves", Graphics Gems 1990)
-//! of a run of traced contour points between two corners, every point within
-//! `tolerance` of the fitted curve at its parameter. It also holds the point
-//! helpers both halves use. A kernel: it names no document type; the one
-//! caller is `path_trace`, whose module doc describes all three steps and
-//! whose `window` and `steps` measure the arc a split tangent is taken over.
+//! `path_fit` as the core ran it before Blood, for `blood_path_trace.rs`.
 
-use crate::job_control::JobContext;
-use crate::path_trace::{steps, window};
+use crate::job_oracle::JobContext;
+use crate::path_trace_oracle::{steps, window};
 
 /// Newton–Raphson rounds per fit before a run is split (Schneider's 4).
 const REPARAMETERIZE_ROUNDS: usize = 4;
 
-pub(crate) type Point = [f64; 2];
-pub(crate) type Cubic = [Point; 4];
+pub type Point = [f64; 2];
+pub type Cubic = [Point; 4];
 
-pub(crate) fn sub(a: Point, b: Point) -> Point {
+pub fn sub(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-pub(crate) fn dot(a: Point, b: Point) -> f64 {
+pub fn dot(a: Point, b: Point) -> f64 {
     a[0] * b[0] + a[1] * b[1]
 }
 
-pub(crate) fn length(a: Point) -> f64 {
+pub fn length(a: Point) -> f64 {
     a[0].hypot(a[1])
 }
 
-pub(crate) fn along(a: Point, direction: Point, by: f64) -> Point {
+pub fn along(a: Point, direction: Point, by: f64) -> Point {
     [a[0] + direction[0] * by, a[1] + direction[1] * by]
 }
 
 /// `a` at unit length, or `None` for a zero vector.
-pub(crate) fn unit(a: Point) -> Option<Point> {
+pub fn unit(a: Point) -> Option<Point> {
     let l = length(a);
     (l > 0.0).then(|| [a[0] / l, a[1] / l])
 }
@@ -137,7 +131,7 @@ fn reparameterize(d: &[Point], u: &mut [f64], c: &Cubic) {
 /// tangent `t2` (each pointing INTO the run): the cubics in order, every
 /// point of `d` within `tolerance` of its piece. Splits are kept on an
 /// explicit stack — a run can be millions of points long.
-pub(crate) fn fit(
+pub fn fit(
     d: &[Point],
     t1: Point,
     t2: Point,

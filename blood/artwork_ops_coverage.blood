@@ -1,0 +1,288 @@
+// The coverage of a path whose subpaths fold by held operations, ported from `core/src/artwork_ops_coverage.rs`,
+// whose module doc has the fold, the walk, why a row is one cluster, the rows a subpath misses and the charge. The
+// refusals' sentences are there. An operation crosses as its code: 0 unite, 1 subtract, 2 intersect, 3 exclude.
+namespace doctored.artwork_ops_coverage
+
+pub const UNITE: u8 = 0
+pub const SUBTRACT: u8 = 1
+pub const INTERSECT: u8 = 2
+pub const EXCLUDE: u8 = 3
+
+/// The most subpaths one shape may hold (`core/src/path_geometry.rs`).
+pub const MAX_SUBPATHS: u64 = 4_096
+
+pub const TOO_MANY_SUBPATHS: i32 = 13
+/// An operation count other than the subpaths'.
+const MISMATCH: i32 = 14
+
+/// Whether a winding is inside under the fill rule.
+fn inside(winding: i32, even_odd: bool) -> bool {
+    if even_odd { winding % 2 != 0 } else { winding != 0 }
+}
+
+/// One subpath's region (`own`) folded into the regions before it.
+priv fn apply(op: u8, folded: bool, own: bool) -> bool {
+    match op {
+        0 => folded || own,
+        1 => folded && !own,
+        2 => folded && own,
+        _ => {
+            assert op == EXCLUDE
+            folded != own
+        },
+    }
+}
+
+/// Where the fold starts: everything when the first subpath subtracts,
+/// otherwise nothing.
+fn start(ops: [u8]) -> bool { ops.len() > 0 && ops[0] == SUBTRACT }
+
+/// The fold with every subpath outside: whether the shape covers what its
+/// subpaths do not reach (`PathShape::unbounded`). It holds exactly when the
+/// first subpath subtracts and no subpath intersects, since a unite, subtract
+/// or exclude of nothing changes nothing and an intersect with nothing clears
+/// everything.
+fn holds_outside(ops: [u8]) -> bool {
+    let r = start(ops)
+    for op in ops { r = apply(op, r, false) }
+    r
+}
+
+/// The fold's fixed facts: the operations, the fill rule, where it starts,
+/// the intersecting subpaths in order, and its value with every subpath
+/// outside.
+struct Fold {
+    ops: view [u8]
+    even_odd: bool
+    start: bool
+    intersects: Vec<u32>
+    outside: bool
+}
+
+fn Fold.new(ops: [u8], even_odd: bool) -> Fold {
+    let intersects: Vec<u32> = []
+    for i in 0..ops.len() { if ops[i] == INTERSECT { intersects.push(i.to_u32()) } }
+    Fold { ops, even_odd, start: start(ops), intersects, outside: holds_outside(ops) }
+}
+
+/// The fold on one run: `base` folded with each `visited` subpath's
+/// region at its current winding.
+fn Fold.at(f: Fold, base: bool, visited: [u32], windings: [i32]) -> bool {
+    let r = base
+    for s in visited {
+        let own = inside(windings[s.to_u64()], f.even_odd)
+        r = apply(f.ops[s.to_u64()], r, own)
+    }
+    r
+}
+
+/// The scan's working buffers, reused across rows (module doc, SCRATCH).
+struct Scratch {
+    active: Vec<[[f64; 2]; 2]>
+    tags: Vec<u32>
+    seen: Vec<u32>
+    present: Vec<u32>
+    windings: Vec<i32>
+    pairs: doctored.artwork_pair_sweep.PairScratch
+    spanning: Vec<u32>
+    breaks: Vec<f64>
+    crossings: Vec<doctored.artwork_coverage.Crossing>
+    ends: Vec<f64>
+    fills: Vec<f64>
+}
+
+/// One row with active edges: `s.active` holds exactly the edges
+/// overlapping `[row, row + 1)`, SORTED BY `min y`, and `s.tags` each
+/// one's subpath. Writes the row's samples to `output` (module doc).
+fn row_coverage(
+    row: u64,
+    width: u32,
+    fold: Fold,
+    mut s: Scratch,
+    mut output: [u16],
+    mut work: u64,
+    job: doctored.job.JobContext,
+    seen: ([f64], [doctored.artwork_coverage.Crossing]) -> (),
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused } {
+    let w = width.to_u64()
+    let top = row.to_f64()
+    let bottom = top + 1.0
+    for v in mut s.ends { v = 0.0 }
+    for v in mut s.fills { v = 0.0 }
+    // The row's present subpaths, ascending; a stamp of row + 1 marks one
+    // seen in this row.
+    let stamp = row.to_u32() + 1
+    s.present.clear()
+    for tag in s.tags {
+        if s.seen[tag.to_u64()] != stamp {
+            s.seen[tag.to_u64()] = stamp
+            s.present.push(tag)
+        }
+    }
+    s.present.sort_unstable()
+    // The constant prefix: from nothing after the last absent intersect.
+    let base = fold.start
+    let first: u64 = 0
+    let left = fold.intersects.len()
+    while left > 0 {
+        left -= 1
+        let k = fold.intersects[left]
+        if s.seen[k.to_u64()] == stamp { continue }
+        base = false
+        while first < s.present.len() && s.present[first] <= k { first += 1 }
+        break
+    }
+    doctored.artwork_coverage.edge_breaks(top, bottom, width, s.active, mut s.breaks, mut work, job)?
+    doctored.artwork_pair_sweep.pair_breaks(top, s.active, mut s.pairs, mut s.breaks, mut work, job)?
+    doctored.artwork_coverage.ordered(mut s.breaks)
+    seen(s.breaks, [])
+    s.spanning.clear()
+    let cursor: u64 = 0
+    for k in 1..s.breaks.len() {
+        job.check()?
+        let from = s.breaks[k - 1]
+        let to = s.breaks[k]
+        let y = (from + to) * 0.5
+        let weight = to - from
+        while cursor < s.active.len() && doctored.artwork_coverage.min_y(s.active[cursor]) <= y {
+            s.spanning.push(cursor.to_u32())
+            cursor += 1
+        }
+        doctored.artwork_coverage.charge(mut work, s.spanning.len())?
+        s.spanning.retain { e => doctored.artwork_coverage.max_y(s.active[e.to_u64()]) > y }
+        s.crossings.clear()
+        for index in s.spanning {
+            let e = s.active[index.to_u64()]
+            s.crossings.push(doctored.artwork_coverage.Crossing {
+                x: doctored.artwork_coverage.x_at(e, y),
+                direction: doctored.artwork_coverage.direction(e),
+                subpath: s.tags[index.to_u64()],
+            })
+        }
+        let runs = s.crossings.len() + 1
+        doctored.artwork_coverage.charge(mut work, runs.saturating_mul(s.present.len()))?
+        // `accumulate_interval`'s walk, one winding per subpath.
+        doctored.artwork_coverage.sort_crossings(mut s.crossings)
+        for tag in s.present { s.windings[tag.to_u64()] = 0 }
+        let visited = s.present[first..s.present.len()]
+        let previous: f64 = 0.0
+        for c in s.crossings {
+            if fold.at(base, visited, s.windings) {
+                doctored.artwork_coverage.span(previous, c.x, weight, w, mut s.ends, mut s.fills)
+            }
+            s.windings[c.subpath.to_u64()] += c.direction
+            previous = c.x
+        }
+        if fold.at(base, visited, s.windings) {
+            doctored.artwork_coverage.span(previous, w.to_f64(), weight, w, mut s.ends, mut s.fills)
+        }
+        seen([], s.crossings)
+    }
+    seen(s.ends, [])
+    seen(s.fills, [])
+    doctored.artwork_coverage.emit_row(s.ends, s.fills, mut output)
+}
+
+/// The coverage of `commands` / `points` (`artwork_coverage`'s verbs, in
+/// output pixel coordinates) over a window of `size`, into the row-major `output`,
+/// the subpaths folded by `ops`, one per move (module doc). Refuses an
+/// operation count other than the moves, more than `MAX_SUBPATHS` moves, and
+/// everything `rasterize` refuses. `seen` is `artwork_coverage.rasterize`'s.
+pub fn rasterize_ops(
+    commands: [u8],
+    points: [[f64; 2]],
+    ops: [u8],
+    size: [u32; 2],
+    even_odd: bool,
+    mut output: [u16],
+    job: doctored.job.JobContext,
+    seen: ([f64], [doctored.artwork_coverage.Crossing]) -> (),
+)
+    needs { doctored.libm.Libm, doctored.job.Host, doctored.source.Source }
+    fails { doctored.job.Cancelled, doctored.artwork_coverage.Refused }
+{
+    let w = size[0].to_u64()
+    let n = w * size[1].to_u64()
+    let found = doctored.artwork_coverage.outline_by_subpath(commands, points, job)?
+    if found.moves.to_u64() > MAX_SUBPATHS { doctored.artwork_coverage.refuse(TOO_MANY_SUBPATHS)? }
+    if ops.len() != found.moves.to_u64() { doctored.artwork_coverage.refuse(MISMATCH)? }
+    let work: u64 = 0
+    doctored.artwork_coverage.charge(mut work, n)?
+    let fold = Fold.new(ops, even_odd)
+    let constant: u16 = if fold.outside { 65535 } else { 0 }
+    let h = size[1].to_f64()
+    if output.len() != n { doctored.artwork_coverage.refuse(doctored.artwork_coverage.NO_PLANE)? }
+    let count = found.edges.len()
+    if count == 0 {
+        doctored.artwork_coverage.constant_rows(mut output, constant)
+        job.check()?
+        job.report(1.0, 5)?
+        return
+    }
+    // Uncharged, as in `rasterize`: at most E·log₂E comparisons.
+    let sorted = doctored.artwork_coverage.by_top(found.edges)
+    let (first, last) = doctored.artwork_coverage.rows_of(found.edges, sorted, h)
+    if first > 0 {
+        doctored.artwork_coverage.constant_rows(mut output[0..first * w], constant)
+        job.check()?
+        job.report(first.to_f64() / h, 5)?
+    }
+    let scratch = Scratch {
+        active: Vec.with_capacity(count),
+        tags: Vec.with_capacity(count),
+        seen: Vec.filled(ops.len(), 0),
+        present: Vec.with_capacity(ops.len()),
+        windings: Vec.filled(ops.len(), 0),
+        pairs: doctored.artwork_pair_sweep.PairScratch.new(count),
+        spanning: Vec.with_capacity(count),
+        breaks: [],
+        crossings: Vec.with_capacity(count),
+        ends: Vec.filled(w, 0.0),
+        fills: Vec.filled(w + 1, 0.0),
+    }
+    let cursor: u64 = 0
+    for row in first..last {
+        job.check()?
+        doctored.artwork_coverage.advance(
+            row,
+            found.edges,
+            found.tags,
+            sorted,
+            mut cursor,
+            mut scratch.active,
+            mut scratch.tags,
+        )
+        let kept = scratch.active.len()
+        doctored.artwork_coverage.charge(mut work, kept)?
+        if kept == 0 {
+            doctored.artwork_coverage.constant_rows(mut output[row * w..(row + 1) * w], constant)
+        } else {
+            row_coverage(
+                row,
+                size[0],
+                fold,
+                mut scratch,
+                mut output[row * w..(row + 1) * w],
+                mut work,
+                job,
+                seen,
+            )?
+        }
+        job.report((row + 1).to_f64() / h, 5)?
+    }
+    if last < size[1].to_u64() {
+        doctored.artwork_coverage.constant_rows(mut output[last * w..n], constant)
+        job.check()?
+        job.report(1.0, 5)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/artwork_ops_coverage.rs`. A trap answers 0.
+
+/// Answers 1.
+@export("drb_ops_hold_outside")
+pub fn export_holds_outside(ops: [u8], mut out: bool) -> i32 {
+    out = holds_outside(ops)
+    1
+}

@@ -360,7 +360,6 @@ fn strokes<const C: usize>(random: &mut Random, rect: Rect) -> Vec<Stroke<C>> {
     (0..random.below(7))
         .map(|_| {
             let color = std::array::from_fn(|_| random.component().clamp(0.0, 1.0));
-            let color = color.map(|v: f32| if v.is_nan() { 0.5 } else { v });
             let alpha = [1.0, 0.5, random.unit(), 1e-30][random.below(4)];
             let dabs = dabs(random, rect);
             (color, alpha, dabs.as_chunks::<4>().0.to_vec())

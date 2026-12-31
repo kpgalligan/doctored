@@ -72,13 +72,19 @@
 //! `path_flatten`; the Pen's hit test and anchor edits
 //! ([`PathShape::hit`], [`PathShape::inserting_anchor`],
 //! [`PathShape::converting_anchor`]) live in `path_edit`.
+//!
+//! The geometry (the quantizer, the segments, the outline, the box, the maps' storing, the coverage) runs in
+//! `blood/path_geometry.blood`, which takes a shape as [`Records`]. The JSON, the caps and the refusals'
+//! sentences are here.
 
 use serde_json::{json, Map, Value};
 
-use crate::artwork_coverage;
-use crate::artwork_ops_coverage;
+use crate::artwork_coverage::rasterized;
+use crate::artwork_ops_coverage::{codes, holds_outside};
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::job_control::JobContext;
-use crate::style_json::q4_f64;
+use crate::precision_image::pixel_count;
 
 /// The most anchors one shape may hold. Three outline points per anchor keeps
 /// the largest shape (98,304 points) well inside
@@ -100,7 +106,65 @@ pub const MAX_FLATTENED_POINTS: usize = 1_048_576;
 /// flatness. A smaller request is flattened at this.
 pub const MIN_FLATTEN_TOLERANCE: f64 = 1.0 / 4096.0;
 
-pub(crate) type Point = [f64; 2];
+/// An [`Anchor`] as Blood takes it (`path_geometry.Anchor`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct AnchorRecord {
+    pub(crate) point: [f64; 2],
+    pub(crate) handle_in: [f64; 2],
+    pub(crate) handle_out: [f64; 2],
+    pub(crate) smooth: u64,
+}
+
+impl From<&Anchor> for AnchorRecord {
+    fn from(a: &Anchor) -> Self {
+        AnchorRecord {
+            point: a.point,
+            handle_in: a.handle_in,
+            handle_out: a.handle_out,
+            smooth: u64::from(a.smooth),
+        }
+    }
+}
+
+impl From<&AnchorRecord> for Anchor {
+    fn from(a: &AnchorRecord) -> Self {
+        Anchor {
+            point: a.point,
+            handle_in: a.handle_in,
+            handle_out: a.handle_out,
+            smooth: a.smooth != 0,
+        }
+    }
+}
+
+/// A [`Subpath`] as Blood takes it: how many of the shape's anchors are its own, and its `closed` flag.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SubpathRecord {
+    pub(crate) count: u64,
+    pub(crate) closed: u64,
+}
+
+/// A shape as Blood takes it: every subpath's anchors in one list, and how the list is cut.
+pub(crate) struct Records {
+    pub(crate) anchors: Vec<AnchorRecord>,
+    pub(crate) subpaths: Vec<SubpathRecord>,
+}
+
+impl From<&PathShape> for Records {
+    fn from(shape: &PathShape) -> Self {
+        let anchors = shape.subpaths.iter().flat_map(|s| &s.anchors);
+        let subpath = |s: &Subpath| SubpathRecord {
+            count: s.anchors.len() as u64,
+            closed: u64::from(s.closed),
+        };
+        Records {
+            anchors: anchors.map(AnchorRecord::from).collect(),
+            subpaths: shape.subpaths.iter().map(subpath).collect(),
+        }
+    }
+}
 
 /// One anchor: its point and the two handles of the segments that meet at it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,42 +300,6 @@ pub enum PathHit {
     },
 }
 
-pub(crate) fn lerp(a: Point, b: Point, t: f64) -> Point {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
-}
-
-/// Whether the segment between two anchors is a straight line: both handles
-/// sit on their points. [`PathShape::commands`] draws it with a line verb.
-pub(crate) fn is_line(a: &Anchor, b: &Anchor) -> bool {
-    a.handle_out == a.point && b.handle_in == b.point
-}
-
-impl Subpath {
-    /// How many segments the subpath has (the module doc's rule).
-    pub(crate) fn segment_count(&self) -> usize {
-        let n = self.anchors.len();
-        match (n, self.closed) {
-            (0, _) => 0,
-            (1, true) => {
-                let only = &self.anchors[0];
-                usize::from(only.handle_out != only.point || only.handle_in != only.point)
-            }
-            (_, true) => n,
-            (_, false) => n - 1,
-        }
-    }
-
-    /// The two anchors segment `index` joins.
-    pub(crate) fn segment(&self, index: usize) -> Option<(&Anchor, &Anchor)> {
-        (index < self.segment_count()).then(|| {
-            (
-                &self.anchors[index],
-                &self.anchors[(index + 1) % self.anchors.len()],
-            )
-        })
-    }
-}
-
 /// The working memory [`PathShape::coverage`] may hold over a `width` x
 /// `height` window, beyond the shape itself: the rasterizer's edge and
 /// cluster lists at `artwork_coverage::MAX_PATH_EDGES` (196 bytes an edge,
@@ -286,23 +314,9 @@ pub(crate) fn coverage_scratch(width: u32, height: u32) -> u64 {
 /// A coordinate as the model stores it: quantized, with `-0.0` folded into
 /// `0.0` so the printed form has one spelling.
 pub(crate) fn stored(v: f64) -> f64 {
-    let v = q4_f64(v);
-    if v == 0.0 {
-        0.0
-    } else {
-        v
-    }
-}
-
-/// A MAPPED coordinate as the model stores it. A map can send a point past
-/// the coordinate wall or, for a projective map, to no finite value at all; a
-/// path is never dropped, so such a coordinate is put on the wall (0 for a
-/// NaN). This is float safety at ±1,000,000 px, not a clamp into the canvas.
-fn stored_mapped(v: f64) -> f64 {
-    if v.is_nan() {
-        return 0.0;
-    }
-    stored(v.clamp(-MAX_COORDINATE, MAX_COORDINATE))
+    let mut out = 0.0;
+    blood::path_stored(v, &mut out);
+    out
 }
 
 /// One coordinate out of JSON: a finite number inside the wall, quantized
@@ -487,36 +501,18 @@ impl PathShape {
     /// [`Self::from_value`] enforces, for a shape built in memory, and an
     /// operation list that is not one per subpath.
     pub fn refusal(&self) -> Option<String> {
-        if self.subpaths.len() > MAX_SUBPATHS {
-            return Some(too_many_subpaths());
-        }
-        if self
-            .ops
-            .as_ref()
-            .is_some_and(|ops| ops.len() != self.subpaths.len())
-        {
-            return Some(OPS_MISMATCH.into());
-        }
-        if self.subpaths.iter().any(|s| s.anchors.is_empty()) {
-            return Some(EMPTY_SUBPATH.into());
-        }
-        if self.anchor_count() > MAX_PATH_ANCHORS {
-            return Some(too_many_anchors());
-        }
-        let inside = |v: f64| v.is_finite() && stored(v).abs() <= MAX_COORDINATE;
-        if !self
-            .subpaths
-            .iter()
-            .flat_map(|s| &s.anchors)
-            .flat_map(|a| [a.point, a.handle_in, a.handle_out])
-            .flatten()
-            .all(inside)
-        {
-            return Some(format!(
+        let shape = Records::from(self);
+        let held = self.ops.as_ref().map_or(-1, |ops| ops.len() as i64);
+        match blood::path_refusal(&shape.anchors, &shape.subpaths, held) {
+            2 => Some(too_many_subpaths()),
+            3 => Some(OPS_MISMATCH.into()),
+            4 => Some(EMPTY_SUBPATH.into()),
+            5 => Some(too_many_anchors()),
+            6 => Some(format!(
                 "a path coordinate is not finite or is outside ±{MAX_COORDINATE}"
-            ));
+            )),
+            _ => None,
         }
-        None
     }
 
     /// The shape as the model stores it — every coordinate quantized, and an
@@ -529,16 +525,23 @@ impl PathShape {
         if self.ops.as_ref().is_some_and(Vec::is_empty) {
             self.ops = None;
         }
-        for anchor in self.subpaths.iter_mut().flat_map(|s| &mut s.anchors) {
-            for p in [
-                &mut anchor.point,
-                &mut anchor.handle_in,
-                &mut anchor.handle_out,
-            ] {
-                *p = [stored(p[0]), stored(p[1])];
-            }
+        let mut shape = Records::from(&self);
+        blood::path_store(&mut shape.anchors);
+        Ok(self.with_anchors(&shape.anchors))
+    }
+
+    /// The shape with `anchors` in place of its own, one for one.
+    fn with_anchors(&self, anchors: &[AnchorRecord]) -> Self {
+        let mut anchors = anchors.iter().map(Anchor::from);
+        let subpath = |s: &Subpath| Subpath {
+            anchors: anchors.by_ref().take(s.anchors.len()).collect(),
+            closed: s.closed,
+        };
+        PathShape {
+            subpaths: self.subpaths.iter().map(subpath).collect(),
+            fill_rule: self.fill_rule,
+            ops: self.ops.clone(),
         }
-        Ok(self)
     }
 
     /// The anchors of every subpath.
@@ -552,60 +555,21 @@ impl PathShape {
     /// subpath ends with a close: a closed one after its closing segment, an
     /// open one in place of it (the straight closure a fill uses).
     pub fn commands(&self, origin: (f64, f64)) -> (Vec<u8>, Vec<[f64; 2]>) {
-        let at = |p: [f64; 2]| [p[0] - origin.0, p[1] - origin.1];
-        let mut verbs = Vec::new();
-        let mut points = Vec::new();
-        for subpath in &self.subpaths {
-            let Some(first) = subpath.anchors.first() else {
-                continue;
-            };
-            verbs.push(0);
-            points.push(at(first.point));
-            let mut segment = |a: &Anchor, b: &Anchor| {
-                if a.handle_out == a.point && b.handle_in == b.point {
-                    verbs.push(1);
-                    points.push(at(b.point));
-                } else {
-                    verbs.push(3);
-                    points.extend([at(a.handle_out), at(b.handle_in), at(b.point)]);
-                }
-            };
-            for pair in subpath.anchors.windows(2) {
-                segment(&pair[0], &pair[1]);
-            }
-            if subpath.closed {
-                let last = &subpath.anchors[subpath.anchors.len() - 1];
-                // A one-anchor closed subpath has a closing segment only when
-                // a handle makes it a loop.
-                if subpath.anchors.len() > 1
-                    || last.handle_out != last.point
-                    || last.handle_in != last.point
-                {
-                    segment(last, first);
-                }
-            }
-            verbs.push(4);
-        }
-        (verbs, points)
+        let shape = Records::from(self);
+        let origin = [origin.0, origin.1];
+        let (_, lists) = Lists::taken(|context| {
+            blood::path_commands(&shape.anchors, &shape.subpaths, &origin, context)
+        })
+        .expect("the host takes any lists");
+        (lists.bytes, lists.points)
     }
 
     /// The box `[min x, min y, max x, max y]` of every point and handle — the
     /// control hull, which contains the curve. `None` for an empty shape.
     pub fn bounds(&self) -> Option<[f64; 4]> {
-        let mut all = self
-            .subpaths
-            .iter()
-            .flat_map(|s| &s.anchors)
-            .flat_map(|a| [a.point, a.handle_in, a.handle_out]);
-        let first = all.next()?;
-        Some(all.fold([first[0], first[1], first[0], first[1]], |b, p| {
-            [
-                b[0].min(p[0]),
-                b[1].min(p[1]),
-                b[2].max(p[0]),
-                b[3].max(p[1]),
-            ]
-        }))
+        let (mut out, mut found) = ([0.0; 4], false);
+        blood::path_bounds(&Records::from(self).anchors, &mut out, &mut found);
+        found.then_some(out)
     }
 
     /// Every point and handle through `map`, stored as the model stores a
@@ -613,38 +577,25 @@ impl PathShape {
     /// [`MAX_COORDINATE`] or to no finite value lands on the wall (0 for a
     /// NaN), so a mapped shape is always one [`Self::refusal`] accepts.
     pub fn mapped(&self, map: impl Fn(f64, f64) -> (f64, f64)) -> Self {
-        let point = |p: [f64; 2]| {
-            let (x, y) = map(p[0], p[1]);
-            [stored_mapped(x), stored_mapped(y)]
-        };
-        PathShape {
-            subpaths: self
-                .subpaths
-                .iter()
-                .map(|subpath| Subpath {
-                    anchors: subpath
-                        .anchors
-                        .iter()
-                        .map(|a| Anchor {
-                            point: point(a.point),
-                            handle_in: point(a.handle_in),
-                            handle_out: point(a.handle_out),
-                            smooth: a.smooth,
-                        })
-                        .collect(),
-                    closed: subpath.closed,
-                })
-                .collect(),
-            fill_rule: self.fill_rule,
-            ops: self.ops.clone(),
+        let mut anchors = Records::from(self).anchors;
+        let corners = anchors
+            .iter()
+            .flat_map(|a| [a.point, a.handle_in, a.handle_out]);
+        let mut points: Vec<[f64; 2]> = corners.map(|p| map(p[0], p[1]).into()).collect();
+        blood::path_store_mapped(&mut points);
+        for (a, p) in anchors.iter_mut().zip(points.as_chunks::<3>().0) {
+            [a.point, a.handle_in, a.handle_out] = *p;
         }
+        self.with_anchors(&anchors)
     }
 
     /// [`Self::mapped`] by the affine `m = [a, b, c, d, tx, ty]`, the
     /// convention of `doc_transform::Affine::apply`: `x' = a·x + c·y + tx`,
     /// `y' = b·x + d·y + ty`.
     pub fn transformed(&self, m: [f64; 6]) -> Self {
-        self.mapped(|x, y| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]))
+        let mut anchors = Records::from(self).anchors;
+        blood::path_transform(&m, &mut anchors);
+        self.with_anchors(&anchors)
     }
 
     /// Whether the shape covers everything its subpaths do not reach: its
@@ -652,9 +603,7 @@ impl PathShape {
     /// (`artwork_ops_coverage::holds_outside`), so the first subtracts and no
     /// later one intersects. A shape without operations never is.
     pub(crate) fn unbounded(&self) -> bool {
-        self.ops
-            .as_deref()
-            .is_some_and(artwork_ops_coverage::holds_outside)
+        self.ops.as_deref().is_some_and(holds_outside)
     }
 
     /// The shape's FILL as u16 area coverage over the `width` x `height`
@@ -675,19 +624,23 @@ impl PathShape {
         anti_alias: bool,
         job: JobContext<'_>,
     ) -> Result<Vec<u16>, String> {
-        let (verbs, points) = self.commands((f64::from(origin.0), f64::from(origin.1)));
-        let even_odd = self.fill_rule == FillRule::EvenOdd;
-        let mut coverage = match &self.ops {
-            None => artwork_coverage::rasterize(&verbs, &points, width, height, even_odd, job)?,
-            Some(ops) => artwork_ops_coverage::rasterize_ops(
-                &verbs, &points, ops, width, height, even_odd, job,
-            )?,
-        };
-        if !anti_alias {
-            for sample in &mut coverage {
-                *sample = if *sample >= 32768 { u16::MAX } else { 0 };
-            }
-        }
-        Ok(coverage)
+        let n = pixel_count(width, height)?;
+        let shape = Records::from(self);
+        let ops = self.ops.as_deref().map(codes).unwrap_or_default();
+        let rule = u32::from(self.fill_rule == FillRule::EvenOdd)
+            | u32::from(self.ops.is_some()) << 1
+            | u32::from(!anti_alias) << 2;
+        rasterized(n, |plane| {
+            blood::path_coverage(
+                &shape.anchors,
+                &shape.subpaths,
+                &ops,
+                rule,
+                &[origin.0, origin.1],
+                &[width, height],
+                plane,
+                blood::host(&job),
+            )
+        })
     }
 }

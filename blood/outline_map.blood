@@ -1,0 +1,277 @@
+// Outline maps, ported from `core/src/outline_map.rs`, whose module doc has the subdivision and the closure: an
+// outline sent through a non-linear point map and returned as moves, lines and closes. The refusals' sentences are
+// there. A map a caller names is an export for each kind; the walk takes any.
+namespace doctored.outline_map
+
+/// The subdivision depth at which a piece is emitted as its chord whatever
+/// its flatness (2²⁰ pieces of one segment, far past the output cap).
+const MAP_DEPTH: u32 = 20
+
+/// The mapped outline is too long, and it leaves its bounds: `artwork_coverage.Refused`'s reasons beside its own.
+const TOO_LONG: i32 = 16
+const LEAVES_BOUNDS: i32 = 17
+const TOLERANCE: i32 = 18
+
+/// Text on a path: source x is a distance along `along` from `start`,
+/// source y is measured down from `baseline` (layout space, y down), and
+/// `shift` raises the result along the normal. A point maps to
+/// `F.point + up·(baseline − y + shift)` with `F` the extended frame at
+/// `start + x` and `up = (t.y, −t.x)`, the tangent turned a quarter
+/// toward screen-up for a path running left to right.
+fn along_point(
+    along: doctored.path_along.Along,
+    start: f64,
+    baseline: f64,
+    shift: f64,
+    p: [f64; 2],
+) -> [f64; 2] needs { doctored.libm.Libm } {
+    let frame = along.frame_extended(start + p[0])
+    let t = frame.tangent
+    let rise = baseline - p[1] + shift
+    [frame.point[0] + t[1] * rise, frame.point[1] - t[0] * rise]
+}
+
+/// One source segment as a function of its parameter.
+struct Segment {
+    line: bool
+    p: [[f64; 2]; 4]
+}
+
+/// The straight one from `a` to `b`.
+fn Segment.straight(a: [f64; 2], b: [f64; 2]) -> Segment { Segment { line: true, p: [a, b, a, b] } }
+
+fn Segment.at(s: Segment, t: f64) -> [f64; 2] {
+    let p = s.p
+    if s.line { return [p[0][0] + (p[1][0] - p[0][0]) * t, p[0][1] + (p[1][1] - p[0][1]) * t] }
+    let r = 1.0 - t
+    let w: [f64; 4] = [r * r * r, 3.0 * r * r * t, 3.0 * r * t * t, t * t * t]
+    let out: [f64; 2] = [-0.0, -0.0]
+    for axis in 0..2 { for k in 0..4 { out[axis] += w[k] * p[k][axis] } }
+    out
+}
+
+/// The mapped outline under construction.
+struct Mapped {
+    tolerance: f64
+    verbs: Vec<u8>
+    points: Vec<[f64; 2]>
+}
+
+fn Mapped.emit(mut m: Mapped, verb: u8, point: Option<[f64; 2]>)
+    fails { doctored.artwork_coverage.Refused }
+{
+    let most = doctored.artwork_coverage.MAX_PATH_POINTS
+    if m.verbs.len() >= most || (point.is_some() && m.points.len() >= most) {
+        doctored.artwork_coverage.refuse(TOO_LONG)?
+    }
+    if point is .Some(p) {
+        for v in p {
+            if !v.is_finite() || v.abs() > doctored.artwork_coverage.MAX_OUTLINE_COORDINATE {
+                doctored.artwork_coverage.refuse(LEAVES_BOUNDS)?
+            }
+        }
+        m.points.push(p)
+    }
+    m.verbs.push(verb)
+}
+
+/// Appends the piece `ends` of `segment`'s parameter WITHOUT its first point,
+/// `m0` and `m1` being the maps of its ends.
+fn piece(
+    mut out: Mapped,
+    map: [f64; 2] -> [f64; 2],
+    segment: Segment,
+    ends: [f64; 2],
+    m0: [f64; 2],
+    m1: [f64; 2],
+    depth: u32,
+) needs { doctored.libm.Libm } fails { doctored.artwork_coverage.Refused } {
+    let mid = (ends[0] + ends[1]) * 0.5
+    let m_mid = map(segment.at(mid))
+    let must_split = depth == 0 && segment.line
+    if (!must_split && flat(out.tolerance, map, segment, ends, m0, m_mid, m1)) || depth >= MAP_DEPTH {
+        out.emit(1, .Some(m1))?
+        return
+    }
+    piece(mut out, map, segment, [ends[0], mid], m0, m_mid, depth + 1)?
+    piece(mut out, map, segment, [mid, ends[1]], m_mid, m1, depth + 1)?
+}
+
+/// Whether the maps of the piece's quarter points and its middle lie within `tolerance` of its chord.
+fn flat(
+    tolerance: f64,
+    map: [f64; 2] -> [f64; 2],
+    segment: Segment,
+    ends: [f64; 2],
+    m0: [f64; 2],
+    m_mid: [f64; 2],
+    m1: [f64; 2],
+) -> bool needs { doctored.libm.Libm } {
+    let quarters: [f64; 2] = [0.25, 0.75]
+    for q in quarters {
+        let m = map(segment.at(ends[0] + (ends[1] - ends[0]) * q))
+        if !(doctored.artwork_coverage.distance(m, m0, m1) <= tolerance) { return false }
+    }
+    doctored.artwork_coverage.distance(m_mid, m0, m1) <= tolerance
+}
+
+fn whole(
+    mut out: Mapped,
+    map: [f64; 2] -> [f64; 2],
+    segment: Segment,
+    from: [f64; 2],
+    to: [f64; 2],
+) needs { doctored.libm.Libm } fails { doctored.artwork_coverage.Refused } {
+    let m0 = map(from)
+    let m1 = map(to)
+    piece(mut out, map, segment, [0.0, 1.0], m0, m1, 0)?
+}
+
+/// Closes the current subpath: the mapped line back to `start` when the
+/// pen is elsewhere, then a close verb.
+fn close(mut out: Mapped, map: [f64; 2] -> [f64; 2], current: [f64; 2], start: [f64; 2])
+    needs { doctored.libm.Libm }
+    fails { doctored.artwork_coverage.Refused }
+{
+    if !doctored.artwork_coverage.same(current, start) {
+        whole(mut out, map, Segment.straight(current, start), current, start)?
+    }
+    out.emit(4, .None)?
+}
+
+/// `commands` and `points` (the verbs and point counts of
+/// `artwork_coverage.outline`) through `map`, as verbs 0 move, 1 line and 4
+/// close and their points, each piece within `tolerance` pixels of the mapped
+/// curve at its midpoint and quarter points (the module doc). Fails for an
+/// unknown verb, a point count that does not match the verbs, a coordinate
+/// that is not finite or past `MAX_OUTLINE_COORDINATE`, in or MAPPED, more
+/// than `MAX_PATH_POINTS` verbs or points in or out, and a tolerance that is
+/// not positive and finite (a smaller one is raised to
+/// `MIN_FLATTEN_TOLERANCE`).
+fn map_outline(
+    commands: [u8],
+    points: [[f64; 2]],
+    tolerance: f64,
+    map: [f64; 2] -> [f64; 2],
+) -> Mapped needs { doctored.libm.Libm } fails { doctored.artwork_coverage.Refused } {
+    if !(tolerance.is_finite() && tolerance > 0.0) { doctored.artwork_coverage.refuse(TOLERANCE)? }
+    if doctored.artwork_coverage.exceeds_bounds(commands, points) {
+        doctored.artwork_coverage.refuse(doctored.artwork_coverage.BOUNDS)?
+    }
+    let out = Mapped {
+        tolerance: doctored.float.max64(tolerance, doctored.path_geometry.MIN_FLATTEN_TOLERANCE),
+        verbs: [],
+        points: [],
+    }
+    let index: u64 = 0
+    // The pen and its subpath's start, once there is a move.
+    let moved = false
+    let start: [f64; 2] = [0.0, 0.0]
+    let current: [f64; 2] = [0.0, 0.0]
+    // Whether the subpath since the last move has drawn since its last close.
+    let open = false
+    for command in commands {
+        let n = doctored.artwork_coverage.arity(command)?
+        let end = index + n
+        if end > points.len() {
+            doctored.artwork_coverage.refuse(doctored.artwork_coverage.POINT_COUNT)?
+        }
+        let p = points[index..end]
+        if command != 0 && !moved {
+            doctored.artwork_coverage.refuse(doctored.artwork_coverage.NEEDS_MOVE)?
+        }
+        match command {
+            0 => {
+                if moved && open { close(mut out, map, current, start)? }
+                out.emit(0, .Some(map(p[0])))?
+                start = p[0]
+                current = start
+                moved = true
+                open = false
+            },
+            1 => {
+                whole(mut out, map, Segment.straight(current, p[0]), current, p[0])?
+                current = p[0]
+                open = true
+            },
+            2 => {
+                let c = doctored.artwork_coverage.raised(current, p[0], p[1])
+                let curve = Segment { line: false, p: [current, c[0], c[1], p[1]] }
+                whole(mut out, map, curve, current, p[1])?
+                current = p[1]
+                open = true
+            },
+            3 => {
+                let curve = Segment { line: false, p: [current, p[0], p[1], p[2]] }
+                whole(mut out, map, curve, current, p[2])?
+                current = p[2]
+                open = true
+            },
+            _ => {
+                close(mut out, map, current, start)?
+                current = start
+                open = false
+            },
+        }
+        index = end
+    }
+    if index != points.len() {
+        doctored.artwork_coverage.refuse(doctored.artwork_coverage.UNUSED_POINTS)?
+    }
+    if moved && open { close(mut out, map, current, start)? }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/outline_map.rs`. The verbs and the points go to `context`, a `Lists`. Each answers 1, 2 when the host
+// refused them or why the outline is refused; a trap answers 0.
+
+fn handed(context: u64, mapped: Mapped) needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    doctored.source.lists(context, mapped.verbs, [], [], mapped.points)?
+}
+
+/// `along`, `lengths` and `closed` are the measured subpath; `offsets` are the start, the baseline and the shift.
+@export("drb_outline_map_along")
+pub fn export_along(
+    commands: [u8],
+    points: [[f64; 2]],
+    along: [[f64; 2]],
+    lengths: [f64],
+    closed: bool,
+    offsets: [f64],
+    tolerance: f64,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let line = doctored.path_along.Along.new(along, lengths, closed)
+    try {
+        let mapped = map_outline(commands, points, tolerance, { p =>
+            along_point(line, offsets[0], offsets[1], offsets[2], p)
+        })?
+        handed(context, mapped)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.artwork_coverage.Refused { why } => why,
+    }
+}
+
+@export("drb_outline_map_envelope")
+pub fn export_envelope(
+    commands: [u8],
+    points: [[f64; 2]],
+    envelope: [doctored.outline_envelope.Envelope],
+    tolerance: f64,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let by = envelope[0]
+    try {
+        let mapped = map_outline(commands, points, tolerance, { p => by.point(p) })?
+        handed(context, mapped)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.artwork_coverage.Refused { why } => why,
+    }
+}

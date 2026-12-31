@@ -12,6 +12,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 
+use crate::artwork_coverage::Extent;
 use crate::blood::CANCELLED;
 use crate::job_control;
 use crate::merge_hdr::{FrameRows, FrameSample};
@@ -122,6 +123,30 @@ pub(crate) type Points<'a> = dyn Fn(&[[f32; 2]]) + 'a;
 
 /// Takes a generated stroke: its colour, its alpha and its dabs.
 pub(crate) type Strokes<'a> = dyn Fn(&[f32], f32, &[[f64; 4]]) -> Result<(), String> + 'a;
+
+/// Lists of a kernel's result whose lengths its caller could not know; the export says what each holds.
+#[derive(Default)]
+pub(crate) struct Lists {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) counts: Vec<usize>,
+    pub(crate) numbers: Vec<f64>,
+    pub(crate) points: Vec<[f64; 2]>,
+}
+
+/// Takes a kernel's [`Lists`].
+pub(crate) type TakeLists<'a> = dyn Fn(Lists) + 'a;
+
+impl Lists {
+    /// `kernel`'s answer for the context it hands its lists to, and the lists.
+    pub(crate) fn taken(kernel: impl FnOnce(u64) -> i32) -> Result<(i32, Lists), String> {
+        let lists = RefCell::new(Lists::default());
+        let take = |given: Lists| *lists.borrow_mut() = given;
+        let host = Hosted::<TakeLists>::new(&take);
+        let answer = kernel(host.context());
+        let answer = host.settle(answer)?;
+        Ok((answer, lists.into_inner()))
+    }
+}
 
 /// A layer's pixels through its document's own profile, a run at a time.
 pub(crate) trait Transfer {
@@ -429,6 +454,32 @@ extern "C" fn drb_host_points(context: u64, points: *const [f32; 2], count: usiz
 }
 
 #[no_mangle]
+extern "C" fn drb_host_lists(
+    context: u64,
+    bytes: *const u8,
+    byte_count: usize,
+    counts: *const usize,
+    count_count: usize,
+    numbers: *const f64,
+    number_count: usize,
+    points: *const [f64; 2],
+    point_count: usize,
+) -> i32 {
+    let host = unsafe { hosted::<TakeLists>(context) };
+    let (bytes, counts) = unsafe { (lent(bytes, byte_count), lent(counts, count_count)) };
+    let (numbers, points) = unsafe { (lent(numbers, number_count), lent(points, point_count)) };
+    host.call(|take| {
+        take(Lists {
+            bytes: bytes.to_vec(),
+            counts: counts.to_vec(),
+            numbers: numbers.to_vec(),
+            points: points.to_vec(),
+        });
+        Ok(())
+    })
+}
+
+#[no_mangle]
 extern "C" fn drb_host_stroke(
     context: u64,
     color: *const f32,
@@ -520,6 +571,34 @@ macro_rules! codes_calls {
 }
 
 codes_calls!(drb_host_codes8: [u8; 4], drb_host_codes16: [u16; 4], drb_host_alphas: u16);
+
+// The two sorts `blood/artwork_coverage.blood` leaves to Rust: `sort_unstable_by` puts equal keys in an order of its
+// own, and an outline's clusters, their charge and their checkpoints follow it. A comparison of numbers cannot panic.
+
+/// `order`, indices into `edges`, by each edge's top.
+#[no_mangle]
+extern "C" fn drb_host_sort_tops(
+    edges: *const [[f64; 2]; 2],
+    count: usize,
+    order: *mut u32,
+    len: usize,
+) -> i32 {
+    let (edges, order) = unsafe { (lent(edges, count), lent_mut(order, len)) };
+    let top = |i: u32| {
+        let [a, b] = edges[i as usize];
+        a[1].min(b[1])
+    };
+    order.sort_unstable_by(|&a, &b| top(a).total_cmp(&top(b)));
+    1
+}
+
+/// A row's loops' x-extents, by where each starts.
+#[no_mangle]
+extern "C" fn drb_host_sort_extents(extents: *mut Extent, len: usize) -> i32 {
+    let extents = unsafe { lent_mut(extents, len) };
+    extents.sort_unstable_by(|a, b| a.lo.total_cmp(&b.lo));
+    1
+}
 
 /// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are
 /// the source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.

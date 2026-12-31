@@ -1,0 +1,184 @@
+// Distance along one subpath, ported from `core/src/path_along.rs`, whose module doc has the measure, its error and
+// the ends: a subpath's arc length and the frame at a distance along it. The measured polyline is held in Rust.
+namespace doctored.path_along
+
+/// The flatness, in pixels, a subpath is measured at.
+const ALONG_TOLERANCE: f64 = 1.0 / 64.0
+
+/// A point on the subpath and the unit tangent there, in the direction of
+/// travel.
+@repr(C) @derive(Copy)
+pub struct Frame {
+    pub point: [f64; 2]
+    pub tangent: [f64; 2]
+}
+
+/// One subpath as a measured polyline.
+@derive(Copy)
+pub struct Along {
+    /// The polyline, at least two points, no two consecutive ones equal; a
+    /// closed subpath's last point repeats its first.
+    points: view [[f64; 2]]
+    /// `lengths[k]` is the distance from the first point to `points[k]`.
+    lengths: view [f64]
+    closed: bool
+}
+
+pub fn Along.new(points: view [[f64; 2]], lengths: view [f64], closed: bool) -> Along
+    from { points, lengths }
+{
+    Along { points, lengths, closed }
+}
+
+/// The subpath has no length.
+@derive(Copy)
+struct NoLength {}
+
+/// The subpath `anchors` measured from its first anchor, or from
+/// its other end when `reversed`, into `points` and `lengths`. Fails for the
+/// flattener's refusal or a subpath with no length (one anchor, or every
+/// anchor on one point).
+fn measured(
+    anchors: [doctored.path_geometry.Anchor],
+    closed: u64,
+    reversed: bool,
+    mut points: Vec<[f64; 2]>,
+    mut lengths: Vec<f64>,
+) needs { doctored.libm.Libm } fails { doctored.path_flatten.TooManyPoints, NoLength } {
+    let single: [doctored.path_geometry.Subpath; 1] =
+        [doctored.path_geometry.Subpath { count: anchors.len(), closed }]
+    let flat = doctored.path_flatten.flattened(anchors, single, ALONG_TOLERANCE)?
+    if flat.ends.len() == 0 { fail NoLength {} }
+    if closed != 0 && flat.points.len() > 0 {
+        let first = flat.points[0]
+        flat.points.push(first)
+    }
+    if reversed { flat.points.reverse() }
+    for p in flat.points {
+        let n = points.len()
+        if n == 0 {
+            points.push(p)
+            lengths.push(0.0)
+            continue
+        }
+        let last = points[n - 1]
+        let step = doctored.libm.Libm.hypot(p[0] - last[0], p[1] - last[1])
+        if step > 0.0 {
+            let total = lengths[n - 1] + step
+            points.push(p)
+            lengths.push(total)
+        }
+    }
+    let length = if lengths.len() > 0 { lengths[lengths.len() - 1] } else { 0.0 }
+    if points.len() < 2 || !(length > 0.0 && length.is_finite()) { fail NoLength {} }
+}
+
+/// The subpath's measured length, closing segment included.
+fn Along.length(a: Along) -> f64 { a.lengths[a.lengths.len - 1] }
+
+/// The frame `distance` along the subpath. Closed: any finite distance,
+/// taken modulo the length. Open: `None` outside `0..=length`. `None` for
+/// a distance that is not finite.
+fn Along.frame(a: Along, distance: f64) -> Option<Frame> needs { doctored.libm.Libm } {
+    if !distance.is_finite() { return .None }
+    let length = a.length()
+    if a.closed {
+        // `rem_euclid` may round up to the divisor itself.
+        return .Some(a.at(std.f64.clamp(doctored.float.rem_euclid64(distance, length), 0.0, length)))
+    }
+    if distance >= 0.0 && distance <= length { .Some(a.at(distance)) } else { .None }
+}
+
+/// `frame`, except that an OPEN subpath continues straight past
+/// either end along its end chord's direction, so every finite distance
+/// has a frame. A distance that is not finite answers a frame of NaNs.
+pub fn Along.frame_extended(a: Along, distance: f64) -> Frame needs { doctored.libm.Libm } {
+    if !distance.is_finite() {
+        let nan = std.f64.NAN
+        return Frame { point: [nan, nan], tangent: [nan, nan] }
+    }
+    if a.closed { return a.frame(distance) ?? a.at(0.0) }
+    let length = a.length()
+    if !(distance < 0.0) && !(distance > length) { return a.at(distance) }
+    let end = if distance < 0.0 { a.at(0.0) } else { a.at(length) }
+    let past = if distance < 0.0 { distance } else { distance - length }
+    Frame {
+        point: [end.point[0] + end.tangent[0] * past, end.point[1] + end.tangent[1] * past],
+        tangent: end.tangent,
+    }
+}
+
+/// The frame at `d` in `0..=length`: the chord whose span holds it (the
+/// chord STARTING at a vertex the distance lands on, the last chord at the
+/// very end), a linear interpolation along it, and its unit direction.
+fn Along.at(a: Along, d: f64) -> Frame needs { doctored.libm.Libm } {
+    let chords = a.points.len - 1
+    let past = first_past(a.lengths, d)
+    let index = std.num.min(if past > 0 { past - 1 } else { 0 }, chords - 1)
+    let from = a.points[index]
+    let to = a.points[index + 1]
+    let span = a.lengths[index + 1] - a.lengths[index]
+    let t = std.f64.clamp((d - a.lengths[index]) / span, 0.0, 1.0)
+    let dx = to[0] - from[0]
+    let dy = to[1] - from[1]
+    let norm = doctored.libm.Libm.hypot(dx, dy)
+    Frame { point: [from[0] + dx * t, from[1] + dy * t], tangent: [dx / norm, dy / norm] }
+}
+
+/// How many of the ascending `lengths` are `d` or less.
+fn first_past(lengths: [f64], d: f64) -> u64 {
+    let low: u64 = 0
+    let high = lengths.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if lengths[middle] <= d { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/path_along.rs`. A trap answers 0.
+
+/// `anchors` is one subpath's. The lengths and the points go to `context`, a `Lists`. Answers 1, 2 when the host
+/// refused them, 3 where the subpath flattens to too many points and 4 where it has no length.
+@export("drb_along_measured")
+pub fn export_measured(
+    anchors: [doctored.path_geometry.Anchor],
+    closed: u64,
+    reversed: bool,
+    context: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let points: Vec<[f64; 2]> = []
+    let lengths: Vec<f64> = []
+    try {
+        measured(anchors, closed, reversed, mut points, mut lengths)?
+        doctored.source.lists(context, [], [], lengths, points)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.path_flatten.TooManyPoints {} => 3,
+        NoLength {} => 4,
+    }
+}
+
+/// The frame at each of `distances`: `frame`'s, four NaNs for none, or with 2 in `flags` `frame_extended`'s; 1 is a
+/// closed subpath.
+@export("drb_along_frames")
+pub fn export_frames(
+    points: [[f64; 2]],
+    lengths: [f64],
+    flags: u32,
+    distances: [f64],
+    mut frames: [Frame],
+) -> i32 needs { doctored.libm.Libm } {
+    let along = Along.new(points, lengths, flags & 1 != 0)
+    let nan = std.f64.NAN
+    for i in 0..distances.len() {
+        frames[i] = if flags & 2 != 0 {
+            along.frame_extended(distances[i])
+        } else {
+            along.frame(distances[i]) ?? Frame { point: [nan, nan], tangent: [nan, nan] }
+        }
+    }
+    1
+}

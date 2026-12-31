@@ -26,7 +26,7 @@ use crate::ffi_util::{
     borrow_cstr_bounded, boxed, doc_get, fallible_doc_op, fallible_op, handle_get,
 };
 use crate::job_control::{DrJobControl, JobContext};
-use crate::landmark_region::product;
+use crate::landmark_region::product_into;
 use crate::path_geometry::{coverage_scratch, PathHit, PathShape};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, pixel_count, BOOKKEEPING_BYTES};
@@ -239,9 +239,7 @@ pub unsafe extern "C" fn dr_path_coverage(
                 if !clip.is_null() {
                     // The length is the window's, recomputed above.
                     let clip = std::slice::from_raw_parts(clip, n);
-                    for (sample, &keep) in coverage.iter_mut().zip(clip) {
-                        *sample = product(*sample, keep);
-                    }
+                    product_into(&mut coverage, clip);
                 }
                 job.check()?;
                 ptr::copy_nonoverlapping(coverage.as_ptr(), output, n);
