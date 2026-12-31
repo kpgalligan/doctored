@@ -516,7 +516,6 @@ pub mod metadata;
 mod metadata_tiff;
 mod metadata_write;
 mod metadata_xmp;
-mod metadata_xmp_extended;
 mod metadata_xmp_split;
 pub mod model_mask;
 mod native_magic;
@@ -866,7 +865,6 @@ mod warp_check;
 mod warp_native;
 mod wide_color_native;
 mod working_cmyk;
-mod xmp_rdf;
 pub mod zip_store;
 
 /// The Layers panel scrub's cache handle (`dr_scrub_cache_create`).

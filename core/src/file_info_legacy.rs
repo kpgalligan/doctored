@@ -50,55 +50,14 @@
 //!
 //! A packet that does not parse is left as it is.
 //!
-//! Both walks and both rewrites are Blood's (`blood/file_info_legacy.blood`); the text of a value and the wanted strings are
-//! made here.
+//! Both walks and both rewrites are Blood's (`blood/file_info_legacy.blood`); the wanted strings are made here.
 
 use crate::blood;
 use crate::blood_host::Lists;
-use crate::file_info::{FileInfo, Found};
-
-/// Record 2's four datasets.
-const IIM_KEYWORDS: usize = 25;
-const IIM_BYLINE: usize = 80;
-const IIM_COPYRIGHT: usize = 116;
-const IIM_CAPTION: usize = 120;
+use crate::file_info::FileInfo;
 
 /// What separates creators in the one Artist string.
 const ARTIST_SEPARATOR: &str = "; ";
-
-/// Legacy text as a string: UTF-8 when the bytes are valid UTF-8, else
-/// Latin-1 (every byte its own code point), with trailing NULs trimmed.
-/// Neither carrier reliably declares an encoding, and those two cover what
-/// writers put there.
-fn text(bytes: &[u8]) -> String {
-    let end = bytes.iter().rposition(|&b| b != 0).map_or(0, |at| at + 1);
-    let bytes = &bytes[..end];
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_string(),
-        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
-    }
-}
-
-/// The four fields as the run's IIM datasets state them. A malformed run or
-/// block states nothing.
-pub(crate) fn iim_fields(run: &[u8]) -> Found {
-    let mut found = Found::default();
-    let Ok((_, lists)) = Lists::taken(|context| blood::info_iim_fields(run, context)) else {
-        return found;
-    };
-    for &[number, start, end] in lists.counts.as_chunks::<3>().0 {
-        let value = text(&run[start..end]);
-        match number {
-            // Repeatable datasets: one per creator, one per keyword.
-            IIM_BYLINE => found.creator.get_or_insert_with(Vec::new).push(value),
-            IIM_KEYWORDS => found.keywords.get_or_insert_with(Vec::new).push(value),
-            IIM_COPYRIGHT if found.copyright.is_none() => found.copyright = Some(value),
-            IIM_CAPTION if found.description.is_none() => found.description = Some(value),
-            _ => {}
-        }
-    }
-    found
-}
 
 /// The run without its four File Info datasets and without the IIM digest
 /// resource; an IIM resource left with no dataset goes too. `None` when the
@@ -109,26 +68,6 @@ pub(crate) fn iim_dropped(run: &[u8]) -> Option<Vec<u8>> {
     blood::info_iim_dropped(run, &mut out, &mut length, &mut found);
     out.truncate(length);
     found.then_some(out)
-}
-
-/// The three fields IFD0 states. A packet that does not parse states
-/// nothing; keywords have no EXIF tag.
-pub(crate) fn exif_fields(blob: &[u8]) -> Found {
-    let (mut spans, mut held) = ([[0; 2]; 3], [false; 3]);
-    blood::info_exif_fields(blob, &mut spans, &mut held);
-    let ascii = |i: usize| held[i].then(|| text(&blob[spans[i][0]..spans[i][1]]));
-    let names = |artist: String| {
-        artist
-            .split(';')
-            .map(|name| name.trim().to_string())
-            .collect()
-    };
-    Found {
-        description: ascii(0),
-        creator: ascii(1).map(names),
-        copyright: ascii(2),
-        keywords: None,
-    }
 }
 
 /// The EXIF packet with IFD0's three text tags brought to `info` (see the

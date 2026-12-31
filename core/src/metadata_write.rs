@@ -66,7 +66,9 @@
 use std::io::{self, Seek, SeekFrom, Write};
 use std::ops::Range;
 
-use crate::metadata::{crc32, Resolution, IPTC_ID, PNG_XMP_KEYWORD, XMP_ID};
+use crate::blood;
+use crate::blood_host::Lists;
+use crate::metadata::{crc32, Resolution, IPTC_ID, PNG_XMP_KEYWORD};
 use crate::tiff_view::{
     resolution_from_exif, Entry, Tiff, TAG_COLOR_SPACE, TAG_EXIF_IFD, TAG_IMAGE_LENGTH,
     TAG_IMAGE_WIDTH, TAG_ORIENTATION, TAG_PIXEL_X_DIMENSION, TAG_PIXEL_Y_DIMENSION,
@@ -676,13 +678,6 @@ pub(crate) fn filtered_run(blob: &[u8], keep: impl Fn(u16) -> bool) -> Option<Ve
 
 // ------------------------------------------------------------- builders --
 
-/// A JPEG APP1 segment carrying the XMP packet. `None` when it would not fit
-/// one segment — `metadata_xmp_split::jpeg_xmp_segments` then splits the
-/// packet into a standard packet and ExtendedXMP chunks.
-pub(crate) fn jpeg_app1_xmp(xmp: &[u8]) -> Option<Vec<u8>> {
-    jpeg_segment(0xE1, XMP_ID, xmp)
-}
-
 /// Consecutive APP13 segments, each `FF ED` + length + `Photoshop 3.0\0` + the next
 /// <= IPTC_SEGMENT_DATA bytes of `run`, in order; every segment but the last is full.
 /// Empty Vec for an empty run. The (already filtered) 8BIM run is split at fixed
@@ -695,19 +690,12 @@ pub(crate) fn jpeg_app13_iptc(run: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// One complete JPEG marker segment: `FF`, `marker`, the length, `id`, then
-/// `payload`; `None` when `id` and `payload` pass [`JPEG_MAX_PAYLOAD`].
+/// `payload`; `None` when `id` and `payload` pass [`JPEG_MAX_PAYLOAD`] (`blood/metadata_write.blood`).
 pub(crate) fn jpeg_segment(marker: u8, id: &[u8], payload: &[u8]) -> Option<Vec<u8>> {
-    let total = id.len().checked_add(payload.len())?;
-    if total > JPEG_MAX_PAYLOAD {
-        return None;
-    }
-    let mut seg = Vec::with_capacity(total + 4);
-    seg.push(0xFF);
-    seg.push(marker);
-    seg.extend_from_slice(&((total + 2) as u16).to_be_bytes());
-    seg.extend_from_slice(id);
-    seg.extend_from_slice(payload);
-    Some(seg)
+    let mut found = false;
+    let segment =
+        Lists::bytes(|context| blood::jpeg_segment(marker, id, payload, &mut found, context));
+    found.then_some(segment)
 }
 
 /// The PNG `pHYs` chunk for a resolution: pixels per metre on both axes,

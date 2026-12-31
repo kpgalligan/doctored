@@ -401,7 +401,7 @@ fn text_name(data: [u8]) -> Option<str> {
     .Some(latin1(data[8..data.len()]))
 }
 
-fn latin1(bytes: [u8]) -> str {
+pub fn latin1(bytes: [u8]) -> str {
     let out = std.text.with_capacity(bytes.len())
     for b in bytes { out.push_scalar(b.to_u32()) }
     out

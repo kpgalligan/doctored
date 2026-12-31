@@ -1,6 +1,242 @@
-// The byte search and the attribute's value the XMP readers share, ported from `core/src/metadata_xmp.rs`. The rest of that
-// module, which rewrites the packet, is there.
+// What an export makes of the XMP packet, and the byte search and the attribute's value every reader of one shares, ported from
+// `core/src/metadata_xmp.rs`, whose module doc has why the second copy is reset, why a text edit is safe and what is not
+// done.
 namespace doctored.metadata_xmp
+
+/// The namespaces of Google's pixel-bound camera properties (`GImage:`,
+/// `GDepth:`), which a flat export drops.
+const GOOGLE_IMAGE: str = "http://ns.google.com/photos/1.0/image/"
+const GOOGLE_DEPTH: str = "http://ns.google.com/photos/1.0/depthmap/"
+
+/// The Dublin Core namespace `dc:creator` and `dc:rights` live in — the two
+/// properties a metadata policy's stamp writes, and the only two this module
+/// ever inserts. File Info (`file_info`) writes its four `dc:` properties
+/// under the same declaration.
+const DC_NAMESPACE: str = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\""
+
+/// The XMP packet as it should be written: the document's orientation,
+/// resolution and resolution unit, in both spellings XMP uses for a simple
+/// property — an `rdf:Description` attribute and a child element.
+///
+/// Always returns a packet: a property this module does not recognize is
+/// left exactly as it was, so the worst case is the packet the source file
+/// carried.
+fn normalized(blob: [u8], x: f32, y: f32) -> Vec<u8> {
+    // The rationals first is not significant — the four properties have
+    // distinct names and no edit can create or destroy another's spelling.
+    // The rotation is already in the pixels.
+    let out = if without_pixel_bound(blob) is .Some(left) {
+        set_property(left, b"tiff:Orientation", b"1")
+    } else {
+        set_property(blob, b"tiff:Orientation", b"1")
+    }
+    out = set_property(out, b"tiff:XResolution", std.bytes.of_str(rational(x)))
+    out = set_property(out, b"tiff:YResolution", std.bytes.of_str(rational(y)))
+    // 2 = inches, which is what the two rationals above are counted in.
+    set_property(out, b"tiff:ResolutionUnit", b"2")
+}
+
+/// `blob` without its Google pixel-bound properties and its
+/// `HasExtendedXMP` notes (see the module doc); `None` when it carries none
+/// of them or does not scan, so the bytes go on unchanged.
+fn without_pixel_bound(blob: [u8]) -> Option<Vec<u8>> {
+    // A byte search first: both the namespace and the note's local name
+    // must be spelled out, so a packet without either is never scanned.
+    if find(blob, b"http://ns.google.com/photos/1.0/", 0).is_none() && find(blob, b"HasExtendedXMP", 0).is_none() {
+        return .None
+    }
+    let .Some(rdf) = doctored.xmp_rdf.scan(blob) else { return .None }
+    let spans = doctored.metadata_xmp_extended.note_spans(blob, rdf)
+    for d in rdf.descriptions {
+        let scope = doctored.xmp_rdf.Scope.new(blob, rdf, d)
+        for a in d.attrs {
+            if a.prefix.is_empty() || a.is_declaration(blob) { continue }
+            if google(blob, scope.resolve(blob, [], a.prefix)) { spans.push(a.span) }
+        }
+        for c in d.children {
+            if google(blob, scope.resolve(blob, c.declarations, c.prefix)) { spans.push(c.span) }
+        }
+    }
+    if spans.is_empty() { return .None }
+    doctored.xmp_rdf.sort(mut spans)
+    .Some(doctored.xmp_rdf.without(blob, spans))
+}
+
+fn google(blob: [u8], ns: Option<doctored.xmp_rdf.Span>) -> bool {
+    let .Some(uri) = ns else { return false }
+    uri.reads(blob, std.bytes.of_str(GOOGLE_IMAGE)) || uri.reads(blob, std.bytes.of_str(GOOGLE_DEPTH))
+}
+
+/// `blob` with the policy's credit, `stamp`, inserted as `dc:creator` (an `rdf:Seq`)
+/// and `dc:rights` (an `rdf:Alt` with the conventional `x-default` entry),
+/// as the first children of the first `rdf:Description` element.
+///
+/// `None` when the packet has no `rdf:Description` OPENING tag — a
+/// self-closing `<rdf:Description …/>` counts as none, because it has no
+/// content model to put a property into and rewriting it into a container
+/// would be authoring a packet rather than stamping one. The caller then
+/// writes the normalized packet unchanged and reports `stamped: false`.
+///
+/// The namespace declaration is added to that same element unless the packet
+/// already binds the `dc:` prefix anywhere, which is the case for every
+/// packet Adobe's tools write.
+///
+/// A packet that ALREADY states a credit the stamp sets — a `dc:creator` or
+/// `dc:rights` authored through File Info, or a camera's own — has it
+/// replaced rather than joined by a second element of the same name, which
+/// no reader is obliged to resolve in the stamp's favour: every stamped
+/// property is removed and written once through File Info's writer
+/// (`file_info.xmp_replaced`).
+fn stamped(blob: [u8], stamp: doctored.file_info.DcEdit) -> Option<Vec<u8>> {
+    let stated = doctored.file_info.xmp_fields(blob)
+    if (stamp.replaces(.Creator) && stated.creator.is_some())
+        || (stamp.replaces(.Rights) && stated.copyright.is_some())
+    {
+        return try { .Some(doctored.file_info.xmp_replaced(blob, stamp)?) } catch {
+            doctored.refusal.Refused { .. } => .None,
+        }
+    }
+    let .Some(close) = opening_tag(blob) else { return .None }
+    let out: Vec<u8> = Vec.with_capacity(blob.len() + 256)
+    out.push_bytes(blob[0..close])
+    if find(blob, b"xmlns:dc=", 0).is_none() {
+        out.push(' ')
+        out.push_bytes(std.bytes.of_str(DC_NAMESPACE))
+    }
+    out.push('>')
+    stamp.properties(mut out)
+    out.push_bytes(blob[close + 1..])
+    .Some(out)
+}
+
+/// The offset of the `>` of the first `rdf:Description` that is not self-closing.
+fn opening_tag(blob: [u8]) -> Option<u64> {
+    let open: [u8; 16] = b"<rdf:Description"
+    let at: u64 = 0
+    while find(blob, open, at) is .Some(found) {
+        // The name must be whole: `<rdf:DescriptionX` is a different element.
+        let after = found + open.len()
+        let end = std.bytes.find_byte(blob, after, blob.len(), '>')
+        if end == blob.len() { return .None }
+        if doctored.xmp_rdf.ends_name(blob[after]) && blob[end - 1] != '/' { return .Some(end) }
+        at = after
+    }
+    .None
+}
+
+/// A complete `x:xmpmeta` packet holding nothing but `edit`'s properties: the ONE packet
+/// this crate authors from nothing, shared by the stamp — what an
+/// export writes when the document carries no XMP of its own; it states
+/// nothing about the picture, so it cannot contradict the EXIF block or the
+/// container density the same save writes —
+/// and by File Info (`file_info::write`).
+fn minimal(edit: doctored.file_info.DcEdit) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(512)
+    out.push_bytes(b"<?xpacket begin=\"\xEF\xBB\xBF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>")
+    out.push_bytes(b"<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">")
+    out.push_bytes(b"<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">")
+    dc_description(mut out, edit)
+    out.push_bytes(b"</rdf:RDF></x:xmpmeta>")
+    out.push_bytes(b"<?xpacket end=\"w\"?>")
+    out
+}
+
+/// One `rdf:Description` that binds the `dc:` prefix and holds `edit`'s properties.
+pub fn dc_description(mut out: Vec<u8>, edit: doctored.file_info.DcEdit) {
+    out.push_bytes(b"<rdf:Description rdf:about=\"\" ")
+    out.push_bytes(std.bytes.of_str(DC_NAMESPACE))
+    out.push('>')
+    edit.properties(mut out)
+    out.push_bytes(b"</rdf:Description>")
+}
+
+/// The five XML character entities. The stamp is caller text, so it must not
+/// be able to close an element or open an attribute.
+pub fn escaped(mut out: Vec<u8>, text: [u8]) {
+    for i in 0..text.len() {
+        match text[i] {
+            '&' => out.push_bytes(b"&amp;"),
+            '<' => out.push_bytes(b"&lt;"),
+            '>' => out.push_bytes(b"&gt;"),
+            '"' => out.push_bytes(b"&quot;"),
+            '\'' => out.push_bytes(b"&apos;"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// A ppi as the `n/d` XMP TIFF schema spells a Rational — the same choice
+/// `metadata_write::rational_bytes` makes for the EXIF copy, so the two
+/// statements in one file read identically: an integral ppi is `300/1`
+/// rather than `3000000/10000`, and anything else keeps the four decimals
+/// `Resolution::sane` stores.
+fn rational(ppi: f32) -> str {
+    let v = ppi.to_f64()
+    if (v - v.round()).abs() < 1e-4 {
+        let whole = doctored.float.max64(v.round(), 1.0).to_u32()
+        "$whole/1"
+    } else {
+        let parts = doctored.float.max64((v * 10_000.0).round(), 1.0).to_u32()
+        "$parts/10000"
+    }
+}
+
+/// Every occurrence of `name` rewritten to `value`, in both spellings:
+/// `name="…"` (or `name='…'`) and `<name …>…</name>`.
+fn set_property(blob: [u8], name: [u8], value: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(blob.len())
+    let i: u64 = 0
+    while find(blob, name, i) is .Some(found) {
+        // The name must be whole: `tiff:Orientation` inside a longer name is
+        // a different property, and rewriting part of one would corrupt it.
+        // What comes BEFORE it decides which spelling this is — `<` for an
+        // element, anything else for an attribute — and a name that is a
+        // suffix of a longer one (`xmp:tiff:Orientation` is not a thing, but
+        // costs nothing to exclude) is skipped.
+        let after = found + name.len()
+        let opens = found > 0 && blob[found - 1] == '<'
+        let attribute = found > 0 && is_space(blob[found - 1])
+        let boundary = after < blob.len() && (doctored.xmp_rdf.ends_name(blob[after]) || blob[after] == '=')
+        let span: Option<(u64, u64)> = if boundary && opens {
+            element_value(blob, after, name)
+        } else if boundary && attribute {
+            attribute_value(blob, after)
+        } else {
+            .None
+        }
+        if span is .Some(held) {
+            out.push_bytes(blob[i..held.0])
+            out.push_bytes(value)
+            i = held.1
+        } else {
+            // Not a spelling we rewrite: copy the name through and carry
+            // on past it, so a second occurrence still gets its chance.
+            out.push_bytes(blob[i..after])
+            i = after
+        }
+    }
+    out.push_bytes(blob[i..])
+    out
+}
+
+/// The text span of `<name …>text</name>`, given the offset just past the
+/// name in the OPENING tag. `None` for a self-closing element (which has no
+/// text to rewrite), for an unterminated tag, or when the matching close tag
+/// is missing — every one of those is a packet we leave as we found it.
+fn element_value(blob: [u8], after_name: u64, name: [u8]) -> Option<(u64, u64)> {
+    let close = std.bytes.find_byte(blob, after_name, blob.len(), '>')
+    if close == blob.len() || blob[close - 1] == '/' { return .None }
+    let start = close + 1
+    let end_tag: Vec<u8> = Vec.with_capacity(name.len() + 3)
+    end_tag.push_bytes(b"</")
+    end_tag.push_bytes(name)
+    end_tag.push('>')
+    let .Some(end) = find(blob, end_tag, start) else { return .None }
+    // An element holding markup rather than plain text is not a simple
+    // property; replacing across it would produce nonsense.
+    if std.bytes.find_byte(blob, start, end, '<') < end { return .None }
+    .Some((start, end))
+}
 
 /// What Rust's `is_ascii_whitespace` takes: a space, a tab, a line feed, a form feed or a carriage return.
 pub fn is_space(b: u8) -> bool { b is ' ' | '\t' | '\n' | 0x0C | '\r' }
@@ -35,7 +271,38 @@ pub fn find(haystack: [u8], needle: [u8], from: u64) -> Option<u64> {
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/metadata_xmp.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written.
+// For `core/src/metadata_xmp.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written. A packet goes to
+// `context` as the lists' bytes. An edit crosses as `file_info.edit_of` takes it.
+
+@export("drb_xmp_normalized")
+pub fn export_normalized(blob: [u8], x: f32, y: f32, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, normalized(blob, x, y))
+}
+
+@export("drb_xmp_stamped")
+pub fn export_stamped(
+    blob: [u8],
+    text: [u8],
+    ends: [u64],
+    counts: [u64],
+    replaced: u32,
+    mut found: bool,
+    context: u64,
+) -> i32 needs { doctored.source.Source } {
+    let made = stamped(blob, doctored.file_info.edit_of(text, ends, counts, replaced))
+    found = made.is_some()
+    let .Some(packet) = made else { return 1 }
+    doctored.refusal.bytes_handed(context, packet)
+}
+
+@export("drb_xmp_minimal")
+pub fn export_minimal(text: [u8], ends: [u64], counts: [u64], replaced: u32, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.bytes_handed(context, minimal(doctored.file_info.edit_of(text, ends, counts, replaced)))
+}
+
+// The three below are for the tests: their callers are Blood's.
 
 @export("drb_xmp_attribute_value")
 pub fn export_attribute_value(

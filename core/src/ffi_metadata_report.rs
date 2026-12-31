@@ -112,7 +112,8 @@ pub unsafe extern "C" fn dr_path_metadata_import_report(
                             report["tiff_pages"] = serde_json::Value::from(pages.count());
                         }
                         if let Some(warnings) = report["warnings"].as_array_mut() {
-                            warnings.retain(|w| w != crate::metadata_tiff::FIRST_IMAGE_ONLY);
+                            let first_only = crate::metadata_tiff::first_image_only();
+                            warnings.retain(|w| *w != first_only);
                             warnings.extend(pages.notes().into_iter().map(serde_json::Value::from));
                         }
                     }

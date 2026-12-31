@@ -525,7 +525,7 @@ impl PrecisionDocument {
             }
         };
         let (scan, scan_warnings) = crate::metadata::scan_report(bytes);
-        warnings.extend(scan_warnings.into_iter().map(str::to_owned));
+        warnings.extend(scan_warnings);
         let orientation = crate::metadata_tiff::orientation_of_file(bytes)
             .or_else(|| {
                 scan.metadata

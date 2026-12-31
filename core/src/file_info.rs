@@ -26,7 +26,7 @@
 //! # Writing
 //!
 //! [`write`] removes every `dc:creator`, `dc:rights`, `dc:description` and
-//! `dc:subject` element from the packet (their spans come from `xmp_rdf`,
+//! `dc:subject` element from the packet (their spans come from `blood/xmp_rdf.blood`,
 //! the crate's one RDF scanner) and inserts ONE `rdf:Description` holding
 //! the non-empty fields before `</rdf:RDF>`. A new Description rather than
 //! an edit of the first one, because the first may be self-closing
@@ -35,7 +35,7 @@
 //! cut whole, so a repeat edit replaces its predecessor's element instead of
 //! leaving an empty one behind each time. A document with no XMP packet gets
 //! `metadata_xmp`'s minimal packet, and none at all when every field is
-//! empty. A packet `xmp_rdf` cannot describe (no `</rdf:RDF>` it can find)
+//! empty. A packet that scanner cannot describe (no `</rdf:RDF>` it can find)
 //! refuses the edit rather than guessing where to write.
 //!
 //! # Limits
@@ -46,21 +46,19 @@
 //! characters refuse, except a line feed in the description. Every refusal
 //! is an `Err` starting "file info".
 //!
-//! A property's entries are read by Blood (`blood/file_info.blood`): the `rdf:li` walk, the entities, the CDATA section. The
-//! scan of the packet (`xmp_rdf`), the text, the limits and the writing are here.
+//! The reading of all three packets and the XMP packet's edit are Blood's (`blood/file_info.blood`, over
+//! `blood/xmp_rdf.blood`). The value's JSON, its limits and which packet is written are here.
 
-use std::ops::Range;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use crate::blood;
-use crate::blood_host::Lists;
+use crate::blood_host::{refusable, Lists};
 use crate::doc_color::check_metadata_packet;
 use crate::file_info_legacy as legacy;
 use crate::metadata::Metadata;
-use crate::metadata_xmp::{dc_description, escaped, find, xmp_minimal_holding, DC_NAMESPACE};
-use crate::xmp_rdf;
+use crate::metadata_xmp::xmp_minimal_holding;
 
 /// The longest creator or keyword entry, in characters.
 pub const MAX_ENTRY_CHARS: usize = 256;
@@ -211,77 +209,57 @@ impl FileInfo {
     }
 }
 
-/// What one packet states, field by field. `None` is "this packet has no
-/// such element", which is what lets [`read`] fall through to the next
-/// packet; `Some` of an empty value is an element that is present and empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Found {
-    pub creator: Option<Vec<String>>,
-    pub copyright: Option<String>,
-    pub description: Option<String>,
-    pub keywords: Option<Vec<String>>,
-}
-
 /// The document's file info: per field the XMP element when present, else
 /// the IIM dataset, else the EXIF tag, tidied for display (see the module
 /// doc). Never fails: a packet that cannot be read states nothing.
 pub fn read(metadata: &Metadata) -> FileInfo {
-    let xmp = metadata.xmp.as_deref().map(xmp_fields).unwrap_or_default();
-    let iim = metadata
-        .iptc
-        .as_deref()
-        .map(legacy::iim_fields)
-        .unwrap_or_default();
-    let exif = metadata
-        .exif
-        .as_deref()
-        .map(legacy::exif_fields)
-        .unwrap_or_default();
-    let list = |entries: Option<Vec<String>>| -> Vec<String> {
-        entries
-            .unwrap_or_default()
-            .iter()
-            .map(|entry| tidy(entry, false))
-            .filter(|entry| !entry.is_empty())
-            .collect()
-    };
+    // A packet that is not there states what an empty one does.
+    let [xmp, iptc, exif] = [&metadata.xmp, &metadata.iptc, &metadata.exif]
+        .map(|packet| packet.as_deref().unwrap_or_default());
+    // Taking a list refuses nothing.
+    let lists = Lists::taken(|context| blood::info_read(xmp, iptc, exif, context));
+    let (_, lists) = lists.unwrap_or_default();
+    let Stated(creator, copyright, description, keywords) = Stated::read(&lists);
     FileInfo {
-        creator: list(xmp.creator.or(iim.creator).or(exif.creator)),
-        copyright: tidy(
-            &xmp.copyright
-                .or(iim.copyright)
-                .or(exif.copyright)
-                .unwrap_or_default(),
-            false,
-        ),
-        description: tidy(
-            &xmp.description
-                .or(iim.description)
-                .or(exif.description)
-                .unwrap_or_default(),
-            true,
-        ),
-        keywords: list(xmp.keywords.or(iim.keywords)),
+        creator: creator.unwrap_or_default(),
+        copyright: copyright.unwrap_or_default(),
+        description: description.unwrap_or_default(),
+        keywords: keywords.unwrap_or_default(),
     }
 }
 
-/// Stored text as it is shown: a CR LF pair or a bare CR becomes a line feed
-/// where line feeds are kept, every other control character becomes a space,
-/// and the ends are trimmed.
-fn tidy(text: &str, line_feeds: bool) -> String {
-    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
-    unified
-        .chars()
-        .map(|c| {
-            if c.is_control() && !(line_feeds && c == '\n') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect::<String>()
-        .trim()
-        .to_string()
+/// Creator, copyright, description and keywords, each `None` when it is not stated.
+#[derive(Default)]
+pub(crate) struct Stated(
+    pub(crate) Option<Vec<String>>,
+    pub(crate) Option<String>,
+    pub(crate) Option<String>,
+    pub(crate) Option<Vec<String>>,
+);
+
+impl Stated {
+    /// The four fields as Blood hands them over (`handed` in `blood/file_info.blood`).
+    pub(crate) fn read(lists: &Lists) -> Stated {
+        let Some((&[stated, creators, keywords], ends)) = lists.counts.split_first_chunk() else {
+            return Stated::default();
+        };
+        let mut from = 0;
+        let mut texts = ends.iter().map(|&end| {
+            let text = String::from_utf8_lossy(&lists.bytes[from..end]).into_owned();
+            from = end;
+            text
+        });
+        let has = |bit: usize| stated & bit != 0;
+        let creator = has(1).then(|| texts.by_ref().take(creators).collect());
+        let copyright = has(2).then(|| texts.next()).flatten();
+        let description = has(4).then(|| texts.next()).flatten();
+        Stated(
+            creator,
+            copyright,
+            description,
+            has(8).then(|| texts.take(keywords).collect()),
+        )
+    }
 }
 
 /// `metadata` with `info` written into its packets (see the module doc and
@@ -300,10 +278,7 @@ pub fn write(metadata: &Metadata, info: &FileInfo) -> Result<Metadata, String> {
     let mut out = metadata.clone();
     match metadata.xmp.as_deref() {
         Some(packet) => store(&mut out.xmp, xmp_replaced(packet, &edit)?)?,
-        None if !info.is_empty() => store(
-            &mut out.xmp,
-            xmp_minimal_holding(|packet| edit.properties(packet)),
-        )?,
+        None if !info.is_empty() => store(&mut out.xmp, xmp_minimal_holding(&edit))?,
         None => {}
     }
     if let Some(run) = metadata.iptc.as_deref() {
@@ -335,118 +310,6 @@ fn store(slot: &mut Option<Arc<[u8]>>, bytes: Vec<u8>) -> Result<(), String> {
 
 // ------------------------------------------------------------------ XMP --
 
-/// The Dublin Core namespace URI: [`DC_NAMESPACE`] (its one home) between
-/// the quotes of the declaration.
-fn dc_uri() -> &'static [u8] {
-    &DC_NAMESPACE[b"xmlns:dc=\"".len()..DC_NAMESPACE.len() - 1]
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Field {
-    Creator,
-    Rights,
-    Description,
-    Subject,
-}
-
-/// Which of the four properties a Description child is, when its prefix
-/// resolves to the Dublin Core namespace where it sits.
-fn dc_field(packet: &[u8], scope: &xmp_rdf::Scope<'_>, child: &xmp_rdf::Child) -> Option<Field> {
-    let uri = scope.resolve(packet, &child.declarations, &packet[child.prefix.clone()])?;
-    if uri != dc_uri() {
-        return None;
-    }
-    match &packet[child.local.clone()] {
-        b"creator" => Some(Field::Creator),
-        b"rights" => Some(Field::Rights),
-        b"description" => Some(Field::Description),
-        b"subject" => Some(Field::Subject),
-        _ => None,
-    }
-}
-
-/// The four fields as an XMP packet states them: the first element of each
-/// name wins. A packet `xmp_rdf` cannot scan states nothing.
-pub(crate) fn xmp_fields(packet: &[u8]) -> Found {
-    let mut found = Found::default();
-    let Some(rdf) = xmp_rdf::scan(packet) else {
-        return found;
-    };
-    for d in &rdf.descriptions {
-        let scope = xmp_rdf::Scope::new(packet, &rdf, d);
-        for child in &d.children {
-            let Some(field) = dc_field(packet, &scope, child) else {
-                continue;
-            };
-            let items = list_items(packet, child);
-            // A language alternative: its `x-default` entry, else its first.
-            let chosen = || {
-                items
-                    .iter()
-                    .find(|item| item.0)
-                    .or(items.first())
-                    .map(|item| item.1.clone())
-                    .unwrap_or_default()
-            };
-            let all = || items.iter().map(|item| item.1.clone()).collect();
-            match field {
-                Field::Creator if found.creator.is_none() => found.creator = Some(all()),
-                Field::Subject if found.keywords.is_none() => found.keywords = Some(all()),
-                Field::Rights if found.copyright.is_none() => found.copyright = Some(chosen()),
-                Field::Description if found.description.is_none() => {
-                    found.description = Some(chosen());
-                }
-                _ => {}
-            }
-        }
-    }
-    found
-}
-
-/// The `rdf:li` entries of one property element, each with whether it is
-/// the `x-default` language entry. An element holding plain text instead of
-/// a container is one entry. Entities are decoded; an entry holding markup
-/// other than one CDATA section is skipped.
-fn list_items(packet: &[u8], child: &xmp_rdf::Child) -> Vec<(bool, String)> {
-    let end = child.span.end.min(packet.len());
-    let body = &packet[..end];
-    let mut items = entries(body, child.span.start);
-    if items.is_empty() && find(body, b"<rdf:li", child.span.start).is_none() {
-        if let Some(text) = xmp_rdf::element_text(packet, child) {
-            let text = unescaped(&packet[text]);
-            if !text.trim().is_empty() {
-                items.push((true, text));
-            }
-        }
-    }
-    items
-}
-
-/// The `rdf:li` entries from `start` to the end of `body`, as [`list_items`] answers them.
-pub(crate) fn entries(body: &[u8], start: usize) -> Vec<(bool, String)> {
-    let read = |context| blood::info_list_items(body, start, context);
-    let Ok((_, lists)) = Lists::taken(read) else {
-        return Vec::new();
-    };
-    let mut from = 0;
-    let mut items = Vec::with_capacity(lists.counts.len() / 2);
-    for item in lists.counts.as_chunks::<2>().0 {
-        let text = String::from_utf8_lossy(&lists.bytes[from..item[1]]).into_owned();
-        items.push((item[0] != 0, text));
-        from = item[1];
-    }
-    items
-}
-
-/// XML character data with the five named entities and numeric character
-/// references decoded — the inverse of `metadata_xmp::escaped`. Anything
-/// that is not a well-formed reference is kept as it stands.
-pub(crate) fn unescaped(raw: &[u8]) -> String {
-    let (mut out, mut count) = (vec![0; raw.len()], 0);
-    blood::info_unescaped(raw, &mut out, &mut count);
-    String::from_utf8_lossy(&out[..count]).into_owned()
-}
-
 /// Which Dublin Core properties an edit replaces, and with what. `None`
 /// leaves that property's elements exactly as they are; `Some` removes every
 /// one of them and writes the value when it is not empty.
@@ -457,100 +320,66 @@ pub(crate) struct DcEdit<'a> {
     pub subject: Option<&'a [String]>,
 }
 
+/// An edit as Blood takes it (`edit_of` in `blood/file_info.blood`): its texts one after another, where each ends, how many of
+/// them each field has, and a bit for each field it replaces.
+pub(crate) struct Laid {
+    pub text: Vec<u8>,
+    pub ends: Vec<usize>,
+    pub counts: [usize; 4],
+    pub replaced: u32,
+}
+
 impl DcEdit<'_> {
-    fn replaces(&self, field: Field) -> bool {
-        match field {
-            Field::Creator => self.creator.is_some(),
-            Field::Rights => self.rights.is_some(),
-            Field::Description => self.description.is_some(),
-            Field::Subject => self.subject.is_some(),
+    pub(crate) fn laid(&self) -> Laid {
+        let one = |text: Option<&'_ str>| text.map(|text| vec![text.to_owned()]);
+        let (rights, description) = (one(self.rights), one(self.description));
+        let fields = [
+            self.creator,
+            rights.as_deref(),
+            description.as_deref(),
+            self.subject,
+        ];
+        let mut out = Laid {
+            text: Vec::new(),
+            ends: Vec::new(),
+            counts: [0; 4],
+            replaced: 0,
+        };
+        for (i, texts) in fields.into_iter().enumerate() {
+            let Some(texts) = texts else { continue };
+            out.replaced |= 1 << i;
+            out.counts[i] = texts.len();
+            for text in texts {
+                out.text.extend_from_slice(text.as_bytes());
+                out.ends.push(out.text.len());
+            }
         }
-    }
-
-    /// True when at least one replaced property has a value to write.
-    fn has_content(&self) -> bool {
-        self.creator.is_some_and(|list| !list.is_empty())
-            || self.rights.is_some_and(|text| !text.is_empty())
-            || self.description.is_some_and(|text| !text.is_empty())
-            || self.subject.is_some_and(|list| !list.is_empty())
-    }
-
-    /// The property elements, in the containers the XMP specification gives
-    /// them: `dc:creator` an ordered list, `dc:rights` and `dc:description`
-    /// language alternatives with the conventional `x-default` entry,
-    /// `dc:subject` an unordered list. The ONE writer of these four shapes;
-    /// a metadata policy's stamp goes through it too
-    /// (`metadata_xmp::properties`).
-    pub(crate) fn properties(&self, out: &mut Vec<u8>) {
-        let list = |out: &mut Vec<u8>, name: &str, container: &str, entries: &[String]| {
-            if entries.is_empty() {
-                return;
-            }
-            out.extend_from_slice(format!("<dc:{name}><rdf:{container}>").as_bytes());
-            for entry in entries {
-                out.extend_from_slice(b"<rdf:li>");
-                escaped(out, entry.as_bytes());
-                out.extend_from_slice(b"</rdf:li>");
-            }
-            out.extend_from_slice(format!("</rdf:{container}></dc:{name}>").as_bytes());
-        };
-        let alternative = |out: &mut Vec<u8>, name: &str, text: &str| {
-            if text.is_empty() {
-                return;
-            }
-            out.extend_from_slice(
-                format!("<dc:{name}><rdf:Alt><rdf:li xml:lang=\"x-default\">").as_bytes(),
-            );
-            escaped(out, text.as_bytes());
-            out.extend_from_slice(format!("</rdf:li></rdf:Alt></dc:{name}>").as_bytes());
-        };
-        list(out, "creator", "Seq", self.creator.unwrap_or_default());
-        alternative(out, "rights", self.rights.unwrap_or_default());
-        alternative(out, "description", self.description.unwrap_or_default());
-        list(out, "subject", "Bag", self.subject.unwrap_or_default());
+        out
     }
 }
 
 /// `packet` with the properties `edit` replaces removed wherever they are
 /// and written once, in a new `rdf:Description` before `</rdf:RDF>` (see the
-/// module doc). `Err` when `xmp_rdf` cannot describe the packet.
+/// module doc). `Err` when the packet is not one the RDF scanner can describe.
 pub(crate) fn xmp_replaced(packet: &[u8], edit: &DcEdit<'_>) -> Result<Vec<u8>, String> {
-    let rdf = xmp_rdf::scan(packet).ok_or(
-        "file info cannot be written: the document's xmp packet has no rdf element this build can edit",
-    )?;
-    let mut spans: Vec<Range<usize>> = Vec::new();
-    for d in &rdf.descriptions {
-        let scope = xmp_rdf::Scope::new(packet, &rdf, d);
-        let own: Vec<Range<usize>> = d
-            .children
-            .iter()
-            .filter(|child| dc_field(packet, &scope, child).is_some_and(|f| edit.replaces(f)))
-            .map(|child| child.span.clone())
-            .collect();
-        // A Description left with nothing but `rdf:about` and namespace
-        // declarations states nothing, so it goes with its last property.
-        let bare = d
-            .attrs
-            .iter()
-            .all(|a| a.is_declaration(packet) || a.name(packet) == b"rdf:about");
-        if !own.is_empty() && own.len() == d.children.len() && bare && d.end_tag.is_some() {
-            spans.push(d.span());
-        } else {
-            spans.extend(own);
-        }
-    }
-    spans.sort_by_key(|span| span.start);
-    // Every span lies inside `rdf:RDF`, before its end tag.
-    let removed: usize = spans.iter().map(|span| span.len()).sum();
-    let at = rdf
-        .rdf_end
-        .checked_sub(removed)
-        .ok_or("file info cannot be written: the xmp packet's structure is inconsistent")?;
-    let mut out = xmp_rdf::without(packet, &spans);
-    if edit.has_content() && at <= out.len() {
-        let mut description = Vec::with_capacity(256);
-        dc_description(&mut description, |properties| edit.properties(properties));
-        out.splice(at..at, description);
-    }
+    let edit = edit.laid();
+    let mut out = Vec::new();
+    refusable(|refusal| {
+        let mut answer = 0;
+        out = Lists::bytes(|context| {
+            let (text, ends) = (&edit.text, &edit.ends);
+            answer = blood::xmp_replaced(
+                packet,
+                text,
+                ends,
+                &edit.counts,
+                edit.replaced,
+                context,
+                refusal,
+            );
+            answer
+        });
+        answer
+    })?;
     Ok(out)
 }

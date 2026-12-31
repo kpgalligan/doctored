@@ -1,59 +1,13 @@
-//! The READ half of JPEG ExtendedXMP: the `http://ns.adobe.com/xmp/extension/`
-//! APP1 chunks a JPEG carries when its XMP is larger than one segment, put
-//! back together and merged into the document's ONE logical XMP packet.
-//! The write half is `metadata_xmp_split`.
-//!
-//! # The format (XMP Specification Part 3, §1.1.3.1)
-//!
-//! A JPEG segment holds at most 65 533 payload bytes, so a writer with more
-//! XMP than that keeps a STANDARD packet in the ordinary
-//! `http://ns.adobe.com/xap/1.0/` APP1 and serializes the rest as a second,
-//! EXTENDED packet. That one is cut into chunks, each its own APP1:
-//! the identifier `http://ns.adobe.com/xmp/extension/\0`, then 32 ASCII
-//! hex digits naming the extended packet (the MD5 of its bytes, which only
-//! identifies it — see `md5`), then the extended packet's FULL length and
-//! THIS chunk's offset into it, both big-endian u32s, then the data. The
-//! standard packet points at the extension it belongs to with the property
-//! `xmpNote:HasExtendedXMP`, whose value is that GUID. Chunks may arrive in
-//! any order and before the standard packet.
-//!
-//! # What a merge does
-//!
-//! The extension's `rdf:Description`s are copied verbatim into the standard
-//! packet just before its `</rdf:RDF>` — RDF allows any number of
-//! Descriptions, and that is exactly the form the split took the properties
-//! out of — and the `HasExtendedXMP` note is removed, because the merged
-//! packet HAS no extension any more. Each copied Description first gets the
-//! namespace declarations and `xml:lang` it inherited from the extension's
-//! own wrapper and does not declare itself, so its prefixes still resolve
-//! where it now sits.
-//!
-//! # When it does not
-//!
-//! Every failure keeps the standard packet exactly as read and says why in
-//! one of three sentences: chunks that do not tile their declared length
-//! exactly, a GUID that is not 32 hex digits, an extension that does not
-//! scan, or more than [`MAX_EXTENSION_CHUNKS`] chunks are
-//! [`W_INCOMPLETE`]; a merge that would pass the DRDC blob cap — checked
-//! BEFORE anything is allocated, and again on the merged bytes — is
-//! [`W_TOO_LARGE`]; chunks that name no extension the standard packet points
-//! at are [`W_ORPHAN`], and are reported beside a merge that does succeed.
-//! The MD5 is never verified: a tool that edited the extension without
-//! recomputing it leaves a stale digest, and the GUID's job is to match
-//! chunks to a note, which it still does.
-//!
-//! `metadata_xmp_extended` merges a JPEG's `http://ns.adobe.com/xmp/extension/` chunks into the
-//! standard packet on open (the XMP slot holds the LOGICAL packet; a failed merge keeps the
-//! standard packet and adds one of three import-report warnings).
+//! `core/src/metadata_xmp_extended.rs` as it was before Blood took it (`blood/metadata_xmp_extended.blood`): the parity tests' oracle.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::drdc::MAX_DRDC_BLOB_LEN;
-use crate::xmp_rdf::{self, Rdf};
+use crate::metadata_oracle::MAX_DRDC_BLOB_LEN;
+use crate::xmp_rdf_oracle::{self as xmp_rdf, Rdf};
 
 /// The namespace `xmpNote:HasExtendedXMP` lives in.
-pub(crate) const NOTE_NS: &[u8] = b"http://ns.adobe.com/xmp/note/";
+pub const NOTE_NS: &[u8] = b"http://ns.adobe.com/xmp/note/";
 
 /// The note's local name.
 const NOTE_LOCAL: &[u8] = b"HasExtendedXMP";
@@ -61,17 +15,15 @@ const NOTE_LOCAL: &[u8] = b"HasExtendedXMP";
 /// The most extension chunks one open collects. 4096 full chunks is
 /// 256 MiB, sixteen times the blob cap, so no packet this crate could keep
 /// needs more; the cap only bounds the list a crafted file can grow.
-pub(crate) const MAX_EXTENSION_CHUNKS: usize = 4096;
+pub const MAX_EXTENSION_CHUNKS: usize = 4096;
 
-pub(crate) const W_INCOMPLETE: &str =
+pub const W_INCOMPLETE: &str =
     "Extended XMP is incomplete or inconsistent; only the standard XMP packet was read";
-pub(crate) const W_TOO_LARGE: &str =
-    "Extended XMP exceeds 16 MiB; only the standard XMP packet was read";
-pub(crate) const W_ORPHAN: &str =
-    "Extended XMP segments did not match the XMP packet and were not read";
+pub const W_TOO_LARGE: &str = "Extended XMP exceeds 16 MiB; only the standard XMP packet was read";
+pub const W_ORPHAN: &str = "Extended XMP segments did not match the XMP packet and were not read";
 
 /// One extension chunk, borrowed from the file's bytes.
-pub(crate) struct ExtensionChunk<'a> {
+pub struct ExtensionChunk<'a> {
     /// The 32 ASCII hex digits naming the extended packet.
     pub guid: &'a [u8],
     /// The extended packet's whole length.
@@ -83,7 +35,7 @@ pub(crate) struct ExtensionChunk<'a> {
 
 /// The chunk in an APP1 payload, given the bytes after its identifier;
 /// `None` when it is shorter than its 40-byte header.
-pub(crate) fn extension_chunk(after_id: &[u8]) -> Option<ExtensionChunk<'_>> {
+pub fn extension_chunk(after_id: &[u8]) -> Option<ExtensionChunk<'_>> {
     let header = after_id.get(..40)?;
     Some(ExtensionChunk {
         guid: &header[..32],
@@ -94,7 +46,7 @@ pub(crate) fn extension_chunk(after_id: &[u8]) -> Option<ExtensionChunk<'_>> {
 }
 
 /// What [`merged`] concluded.
-pub(crate) struct ExtendedRead {
+pub struct ExtendedRead {
     /// `Some` = the merged logical packet, to replace the standard one.
     pub packet: Option<Vec<u8>>,
     pub warnings: Vec<&'static str>,
@@ -103,7 +55,7 @@ pub(crate) struct ExtendedRead {
 /// The logical packet a JPEG's standard XMP and its extension chunks make
 /// (see the module doc). `overflow` says the walk saw more than
 /// [`MAX_EXTENSION_CHUNKS`] chunks.
-pub(crate) fn merged(
+pub fn merged(
     standard: Option<&[u8]>,
     chunks: &[ExtensionChunk<'_>],
     overflow: bool,
@@ -116,7 +68,7 @@ pub(crate) fn merged(
 /// Spans ([`xmp_rdf::Attr::span`] / [`xmp_rdf::Child::span`]) of every
 /// property resolving to [`NOTE_NS`] + `HasExtendedXMP`, in every
 /// Description, in document order.
-pub(crate) fn note_spans(packet: &[u8], rdf: &Rdf) -> Vec<Range<usize>> {
+pub fn note_spans(packet: &[u8], rdf: &Rdf) -> Vec<Range<usize>> {
     notes(packet, rdf).into_iter().map(|n| n.span).collect()
 }
 
@@ -177,7 +129,7 @@ fn merge(
     // The common case — a JPEG with no ExtendedXMP at all — costs a byte
     // search, never a scan: a note has to SPELL its local name.
     let mentions_note =
-        standard.is_some_and(|s| crate::metadata_xmp::find(s, NOTE_LOCAL, 0).is_some());
+        standard.is_some_and(|s| crate::metadata_xmp_oracle::find(s, NOTE_LOCAL, 0).is_some());
     if !has_chunks && !mentions_note {
         return None;
     }

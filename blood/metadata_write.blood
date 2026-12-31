@@ -1,0 +1,38 @@
+// The JPEG segment every metadata writer frames its packet with, ported from `core/src/metadata_write.rs`, whose module doc
+// has the write half's rules. The rest of that module is there.
+namespace doctored.metadata_write
+
+/// Largest payload a JPEG marker segment can carry: the 16-bit length field
+/// includes its own two bytes.
+pub const JPEG_MAX_PAYLOAD: u64 = 65_533
+
+/// A JPEG APP1 segment carrying the XMP packet. `None` when it would not fit
+/// one segment — `metadata_xmp_split.jpeg_xmp_segments` then splits the
+/// packet into a standard packet and ExtendedXMP chunks.
+pub fn jpeg_app1_xmp(xmp: [u8]) -> Option<Vec<u8>> { jpeg_segment(0xE1, doctored.metadata.XMP_ID, xmp) }
+
+/// One complete JPEG marker segment: `FF`, `marker`, the length, `id`, then
+/// `payload`; `None` when `id` and `payload` pass `JPEG_MAX_PAYLOAD`.
+pub fn jpeg_segment(marker: u8, id: [u8], payload: [u8]) -> Option<Vec<u8>> {
+    if payload.len() > JPEG_MAX_PAYLOAD || id.len() + payload.len() > JPEG_MAX_PAYLOAD { return .None }
+    let total = id.len() + payload.len()
+    let seg: Vec<u8> = Vec.with_capacity(total + 4)
+    seg.push(0xFF)
+    seg.push(marker)
+    seg.push_u16_be((total + 2).to_u16())
+    seg.push_bytes(id)
+    seg.push_bytes(payload)
+    .Some(seg)
+}
+
+/// For `core/src/metadata_write.rs`: the segment as the lists' bytes. Answers 1; a trap answers 0, and `found` is false for
+/// what does not fit.
+@export("drb_jpeg_segment")
+pub fn export_jpeg_segment(marker: u8, id: [u8], payload: [u8], mut found: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let made = jpeg_segment(marker, id, payload)
+    found = made.is_some()
+    let .Some(seg) = made else { return 1 }
+    doctored.refusal.bytes_handed(context, seg)
+}

@@ -1,19 +1,6 @@
 // A PNG's bare colour declaration, ported from `core/src/png_declared.rs`, whose module doc has the rule, which values are
-// usable and the profiles. The refusals' sentences are there.
+// usable and the profiles.
 namespace doctored.png_declared
-
-/// Why a declaration cannot be used.
-@derive(Copy)
-enum Unusable {
-    /// `gAMA` is not 4 bytes long.
-    GammaLength
-    GammaZero
-    /// The decode exponent `gAMA` states, outside 0.1 to 10.
-    Gamma { exponent: f64 }
-    /// `cHRM` is not 32 bytes long.
-    PrimariesLength
-    Degenerate
-}
 
 /// The chunks before the first `IDAT`: whether an `iCCP` or `sRGB` is among them, and the data of the first `gAMA` and,
 /// in a colour image, `cHRM`: where each starts and its length.
@@ -48,18 +35,23 @@ fn chunks(png: [u8], gray: bool) -> Chunks {
 fn named(kind: [u8], name: [u8]) -> bool { doctored.tiff_layers.same(kind, name) }
 
 /// `gAMA`'s four bytes as the decode exponent.
-fn decode_exponent(data: [u8]) -> f64 fails { Unusable } {
-    if data.len() != 4 { fail .GammaLength }
+fn decode_exponent(data: [u8]) -> f64 fails { doctored.refusal.Refused } {
+    if data.len() != 4 { fail doctored.refusal.Refused { why: "the PNG's gAMA chunk is not 4 bytes long" } }
     let file = doctored.tiff_directory.u32_of(true, data)
-    if file == 0 { fail .GammaZero }
+    if file == 0 { fail doctored.refusal.Refused { why: "the PNG's gAMA chunk is 0, which declares no gamma" } }
     let exponent = 100_000.0 / file.to_f64()
-    if !(exponent >= 0.1 && exponent <= 10.0) { fail Unusable.Gamma { exponent } }
+    if !(exponent >= 0.1 && exponent <= 10.0) {
+        let shown = std.text.fmt_f64_fixed_ties_even(exponent, 4)
+        fail doctored.refusal.Refused {
+            why: "the PNG's gAMA chunk declares a decode exponent of $shown, outside 0.1 to 10",
+        }
+    }
     exponent
 }
 
 /// `cHRM`'s 32 bytes (white, red, green, blue) as red, green, blue, white.
-fn primaries(data: [u8]) -> [[f32; 2]; 4] fails { Unusable } {
-    if data.len() != 32 { fail .PrimariesLength }
+fn primaries(data: [u8]) -> [[f32; 2]; 4] fails { doctored.refusal.Refused } {
+    if data.len() != 32 { fail doctored.refusal.Refused { why: "the PNG's cHRM chunk is not 32 bytes long" } }
     let out: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]]
     for k in 0..4 {
         for c in 0..2 {
@@ -68,8 +60,13 @@ fn primaries(data: [u8]) -> [[f32; 2]; 4] fails { Unusable } {
             out[k][c] = (raw.to_f64() / 100_000.0).to_f32()
         }
     }
-    for pair in out { if pair[1] <= 0.0 { fail .Degenerate } }
-    if adapted_columns(out) is .None { fail .Degenerate }
+    let usable = adapted_columns(out).is_some()
+    for pair in out { if pair[1] <= 0.0 { usable = false } }
+    if !usable {
+        fail doctored.refusal.Refused {
+            why: "the PNG's cHRM chunk does not describe three primaries and a white point",
+        }
+    }
     out
 }
 
@@ -112,11 +109,7 @@ fn profile(png: [u8], gray: bool) -> Option<Vec<u8>> needs { doctored.libm.Libm 
         if found.gama is .Some(at) { gamma = .Some(decode_exponent(png[at.0..at.0 + at.1])?) }
         if found.chrm is .Some(at) { named = .Some(primaries(png[at.0..at.0 + at.1])?) }
     } catch {
-        Unusable.GammaLength => return .None,
-        Unusable.GammaZero => return .None,
-        Unusable.Gamma { .. } => return .None,
-        Unusable.PrimariesLength => return .None,
-        Unusable.Degenerate => return .None,
+        doctored.refusal.Refused { .. } => return .None,
     }
     if gray {
         let .Some(exponent) = gamma else { return .None }
@@ -132,8 +125,7 @@ fn profile(png: [u8], gray: bool) -> Option<Vec<u8>> needs { doctored.libm.Libm 
 // For `core/src/png_declared.rs`. A trap answers 0.
 
 /// The declaration of a PNG (module doc): `gamma` when `has` holds 1, `chromaticities` when it holds 2; neither is
-/// nothing declared. Answers 1, or why a value is unusable: 3 `gAMA`'s length, 4 its zero, 5 its exponent, in `gamma`,
-/// 6 `cHRM`'s length, 7 primaries that are no basis.
+/// nothing declared. An unusable value is a refusal.
 @export("drb_png_declared")
 pub fn export_declared(
     png: [u8],
@@ -141,7 +133,8 @@ pub fn export_declared(
     mut gamma: f64,
     mut chromaticities: [[f32; 2]],
     mut has: u32,
-) -> i32 {
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
     has = 0
     let found = chunks(png, gray)
     if found.described { return 1 }
@@ -157,14 +150,7 @@ pub fn export_declared(
         }
         1
     } catch {
-        Unusable.GammaLength => 3,
-        Unusable.GammaZero => 4,
-        Unusable.Gamma { exponent } => {
-            gamma = exponent
-            5
-        }
-        Unusable.PrimariesLength => 6,
-        Unusable.Degenerate => 7,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }
 }
 

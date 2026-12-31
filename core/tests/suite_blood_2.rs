@@ -96,6 +96,9 @@ mod file_info_legacy_oracle;
 #[path = "common/file_info_oracle.rs"]
 mod file_info_oracle;
 #[allow(dead_code)]
+#[path = "common/file_info_replaced_oracle.rs"]
+mod file_info_replaced_oracle;
+#[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
 #[allow(dead_code)]
@@ -179,8 +182,26 @@ mod kernel_parity;
 #[path = "common/landmark_region_oracle.rs"]
 mod landmark_region_oracle;
 #[allow(dead_code)]
+#[path = "common/md5_oracle.rs"]
+mod md5_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_oracle.rs"]
+mod metadata_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_tiff_oracle.rs"]
+mod metadata_tiff_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_extended_oracle.rs"]
+mod metadata_xmp_extended_oracle;
+#[allow(dead_code)]
 #[path = "common/metadata_xmp_oracle.rs"]
 mod metadata_xmp_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_replaced_oracle.rs"]
+mod metadata_xmp_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/metadata_xmp_split_oracle.rs"]
+mod metadata_xmp_split_oracle;
 #[allow(dead_code)]
 #[path = "common/opacity_byte_oracle.rs"]
 mod opacity_byte_oracle;
@@ -383,6 +404,9 @@ mod tiff_spot_samples_oracle;
 #[path = "common/tiff_view_oracle.rs"]
 mod tiff_view_oracle;
 #[allow(dead_code)]
+#[path = "common/tiff_view_replaced_oracle.rs"]
+mod tiff_view_replaced_oracle;
+#[allow(dead_code)]
 #[path = "common/tile_pool_codec_oracle.rs"]
 mod tile_pool_codec_oracle;
 #[allow(dead_code)]
@@ -391,6 +415,12 @@ mod tile_pool_oracle;
 #[allow(dead_code)]
 #[path = "common/vector_mask_combine_oracle.rs"]
 mod vector_mask_combine_oracle;
+#[allow(dead_code)]
+#[path = "common/xmp_inputs.rs"]
+mod xmp_inputs;
+#[allow(dead_code)]
+#[path = "common/xmp_rdf_oracle.rs"]
+mod xmp_rdf_oracle;
 
 #[path = "blood_bitmap.rs"]
 mod blood_bitmap;
@@ -420,6 +450,8 @@ mod blood_image_files;
 mod blood_indexed;
 #[path = "blood_indexed_edge.rs"]
 mod blood_indexed_edge;
+#[path = "blood_metadata.rs"]
+mod blood_metadata;
 #[path = "blood_outlines.rs"]
 mod blood_outlines;
 #[path = "blood_path_trace.rs"]
@@ -446,3 +478,5 @@ mod blood_tiff_files;
 mod blood_tile_pool;
 #[path = "blood_tiles.rs"]
 mod blood_tiles;
+#[path = "blood_xmp.rs"]
+mod blood_xmp;

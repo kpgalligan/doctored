@@ -49,11 +49,10 @@
 //! exponent to four places), with ", file primaries" when a `cHRM` was read,
 //! and "PNG sRGB curve, file primaries" for a `cHRM` with no `gAMA`.
 //!
-//! All of it is Blood's (`blood/png_declared.blood`, the profiles' names and tags in `blood/icc_builtin.blood`) but the
-//! refusals' sentences.
+//! All of it is Blood's (`blood/png_declared.blood`, the profiles' names and tags in `blood/icc_builtin.blood`).
 
 use crate::blood;
-use crate::blood_host::Lists;
+use crate::blood_host::{refusable, Lists};
 use crate::exr_float::Chromaticities;
 
 /// What a PNG declares about its colour, each half `None` when the file does
@@ -72,22 +71,16 @@ pub(crate) struct Declared {
 /// declared; `Err` with one clause for an unusable value (module doc).
 pub(crate) fn declared(png: &[u8], gray: bool) -> Result<Option<Declared>, String> {
     let (mut gamma, mut chromaticities, mut has) = (0.0, Chromaticities::default(), 0);
-    match blood::png_declared(png, gray, &mut gamma, &mut chromaticities, &mut has) {
-        blood::DONE => {}
-        3 => return Err("the PNG's gAMA chunk is not 4 bytes long".into()),
-        4 => return Err("the PNG's gAMA chunk is 0, which declares no gamma".into()),
-        5 => {
-            return Err(format!(
-                "the PNG's gAMA chunk declares a decode exponent of {gamma:.4}, outside 0.1 to 10"
-            ))
-        }
-        6 => return Err("the PNG's cHRM chunk is not 32 bytes long".into()),
-        _ => {
-            let degenerate =
-                "the PNG's cHRM chunk does not describe three primaries and a white point";
-            return Err(degenerate.into());
-        }
-    }
+    refusable(|refusal| {
+        blood::png_declared(
+            png,
+            gray,
+            &mut gamma,
+            &mut chromaticities,
+            &mut has,
+            refusal,
+        )
+    })?;
     Ok((has != 0).then_some(Declared {
         gamma: (has & 1 != 0).then_some(gamma),
         chromaticities: (has & 2 != 0).then_some(chromaticities),

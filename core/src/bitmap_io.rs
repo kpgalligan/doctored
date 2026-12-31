@@ -137,8 +137,7 @@ impl PrecisionDocument {
         job.check()?;
         let stored = crate::bitmap_codec::decode(&bytes, &facts, path)?;
         job.check()?;
-        let (scan, scan_warnings) = crate::metadata::scan_report(&bytes);
-        let warnings: Vec<String> = scan_warnings.into_iter().map(str::to_owned).collect();
+        let (scan, warnings) = crate::metadata::scan_report(&bytes);
         let policy = match (&facts.icc, facts.srgb) {
             (Some(icc), _) => GrayPolicy::new(icc, GrayDepth::Eight)?,
             (None, true) => GrayPolicy::for_space(GrayWorkingSpace::SGray, GrayDepth::Eight)?,

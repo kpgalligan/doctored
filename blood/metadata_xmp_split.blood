@@ -1,0 +1,376 @@
+// The WRITE half of JPEG ExtendedXMP, ported from `core/src/metadata_xmp_split.rs`, whose module doc has what moves, the
+// note and its GUID, and when it refuses.
+namespace doctored.metadata_xmp_split
+
+/// The largest standard packet: one APP1 payload minus its identifier,
+/// 65 533 − 29 = 65 504.
+const STANDARD_LIMIT: u64 = 65_504
+
+/// Extension bytes per chunk: one APP1 payload minus the 35-byte identifier,
+/// the 32-digit GUID and the two u32s, 65 533 − 35 − 32 − 8 = 65 458.
+const CHUNK_DATA: u64 = 65_458
+
+/// `photoshop:History`'s namespace.
+const PHOTOSHOP_NS: str = "http://ns.adobe.com/photoshop/1.0/"
+
+/// The extension's opening and closing wrapper (no `<?xpacket?>`: XMP Part
+/// 3 leaves it out of an extended packet).
+const EXTENSION_OPEN: str = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+const EXTENSION_CLOSE: str = "</rdf:RDF></x:xmpmeta>"
+
+/// Complete JPEG APP1 segments (FF E1 + length + identifier + payload) for
+/// `packet`: the standard segment first, then the extension chunks by
+/// ascending offset. One segment, byte-identical to `jpeg_app1_xmp`, when
+/// the packet fits; `None` when it can be neither written whole nor split
+/// (see the Rust module's doc). Each goes to `take` as it is made, and nothing does before every check has passed; false for
+/// `None`.
+fn jpeg_xmp_segments(packet: [u8], take: [u8] -> () fails E) -> bool fails E {
+    if doctored.metadata_write.jpeg_app1_xmp(packet) is .Some(segment) {
+        take(segment)?
+        return true
+    }
+    // The padding Adobe leaves before the trailer for in-place edits is
+    // whitespace by definition, and often all the packet is over by.
+    let .Some(trimmed) = padding_trimmed(packet) else { return split(packet, take)? }
+    if doctored.metadata_write.jpeg_app1_xmp(trimmed) is .Some(segment) {
+        take(segment)?
+        return true
+    }
+    split(trimmed, take)?
+}
+
+/// `packet` with the whitespace immediately before a trailing
+/// `<?xpacket end=` removed; `None` when there is none.
+fn padding_trimmed(packet: [u8]) -> Option<Vec<u8>> {
+    let .Some(at) = std.bytes.rfind(packet, b"<?xpacket end=") else { return .None }
+    let start = at
+    while start > 0 && doctored.metadata_xmp.is_space(packet[start - 1]) { start -= 1 }
+    if start == at { return .None }
+    let out: Vec<u8> = Vec.with_capacity(packet.len() - (at - start))
+    out.push_bytes(packet[0..start])
+    out.push_bytes(packet[at..])
+    .Some(out)
+}
+
+/// One property that can move.
+@derive(Copy)
+struct Unit {
+    description: u64
+    span: doctored.xmp_rdf.Span
+    /// An attribute (goes in the start tag) rather than a child element.
+    attribute: bool
+    history: bool
+}
+
+/// The note's exact bytes for `guid`, which has a fixed length.
+fn note(prefix: [u8], declare: bool, guid: [u8]) -> Vec<u8> {
+    let text: Vec<u8> = []
+    if declare {
+        text.push_bytes(b" xmlns:xmpNote=\"")
+        text.push_bytes(std.bytes.of_str(doctored.metadata_xmp_extended.NOTE_NS))
+        text.push('"')
+    }
+    text.push(' ')
+    text.push_bytes(prefix)
+    text.push_bytes(b":HasExtendedXMP=\"")
+    text.push_bytes(guid)
+    text.push('"')
+    text
+}
+
+/// Which of two units moves first: `photoshop:History`, then the longer, then the one before.
+fn moves_before(a: Unit, b: Unit) -> Ordering {
+    if a.history != b.history { return if a.history { .Less } else { .Greater } }
+    if a.span.len() != b.span.len() { return if a.span.len() > b.span.len() { .Less } else { .Greater } }
+    if a.span.start < b.span.start { .Less } else if a.span.start > b.span.start { .Greater } else { .Equal }
+}
+
+/// The notes, sorted, from the first that starts at or after `at`.
+fn notes_from(notes: [doctored.xmp_rdf.Span], at: u64) -> u64 {
+    std.slice.partition_point(notes, { n => n.start < at })
+}
+
+/// How many bytes the notes inside `r` hold.
+fn notes_in(notes: [doctored.xmp_rdf.Span], r: doctored.xmp_rdf.Span) -> u64 {
+    let total: u64 = 0
+    for i in notes_from(notes, r.start)..notes.len() {
+        if notes[i].end > r.end { break }
+        total += notes[i].len()
+    }
+    total
+}
+
+fn split(packet: [u8], take: [u8] -> () fails E) -> bool fails E {
+    let .Some(rdf) = doctored.xmp_rdf.scan(packet) else { return false }
+    let count = rdf.descriptions.len()
+    if count == 0 { return false }
+    let insert_at = rdf.descriptions[0].insert_at
+    let notes = doctored.metadata_xmp_extended.note_spans(packet, rdf)
+    doctored.xmp_rdf.sort(mut notes)
+    let without_notes = packet.len()
+    for n in notes { without_notes -= n.len() }
+    if without_notes <= STANDARD_LIMIT {
+        // Only a stale note was over the line; nothing needs to move.
+        let left = doctored.xmp_rdf.without(packet, notes)
+        let .Some(segment) = doctored.metadata_write.jpeg_app1_xmp(left) else { return false }
+        take(segment)?
+        return true
+    }
+    let .Some(named) = note_prefix(packet, rdf, rdf.descriptions[0]) else { return false }
+    let blank: [u8; 32] = ['0'; 32]
+    let note_len = note(named.prefix, named.declare, blank).len()
+
+    let units = units(packet, rdf, notes)
+    let order: Vec<u64> = []
+    for i in 0..units.len() { order.push(i) }
+    order.sort_by({ a, b => moves_before(units[a], units[b]) })
+    // A Description other than the first whose every property moves is
+    // removed whole: it then states nothing, and leaving its wrapper would
+    // add one per export→reopen cycle (the merge appends the extension's
+    // copy). Its bytes beyond its units and notes leave `length` when its
+    // last unit moves, so the count stays exact.
+    let left: Vec<u64> = Vec.filled(count, 0)
+    let inner: Vec<u64> = Vec.filled(count, 0)
+    for u in units {
+        left[u.description] += 1
+        inner[u.description] += u.span.len()
+    }
+    let moved: Vec<bool> = Vec.filled(units.len(), false)
+    let length = without_notes + note_len
+    for i in order {
+        if length <= STANDARD_LIMIT { break }
+        moved[i] = true
+        length -= units[i].span.len()
+        let d = units[i].description
+        left[d] -= 1
+        if d > 0 && left[d] == 0 {
+            // The units and the notes of a Description lie inside it and apart, and its bytes were counted.
+            let span = rdf.descriptions[d].span()
+            length -= span.len() - inner[d] - notes_in(notes, span)
+        }
+    }
+    if length > STANDARD_LIMIT { return false }
+
+    let .Some(extension) = extension(packet, rdf, units, moved) else { return false }
+    let guid = upper_hex(doctored.md5.md5(extension))
+    let emptied: Vec<doctored.xmp_rdf.Span> = []
+    for d in 1..count { if left[d] == 0 && inner[d] > 0 { emptied.push(rdf.descriptions[d].span()) } }
+    let removals: Vec<doctored.xmp_rdf.Span> = []
+    for n in notes { if !inside(emptied, n) { removals.push(n) } }
+    for i in 0..units.len() {
+        if moved[i] && !inside(emptied, units[i].span) { removals.push(units[i].span) }
+    }
+    for e in emptied { removals.push(e) }
+    doctored.xmp_rdf.sort(mut removals)
+    let text = note(named.prefix, named.declare, guid)
+    let .Some(standard) = rebuilt(packet, removals, insert_at, text) else { return false }
+    if standard.len() > STANDARD_LIMIT || standard.len() + extension.len() > doctored.metadata.MAX_BLOB { return false }
+    let .Some(segment) = doctored.metadata_write.jpeg_app1_xmp(standard) else { return false }
+    take(segment)?
+    let offset: u64 = 0
+    while offset < extension.len() {
+        let end = std.num.min(offset + CHUNK_DATA, extension.len())
+        let payload: Vec<u8> = Vec.with_capacity(40 + end - offset)
+        payload.push_bytes(guid)
+        // The extension is within the blob cap, checked above.
+        payload.push_u32_be(extension.len().to_u32())
+        payload.push_u32_be(offset.to_u32())
+        payload.push_bytes(extension[offset..end])
+        let .Some(chunk) = doctored.metadata_write.jpeg_segment(0xE1, doctored.metadata.XMP_EXT_ID, payload) else {
+            return false
+        }
+        take(chunk)?
+        offset = end
+    }
+    true
+}
+
+fn upper_hex(digest: [u8; 16]) -> [u8; 32] {
+    let digits: [u8; 16] = b"0123456789ABCDEF"
+    let out: [u8; 32] = [0; 32]
+    for i in 0..16 {
+        out[2 * i] = digits[(digest[i] >> 4).to_u64()]
+        out[2 * i + 1] = digits[(digest[i] & 15).to_u64()]
+    }
+    out
+}
+
+/// Whether `r` lies in one of the Descriptions `emptied`, which are in their order.
+fn inside(emptied: [doctored.xmp_rdf.Span], r: doctored.xmp_rdf.Span) -> bool {
+    let k = std.slice.partition_point(emptied, { e => e.start <= r.start })
+    k > 0 && r.end <= emptied[k - 1].end
+}
+
+/// The prefix a note is written under, and whether `xmlns:xmpNote` has to be declared for it.
+struct Prefix {
+    prefix: Vec<u8>
+    declare: bool
+}
+
+/// The prefix the note is written under on `d`. `None` when `xmpNote` is
+/// bound in `d`'s scope to another namespace.
+fn note_prefix(
+    packet: [u8],
+    rdf: doctored.xmp_rdf.Rdf,
+    d: doctored.xmp_rdf.Description,
+) -> Option<Prefix> {
+    let scope = doctored.xmp_rdf.Scope.new(packet, rdf, d)
+    if bound_prefix(packet, d.attrs, scope) is .Some(at) {
+        return .Some(Prefix { prefix: packet[at.start..at.end].to_vec(), declare: false })
+    }
+    if bound_prefix(packet, rdf.inherited, scope) is .Some(at) {
+        return .Some(Prefix { prefix: packet[at.start..at.end].to_vec(), declare: false })
+    }
+    // `xmpNote` bound in scope (on `d`, `rdf:RDF` or `x:xmpmeta`) to another
+    // namespace: declaring it on `d` would rebind that one's properties.
+    let bound = scope.uri_of(packet, b"xmpNote")
+    if bound is .Some(ns) {
+        if !ns.reads(packet, std.bytes.of_str(doctored.metadata_xmp_extended.NOTE_NS)) { return .None }
+    }
+    .Some(Prefix { prefix: std.bytes.of_str("xmpNote"), declare: true })
+}
+
+/// The first prefix `attrs` bind to the note's namespace that still means it in `scope`.
+fn bound_prefix(
+    packet: [u8],
+    attrs: [doctored.xmp_rdf.Attr],
+    scope: doctored.xmp_rdf.Scope,
+) -> Option<doctored.xmp_rdf.Span> {
+    let uri = std.bytes.of_str(doctored.metadata_xmp_extended.NOTE_NS)
+    for a in attrs {
+        if a.prefix.reads(packet, b"xmlns") && a.value.reads(packet, uri)
+            && scope.is_bound(packet, [], a.local, uri)
+        {
+            return .Some(a.local)
+        }
+    }
+    .None
+}
+
+/// Every property that may move, in document order.
+fn units(packet: [u8], rdf: doctored.xmp_rdf.Rdf, notes: [doctored.xmp_rdf.Span]) -> Vec<Unit> {
+    let uri = std.bytes.of_str(PHOTOSHOP_NS)
+    let out: Vec<Unit> = []
+    for index in 0..rdf.descriptions.len() {
+        let d = rdf.descriptions[index]
+        let scope = doctored.xmp_rdf.Scope.new(packet, rdf, d)
+        for a in d.attrs {
+            if a.is_declaration(packet) || a.is_lang(packet) || a.prefix.reads(packet, b"rdf") || is_note(notes, a.span) {
+                continue
+            }
+            let history = a.local.reads(packet, b"History") && scope.is_bound(packet, [], a.prefix, uri)
+            out.push(Unit { description: index, span: a.span, attribute: true, history })
+        }
+        for c in d.children {
+            if is_note(notes, c.span) { continue }
+            let history = c.local.reads(packet, b"History") && scope.is_bound(packet, c.declarations, c.prefix, uri)
+            out.push(Unit { description: index, span: c.span, attribute: false, history })
+        }
+    }
+    out
+}
+
+fn is_note(notes: [doctored.xmp_rdf.Span], span: doctored.xmp_rdf.Span) -> bool {
+    let at = notes_from(notes, span.start)
+    at < notes.len() && notes[at].start == span.start
+}
+
+/// The extended packet holding every moved unit (see the Rust module's doc);
+/// `None` once it passes the blob cap, which the caller would refuse
+/// anyway — checked as it grows, because every Description repeats the
+/// declarations in scope.
+fn extension(packet: [u8], rdf: doctored.xmp_rdf.Rdf, units: [Unit], moved: [bool]) -> Option<Vec<u8>> {
+    let out = std.bytes.of_str(EXTENSION_OPEN)
+    // `units` is in document order, so each Description's units are one run.
+    let from: u64 = 0
+    while from < units.len() {
+        let index = units[from].description
+        let to = from
+        let moves = false
+        while to < units.len() && units[to].description == index {
+            if moved[to] { moves = true }
+            to += 1
+        }
+        let first = from
+        from = to
+        if !moves { continue }
+        let d = rdf.descriptions[index]
+        out.push_bytes(b"<rdf:Description")
+        about(packet, d, mut out)
+        // In scope: inherited, then the Description's own, each name once
+        // and the later (inner) declaration winning, in first-seen order.
+        let declared = doctored.xmp_rdf.Names.of(packet, rdf.inherited, d.attrs, { a =>
+            a.is_declaration(packet) || a.is_lang(packet)
+        })
+        for held in declared.in_order() { out.push_bytes(packet[held.1.start..held.1.end]) }
+        for i in first..to {
+            if moved[i] && units[i].attribute { out.push_bytes(packet[units[i].span.start..units[i].span.end]) }
+        }
+        out.push('>')
+        for i in first..to {
+            if moved[i] && !units[i].attribute { out.push_bytes(packet[units[i].span.start..units[i].span.end]) }
+        }
+        out.push_bytes(b"</rdf:Description>")
+        if out.len() > doctored.metadata.MAX_BLOB { return .None }
+    }
+    out.push_bytes(std.bytes.of_str(EXTENSION_CLOSE))
+    .Some(out)
+}
+
+/// The Description's `rdf:about`, or an empty one.
+fn about(packet: [u8], d: doctored.xmp_rdf.Description, mut out: Vec<u8>) {
+    for a in d.attrs {
+        if a.prefix.reads(packet, b"rdf") && a.local.reads(packet, b"about") {
+            out.push_bytes(packet[a.span.start..a.span.end])
+            return
+        }
+    }
+    out.push_bytes(b" rdf:about=\"\"")
+}
+
+/// `packet` with `removals` (sorted, disjoint) cut out and `text` inserted
+/// at `insert_at`, which no removal covers.
+fn rebuilt(
+    packet: [u8],
+    removals: [doctored.xmp_rdf.Span],
+    insert_at: u64,
+    text: [u8],
+) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(packet.len() + text.len())
+    let cursor: u64 = 0
+    let inserted = false
+    for r in removals {
+        if !inserted && insert_at <= r.start {
+            if insert_at < cursor { return .None }
+            out.push_bytes(packet[cursor..insert_at])
+            out.push_bytes(text)
+            cursor = insert_at
+            inserted = true
+        }
+        if r.start < cursor { return .None }
+        out.push_bytes(packet[cursor..r.start])
+        cursor = r.end
+    }
+    if !inserted {
+        if insert_at < cursor { return .None }
+        out.push_bytes(packet[cursor..insert_at])
+        out.push_bytes(text)
+        cursor = insert_at
+    }
+    out.push_bytes(packet[cursor..])
+    .Some(out)
+}
+
+/// For `core/src/metadata_xmp_split.rs`: each segment goes to `context` as the lists' bytes, one at a time, none when it refuses.
+/// Answers 1; a trap answers 0.
+@export("drb_jpeg_xmp_segments")
+pub fn export_segments(packet: [u8], mut found: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        found = jpeg_xmp_segments(packet, { segment =>
+            doctored.source.answered(doctored.refusal.bytes_handed(context, segment))?
+        })?
+        1
+    } catch {
+        doctored.job.Cancelled {} => 2,
+    }
+}

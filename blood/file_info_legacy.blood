@@ -1,6 +1,5 @@
 // File Info's two legacy carriers, ported from `core/src/file_info_legacy.rs`, whose module doc has why the IIM datasets
-// are dropped and how the EXIF packet's three tags are written without moving anything. The text of a value and the wanted
-// strings are there.
+// are dropped and how the EXIF packet's three tags are written without moving anything. The wanted strings are made there.
 namespace doctored.file_info_legacy
 
 /// The 8BIM resource holding the IIM datasets, and the one holding their
@@ -132,23 +131,42 @@ fn is_field_dataset(dataset: Dataset) -> bool {
         && (dataset.number is IIM_KEYWORDS | IIM_BYLINE | IIM_COPYRIGHT | IIM_CAPTION)
 }
 
-/// The four fields as the run's IIM datasets state them, in their order: each one's number, and where its value starts and
-/// ends in `run`. A malformed run or
+/// Legacy text as a string: UTF-8 when the bytes are valid UTF-8, else
+/// Latin-1 (every byte its own code point), with trailing NULs trimmed.
+/// Neither carrier reliably declares an encoding, and those two cover what
+/// writers put there.
+fn text(stored: [u8]) -> str {
+    let bytes = stored[0..trimmed(stored)]
+    try { std.text.from_utf8_slice(bytes)? } catch { std.Malformed { .. } => doctored.icc.latin1(bytes) }
+}
+
+/// The four fields as the run's IIM datasets state them. A malformed run or
 /// block states nothing.
-fn iim_fields(run: [u8], mut out: Vec<u64>) {
-    let .Some(found) = resources(run) else { return }
-    for r in 0..found.len() {
-        let resource = found[r]
-        if resource.id != IIM_RESOURCE { continue }
-        let .Some(sets) = datasets(run[resource.data.start..resource.data.end]) else { continue }
-        for d in 0..sets.len() {
-            let dataset = sets[d]
-            if !is_field_dataset(dataset) { continue }
-            out.push(dataset.number.to_u64())
-            out.push(resource.data.start + dataset.value.start)
-            out.push(resource.data.start + dataset.value.end)
+pub fn iim_fields(run: [u8]) -> doctored.file_info.Found {
+    let found = doctored.file_info.Found.nothing()
+    let creator: Vec<str> = []
+    let keywords: Vec<str> = []
+    if resources(run) is .Some(held) {
+        for resource in held {
+            if resource.id != IIM_RESOURCE { continue }
+            let data = run[resource.data.start..resource.data.end]
+            let .Some(sets) = datasets(data) else { continue }
+            for dataset in sets {
+                if !is_field_dataset(dataset) { continue }
+                let value = text(data[dataset.value.start..dataset.value.end])
+                match dataset.number {
+                    // Repeatable datasets: one per creator, one per keyword.
+                    IIM_BYLINE => creator.push(value),
+                    IIM_KEYWORDS => keywords.push(value),
+                    IIM_COPYRIGHT => if found.copyright.is_none() { found.copyright = .Some(value) },
+                    _ => if found.description.is_none() { found.description = .Some(value) },
+                }
+            }
         }
     }
+    if creator.len() > 0 { found.creator = .Some(creator) }
+    if keywords.len() > 0 { found.keywords = .Some(keywords) }
+    found
 }
 
 /// The run without its four File Info datasets and without the IIM digest
@@ -193,24 +211,6 @@ fn iim_dropped(run: [u8], mut out: Vec<u8>) -> bool {
 
 fn is_field_tag(tag: u16) -> bool { tag is TAG_DESCRIPTION | TAG_ARTIST | TAG_COPYRIGHT }
 
-/// A directory: its entries and the offset of its next-IFD link.
-struct Ifd {
-    entries: Vec<doctored.tiff_view.Entry>
-    link: u64
-}
-
-fn ifd(t: doctored.tiff_view.Tiff, bytes: [u8], at: u64) -> Option<Ifd> {
-    let entries: Vec<doctored.tiff_view.Entry> = []
-    let .Some(ends) = t.ifd(bytes, at, { _, e => entries.push(e) }) else { return .None }
-    .Some(Ifd { entries, link: ends.1 })
-}
-
-/// The first entry of `tag`.
-fn entry(entries: [doctored.tiff_view.Entry], tag: u16) -> Option<doctored.tiff_view.Entry> {
-    for i in 0..entries.len() { if entries[i].tag == tag { return .Some(entries[i]) } }
-    .None
-}
-
 /// Where the bytes of an ASCII entry are, its terminating NUL included.
 fn ascii_bytes(t: doctored.tiff_view.Tiff, bytes: [u8], e: doctored.tiff_view.Entry) -> Option<Span> {
     if e.kind != TYPE_ASCII { return .None }
@@ -228,18 +228,32 @@ fn trimmed(bytes: [u8]) -> u64 {
     end
 }
 
-/// Where the three fields IFD0 states are, in tag order, each its start and end; false for one it does not. A packet that
-/// does not parse states nothing.
-fn exif_fields(blob: [u8], mut spans: [[u64; 2]], mut held: [bool]) {
-    let .Some(t) = doctored.tiff_view.classic(blob) else { return }
-    let .Some(ifd0) = ifd(t, blob, t.ifd0) else { return }
-    let tags: [u16; 3] = [TAG_DESCRIPTION, TAG_ARTIST, TAG_COPYRIGHT]
-    for i in 0..3 {
-        let .Some(e) = entry(ifd0.entries, tags[i]) else { continue }
-        let .Some(span) = ascii_bytes(t, blob, e) else { continue }
-        spans[i] = [span.start, span.end]
-        held[i] = true
+/// The three fields IFD0 states. A packet that does not parse states
+/// nothing; keywords have no EXIF tag.
+pub fn exif_fields(blob: [u8]) -> doctored.file_info.Found {
+    let found = doctored.file_info.Found.nothing()
+    let .Some(t) = doctored.tiff_view.classic(blob) else { return found }
+    let .Some(ifd0) = t.directory(blob, t.ifd0) else { return found }
+    found.description = ascii(t, blob, ifd0.entries, TAG_DESCRIPTION)
+    if ascii(t, blob, ifd0.entries, TAG_ARTIST) is .Some(artist) {
+        let names: Vec<str> = []
+        for name in artist.split(";") { names.push(doctored.refusal.trimmed(name)) }
+        found.creator = .Some(names)
     }
+    found.copyright = ascii(t, blob, ifd0.entries, TAG_COPYRIGHT)
+    found
+}
+
+/// The text of the first entry of `tag`.
+fn ascii(
+    t: doctored.tiff_view.Tiff,
+    blob: [u8],
+    entries: [doctored.tiff_view.Entry],
+    tag: u16,
+) -> Option<str> {
+    let .Some(e) = doctored.tiff_view.entry(entries, tag) else { return .None }
+    let .Some(span) = ascii_bytes(t, blob, e) else { return .None }
+    .Some(text(blob[span.start..span.end]))
 }
 
 /// What the three tags are to hold, in tag order.
@@ -260,7 +274,7 @@ fn Wanted.len(w: Wanted, i: u64) -> u64 { w.ends[i] - w.start(i) }
 /// strings and there is no tag to remove.
 fn exif_written(blob: [u8], wanted: Wanted) -> Option<Vec<u8>> {
     let .Some(t) = doctored.tiff_view.classic(blob) else { return .None }
-    let .Some(ifd0) = ifd(t, blob, t.ifd0) else { return .None }
+    let .Some(ifd0) = t.directory(blob, t.ifd0) else { return .None }
     if holds(t, blob, ifd0.entries, wanted) { return .None }
     let .Some(appended) = exif_appended(t, blob, ifd0, wanted) else { return .None }
     if appended.len() + JPEG_EXIF_PREFIX > JPEG_MAX_PAYLOAD
@@ -282,7 +296,7 @@ fn holds(
     for i in 0..3 {
         let from = wanted.start(i)
         let bytes = wanted.bytes[from..from + wanted.len(i)]
-        if entry(entries, tags[i]) is .Some(e) {
+        if doctored.tiff_view.entry(entries, tags[i]) is .Some(e) {
             if bytes.len() == 0 { return false }
             let .Some(span) = ascii_bytes(t, blob, e) else { return false }
             let stored = blob[span.start..span.end]
@@ -338,7 +352,7 @@ fn align(mut out: Vec<u8>) { if out.len() % 2 != 0 { out.push(0) } }
 
 /// The packet with the strings and a rewritten IFD0 at its end, and the
 /// header repointed. Entries stay in tag order, which TIFF requires.
-fn exif_appended(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd, wanted: Wanted) -> Option<Vec<u8>> {
+fn exif_appended(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd, wanted: Wanted) -> Option<Vec<u8>> {
     let cut = reusable_tail(t, blob, ifd0) ?? blob.len()
     let out = blob[0..cut].to_vec()
     align(mut out)
@@ -388,7 +402,7 @@ fn exif_appended(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd, wanted: Want
 /// nothing else reachable from IFD0 reaches past that point. `None` when the
 /// packet has no such tail, or when it cannot be shown that nothing else
 /// lives there.
-fn reusable_tail(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd) -> Option<u64> {
+fn reusable_tail(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd) -> Option<u64> {
     if ifd0.link + 4 != blob.len() { return .None }
     let own: Vec<Span> = []
     for i in 0..ifd0.entries.len() {
@@ -431,18 +445,18 @@ fn out_of_line(t: doctored.tiff_view.Tiff, blob: [u8], e: doctored.tiff_view.Ent
 /// the Exif, GPS and Interop IFDs with their values; IFD1 with its values
 /// and its thumbnail. False when one of those directories does not parse,
 /// so nothing can be said about what it reaches.
-fn foreign_ranges(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd, mut out: Vec<Span>) -> bool {
+fn foreign_ranges(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd, mut out: Vec<Span>) -> bool {
     for i in 0..ifd0.entries.len() {
         if is_field_tag(ifd0.entries[i].tag) { continue }
         if out_of_line(t, blob, ifd0.entries[i]) is .Some(range) { out.push(range) }
     }
-    if entry(ifd0.entries, TAG_EXIF_IFD) is .Some(e) {
+    if doctored.tiff_view.entry(ifd0.entries, TAG_EXIF_IFD) is .Some(e) {
         let .Some(sub) = pointed(t, blob, e, mut out) else { return false }
-        if entry(sub, TAG_INTEROP_IFD) is .Some(e2) {
+        if doctored.tiff_view.entry(sub, TAG_INTEROP_IFD) is .Some(e2) {
             if pointed(t, blob, e2, mut out).is_none() { return false }
         }
     }
-    if entry(ifd0.entries, TAG_GPS_IFD) is .Some(e) {
+    if doctored.tiff_view.entry(ifd0.entries, TAG_GPS_IFD) is .Some(e) {
         if pointed(t, blob, e, mut out).is_none() { return false }
     }
     let .Some(next) = t.u32_at(blob, ifd0.link) else { return false }
@@ -461,7 +475,7 @@ fn directory(
     at: u64,
     mut out: Vec<Span>,
 ) -> Option<Vec<doctored.tiff_view.Entry>> {
-    let .Some(found) = ifd(t, blob, at) else { return .None }
+    let .Some(found) = t.directory(blob, at) else { return .None }
     out.push(Span { start: at, end: found.link + 4 })
     for i in 0..found.entries.len() {
         if out_of_line(t, blob, found.entries[i]) is .Some(range) { out.push(range) }
@@ -486,7 +500,7 @@ fn scalar(
     entries: [doctored.tiff_view.Entry],
     tag: u16,
 ) -> Option<u64> {
-    let .Some(e) = entry(entries, tag) else { return .None }
+    let .Some(e) = doctored.tiff_view.entry(entries, tag) else { return .None }
     let .Some(value) = t.scalar(blob, e) else { return .None }
     .Some(value.to_u64())
 }
@@ -495,7 +509,7 @@ fn scalar(
 /// entries closed up, the count lowered, the link rewritten after the last
 /// kept entry and the freed bytes zeroed. Same length, no offset moved.
 /// `None` when IFD0 holds none of the three.
-fn exif_without(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd) -> Option<Vec<u8>> {
+fn exif_without(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: doctored.tiff_view.Ifd) -> Option<Vec<u8>> {
     let kept: u64 = 0
     for i in 0..ifd0.entries.len() { if !is_field_tag(ifd0.entries[i].tag) { kept += 1 } }
     if kept == ifd0.entries.len() { return .None }
@@ -514,27 +528,12 @@ fn exif_without(t: doctored.tiff_view.Tiff, blob: [u8], ifd0: Ifd) -> Option<Vec
 // ------------------------------------------------------------- the exports --
 // For `core/src/file_info_legacy.rs`. A trap answers 0; `context` is a `Lists`, and 2 is its refusal.
 
-/// The datasets as `counts`, three for each.
-@export("drb_info_iim_fields")
-pub fn export_iim_fields(run: [u8], context: u64) -> i32 needs { doctored.source.Source } {
-    let out: Vec<u64> = []
-    iim_fields(run, mut out)
-    given(context, [], out)
-}
-
 /// `out` is as long as `run`, which what is left never passes; `length` is how much of it is the run.
 @export("drb_info_iim_dropped")
 pub fn export_iim_dropped(run: [u8], mut out: [u8], mut length: u64, mut found: bool) -> i32 {
     let left: Vec<u8> = Vec.with_capacity(run.len())
     found = iim_dropped(run, mut left)
     length = std.slice.copy_bytes(mut out[0..left.len()], left)
-    1
-}
-
-/// Three of each: description, artist, copyright.
-@export("drb_info_exif_fields")
-pub fn export_exif_fields(blob: [u8], mut spans: [[u64; 2]], mut held: [bool]) -> i32 {
-    exif_fields(blob, mut spans, mut held)
     1
 }
 

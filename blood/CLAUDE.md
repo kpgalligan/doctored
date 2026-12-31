@@ -97,6 +97,13 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   everything, takes the budgets and answers the records, each list's length and where in the file its samples are; Rust allocates,
   with its own sentence when it cannot; a second pass reads the samples and refuses nothing. A record names its part of the next list
   by the first one and a count, and one export then takes the whole model. The Rust type owns the lists and keeps its methods.
+- **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
+  out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
+  (`Lists::texts`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
+- **A crate's call in the middle of a walk** is asked of the host as a `find_span` whose bytes stay there (`metadata.scan_png`'s
+  inflate), or cuts the walk in two: what Blood says last waits for what the crate answered (`metadata_tiff.closing`).
+- **Names out of a file key a sorted list, not a `Map`** (`xmp_rdf.Names`): `std.Map` hashes without a seed, so a crafted file's could
+  all meet in one slot, and `std.SecureMap` needs the system's random numbers.
 - **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
   test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.

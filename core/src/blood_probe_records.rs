@@ -1,9 +1,10 @@
 //! The PSD records, File Info's carriers and the tile pool, for `core/tests/blood_{psd_records,file_info,tile_pool}.rs`:
 //! each through its own adapter under plain types.
 
-use crate::file_info::{self, FileInfo, Found};
+use crate::blood;
+use crate::blood_host::Lists;
+use crate::file_info::{self, FileInfo};
 use crate::file_info_legacy as legacy;
-use crate::metadata_xmp;
 use crate::path_geometry::{PathShape, SubpathOp};
 use crate::psd_comp_records as comps;
 use crate::psd_framing as framing;
@@ -123,23 +124,40 @@ pub fn stored_words(run: &[u16], eight: bool) -> Vec<u8> {
 // --------------------------------------------------------------- File Info --
 
 pub fn xmp_find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    metadata_xmp::find(haystack, needle, from)
+    let (mut out, mut found) = (0, false);
+    blood::xmp_find(haystack, needle, from, &mut out, &mut found);
+    found.then_some(out)
 }
 
 pub fn xmp_attribute_value(blob: &[u8], after: usize) -> Option<std::ops::Range<usize>> {
-    metadata_xmp::attribute_value(blob, after)
+    let (mut start, mut end, mut found) = (0, 0, false);
+    blood::xmp_attribute_value(blob, after, &mut start, &mut end, &mut found);
+    found.then_some(start..end)
 }
 
 pub fn xmp_skip_space(blob: &[u8], at: usize) -> usize {
-    metadata_xmp::skip_space(blob, at)
+    let mut out = 0;
+    blood::xmp_skip_space(blob, at, &mut out);
+    out
 }
 
 pub fn info_entries(body: &[u8], start: usize) -> Vec<(bool, String)> {
-    file_info::entries(body, start)
+    let read = |context| blood::info_list_items(body, start, context);
+    let (_, lists) = Lists::taken(read).unwrap();
+    let mut from = 0;
+    let mut items = Vec::new();
+    for item in lists.counts.as_chunks::<2>().0 {
+        let text = String::from_utf8_lossy(&lists.bytes[from..item[1]]).into_owned();
+        items.push((item[0] != 0, text));
+        from = item[1];
+    }
+    items
 }
 
 pub fn info_unescaped(raw: &[u8]) -> String {
-    file_info::unescaped(raw)
+    let (mut out, mut count) = (vec![0; raw.len()], 0);
+    blood::info_unescaped(raw, &mut out, &mut count);
+    String::from_utf8_lossy(&out[..count]).into_owned()
 }
 
 /// What a packet states: creator, copyright, description and keywords.
@@ -150,12 +168,20 @@ pub type Stated = (
     Option<Vec<String>>,
 );
 
-fn stated(f: Found) -> Stated {
-    (f.creator, f.copyright, f.description, f.keywords)
+/// What the XMP packet (0), the 8BIM run (1) or the EXIF packet (2) states.
+fn stated(packet: &[u8], which: u32) -> Stated {
+    let (_, lists) = Lists::taken(|context| blood::info_fields(packet, which, context)).unwrap();
+    let file_info::Stated(creator, copyright, description, keywords) =
+        file_info::Stated::read(&lists);
+    (creator, copyright, description, keywords)
+}
+
+pub fn xmp_fields(packet: &[u8]) -> Stated {
+    stated(packet, 0)
 }
 
 pub fn iim_fields(run: &[u8]) -> Stated {
-    stated(legacy::iim_fields(run))
+    stated(run, 1)
 }
 
 pub fn iim_dropped(run: &[u8]) -> Option<Vec<u8>> {
@@ -163,7 +189,7 @@ pub fn iim_dropped(run: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub fn exif_fields(blob: &[u8]) -> Stated {
-    stated(legacy::exif_fields(blob))
+    stated(blob, 2)
 }
 
 pub fn exif_written(blob: &[u8], info: &FileInfo) -> Option<Vec<u8>> {

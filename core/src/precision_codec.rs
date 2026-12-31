@@ -363,8 +363,7 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 "only 16-bit PNG and TIFF are supported; no byte fallback is permitted",
             ));
         };
-    let (scan, scan_warnings) = metadata::scan_report(bytes);
-    let mut warnings: Vec<String> = scan_warnings.into_iter().map(str::to_owned).collect();
+    let (scan, mut warnings) = metadata::scan_report(bytes);
     let profile = if let Some((_, warning)) = &interpretation {
         // Gray never reaches the RGB profile step: the document is sRGB and
         // the file's own curve is what `gray16_import` reads.

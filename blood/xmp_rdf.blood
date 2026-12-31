@@ -1,0 +1,549 @@
+// A bounded byte scanner over the `rdf:RDF` of one XMP packet — just enough
+// structure to move whole properties between packets and to find one by
+// its namespace, which is what JPEG ExtendedXMP needs on both sides
+// (`metadata_xmp_extended` reads, `metadata_xmp_split` writes), what the
+// export's removal of Google's pixel-bound properties needs
+// (`metadata_xmp.normalized`) and what File Info reads and edits a packet with (`file_info`).
+//
+// # What it accepts
+//
+// The shape every XMP writer emits: an optional `x:xmpmeta` start tag
+// before the first `<rdf:RDF` (both found by their literal, conventional
+// names, as `metadata_xmp` keys on the literal `tiff:` prefix), whose
+// `rdf:RDF` holds only whitespace, comments and `rdf:Description`
+// elements, and whose Descriptions hold only whitespace, comments,
+// processing instructions and child elements. Inside a child element
+// anything well-formed goes: text (a `>` in text is legal XML), nested
+// elements matched by name on a stack, comments, CDATA sections and
+// processing instructions.
+//
+// Anything else answers `None` — a packet it cannot describe exactly is a
+// packet no caller may rewrite, and every caller then leaves the bytes as
+// they were. That covers an unexpected byte, an unterminated tag, comment,
+// CDATA section or processing instruction, a mismatched end tag, two
+// attributes with no whitespace between them, and nesting deeper than
+// `MAX_DEPTH`.
+//
+// # Cost
+//
+// One forward pass. Every byte is visited a bounded number of times —
+// attribute values are skipped through `metadata_xmp.attribute_value`,
+// which honours a `>` inside quotes — so the scan is linear in the packet,
+// and it never traps: every index is checked. Its stack of open elements is a list, so no depth reaches the machine's own.
+//
+// It is a scanner, not an XML parser: entities are not decoded (a namespace
+// URI is compared as its raw bytes, which is how every writer spells one),
+// and nothing outside `rdf:RDF` is interpreted.
+namespace doctored.xmp_rdf
+
+/// The deepest element nesting inside one Description child. Real packets
+/// nest a handful of levels (`rdf:Seq` in an `rdf:li` in a struct); the cap
+/// only keeps a crafted packet's stack bounded.
+const MAX_DEPTH: u64 = 128
+
+/// Bytes `start..end` of the scanned packet.
+@derive(Copy)
+pub struct Span {
+    pub start: u64
+    pub end: u64
+}
+
+pub fn Span.len(s: Span) -> u64 { s.end - s.start }
+pub fn Span.is_empty(s: Span) -> bool { s.start >= s.end }
+
+/// Whether the bytes at `s` are `text`.
+pub fn Span.reads(s: Span, packet: [u8], text: [u8]) -> bool {
+    doctored.tiff_layers.same(packet[s.start..s.end], text)
+}
+
+/// One attribute of a start tag. All offsets index the scanned packet.
+@derive(Copy)
+pub struct Attr {
+    /// From the whitespace that precedes the name to the closing quote, so
+    /// removing it leaves a well-formed tag and copying it carries its own
+    /// separator.
+    pub span: Span
+    /// Empty when the name has no prefix.
+    pub prefix: Span
+    pub local: Span
+    /// Between the quotes, entities undecoded.
+    pub value: Span
+}
+
+/// The whole qualified name.
+pub fn Attr.name(a: Attr) -> Span {
+    Span { start: if a.prefix.is_empty() { a.local.start } else { a.prefix.start }, end: a.local.end }
+}
+
+/// `xmlns` or `xmlns:*` — a namespace declaration, never a property.
+pub fn Attr.is_declaration(a: Attr, packet: [u8]) -> bool { a.declared_prefix(packet).is_some() }
+
+/// The prefix a declaration binds: `P` for `xmlns:P`, empty for
+/// `xmlns`; `None` for any other attribute.
+pub fn Attr.declared_prefix(a: Attr, packet: [u8]) -> Option<Span> {
+    if a.prefix.reads(packet, b"xmlns") { return .Some(a.local) }
+    if a.prefix.is_empty() && a.local.reads(packet, b"xmlns") { return .Some(a.prefix) }
+    .None
+}
+
+/// `xml:lang`, which is inherited like a declaration.
+pub fn Attr.is_lang(a: Attr, packet: [u8]) -> bool {
+    a.prefix.reads(packet, b"xml") && a.local.reads(packet, b"lang")
+}
+
+/// One child element of a Description — a property in element form.
+pub struct Child {
+    /// From its `<` to the end of its end tag, or of its `/>`.
+    pub span: Span
+    pub prefix: Span
+    pub local: Span
+    /// The namespace declarations on its own start tag.
+    pub declarations: Vec<Attr>
+}
+
+/// One `rdf:Description`.
+pub struct Description {
+    pub start_tag: Span
+    /// Where an attribute can be inserted: the offset of the start tag's
+    /// `/>` or `>`.
+    pub insert_at: u64
+    /// `None` for a self-closing Description.
+    pub end_tag: Option<Span>
+    pub attrs: Vec<Attr>
+    pub children: Vec<Child>
+}
+
+/// The whole element.
+pub fn Description.span(d: Description) -> Span {
+    let end = if d.end_tag is .Some(tag) { tag.end } else { d.start_tag.end }
+    Span { start: d.start_tag.start, end }
+}
+
+/// What `scan` found.
+pub struct Rdf {
+    /// The `xmlns*` and `xml:lang` attributes of an enclosing `x:xmpmeta`,
+    /// then of `rdf:RDF`, in that order.
+    pub inherited: Vec<Attr>
+    /// The offset of `</rdf:RDF>`.
+    pub rdf_end: u64
+    pub descriptions: Vec<Description>
+}
+
+/// The structure of `packet`'s `rdf:RDF`, or `None` when it is not one this
+/// scanner can describe exactly (see the head of this file).
+pub fn scan(packet: [u8]) -> Option<Rdf> {
+    let .Some(rdf_at) = find_element(packet, b"<rdf:RDF", packet.len()) else { return .None }
+    let inherited: Vec<Attr> = []
+    if find_element(packet, b"<x:xmpmeta", rdf_at) is .Some(meta_at) {
+        let .Some(meta) = start_tag(packet, meta_at) else { return .None }
+        if meta.self_closing || meta.end > rdf_at { return .None }
+        scoped(packet, meta.attrs, mut inherited)
+    }
+    let .Some(rdf) = start_tag(packet, rdf_at) else { return .None }
+    if rdf.self_closing { return .None }
+    scoped(packet, rdf.attrs, mut inherited)
+    let descriptions: Vec<Description> = []
+    let i = rdf.end
+    loop {
+        i = doctored.metadata_xmp.skip_space(packet, i)
+        if starts(packet, i, b"<!--") {
+            let .Some(past) = skip_past(packet, i + 4, b"-->") else { return .None }
+            i = past
+        } else if starts(packet, i, b"</") {
+            let .Some(tag) = end_tag(packet, i) else { return .None }
+            if !tag.name.reads(packet, b"rdf:RDF") { return .None }
+            return .Some(Rdf { inherited, rdf_end: i, descriptions })
+        } else if element_at(packet, i, b"<rdf:Description") {
+            let .Some(found) = description(packet, i) else { return .None }
+            i = found.span().end
+            descriptions.push(found)
+        } else {
+            return .None
+        }
+    }
+}
+
+/// Names a packet spells, each once, and what the last of each holds. A list in the order of the names' bytes stands for the
+/// Rust's map: `std.Map` hashes without a seed, and a crafted packet's 10⁵ names could all meet in one slot.
+pub struct Names { list: Vec<Named> }
+
+/// `first` is where among the names it first appeared.
+@derive(Copy)
+struct Named {
+    name: Span
+    held: Span
+    first: u64
+}
+
+fn Names.new() -> Names { Names { list: [] } }
+
+fn Names.push(mut n: Names, name: Span, held: Span) {
+    let first = n.list.len()
+    n.list.push(Named { name, held, first })
+}
+
+/// Puts what was pushed in order, once.
+fn Names.settle(mut n: Names, packet: [u8]) {
+    n.list.sort_by({ a, b =>
+        std.slice.cmp(packet[a.name.start..a.name.end], packet[b.name.start..b.name.end])
+    })
+    let kept: u64 = 0
+    for i in 0..n.list.len() {
+        let next = n.list[i]
+        // The sort keeps equal names in the order they came in.
+        if kept > 0 && same_text(packet, n.list[kept - 1].name, next.name) {
+            n.list[kept - 1].held = next.held
+        } else {
+            n.list[kept] = next
+            kept += 1
+        }
+    }
+    n.list.truncate(kept)
+}
+
+fn same_text(packet: [u8], a: Span, b: Span) -> bool { a.reads(packet, packet[b.start..b.end]) }
+
+/// The names of `attrs` that `take` takes, each with its attribute's span.
+pub fn Names.of(packet: [u8], outer: [Attr], attrs: [Attr], take: Attr -> bool) -> Names {
+    let out = Names.new()
+    for a in outer { out.push(a.name(), a.span) }
+    for a in attrs { if take(a) { out.push(a.name(), a.span) } }
+    out.settle(packet)
+    out
+}
+
+/// What the last of `name` holds.
+pub fn Names.get(n: Names, packet: [u8], name: [u8]) -> Option<Span> {
+    let at = std.slice.partition_point(n.list, { a =>
+        std.slice.cmp(packet[a.name.start..a.name.end], name) == .Less
+    })
+    if at == n.list.len() || !n.list[at].name.reads(packet, name) { return .None }
+    .Some(n.list[at].held)
+}
+
+/// Each name and what the last of it holds, in the order the names first appear.
+pub fn Names.in_order(n: Names) -> Vec<(Span, Span)> {
+    let list = n.list.clone()
+    list.sort_by_key({ a => a.first })
+    let out: Vec<(Span, Span)> = Vec.with_capacity(list.len())
+    for a in list { out.push((a.name, a.held)) }
+    out
+}
+
+/// The namespace bindings in scope for the properties of one Description,
+/// built ONCE per Description: the declarations of `rdf.inherited`, then
+/// the Description's own, the LAST of each prefix winning. Asking per
+/// property instead re-walked the Description's attributes for every one of
+/// them, which is quadratic in a packet with 10⁵ attributes.
+pub struct Scope { bindings: Names }
+
+pub fn Scope.new(packet: [u8], rdf: Rdf, d: Description) -> Scope {
+    let bindings = Names.new()
+    for a in rdf.inherited { bind(mut bindings, packet, a) }
+    for a in d.attrs { bind(mut bindings, packet, a) }
+    bindings.settle(packet)
+    Scope { bindings }
+}
+
+fn bind(mut bindings: Names, packet: [u8], a: Attr) {
+    if a.declared_prefix(packet) is .Some(prefix) { bindings.push(prefix, a.value) }
+}
+
+/// Where the URI bound to `prefix` where a property sits is: `own` (a Child's
+/// declarations, else empty) first, its LAST declaration winning, then
+/// this scope. An empty `prefix` asks for the default namespace
+/// (`xmlns`).
+pub fn Scope.resolve(s: Scope, packet: [u8], own: [Attr], prefix: Span) -> Option<Span> {
+    let i = own.len()
+    while i > 0 {
+        i -= 1
+        if own[i].declared_prefix(packet) is .Some(declared) {
+            if same_text(packet, declared, prefix) { return .Some(own[i].value) }
+        }
+    }
+    s.bindings.get(packet, packet[prefix.start..prefix.end])
+}
+
+/// The same for a prefix no property of the packet need spell.
+pub fn Scope.uri_of(s: Scope, packet: [u8], prefix: [u8]) -> Option<Span> { s.bindings.get(packet, prefix) }
+
+/// Whether that URI is `uri`.
+pub fn Scope.is_bound(s: Scope, packet: [u8], own: [Attr], prefix: Span, uri: [u8]) -> bool {
+    if s.resolve(packet, own, prefix) is .Some(found) { found.reads(packet, uri) } else { false }
+}
+
+/// The text content of a simple-valued child element, `None` when it is
+/// self-closing or holds markup.
+pub fn element_text(packet: [u8], child: Child) -> Option<Span> {
+    let .Some(tag) = start_tag(packet, child.span.start) else { return .None }
+    if tag.self_closing || tag.end > child.span.end { return .None }
+    let .Some(close) = std.bytes.rfind(packet[tag.end..child.span.end], b"</") else { return .None }
+    let text = Span { start: tag.end, end: tag.end + close }
+    if std.bytes.find_byte(packet, text.start, text.end, '<') < text.end { return .None }
+    .Some(text)
+}
+
+/// `packet` with every span in `spans` cut out. The spans must be sorted
+/// and disjoint, which every caller's spans are (they come from one scan).
+pub fn without(packet: [u8], spans: [Span]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(packet.len())
+    let cursor: u64 = 0
+    for span in spans {
+        if span.start < cursor || span.end > packet.len() { continue }
+        out.push_bytes(packet[cursor..span.start])
+        cursor = span.end
+    }
+    out.push_bytes(packet[cursor..])
+    out
+}
+
+/// Spans in the order they start, which no two of one scan share.
+pub fn sort(mut spans: Vec<Span>) { spans.sort_by_key({ s => s.start }) }
+
+// ---------------------------------------------------------------- lexing --
+
+/// A lexed start tag.
+struct StartTag {
+    name: Span
+    prefix: Span
+    local: Span
+    attrs: Vec<Attr>
+    /// The offset of `/>` or `>`.
+    close: u64
+    /// Just past the tag.
+    end: u64
+    self_closing: bool
+}
+
+/// The first `open` (an element's `<` and name) before `end` whose name is
+/// whole — followed by whitespace, `>` or `/`.
+fn find_element(packet: [u8], open: [u8], end: u64) -> Option<u64> {
+    let from: u64 = 0
+    while doctored.metadata_xmp.find(packet[0..end], open, from) is .Some(at) {
+        if element_at(packet, at, open) { return .Some(at) }
+        from = at + 1
+    }
+    .None
+}
+
+/// Whether `text` is at `at`.
+fn starts(packet: [u8], at: u64, text: [u8]) -> bool {
+    at <= packet.len() && std.bytes.starts_with(packet[at..], text)
+}
+
+/// True when `open` is at `at` as a whole element name.
+fn element_at(packet: [u8], at: u64, open: [u8]) -> bool {
+    starts(packet, at, open) && at + open.len() < packet.len() && ends_name(packet[at + open.len()])
+}
+
+/// Whether `b` ends an element's name.
+pub fn ends_name(b: u8) -> bool { doctored.metadata_xmp.is_space(b) || b == '>' || b == '/' }
+
+/// Just past the first `needle` at or after `from`.
+fn skip_past(packet: [u8], from: u64, needle: [u8]) -> Option<u64> {
+    let .Some(at) = doctored.metadata_xmp.find(packet, needle, from) else { return .None }
+    .Some(at + needle.len())
+}
+
+/// The end of a name starting at `at`: the first whitespace, `>`, `/` or
+/// `=`.
+fn name_end(packet: [u8], at: u64) -> u64 {
+    let end = at
+    while end < packet.len() && !ends_name(packet[end]) && packet[end] != '=' { end += 1 }
+    end
+}
+
+/// A qualified name split at its first colon. `None` for an empty name, an
+/// empty half around the colon, or a byte no name may hold.
+fn split(packet: [u8], name: Span) -> Option<(Span, Span)> {
+    if name.end > packet.len() || name.is_empty() { return .None }
+    let colon: Option<u64> = .None
+    for i in name.start..name.end {
+        if packet[i] is '<' | '"' | '\'' | '!' | '?' { return .None }
+        if packet[i] == ':' && colon.is_none() { colon = .Some(i) }
+    }
+    let .Some(at) = colon else { return .Some((Span { start: name.start, end: name.start }, name)) }
+    let prefix = Span { start: name.start, end: at }
+    let local = Span { start: at + 1, end: name.end }
+    if prefix.is_empty() || local.is_empty() { return .None }
+    .Some((prefix, local))
+}
+
+/// The start tag whose `<` is at `at`.
+fn start_tag(packet: [u8], at: u64) -> Option<StartTag> {
+    if at >= packet.len() || packet[at] != '<' { return .None }
+    let name = Span { start: at + 1, end: name_end(packet, at + 1) }
+    let .Some(halves) = split(packet, name) else { return .None }
+    let attrs: Vec<Attr> = []
+    let i = name.end
+    loop {
+        let separator = i
+        i = doctored.metadata_xmp.skip_space(packet, i)
+        if i >= packet.len() { return .None }
+        if packet[i] == '>' || packet[i] == '/' {
+            let self_closing = packet[i] == '/'
+            if self_closing && !starts(packet, i, b"/>") { return .None }
+            return .Some(StartTag {
+                name,
+                prefix: halves.0,
+                local: halves.1,
+                attrs,
+                close: i,
+                end: if self_closing { i + 2 } else { i + 1 },
+                self_closing,
+            })
+        }
+        // XML requires whitespace between attributes.
+        if i == separator { return .None }
+        let attr_name = Span { start: i, end: name_end(packet, i) }
+        let .Some(parts) = split(packet, attr_name) else { return .None }
+        let .Some(value) = doctored.metadata_xmp.attribute_value(packet, attr_name.end) else { return .None }
+        attrs.push(Attr {
+            span: Span { start: separator, end: value.1 + 1 },
+            prefix: parts.0,
+            local: parts.1,
+            value: Span { start: value.0, end: value.1 },
+        })
+        i = value.1 + 1
+    }
+}
+
+/// A lexed end tag: its name and the offset just past it.
+@derive(Copy)
+struct EndTag {
+    name: Span
+    end: u64
+}
+
+/// The end tag whose `</` is at `at`.
+fn end_tag(packet: [u8], at: u64) -> Option<EndTag> {
+    let name = Span { start: at + 2, end: name_end(packet, at + 2) }
+    if split(packet, name).is_none() { return .None }
+    let close = doctored.metadata_xmp.skip_space(packet, name.end)
+    if close >= packet.len() || packet[close] != '>' { return .None }
+    .Some(EndTag { name, end: close + 1 })
+}
+
+/// The declarations and `xml:lang` among a wrapper's attributes, appended.
+fn scoped(packet: [u8], attrs: [Attr], mut out: Vec<Attr>) {
+    for a in attrs { if a.is_declaration(packet) || a.is_lang(packet) { out.push(a) } }
+}
+
+/// The `rdf:Description` whose `<` is at `at`.
+fn description(packet: [u8], at: u64) -> Option<Description> {
+    let .Some(tag) = start_tag(packet, at) else { return .None }
+    let start_tag = Span { start: at, end: tag.end }
+    let insert_at = tag.close
+    let children: Vec<Child> = []
+    if tag.self_closing {
+        return .Some(Description { start_tag, insert_at, end_tag: .None, attrs: tag.attrs, children })
+    }
+    let i = tag.end
+    loop {
+        i = doctored.metadata_xmp.skip_space(packet, i)
+        if starts(packet, i, b"<!--") {
+            let .Some(past) = skip_past(packet, i + 4, b"-->") else { return .None }
+            i = past
+        } else if starts(packet, i, b"<?") {
+            let .Some(past) = skip_past(packet, i + 2, b"?>") else { return .None }
+            i = past
+        } else if starts(packet, i, b"</") {
+            let .Some(closing) = end_tag(packet, i) else { return .None }
+            if !closing.name.reads(packet, b"rdf:Description") { return .None }
+            let end_tag = Span { start: i, end: closing.end }
+            return .Some(Description { start_tag, insert_at, end_tag: .Some(end_tag), attrs: tag.attrs, children })
+        } else if starts(packet, i, b"<") {
+            let .Some(child) = element(packet, i) else { return .None }
+            i = child.span.end
+            children.push(child)
+        } else {
+            return .None
+        }
+    }
+}
+
+/// The element whose `<` is at `at`.
+fn element(packet: [u8], at: u64) -> Option<Child> {
+    let .Some(tag) = start_tag(packet, at) else { return .None }
+    let declarations: Vec<Attr> = []
+    for a in tag.attrs { if a.is_declaration(packet) { declarations.push(a) } }
+    let end = tag.end
+    if !tag.self_closing {
+        let .Some(past) = element_end(packet, tag) else { return .None }
+        end = past
+    }
+    .Some(Child { span: Span { start: at, end }, prefix: tag.prefix, local: tag.local, declarations })
+}
+
+/// The offset just past the end tag of the element `tag` opens.
+fn element_end(packet: [u8], tag: StartTag) -> Option<u64> {
+    let open: Vec<Span> = [tag.name]
+    let i = tag.end
+    loop {
+        if i > packet.len() { return .None }
+        let lt = std.bytes.find_byte(packet, i, packet.len(), '<')
+        if lt == packet.len() { return .None }
+        if starts(packet, lt, b"<!--") {
+            let .Some(past) = skip_past(packet, lt + 4, b"-->") else { return .None }
+            i = past
+        } else if starts(packet, lt, b"<![CDATA[") {
+            let .Some(past) = skip_past(packet, lt + 9, b"]]>") else { return .None }
+            i = past
+        } else if starts(packet, lt, b"<?") {
+            let .Some(past) = skip_past(packet, lt + 2, b"?>") else { return .None }
+            i = past
+        } else if starts(packet, lt, b"</") {
+            let .Some(closing) = end_tag(packet, lt) else { return .None }
+            // One is open until the last closes, which returns.
+            let opened = open[open.len() - 1]
+            open.truncate(open.len() - 1)
+            if !same_text(packet, opened, closing.name) { return .None }
+            if open.is_empty() { return .Some(closing.end) }
+            i = closing.end
+        } else {
+            let .Some(inner) = start_tag(packet, lt) else { return .None }
+            if !inner.self_closing {
+                if open.len() >= MAX_DEPTH { return .None }
+                open.push(inner.name)
+            }
+            i = inner.end
+        }
+    }
+}
+
+// -------------------------------------------------------- for the tests --
+
+/// What `scan` found, as numbers for its test: an attribute is its four spans; a list is its length, then its items; an
+/// end tag that is none is two zeros. Answers 1, `found` false for a packet it cannot describe.
+@export("drb_xmp_scan")
+pub fn export_scan(packet: [u8], mut found: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    let made = scan(packet)
+    found = made.is_some()
+    let .Some(rdf) = made else { return 1 }
+    let out: Vec<u64> = [rdf.rdf_end]
+    list_attrs(rdf.inherited, mut out)
+    out.push(rdf.descriptions.len())
+    for d in rdf.descriptions {
+        list_spans([d.start_tag, d.end_tag ?? Span { start: 0, end: 0 }], mut out)
+        out.push(d.insert_at)
+        list_attrs(d.attrs, mut out)
+        out.push(d.children.len())
+        for c in d.children {
+            list_spans([c.span, c.prefix, c.local], mut out)
+            list_attrs(c.declarations, mut out)
+        }
+    }
+    doctored.refusal.pieces_handed(context, [], out)
+}
+
+fn list_spans(spans: [Span], mut out: Vec<u64>) {
+    for s in spans {
+        out.push(s.start)
+        out.push(s.end)
+    }
+}
+
+fn list_attrs(attrs: [Attr], mut out: Vec<u64>) {
+    out.push(attrs.len())
+    for a in attrs { list_spans([a.span, a.prefix, a.local, a.value], mut out) }
+}

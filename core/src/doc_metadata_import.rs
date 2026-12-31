@@ -18,10 +18,7 @@ impl DrDocument {
     /// Returns None for identical metadata, including a carrier with no packets
     /// and a receiver that has none. The warning list is returned even for
     /// no-op attachment. Unsupported carriers/malformed TIFF headers error.
-    pub fn import_metadata(
-        &self,
-        bytes: &[u8],
-    ) -> Result<(Option<Self>, Vec<&'static str>), String> {
+    pub fn import_metadata(&self, bytes: &[u8]) -> Result<(Option<Self>, Vec<String>), String> {
         let (metadata, warnings) = carrier_packets(bytes)?;
         if metadata == self.metadata {
             return Ok((None, warnings));
@@ -37,7 +34,7 @@ impl DrDocument {
 /// (`precision_metadata_edit`) reads one carrier parser rather than a second
 /// copy of these four refusals. The byte bytes are unchanged: `DrDocument`
 /// calls this and compares exactly as it did.
-pub(crate) fn carrier_packets(bytes: &[u8]) -> Result<(Metadata, Vec<&'static str>), String> {
+pub(crate) fn carrier_packets(bytes: &[u8]) -> Result<(Metadata, Vec<String>), String> {
     if bytes.len() > MAX_METADATA_CARRIER {
         return Err("metadata carrier exceeds the bounded packet import limit".into());
     }

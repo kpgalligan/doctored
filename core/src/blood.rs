@@ -55,6 +55,7 @@ use crate::liquify;
 use crate::local_detail;
 use crate::mask_grow::{RectRecord, SpanRecord};
 use crate::merge_hdr::{Counts, FrameSample, Ghost};
+use crate::metadata::Record as PacketRecord;
 use crate::neural_colorize::Adjust;
 use crate::neural_tiling::{Tile as TileRecord, TileGrid};
 use crate::ops_spatial;
@@ -2481,7 +2482,6 @@ exports! {
     fn tiff_data_range = drb_tiff_data_range(
         slice bytes: u8, val form: u32, slice entry: IfdEntry, out start: usize, out end: usize,
         out found: bool);
-    fn tiff_type_size = drb_tiff_type_size(val kind: u16, val big: u32, out out: usize, out found: bool);
 
     // `blood/tiff_layers.blood`, `blood/tiff_layer_block.blood`, `blood/tiff_pages.blood`,
     // and `blood/tiff_spot_samples.blood`.
@@ -2558,15 +2558,50 @@ exports! {
     fn xmp_skip_space = drb_xmp_skip_space(slice blob: u8, val at: usize, out out: usize);
     fn xmp_find = drb_xmp_find(
         slice haystack: u8, slice needle: u8, val from: usize, out out: usize, out found: bool);
+    // An XMP edit crosses as `file_info::Laid`: its texts, where each ends, how many each field has, and which it replaces.
+    fn xmp_normalized = drb_xmp_normalized(slice blob: u8, val x: f32, val y: f32, val context: u64);
+    fn xmp_stamped = drb_xmp_stamped(
+        slice blob: u8, slice text: u8, slice ends: usize, slice counts: usize, val replaced: u32,
+        out found: bool, val context: u64);
+    fn xmp_minimal = drb_xmp_minimal(
+        slice text: u8, slice ends: usize, slice counts: usize, val replaced: u32, val context: u64);
+    fn xmp_replaced = drb_xmp_replaced(
+        slice packet: u8, slice text: u8, slice ends: usize, slice counts: usize, val replaced: u32,
+        val context: u64, val refusal: u64);
+    fn info_read = drb_info_read(slice xmp: u8, slice iptc: u8, slice exif: u8, val context: u64);
+    fn info_fields = drb_info_fields(slice packet: u8, val which: u32, val context: u64);
     fn info_list_items = drb_info_list_items(slice body: u8, val start: usize, val context: u64);
     fn info_unescaped = drb_info_unescaped(slice raw: u8, edit out: u8, out count: usize);
-    fn info_iim_fields = drb_info_iim_fields(slice run: u8, val context: u64);
     fn info_iim_dropped = drb_info_iim_dropped(
         slice run: u8, edit out: u8, out length: usize, out found: bool);
-    fn info_exif_fields = drb_info_exif_fields(
-        slice blob: u8, edit spans: [usize; 2], edit held: bool);
     fn info_exif_written = drb_info_exif_written(
         slice blob: u8, slice wanted: u8, slice ends: usize, out found: bool, val context: u64);
+
+    // `blood/xmp_rdf.blood`, `blood/metadata_xmp_split.blood`, `blood/metadata_write.blood` and `blood/md5.blood`.
+    fn xmp_scan = drb_xmp_scan(slice packet: u8, out found: bool, val context: u64);
+    fn jpeg_xmp_segments = drb_jpeg_xmp_segments(slice packet: u8, out found: bool, val context: u64);
+    fn jpeg_segment = drb_jpeg_segment(
+        val marker: u8, slice id: u8, slice payload: u8, out found: bool, val context: u64);
+    fn md5 = drb_md5(slice bytes: u8, edit out: u8);
+
+    // `blood/metadata.blood` and `blood/metadata_tiff.blood`. A packet in the file crosses as where it lies
+    // (`metadata::Record`), one that was made as a context's lists.
+    fn metadata_container = drb_metadata_container(slice bytes: u8, out out: u32);
+    fn metadata_scan = drb_metadata_scan(
+        slice bytes: u8, val png: bool, edit out: PacketRecord, val inflater: u64, val iptc: u64, val xmp: u64,
+        val warnings: u64);
+    fn metadata_sane_ppi = drb_metadata_sane_ppi(val v: f32, out out: f32);
+    fn metadata_crc32 = drb_metadata_crc32(slice bytes: u8, out out: u32);
+    fn tiff_scan = drb_tiff_scan(
+        slice bytes: u8, edit out: PacketRecord, out state: u32, val run: u64, val tree: u64, val warnings: u64);
+    fn tiff_scan_closing = drb_tiff_scan_closing(val state: u32, val warnings: u64);
+    fn tiff_first_image_only = drb_tiff_first_image_only(val context: u64);
+    fn tiff_export_exif = drb_tiff_export_exif(slice blob: u8, out found: bool, val tree: u64);
+    fn tiff_datum = drb_tiff_datum(slice bytes: u8, val kind: u16, slice payload: u8, edit out: u8);
+    fn tiff_orientation = drb_tiff_orientation(slice bytes: u8, val whole: u32, out out: u8, out found: bool);
+    fn tiff_associated_alpha = drb_tiff_associated_alpha(slice bytes: u8, out out: bool);
+    fn tiff_exif_resolution = drb_tiff_exif_resolution(slice blob: u8, edit out: f32, out found: bool);
+    fn tiff_lens_identity = drb_tiff_lens_identity(slice blob: u8, edit numbers: f64, val context: u64);
 
     // `blood/sha256.blood`, `blood/tile_pool_codec.blood` and `blood/tile_pool.blood`.
     fn sha256_new = drb_sha256_new(out hasher: Sha256);
@@ -2592,7 +2627,8 @@ exports! {
     // `blood/flat_png.blood`.
     fn png_chunk = drb_png_chunk(slice head: u8, val at: usize, out size: usize, out found: bool);
     fn png_declared = drb_png_declared(
-        slice png: u8, val gray: bool, out gamma: f64, edit chromaticities: [f32; 2], out has: u32);
+        slice png: u8, val gray: bool, out gamma: f64, edit chromaticities: [f32; 2], out has: u32,
+        val refusal: u64);
     fn png_profile = drb_png_profile(slice png: u8, val gray: bool, val context: u64);
     fn png_columns = drb_png_columns(
         slice chromaticities: [f32; 2], edit columns: [i32; 3], edit chad: i32, out found: bool);
@@ -2761,6 +2797,10 @@ pub mod probe_files;
 #[doc(hidden)]
 #[path = "blood_probe_records.rs"]
 pub mod probe_records;
+
+#[doc(hidden)]
+#[path = "blood_probe_metadata.rs"]
+pub mod probe_metadata;
 
 /// The ICC profiles, for their tests.
 #[doc(hidden)]

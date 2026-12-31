@@ -139,12 +139,41 @@ pub(crate) type TakeLists<'a> = dyn Fn(Lists) + 'a;
 impl Lists {
     /// `kernel`'s answer for the context it hands its lists to, and the lists.
     pub(crate) fn taken(kernel: impl FnOnce(u64) -> i32) -> Result<(i32, Lists), String> {
-        let lists = RefCell::new(Lists::default());
-        let take = |given: Lists| *lists.borrow_mut() = given;
-        let host = Hosted::<TakeLists>::new(&take);
-        let answer = kernel(host.context());
-        let answer = host.settle(answer)?;
-        Ok((answer, lists.into_inner()))
+        let (answer, [lists]) = Lists::taken_by(|[context]| kernel(context))?;
+        Ok((answer, lists))
+    }
+
+    /// The same of a kernel with `N` contexts, each with lists of its own.
+    pub(crate) fn taken_by<const N: usize>(
+        kernel: impl FnOnce([u64; N]) -> i32,
+    ) -> Result<(i32, [Lists; N]), String> {
+        let lists: [RefCell<Lists>; N] = std::array::from_fn(|_| RefCell::default());
+        let takes: [_; N] = std::array::from_fn(|i| {
+            let lists = &lists[i];
+            move |given: Lists| *lists.borrow_mut() = given
+        });
+        let hosts: [_; N] = std::array::from_fn(|i| Hosted::<TakeLists>::new(&takes[i]));
+        let answer = kernel(std::array::from_fn(|i| hosts[i].context()));
+        for host in hosts {
+            host.settle(answer)?;
+        }
+        Ok((answer, lists.map(RefCell::into_inner)))
+    }
+
+    /// The pieces of the bytes, each ending where `counts` says.
+    pub(crate) fn pieces(&self) -> impl Iterator<Item = &[u8]> {
+        let mut from = 0;
+        self.counts.iter().map(move |&end| {
+            let piece = &self.bytes[from..end];
+            from = end;
+            piece
+        })
+    }
+
+    /// The pieces as texts (`blood/refusal.blood`'s `texts_handed`).
+    pub(crate) fn texts(&self) -> Vec<String> {
+        let text = |piece: &[u8]| String::from_utf8_lossy(piece).into_owned();
+        self.pieces().map(text).collect()
     }
 
     /// The bytes a kernel that only hands them over hands over; none when it hands over nothing.

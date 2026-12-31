@@ -1,0 +1,520 @@
+// The ONE container walk for JPEG and PNG, and a print resolution's bounds, ported from `core/src/metadata.rs`, whose module doc
+// has the contract on a packet and the conventions of each. A TIFF's walk is `metadata_tiff`. The types are there, and the
+// packets' own memory: a packet that lies in the file crosses as where it lies.
+namespace doctored.metadata
+
+/// `drdc.rs`' cap of one blob.
+pub const MAX_BLOB: u64 = 16_777_216
+
+/// The PNG signature.
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+/// The JPEG APP1 identifier that introduces an XMP packet.
+pub const XMP_ID: [u8; 29] = b"http://ns.adobe.com/xap/1.0/\0"
+
+/// The JPEG APP1 identifier that introduces one ExtendedXMP chunk
+/// (`metadata_xmp_extended`).
+pub const XMP_EXT_ID: [u8; 35] = b"http://ns.adobe.com/xmp/extension/\0"
+
+/// The JPEG APP13 identifier that introduces the 8BIM image-resource run.
+const IPTC_ID: [u8; 14] = b"Photoshop 3.0\0"
+
+/// The PNG `iTXt` keyword Adobe writes an XMP packet under.
+const PNG_XMP_KEYWORD: [u8; 17] = b"XML:com.adobe.xmp"
+
+/// Inches per metre's reciprocal — the PNG `pHYs` unit is pixels per metre.
+const METRES_PER_INCH: f64 = 0.0254
+
+/// The print resolution a document with no stated one takes: 72 ppi, the
+/// PostScript point, which is what every format assumes when it carries no
+/// resolution at all.
+const DEFAULT_PPI: f32 = 72.0f32
+
+/// Resolution clamp: 30 000 ppi at the top, and below 1 ppi the print size
+/// of a 100 MP canvas is measured in miles.
+const MIN_PPI: f64 = 1.0
+const MAX_PPI: f64 = 30_000.0
+
+/// One axis of `Resolution::sane`.
+fn sane_ppi(v: f32) -> f32 {
+    if !v.is_finite() || !(v > 0.0f32) { return DEFAULT_PPI }
+    doctored.style_json.q4(v.to_f64().clamp(MIN_PPI, MAX_PPI)).to_f32()
+}
+
+/// The containers this crate walks, told apart by their magic — the ONE
+/// place that test lives, so `metadata::scan` and `metadata::walks` can never disagree about
+/// which files contribute their capture data.
+@derive(Copy)
+enum Container {
+    Jpeg
+    Png
+    Tiff
+}
+
+fn container(bytes: [u8]) -> Option<Container> {
+    if std.bytes.starts_with(bytes, [0xFF, 0xD8]) { return .Some(.Jpeg) }
+    if std.bytes.starts_with(bytes, PNG_SIGNATURE) { return .Some(.Png) }
+    if doctored.metadata_tiff.is_tiff(bytes) { .Some(.Tiff) } else { .None }
+}
+
+/// A packet as it was found.
+enum Packet {
+    /// Where it lies in the file.
+    Held { at: doctored.xmp_rdf.Span }
+    /// Joined or merged from pieces of the file.
+    Made { bytes: Vec<u8> }
+    /// Inflated by the host, which has it.
+    Inflated
+}
+
+/// Everything a container walk found. Absent fields are absent, never an
+/// error: a corrupt APP1 is still an openable file.
+struct Scan {
+    exif: Option<doctored.xmp_rdf.Span>
+    xmp: Option<Packet>
+    iptc: Option<Vec<u8>>
+    resolution: Option<[f32; 2]>
+    /// A JPEG's Adobe APP14 colour transform (0 = CMYK/RGB as stored,
+    /// 1 = YCbCr, 2 = YCCK): the FIRST APP14 whose payload starts "Adobe"
+    /// and is at least 12 bytes long. Its presence is what says a CMYK JPEG
+    /// stores inverted samples (`cmyk_jpeg`).
+    adobe_transform: Option<u8>
+    warnings: Vec<str>
+}
+
+fn Scan.new() -> Scan {
+    Scan { exif: .None, xmp: .None, iptc: .None, resolution: .None, adobe_transform: .None, warnings: [] }
+}
+
+/// Whether a packet of `size` bytes would be kept if it were offered: the first one wins,
+/// and anything larger than the format's own blob cap is refused so a
+/// captured packet can always be saved again.
+///
+/// A walk asks BEFORE doing work that only
+/// pays off if the answer is yes — see `scan_png`, where the work is a CRC
+/// over the whole chunk.
+fn capturable(taken: bool, size: u64) -> bool { !taken && size <= MAX_BLOB }
+
+/// What of the payload `at` follows `id`, when that starts it.
+fn after(bytes: [u8], at: doctored.xmp_rdf.Span, id: [u8]) -> Option<doctored.xmp_rdf.Span> {
+    if !std.bytes.starts_with(bytes[at.start..at.end], id) { return .None }
+    .Some(doctored.xmp_rdf.Span { start: at.start + id.len(), end: at.end })
+}
+
+// ----------------------------------------------------------------- JPEG --
+
+/// The JPEG walk, and the ExtendedXMP merge's warnings
+/// (`metadata_xmp_extended.merged`).
+fn scan_jpeg(bytes: [u8]) -> Scan {
+    let out = Scan.new()
+    let stated: Option<[f32; 2]> = .None
+    let standard: Option<doctored.xmp_rdf.Span> = .None
+    // The ExtendedXMP chunks, where they lie, in file order — they may
+    // come before the standard packet — and whether there were more than
+    // the walk keeps.
+    let extension: Vec<doctored.metadata_xmp_extended.ExtensionChunk> = []
+    let extension_overflow = false
+    // The 8BIM run, CONCATENATED across every APP13 that carries it (see the
+    // APP13 arm below), and whether it outgrew the blob cap on the way.
+    let iptc: Vec<u8> = []
+    let iptc_over_cap = false
+    let i: u64 = 2
+    while i + 4 <= bytes.len() {
+        if bytes[i] != 0xFF { break }
+        let marker = bytes[i + 1]
+        // Fill bytes: any number of 0xFF may precede a marker code.
+        if marker == 0xFF {
+            i += 1
+            continue
+        }
+        // Standalone markers carry no length.
+        if marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) {
+            i += 2
+            continue
+        }
+        // Entropy-coded data begins at SOS; nothing after it is a segment we
+        // read.
+        if marker == 0xDA || marker == 0xD9 { break }
+        let len = doctored.tiff_directory.u16_of(true, bytes[i + 2..i + 4]).to_u64()
+        if len < 2 { break }
+        let payload = doctored.xmp_rdf.Span { start: i + 4, end: i + 2 + len }
+        if payload.end > bytes.len() { break }
+        if marker == 0xE0 {
+            if after(bytes, payload, b"JFIF\0") is .Some(rest) {
+                if stated.is_none() { stated = jfif_density(bytes[rest.start..rest.end]) }
+            }
+        } else if marker == 0xE1 {
+            if after(bytes, payload, b"Exif\0\0") is .Some(rest) {
+                if capturable(out.exif.is_some(), rest.len()) { out.exif = .Some(rest) }
+            } else if after(bytes, payload, XMP_ID) is .Some(rest) {
+                if capturable(standard.is_some(), rest.len()) { standard = .Some(rest) }
+            } else if after(bytes, payload, XMP_EXT_ID) is .Some(rest) {
+                if extension.len() < doctored.metadata_xmp_extended.MAX_EXTENSION_CHUNKS {
+                    if doctored.metadata_xmp_extended.extension_chunk(bytes, rest) is .Some(chunk) { extension.push(chunk) }
+                } else {
+                    extension_overflow = true
+                }
+            }
+        } else if marker == 0xED {
+            if after(bytes, payload, IPTC_ID) is .Some(rest) {
+                // CONCATENATED, not first-one-wins: Photoshop splits an
+                // image-resource run larger than one segment across
+                // several `Photoshop 3.0\0` APP13s, and a reader is
+                // meant to join them back into one run. Taking the first
+                // dropped every resource after it — silently, because
+                // the save then re-spliced the truncated prefix and
+                // reported the packet as written.
+                if iptc.len() + rest.len() <= MAX_BLOB {
+                    iptc.push_bytes(bytes[rest.start..rest.end])
+                } else {
+                    // A run past the cap is dropped WHOLE. A truncated
+                    // 8BIM run is malformed, and the export would have
+                    // to claim a packet the file does not contain.
+                    iptc_over_cap = true
+                }
+            }
+        } else if marker == 0xEE && out.adobe_transform.is_none() {
+            if after(bytes, payload, b"Adobe").is_some() && payload.len() > 11 {
+                out.adobe_transform = .Some(bytes[payload.start + 11])
+            }
+        }
+        // APP2 ICC_PROFILE is deliberately ignored: the decoder
+        // reassembles multi-chunk profiles for every format, so doing it
+        // here would be a second implementation.
+        i = payload.end
+    }
+    // The XMP slot holds the LOGICAL packet: the standard one with its
+    // extension merged in, which is within the cap.
+    let first = standard ?? doctored.xmp_rdf.Span { start: 0, end: 0 }
+    let packet = doctored.metadata_xmp_extended.merged(
+        bytes[first.start..first.end],
+        bytes,
+        extension,
+        extension_overflow,
+        mut out.warnings,
+    )
+    if packet is .Some(whole) {
+        out.xmp = .Some(.Made { bytes: whole })
+    } else if standard is .Some(at) {
+        out.xmp = .Some(.Held { at })
+    }
+    if !iptc.is_empty() && !iptc_over_cap { out.iptc = .Some(iptc) }
+    out.resolution = resolve_resolution(stated, exif_resolution(bytes, out.exif))
+    out
+}
+
+fn exif_resolution(bytes: [u8], exif: Option<doctored.xmp_rdf.Span>) -> Option<[f32; 2]> {
+    let .Some(at) = exif else { return .None }
+    doctored.tiff_view.resolution_from_exif(bytes[at.start..at.end])
+}
+
+/// The JFIF APP0 density, after its `JFIF\0` identifier: version (2), units
+/// (1), Xdensity (2), Ydensity (2).
+fn jfif_density(rest: [u8]) -> Option<[f32; 2]> {
+    if rest.len() < 7 { return .None }
+    let x = doctored.tiff_directory.u16_of(true, rest[3..5]).to_f64()
+    let y = doctored.tiff_directory.u16_of(true, rest[5..7]).to_f64()
+    if x <= 0.0 || y <= 0.0 || not_stated(x, y) { return .None }
+    match rest[2] {
+        1 => .Some([x.to_f32(), y.to_f32()]),
+        // Units 2 is dots per centimetre.
+        2 => .Some([(x * 2.54).to_f32(), (y * 2.54).to_f32()]),
+        // Units 0 is the pixel-aspect-ratio convention: no resolution.
+        _ => .None,
+    }
+}
+
+/// The resolution a file states, when it states it twice: **the EXIF pair
+/// wins**, and the container's density is the fallback for a file whose EXIF
+/// says nothing (or says it in a unit — "none" — that is a bare aspect
+/// ratio).
+///
+/// Both halves of that rule matter, and they point the same way:
+///
+/// * When the two AGREE, the EXIF pair is the more precise statement. A
+///   container density — the JFIF APP0 pair, a PNG `pHYs` — is an INTEGER
+///   count, of dots per inch or of pixels per metre, while
+///   XResolution/YResolution are RATIONALs, so only EXIF can spell a
+///   fractional ppi: a 150.5 ppi document this crate wrote reopens at 150.5
+///   rather than at the 151 its own JFIF header had to round to.
+/// * When they DISAGREE, the EXIF pair is the authority the specification
+///   names. Exif/DCF makes IFD0's XResolution/YResolution the file's
+///   statement of its print resolution — a JFIF APP0 is not even supposed to
+///   be present in an Exif file — and it is what ImageIO, ImageMagick and
+///   every other reader answers. Believing the container instead opened such
+///   a file at the wrong ppi, which now shows up as a wrong print size in
+///   Image Size and a wrong layout in Print, and made the app's two
+///   "what ppi does this file state" paths (this one and ImageIO's, which
+///   the host uses for the formats this crate cannot decode) contradict each
+///   other about the same file.
+fn resolve_resolution(stated: Option<[f32; 2]>, exif: Option<[f32; 2]>) -> Option<[f32; 2]> {
+    if exif.is_some() { exif } else { stated }
+}
+
+/// A container density of exactly 1 x 1 means "not stated", whatever the
+/// unit byte says. JFIF units 0 is the pixel-aspect-ratio convention and
+/// always carries (1, 1) — it is also `PixelDensity::default()` in the very
+/// crate this one encodes with — and that (1, 1) leaks into files written
+/// with units 1 as well. Taking it literally makes a 300 ppi scan open
+/// claiming a 4000-inch print size, because the sanitizer clamps 1 to 1
+/// rather than rejecting it. A `pHYs` of 1 x 1 pixels per metre (0.0254 ppi)
+/// is equally meaningless.
+fn not_stated(x: f64, y: f64) -> bool { x == 1.0 && y == 1.0 }
+
+// ------------------------------------------------------------------ PNG --
+
+/// The PNG walk. `inflate(offset, length)` has the host inflate that much of the file, within the blob cap, and keep the text;
+/// false when the stream is malformed or its text larger.
+fn scan_png(bytes: [u8], inflate: (u64, u64) -> bool fails E) -> Scan fails E {
+    let out = Scan.new()
+    let stated: Option<[f32; 2]> = .None
+    let tried_deflated_xmp = false
+    let i: u64 = 8
+    while i + 12 <= bytes.len() {
+        let len = doctored.tiff_directory.u32_of(true, bytes[i..i + 4]).to_u64()
+        // A PNG chunk length is at most 2^31 - 1.
+        if len > 0x7FFF_FFFF { break }
+        let end = i + 12 + len
+        if end > bytes.len() { break }
+        let kind = bytes[i + 4..i + 8]
+        let data = doctored.xmp_rdf.Span { start: i + 8, end: i + 8 + len }
+        // The CRC is spent only on a chunk this walk would actually KEEP,
+        // and that is decided FIRST — by type, then by what the chunk turns
+        // out to hold — because the check costs a table-free pass over the
+        // chunk's whole data. The walk's bounds come from the length field,
+        // not from the CRC, so verifying bytes that are then discarded buys
+        // nothing: `IDAT` is essentially the entire file, and a crafted
+        // 200 MB `iTXt` (a PNG chunk may be 2 GiB, and a capture refuses
+        // anything over 16 MiB anyway) would otherwise freeze an open for
+        // seconds before dropping the blob. A chunk that fails its CRC is
+        // not trusted, but the walk goes on: the rest of the file may be
+        // fine. A COMPRESSED XMP `iTXt` is inflated at most ONCE per walk,
+        // whatever that attempt's outcome, and before its CRC: the output is
+        // bounded by the blob cap, so a file's total inflate work is one
+        // 16 MiB output at most, where N crafted chunks would otherwise each
+        // cost one.
+        if named(kind, b"pHYs") {
+            if stated.is_none() {
+                let density = phys_density(bytes[data.start..data.end])
+                if density.is_some() && chunk_crc_ok(bytes, i, end) { stated = density }
+            }
+        } else if named(kind, b"eXIf") {
+            if capturable(out.exif.is_some(), data.len()) && chunk_crc_ok(bytes, i, end) { out.exif = .Some(data) }
+        } else if named(kind, b"iTXt") {
+            if itxt_xmp(bytes, data) is .Some(text) {
+                if !text.deflated {
+                    if capturable(out.xmp.is_some(), text.at.len()) && chunk_crc_ok(bytes, i, end) {
+                        out.xmp = .Some(.Held { at: text.at })
+                    }
+                } else if out.xmp.is_none() && !tried_deflated_xmp {
+                    tried_deflated_xmp = true
+                    if inflate(text.at.start, text.at.len())? && chunk_crc_ok(bytes, i, end) {
+                        out.xmp = .Some(.Inflated)
+                    }
+                }
+            }
+        } else if named(kind, b"IEND") {
+            break
+        }
+        i = end
+    }
+    out.resolution = resolve_resolution(stated, exif_resolution(bytes, out.exif))
+    out
+}
+
+fn named(kind: [u8], name: [u8]) -> bool { doctored.tiff_layers.same(kind, name) }
+
+/// True when the chunk starting at `i` (its stored CRC in the four bytes before `end`) matches its CRC, which is of its type and
+/// its data.
+fn chunk_crc_ok(bytes: [u8], i: u64, end: u64) -> bool {
+    crc32(bytes[i + 4..end - 4]) == doctored.tiff_directory.u32_of(true, bytes[end - 4..end])
+}
+
+/// `pHYs`: x pixels per unit (4), y pixels per unit (4), unit specifier (1),
+/// where unit 1 is the metre and 0 means "aspect ratio only".
+fn phys_density(data: [u8]) -> Option<[f32; 2]> {
+    if data.len() < 9 || data[8] != 1 { return .None }
+    let x = doctored.tiff_directory.u32_of(true, data[0..4]).to_f64()
+    let y = doctored.tiff_directory.u32_of(true, data[4..8]).to_f64()
+    if x <= 0.0 || y <= 0.0 || not_stated(x, y) { return .None }
+    .Some([snapped(x * METRES_PER_INCH), snapped(y * METRES_PER_INCH)])
+}
+
+/// How far a reconstructed ppi may sit from a whole number and still be read
+/// as that number. A `pHYs` chunk counts pixels per METRE as an integer, so
+/// no integral ppi can be stored exactly: 300 ppi is written as 11811 px/m
+/// and reads back as 299.9994. The reconstruction error is bounded by half a
+/// pixel per metre, i.e. 0.0127 ppi, so a 0.02 window recovers exactly the
+/// number that was written and cannot reach a neighbouring integer. A
+/// genuinely fractional resolution (299.5) is left alone.
+const PPI_SNAP: f64 = 0.02
+
+fn snapped(ppi: f64) -> f32 {
+    let whole = ppi.round()
+    if (ppi - whole).abs() <= PPI_SNAP { whole.to_f32() } else { ppi.to_f32() }
+}
+
+/// Where the XMP text of an `iTXt` chunk is, as stored.
+@derive(Copy)
+struct PngXmp {
+    at: doctored.xmp_rdf.Span
+    /// Compression flag 1, method 0: a zlib stream that inflates to the packet. Not so with flag 0, whose bytes are the packet's
+    /// own (method byte ignored, as ever).
+    deflated: bool
+}
+
+/// The text of an `iTXt` chunk whose keyword is `XML:com.adobe.xmp`, plain
+/// (compression flag 0) or deflated (flag 1, method 0). `None` for another
+/// keyword, any other flag, flag 1 with another method, or a malformed
+/// layout. Layout: keyword, NUL, compression flag, compression method,
+/// language tag, NUL, translated keyword, NUL, text.
+fn itxt_xmp(bytes: [u8], data: doctored.xmp_rdf.Span) -> Option<PngXmp> {
+    // Matched as a prefix rather than by scanning to the first NUL: the
+    // keyword we want has a known length, and a chunk keyed something else
+    // is rejected without touching the rest of it, which for a crafted
+    // 200 MB `iTXt` is the difference between one byte and a full pass.
+    let .Some(rest) = after(bytes, data, PNG_XMP_KEYWORD) else { return .None }
+    // Its NUL, the flag and the method.
+    if rest.len() < 3 || bytes[rest.start] != 0 { return .None }
+    let flag = bytes[rest.start + 1]
+    // Flag 1 is inflated by the caller (through `psd_zip`, the crate's one
+    // inflate seam) only when the method is 0, the one PNG defines.
+    if flag > 1 || (flag == 1 && bytes[rest.start + 2] != 0) { return .None }
+    let lang_end = std.bytes.find_byte(bytes, rest.start + 3, rest.end, 0)
+    if lang_end == rest.end { return .None }
+    let translated_end = std.bytes.find_byte(bytes, lang_end + 1, rest.end, 0)
+    if translated_end == rest.end { return .None }
+    .Some(PngXmp { at: doctored.xmp_rdf.Span { start: translated_end + 1, end: rest.end }, deflated: flag == 1 })
+}
+
+/// CRC-32 (the PNG polynomial), table-free — the ONE implementation, shared
+/// by the walk's verification and the chunk builder's stamp.
+fn crc32(bytes: [u8]) -> u32 {
+    let c: u32 = 0xFFFF_FFFF
+    for i in 0..bytes.len() {
+        c = c ^ bytes[i].to_u32()
+        for _ in 0..8 { c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 } }
+    }
+    c ^ 0xFFFF_FFFF
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/metadata.rs`. Each answers 1; a trap answers 0.
+
+/// What a walk found: a packet that lies in the file as where it starts and ends, and in `found` which there are.
+@repr(C)
+pub struct Record {
+    pub exif: [u64; 2]
+    pub xmp: [u64; 2]
+    pub iptc: [u64; 2]
+    pub icc: [u64; 2]
+    pub resolution: [f32; 2]
+    pub adobe_transform: u32
+    pub found: u32
+}
+
+pub const HAS_EXIF: u32 = 1
+pub const HAS_XMP: u32 = 2
+pub const HAS_IPTC: u32 = 4
+pub const HAS_ICC: u32 = 8
+const HAS_RESOLUTION: u32 = 16
+const HAS_TRANSFORM: u32 = 32
+/// The packet was made, and is a list's bytes.
+const MADE_XMP: u32 = 64
+pub const MADE_IPTC: u32 = 128
+/// The packet is the text the host inflated.
+const INFLATED_XMP: u32 = 256
+
+pub fn put_span(mut record: Record, which: u32, at: Option<doctored.xmp_rdf.Span>) {
+    let .Some(span) = at else { return }
+    let ends = [span.start, span.end]
+    match which {
+        HAS_EXIF => record.exif = ends,
+        HAS_XMP => record.xmp = ends,
+        HAS_IPTC => record.iptc = ends,
+        _ => record.icc = ends,
+    }
+    record.found |= which
+}
+
+pub fn put_resolution(mut record: Record, resolution: Option<[f32; 2]>) {
+    let .Some(ppi) = resolution else { return }
+    record.resolution = ppi
+    record.found |= HAS_RESOLUTION
+}
+
+/// The container `bytes` start as: 1 a JPEG, 2 a PNG, 3 a TIFF, 0 none this crate walks.
+@export("drb_metadata_container")
+pub fn export_container(bytes: [u8], mut out: u32) -> i32 {
+    out = match container(bytes) {
+        .Some(.Jpeg) => 1,
+        .Some(.Png) => 2,
+        .Some(.Tiff) => 3,
+        .None => 0,
+    }
+    1
+}
+
+/// The walk of a JPEG, or with `png` of a PNG, whose deflated packet is inflated by a `find_span` of `inflater`. `iptc` and
+/// `xmp` take a made packet as bytes, `warnings` the sentences.
+@export("drb_metadata_scan")
+pub fn export_scan(
+    bytes: [u8],
+    png: bool,
+    mut out: [Record],
+    inflater: u64,
+    iptc: u64,
+    xmp: u64,
+    warnings: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = if png {
+            scan_png(bytes, { offset, length => inflated(inflater, offset, length)? })?
+        } else {
+            scan_jpeg(bytes)
+        }
+        put_span(mut out[0], HAS_EXIF, made.exif)
+        put_resolution(mut out[0], made.resolution)
+        if made.adobe_transform is .Some(code) {
+            out[0].adobe_transform = code.to_u32()
+            out[0].found |= HAS_TRANSFORM
+        }
+        if made.iptc is .Some(run) {
+            out[0].found |= HAS_IPTC | MADE_IPTC
+            let _ = doctored.refusal.bytes_handed(iptc, run)
+        }
+        if made.xmp is .Some(packet) {
+            match packet {
+                .Held { at } => put_span(mut out[0], HAS_XMP, .Some(at)),
+                .Made { bytes: whole } => {
+                    out[0].found |= HAS_XMP | MADE_XMP
+                    let _ = doctored.refusal.bytes_handed(xmp, whole)
+                }
+                .Inflated => out[0].found |= HAS_XMP | INFLATED_XMP,
+            }
+        }
+        doctored.refusal.texts_handed(warnings, made.warnings)
+    } catch {
+        doctored.job.Cancelled {} => 2,
+    }
+}
+
+fn inflated(inflater: u64, offset: u64, length: u64) -> bool needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let found = false
+    doctored.source.answered(doctored.source.Source.find_span(inflater, offset, length, mut found))?
+    found
+}
+
+@export("drb_metadata_sane_ppi")
+pub fn export_sane_ppi(v: f32, mut out: f32) -> i32 {
+    out = sane_ppi(v)
+    1
+}
+
+@export("drb_metadata_crc32")
+pub fn export_crc32(bytes: [u8], mut out: u32) -> i32 {
+    out = crc32(bytes)
+    1
+}

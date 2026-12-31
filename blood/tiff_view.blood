@@ -1,5 +1,6 @@
-// The one walk of a whole TIFF stream's directories, classic or BigTIFF, ported from `core/src/tiff_view.rs`, whose
-// module doc has the two scopes and the rule for a crafted value. The tags and what the directories say are there.
+// The one walk of a whole TIFF stream's directories, classic or BigTIFF, and what an EXIF block's tags say of its resolution and
+// its lens, ported from `core/src/tiff_view.rs`, whose
+// module doc has the two scopes and the rule for a crafted value.
 //
 // A header is told apart from the bytes it was read from: each function takes both.
 namespace doctored.tiff_view
@@ -9,6 +10,24 @@ namespace doctored.tiff_view
 /// width.
 pub const TYPE_SHORT: u16 = 3
 pub const TYPE_LONG: u16 = 4
+const TYPE_ASCII: u16 = 2
+const TYPE_RATIONAL: u16 = 5
+
+/// The tags read below.
+const TAG_X_RESOLUTION: u16 = 0x011A
+const TAG_Y_RESOLUTION: u16 = 0x011B
+const TAG_RESOLUTION_UNIT: u16 = 0x0128
+const TAG_EXIF_IFD: u16 = 0x8769
+const TAG_PIXEL_X_DIMENSION: u16 = 0xA002
+const TAG_PIXEL_Y_DIMENSION: u16 = 0xA003
+const TAG_MAKE: u16 = 0x010F
+const TAG_MODEL: u16 = 0x0110
+const TAG_F_NUMBER: u16 = 0x829D
+const TAG_SUBJECT_DISTANCE: u16 = 0x9206
+const TAG_FOCAL_LENGTH: u16 = 0x920A
+const TAG_FOCAL_LENGTH_35MM: u16 = 0xA405
+const TAG_LENS_MAKE: u16 = 0xA433
+const TAG_LENS_MODEL: u16 = 0xA434
 
 /// At most this many entries per IFD. A real IFD has tens; a thousand is
 /// generous and bounds the work a crafted block can ask for.
@@ -143,6 +162,25 @@ pub fn Tiff.ifd(t: Tiff, bytes: [u8], at: u64, take: (u64, Entry) -> ()) -> Opti
     .Some((count, link))
 }
 
+/// A directory: its entries and the offset of its next-IFD link.
+pub struct Ifd {
+    pub entries: Vec<Entry>
+    pub link: u64
+}
+
+/// `ifd` as a list.
+pub fn Tiff.directory(t: Tiff, bytes: [u8], at: u64) -> Option<Ifd> {
+    let entries: Vec<Entry> = []
+    let .Some(ends) = t.ifd(bytes, at, { _, e => entries.push(e) }) else { return .None }
+    .Some(Ifd { entries, link: ends.1 })
+}
+
+/// The first entry of `tag`.
+pub fn entry(entries: [Entry], tag: u16) -> Option<Entry> {
+    for i in 0..entries.len() { if entries[i].tag == tag { return .Some(entries[i]) } }
+    .None
+}
+
 /// Where the entry's DATA lives: the value field itself when it fits
 /// (4 bytes classic, 8 BigTIFF), the offset it holds otherwise. `None`
 /// for an unreadable extent — which includes an unknown type code, whose
@@ -174,11 +212,141 @@ pub fn Tiff.scalar(t: Tiff, bytes: [u8], e: Entry) -> Option<u32> {
     }
 }
 
+/// A child-IFD pointer: count 1, and a LONG — or, in a BigTIFF only, an
+/// IFD (13), LONG8 (16) or IFD8 (18). A classic stream keeps refusing
+/// type 13, as it always has.
+pub fn Tiff.pointer(t: Tiff, bytes: [u8], e: Entry) -> Option<u64> {
+    if e.count != 1 { return .None }
+    if e.kind == TYPE_LONG || (t.big && e.kind == 13) {
+        let .Some(at) = t.u32_at(bytes, e.field) else { return .None }
+        return .Some(at.to_u64())
+    }
+    if t.big && (e.kind is 16 | 18) { return t.u64_at(bytes, e.field) }
+    .None
+}
+
+/// The entry's first RATIONAL as an f64; `None` for any other shape or a
+/// zero denominator. Read where `data_range` puts it: out of
+/// line in a classic stream, INLINE for a single RATIONAL in a BigTIFF.
+fn Tiff.rational(t: Tiff, bytes: [u8], e: Entry) -> Option<f64> {
+    if e.kind != TYPE_RATIONAL || e.count == 0 { return .None }
+    let .Some(range) = t.data_range(bytes, e) else { return .None }
+    let .Some(num) = t.u32_at(bytes, range.0) else { return .None }
+    let .Some(den) = t.u32_at(bytes, range.0 + 4) else { return .None }
+    if den == 0 { .None } else { .Some(num.to_f64() / den.to_f64()) }
+}
+
+/// The ppi IFD0 states through XResolution / YResolution / ResolutionUnit, across and down.
+/// Unit 2 is inches and unit 3 centimetres; unit 1 ("none") is a bare
+/// aspect ratio and is skipped, as is a malformed directory.
+pub fn Tiff.resolution(t: Tiff, bytes: [u8]) -> Option<[f32; 2]> {
+    let .Some(ifd0) = t.directory(bytes, t.ifd0) else { return .None }
+    let .Some(across) = entry(ifd0.entries, TAG_X_RESOLUTION) else { return .None }
+    let .Some(x) = t.rational(bytes, across) else { return .None }
+    let .Some(down) = entry(ifd0.entries, TAG_Y_RESOLUTION) else { return .None }
+    let .Some(y) = t.rational(bytes, down) else { return .None }
+    let unit: u32 = if entry(ifd0.entries, TAG_RESOLUTION_UNIT) is .Some(e) { t.scalar(bytes, e) ?? 2 } else { 2 }
+    let scale = match unit {
+        2 => 1.0,
+        3 => 2.54,
+        _ => return .None,
+    }
+    if x <= 0.0 || y <= 0.0 { return .None }
+    .Some([(x * scale).to_f32(), (y * scale).to_f32()])
+}
+
+/// The ppi an EXIF block states, when the container itself said nothing.
+/// Classic only: an EXIF blob is never BigTIFF.
+pub fn resolution_from_exif(blob: [u8]) -> Option<[f32; 2]> {
+    let .Some(t) = classic(blob) else { return .None }
+    t.resolution(blob)
+}
+
+/// `lens_db`'s: the camera, the lens and the exposure.
+struct LensIdentity {
+    make: Option<str>
+    model: Option<str>
+    lens_make: Option<str>
+    lens_model: Option<str>
+    focal_length: Option<f64>
+    f_number: Option<f64>
+    subject_distance: Option<f64>
+    focal_length_35mm: Option<f64>
+    pixel_width: Option<u32>
+    pixel_height: Option<u32>
+}
+
+/// The camera and lens an EXIF block names, for Lensfun matching
+/// (v1-lensfun; `lens_db`): IFD0's Make and Model, and the Exif IFD's
+/// LensMake, LensModel, FocalLength, FNumber, SubjectDistance,
+/// FocalLengthIn35mmFilm and PixelX/YDimension (SHORT or LONG). The third
+/// narrow place the core reads inside EXIF (`metadata`'s module doc). An
+/// unreadable block or field is unknown, never an error; a zero is "not
+/// recorded".
+fn lens_identity_from_exif(blob: [u8]) -> LensIdentity {
+    let identity = LensIdentity {
+        make: .None,
+        model: .None,
+        lens_make: .None,
+        lens_model: .None,
+        focal_length: .None,
+        f_number: .None,
+        subject_distance: .None,
+        focal_length_35mm: .None,
+        pixel_width: .None,
+        pixel_height: .None,
+    }
+    let .Some(t) = classic(blob) else { return identity }
+    let .Some(ifd0) = t.directory(blob, t.ifd0) else { return identity }
+    identity.make = t.words(blob, ifd0.entries, TAG_MAKE)
+    identity.model = t.words(blob, ifd0.entries, TAG_MODEL)
+    let .Some(link) = entry(ifd0.entries, TAG_EXIF_IFD) else { return identity }
+    let .Some(at) = t.pointer(blob, link) else { return identity }
+    let .Some(exif) = t.directory(blob, at) else { return identity }
+    identity.lens_make = t.words(blob, exif.entries, TAG_LENS_MAKE)
+    identity.lens_model = t.words(blob, exif.entries, TAG_LENS_MODEL)
+    identity.focal_length = t.positive(blob, exif.entries, TAG_FOCAL_LENGTH)
+    identity.f_number = t.positive(blob, exif.entries, TAG_F_NUMBER)
+    identity.subject_distance = t.positive(blob, exif.entries, TAG_SUBJECT_DISTANCE)
+    if t.integer(blob, exif.entries, TAG_FOCAL_LENGTH_35MM) is .Some(v) { identity.focal_length_35mm = .Some(v.to_f64()) }
+    identity.pixel_width = t.integer(blob, exif.entries, TAG_PIXEL_X_DIMENSION)
+    identity.pixel_height = t.integer(blob, exif.entries, TAG_PIXEL_Y_DIMENSION)
+    identity
+}
+
+/// The text of the first ASCII entry of `tag`, up to its first NUL and trimmed, unless that is empty.
+fn Tiff.words(t: Tiff, bytes: [u8], entries: [Entry], tag: u16) -> Option<str> {
+    for e in entries {
+        if e.tag != tag || e.kind != TYPE_ASCII { continue }
+        let .Some(range) = t.data_range(bytes, e) else { return .None }
+        let most = range.0 + std.num.min(e.count, range.1 - range.0)
+        let end = std.bytes.find_byte(bytes, range.0, most, 0)
+        let text = doctored.refusal.trimmed(std.text.from_utf8_lossy(bytes[range.0..end]))
+        return if text.is_empty() { .None } else { .Some(text) }
+    }
+    .None
+}
+
+/// The rational of the first entry of `tag`, when it is above zero.
+fn Tiff.positive(t: Tiff, bytes: [u8], entries: [Entry], tag: u16) -> Option<f64> {
+    let .Some(e) = entry(entries, tag) else { return .None }
+    let .Some(v) = t.rational(bytes, e) else { return .None }
+    if v.is_finite() && v > 0.0 { .Some(v) } else { .None }
+}
+
+/// The integer of the first entry of `tag`, when it is above zero.
+fn Tiff.integer(t: Tiff, bytes: [u8], entries: [Entry], tag: u16) -> Option<u32> {
+    let .Some(e) = entry(entries, tag) else { return .None }
+    if e.count < 1 { return .None }
+    let .Some(v) = t.scalar(bytes, e) else { return .None }
+    if v > 0 { .Some(v) } else { .None }
+}
+
 /// The width of one value of a TIFF field type; `None` for a code this
 /// crate does not know. BigTIFF adds IFD (13, 4 bytes) and the 8-byte
 /// LONG8 / SLONG8 / IFD8 (16, 17, 18); a classic stream keeps the classic
 /// table.
-fn type_size(kind: u16, big: bool) -> Option<u64> {
+pub fn type_size(kind: u16, big: bool) -> Option<u64> {
     match kind {
         1 | 2 | 6 | 7 => .Some(1),
         3 | 8 => .Some(2),
@@ -253,10 +421,34 @@ pub fn export_data_range(
     1
 }
 
-@export("drb_tiff_type_size")
-pub fn export_type_size(kind: u16, big: u32, mut out: u64, mut found: bool) -> i32 {
-    let made = type_size(kind, big != 0)
+/// The ppi an EXIF block states, two numbers.
+@export("drb_tiff_exif_resolution")
+pub fn export_exif_resolution(blob: [u8], mut out: [f32], mut found: bool) -> i32 {
+    let made = resolution_from_exif(blob)
     found = made.is_some()
-    out = made ?? 0
+    if made is .Some(ppi) {
+        out[0] = ppi[0]
+        out[1] = ppi[1]
+    }
     1
+}
+
+/// `numbers` holds the lens identity's six in their order, 0 for one unknown, which none of them is otherwise. Its four texts go to
+/// `context`, an unknown one empty, with where each ends as the counts.
+@export("drb_tiff_lens_identity")
+pub fn export_lens_identity(blob: [u8], mut numbers: [f64], context: u64) -> i32 needs { doctored.source.Source } {
+    let made = lens_identity_from_exif(blob)
+    numbers[0] = made.focal_length ?? 0.0
+    numbers[1] = made.f_number ?? 0.0
+    numbers[2] = made.subject_distance ?? 0.0
+    numbers[3] = made.focal_length_35mm ?? 0.0
+    numbers[4] = (made.pixel_width ?? 0).to_f64()
+    numbers[5] = (made.pixel_height ?? 0).to_f64()
+    let text = ""
+    let ends: Vec<u64> = []
+    for name in [made.make, made.model, made.lens_make, made.lens_model] {
+        if name is .Some(told) { text.push(told) }
+        ends.push(text.len())
+    }
+    doctored.refusal.pieces_handed(context, std.bytes.of_str(text), ends)
 }

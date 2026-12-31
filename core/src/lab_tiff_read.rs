@@ -331,8 +331,7 @@ impl PrecisionDocument {
         if codes.len() != sw * sh * samples {
             return Err(fail("the sample count differs from the dimensions".into()));
         }
-        let (scan, scan_warnings) = crate::metadata::scan_report(bytes);
-        let warnings: Vec<String> = scan_warnings.into_iter().map(str::to_owned).collect();
+        let (scan, warnings) = crate::metadata::scan_report(bytes);
         let orientation = crate::metadata_tiff::orientation_of_file(bytes)
             .or_else(|| {
                 scan.metadata

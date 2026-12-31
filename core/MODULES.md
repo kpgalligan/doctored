@@ -290,7 +290,7 @@ Detail belongs in the source file's own header comment.
 - `doc_color_policy.rs` / `precision_color_policy.rs` — Phase 11C conversion POLICY, both depths: `ConversionOptions`, the preflight and its `ConversionReport`, and the two explicit Assign workflows.
 - `ffi_output_color.rs` — output colour exports: `dr_icc_describe`, the conversion preflight and Convert with options, the Assign workflows, soft proof and gamut mask at both depths.
 - `metadata.rs` / `metadata_write.rs` / `metadata_xmp.rs` / `tiff_view.rs` — the ONE JPEG/PNG container walk (EXIF/XMP/IPTC/ppi in), its write half, and the shared TIFF-stream reader.
-- `xmp_rdf.rs` / `metadata_xmp_extended.rs` / `metadata_xmp_split.rs` / `md5.rs` — JPEG ExtendedXMP: the bounded `rdf:RDF` scanner, merge on open, split on export, the GUID's MD5.
+- `metadata_xmp_split.rs` / `md5.rs` — JPEG ExtendedXMP: the split on export and the GUID's MD5; `blood/` has them, the `rdf:RDF` scanner and the merge on open.
 - `metadata_tiff.rs` / `tiff_encode.rs` — bounded TIFF (classic or BigTIFF) capture-IFD relocation, ICC/PPI/XMP/IPTC extraction and typed TIFF encoding (1-bit bilevel too).
 - `file_info.rs` / `file_info_legacy.rs` / `doc_file_info.rs` / `ffi_file_info.rs` — File Info: creator, copyright, description, keywords in XMP, IIM, EXIF IFD0; packets read in `blood/`.
 - `doc_metadata_import.rs` / `ffi_metadata_import.rs` — attach packets a platform metadata reader serialized, through the shared container scanner; pixels, ICC and PPI untouched.

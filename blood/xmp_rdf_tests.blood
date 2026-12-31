@@ -1,0 +1,33 @@
+namespace doctored.xmp_rdf
+
+test "a packet of one property is described" {
+    let packet = b"<rdf:RDF xmlns:d='u'><rdf:Description a='1'><d:b>text</d:b></rdf:Description></rdf:RDF>"
+    let .Some(rdf) = scan(packet) else {
+        assert false
+        return
+    }
+    let d = rdf.descriptions[0]
+    assert d.attrs.len() == 1 && d.children.len() == 1
+    let child = d.children[0]
+    assert Scope.new(packet, rdf, d).is_bound(packet, child.declarations, child.prefix, b"u")
+    assert (element_text(packet, child) ?? Span { start: 0, end: 0 }).reads(packet, b"text")
+}
+
+test "what no writer emits is no packet" {
+    assert scan(b"<rdf:RDF><rdf:Description a='1'b='2'/></rdf:RDF>").is_none()
+    assert scan(b"<rdf:RDF><rdf:Description><a></b></rdf:Description></rdf:RDF>").is_none()
+    assert scan(b"<rdf:RDF>text</rdf:RDF>").is_none()
+    assert scan(b"<rdf:RDF>").is_none()
+}
+
+test "the last of a name wins, in the order the names appear" {
+    let packet = b"<rdf:RDF><rdf:Description b='1' a='2' b='3'/></rdf:RDF>"
+    let .Some(rdf) = scan(packet) else {
+        assert false
+        return
+    }
+    let names = Names.of(packet, rdf.descriptions[0].attrs, [], { _ => true }).in_order()
+    assert names.len() == 2
+    assert names[0].1.reads(packet, b" b='3'")
+    assert names[1].1.reads(packet, b" a='2'")
+}

@@ -448,8 +448,7 @@ impl PrecisionDocument {
                 "failed to decode {path}: an index is outside the palette"
             ));
         }
-        let (scan, scan_warnings) = crate::metadata::scan_report(&bytes);
-        let mut warnings: Vec<String> = scan_warnings.into_iter().map(str::to_owned).collect();
+        let (scan, mut warnings) = crate::metadata::scan_report(&bytes);
         let profile = match &facts.icc {
             Some(icc) => Arc::new(
                 IccProfile::parse(icc)

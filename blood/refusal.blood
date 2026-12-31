@@ -33,10 +33,25 @@ pub fn handed(context: u64, text: str) -> i32 needs { doctored.source.Source } {
 
 /// The same of bytes that are no text.
 pub fn bytes_handed(context: u64, bytes: [u8]) -> i32 needs { doctored.source.Source } {
-    let counts: [u64] = []
+    pieces_handed(context, bytes, [])
+}
+
+/// The same with counts that say how the bytes are to be cut, or that stand alone.
+pub fn pieces_handed(context: u64, bytes: [u8], counts: [u64]) -> i32 needs { doctored.source.Source } {
     let numbers: [f64] = []
     let points: [[f64; 2]] = []
     doctored.source.Source.lists(context, bytes, counts, numbers, points)
+}
+
+/// Hands the host texts: their bytes one after another, and as counts where each ends (`Lists::texts`).
+pub fn texts_handed(context: u64, texts: [str]) -> i32 needs { doctored.source.Source } {
+    let bytes: Vec<u8> = []
+    let ends: Vec<u64> = []
+    for text in texts {
+        bytes.push_bytes(std.bytes.of_str(text))
+        ends.push(bytes.len())
+    }
+    pieces_handed(context, bytes, ends)
 }
 
 /// Whether Rust's `char::is_whitespace` takes `c`: Unicode's White_Space.

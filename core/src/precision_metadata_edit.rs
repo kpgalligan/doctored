@@ -47,10 +47,7 @@ impl PrecisionDocument {
     /// platform already decoded and normalized the real photograph. `None`
     /// for identical metadata (including a carrier with no packets and a
     /// receiver that has none); the warning list is returned either way.
-    pub fn import_metadata(
-        &self,
-        bytes: &[u8],
-    ) -> Result<(Option<Self>, Vec<&'static str>), String> {
+    pub fn import_metadata(&self, bytes: &[u8]) -> Result<(Option<Self>, Vec<String>), String> {
         let (metadata, warnings) = crate::doc_metadata_import::carrier_packets(bytes)?;
         if metadata == self.metadata {
             return Ok((None, warnings));

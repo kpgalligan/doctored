@@ -1,6 +1,290 @@
-// The entries of one XMP property as File Info reads them, ported from `core/src/file_info.rs`, whose module doc has where
-// each field lives. The scan that finds the property, the text itself, its limits and the packet's writing are there.
+// File Info's four fields as a document's packets state them, and the XMP packet's edit, ported from `core/src/file_info.rs`,
+// whose module doc has where each field lives and what an edit does. The value's JSON and its limits are there.
 namespace doctored.file_info
+
+/// The Dublin Core namespace URI (`metadata_xmp`'s declaration holds it too).
+const DC_URI: str = "http://purl.org/dc/elements/1.1/"
+
+/// What one packet states, field by field. `None` is "this packet has no
+/// such element", which is what lets `read` fall through to the next
+/// packet; `Some` of an empty value is an element that is present and empty.
+pub struct Found {
+    pub creator: Option<Vec<str>>
+    pub copyright: Option<str>
+    pub description: Option<str>
+    pub keywords: Option<Vec<str>>
+}
+
+pub fn Found.nothing() -> Found {
+    Found { creator: .None, copyright: .None, description: .None, keywords: .None }
+}
+
+/// The document's file info: per field the XMP element when present, else
+/// the IIM dataset, else the EXIF tag, tidied for display (see the module
+/// doc). Never fails: a packet that cannot be read states nothing, nor does one that is not there, which is empty.
+fn read(xmp: [u8], iptc: [u8], exif: [u8]) -> Found {
+    let first = xmp_fields(xmp)
+    let second = doctored.file_info_legacy.iim_fields(iptc)
+    let third = doctored.file_info_legacy.exif_fields(exif)
+    Found {
+        creator: .Some(tidied(first.creator ?? second.creator ?? third.creator ?? [])),
+        copyright: .Some(tidy(first.copyright ?? second.copyright ?? third.copyright ?? "", false)),
+        description: .Some(tidy(first.description ?? second.description ?? third.description ?? "", true)),
+        keywords: .Some(tidied(first.keywords ?? second.keywords ?? [])),
+    }
+}
+
+/// A list's entries, tidied, the blank ones dropped.
+fn tidied(entries: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in entries {
+        let text = tidy(entry, false)
+        if !text.is_empty() { out.push(text) }
+    }
+    out
+}
+
+/// Stored text as it is shown: a CR LF pair or a bare CR becomes a line feed
+/// where line feeds are kept, every other control character becomes a space,
+/// and the ends are trimmed.
+fn tidy(text: str, line_feeds: bool) -> str {
+    let out = ""
+    let after_return = false
+    for c in text.chars() {
+        let paired = after_return && c == 0x0A
+        after_return = c == 0x0D
+        // The pair's line feed is the one its return became.
+        if paired { continue }
+        out.push_scalar(if after_return { shown(0x0A, line_feeds) } else { shown(c, line_feeds) })
+    }
+    doctored.refusal.trimmed(out)
+}
+
+/// `c`, or a space for a control character that is not a line feed to keep.
+fn shown(c: u32, line_feeds: bool) -> u32 {
+    if doctored.icc.is_control(c) && !(line_feeds && c == 0x0A) { 0x20 } else { c }
+}
+
+// ------------------------------------------------------------------ XMP --
+
+@derive(Copy)
+pub enum Field {
+    Creator
+    Rights
+    Description
+    Subject
+}
+
+fn Field.bit(field: Field) -> u32 {
+    match field {
+        .Creator => 1,
+        .Rights => 2,
+        .Description => 4,
+        .Subject => 8,
+    }
+}
+
+/// Which of the four properties a Description child is, when its prefix
+/// resolves to the Dublin Core namespace where it sits.
+fn dc_field(
+    packet: [u8],
+    scope: doctored.xmp_rdf.Scope,
+    child: doctored.xmp_rdf.Child,
+) -> Option<Field> {
+    if !scope.is_bound(packet, child.declarations, child.prefix, std.bytes.of_str(DC_URI)) { return .None }
+    if child.local.reads(packet, b"creator") { return .Some(.Creator) }
+    if child.local.reads(packet, b"rights") { return .Some(.Rights) }
+    if child.local.reads(packet, b"description") { return .Some(.Description) }
+    if child.local.reads(packet, b"subject") { return .Some(.Subject) }
+    .None
+}
+
+/// The four fields as an XMP packet states them: the first element of each
+/// name wins. A packet `xmp_rdf` cannot scan states nothing.
+pub fn xmp_fields(packet: [u8]) -> Found {
+    let found = Found.nothing()
+    let .Some(rdf) = doctored.xmp_rdf.scan(packet) else { return found }
+    for d in rdf.descriptions {
+        let scope = doctored.xmp_rdf.Scope.new(packet, rdf, d)
+        for child in d.children {
+            let .Some(field) = dc_field(packet, scope, child) else { continue }
+            let items = property_items(packet, child)
+            match field {
+                .Creator => if found.creator.is_none() { found.creator = .Some(all(items)) },
+                .Subject => if found.keywords.is_none() { found.keywords = .Some(all(items)) },
+                .Rights => if found.copyright.is_none() { found.copyright = .Some(chosen(items)) },
+                .Description => if found.description.is_none() { found.description = .Some(chosen(items)) },
+            }
+        }
+    }
+    found
+}
+
+/// One entry of a property: its text, and whether it is
+/// the `x-default` language entry.
+struct Item {
+    default_lang: bool
+    text: str
+}
+
+fn all(items: [Item]) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(items.len())
+    for item in items { out.push(item.text.clone()) }
+    out
+}
+
+/// A language alternative: its `x-default` entry, else its first.
+fn chosen(items: [Item]) -> str {
+    for item in items { if item.default_lang { return item.text.clone() } }
+    if items.len() > 0 { items[0].text.clone() } else { "" }
+}
+
+/// The `rdf:li` entries of one property element, each with whether it is
+/// the `x-default` language entry. An element holding plain text instead of
+/// a container is one entry. Entities are decoded; an entry holding markup
+/// other than one CDATA section is skipped.
+fn property_items(packet: [u8], child: doctored.xmp_rdf.Child) -> Vec<Item> {
+    let body = packet[0..child.span.end]
+    let text: Vec<u8> = []
+    let laid: Vec<u64> = []
+    list_items(body, child.span.start, mut text, mut laid)
+    let items: Vec<Item> = []
+    let from: u64 = 0
+    for i in 0..laid.len() / 2 {
+        let end = laid[2 * i + 1]
+        items.push(Item { default_lang: laid[2 * i] != 0, text: std.text.from_utf8_lossy(text[from..end]) })
+        from = end
+    }
+    if items.is_empty() && doctored.metadata_xmp.find(body, OPEN, child.span.start).is_none() {
+        if doctored.xmp_rdf.element_text(packet, child) is .Some(at) {
+            let plain: Vec<u8> = []
+            unescaped(packet[at.start..at.end], mut plain)
+            let told = std.text.from_utf8_lossy(plain)
+            if !doctored.refusal.trimmed(told).is_empty() { items.push(Item { default_lang: true, text: told }) }
+        }
+    }
+    items
+}
+
+/// Which Dublin Core properties an edit replaces, and with what. One it does not replace
+/// leaves that property's elements exactly as they are; one it does removes every
+/// one of them and writes the value when it is not empty.
+@derive(Copy)
+pub struct DcEdit {
+    /// The texts, one after another, in the order of `Field`, and where each ends.
+    text: view [u8]
+    ends: view [u64]
+    /// How many texts each field has.
+    counts: view [u64]
+    /// A `Field.bit` for each it replaces.
+    replaced: u32
+}
+
+pub fn edit_of(text: view [u8], ends: view [u64], counts: view [u64], replaced: u32) -> DcEdit
+    from { text, ends, counts }
+{
+    DcEdit { text, ends, counts, replaced }
+}
+
+pub fn DcEdit.replaces(edit: DcEdit, field: Field) -> bool { edit.replaced & field.bit() != 0 }
+
+/// True when at least one replaced property has a value to write.
+fn DcEdit.has_content(edit: DcEdit) -> bool {
+    // A list's entry is content though it be empty; a text is content when it is not.
+    if edit.counts[0] > 0 || edit.counts[3] > 0 { return true }
+    let from = edit.counts[0]
+    for i in from..from + edit.counts[1] + edit.counts[2] { if edit.start(i) < edit.ends[i] { return true } }
+    false
+}
+
+/// Where the text `i` starts.
+fn DcEdit.start(edit: DcEdit, i: u64) -> u64 { if i == 0 { 0 } else { edit.ends[i - 1] } }
+
+/// The property elements, in the containers the XMP specification gives
+/// them: `dc:creator` an ordered list, `dc:rights` and `dc:description`
+/// language alternatives with the conventional `x-default` entry,
+/// `dc:subject` an unordered list. The ONE writer of these four shapes;
+/// a metadata policy's stamp goes through it too
+/// (`metadata_xmp.stamped`).
+pub fn DcEdit.properties(edit: DcEdit, mut out: Vec<u8>) {
+    let at: u64 = 0
+    list(mut out, edit, "creator", "Seq", at, edit.counts[0])
+    at += edit.counts[0]
+    alternative(mut out, edit, "rights", at, edit.counts[1])
+    at += edit.counts[1]
+    alternative(mut out, edit, "description", at, edit.counts[2])
+    at += edit.counts[2]
+    list(mut out, edit, "subject", "Bag", at, edit.counts[3])
+}
+
+fn list(mut out: Vec<u8>, edit: DcEdit, name: str, container: str, from: u64, count: u64) {
+    if count == 0 { return }
+    out.push_bytes(std.bytes.of_str("<dc:$name><rdf:$container>"))
+    for i in from..from + count {
+        out.push_bytes(b"<rdf:li>")
+        let start = edit.start(i)
+        doctored.metadata_xmp.escaped(mut out, edit.text[start..edit.ends[i]])
+        out.push_bytes(b"</rdf:li>")
+    }
+    out.push_bytes(std.bytes.of_str("</rdf:$container></dc:$name>"))
+}
+
+/// `count` is 1, or 0 for a property the edit leaves.
+fn alternative(mut out: Vec<u8>, edit: DcEdit, name: str, at: u64, count: u64) {
+    if count == 0 { return }
+    let start = edit.start(at)
+    if start == edit.ends[at] { return }
+    out.push_bytes(std.bytes.of_str("<dc:$name><rdf:Alt><rdf:li xml:lang=\"x-default\">"))
+    doctored.metadata_xmp.escaped(mut out, edit.text[start..edit.ends[at]])
+    out.push_bytes(std.bytes.of_str("</rdf:li></rdf:Alt></dc:$name>"))
+}
+
+/// `packet` with the properties `edit` replaces removed wherever they are
+/// and written once, in a new `rdf:Description` before `</rdf:RDF>` (see the
+/// module doc). Refuses when `xmp_rdf` cannot describe the packet.
+pub fn xmp_replaced(packet: [u8], edit: DcEdit) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let rdf = doctored.refusal.given(
+        doctored.xmp_rdf.scan(packet),
+        "file info cannot be written: the document's xmp packet has no rdf element this build can edit",
+    )?
+    let spans: Vec<doctored.xmp_rdf.Span> = []
+    for d in rdf.descriptions {
+        let scope = doctored.xmp_rdf.Scope.new(packet, rdf, d)
+        let own: Vec<doctored.xmp_rdf.Span> = []
+        for child in d.children {
+            if dc_field(packet, scope, child) is .Some(field) { if edit.replaces(field) { own.push(child.span) } }
+        }
+        // A Description left with nothing but `rdf:about` and namespace
+        // declarations states nothing, so it goes with its last property.
+        let bare = std.slice.all(d.attrs, { a =>
+            a.is_declaration(packet) || a.name().reads(packet, b"rdf:about")
+        })
+        if own.len() > 0 && own.len() == d.children.len() && bare && d.end_tag.is_some() {
+            spans.push(d.span())
+        } else {
+            for span in own { spans.push(span) }
+        }
+    }
+    doctored.xmp_rdf.sort(mut spans)
+    // Every span lies inside `rdf:RDF`, before its end tag.
+    let removed: u64 = 0
+    for span in spans { removed += span.len() }
+    if removed > rdf.rdf_end {
+        fail doctored.refusal.Refused {
+            why: "file info cannot be written: the xmp packet's structure is inconsistent",
+        }
+    }
+    let at = rdf.rdf_end - removed
+    let left = doctored.xmp_rdf.without(packet, spans)
+    if !edit.has_content() || at > left.len() { return left }
+    let description: Vec<u8> = Vec.with_capacity(256)
+    doctored.metadata_xmp.dc_description(mut description, edit)
+    let out: Vec<u8> = Vec.with_capacity(left.len() + description.len())
+    out.push_bytes(left[0..at])
+    out.push_bytes(description)
+    out.push_bytes(left[at..])
+    out
+}
 
 const OPEN: [u8; 7] = b"<rdf:li"
 const CLOSE: [u8; 8] = b"</rdf:li"
@@ -160,6 +444,76 @@ fn push_character(mut out: Vec<u8>, c: u32) {
 
 // ------------------------------------------------------------- the exports --
 // For `core/src/file_info.rs`. A trap answers 0.
+
+/// What a packet or a document states, as lists: the texts, creators first, then the copyright notice, the description and the
+/// keywords; and as counts a `Field.bit` for each stated, how many creators and how many keywords, and where each text ends. One
+/// not stated is no text.
+fn handed(context: u64, found: Found) -> i32 needs { doctored.source.Source } {
+    let text: Vec<u8> = []
+    let counts: Vec<u64> = [0, 0, 0]
+    let stated: u32 = 0
+    if found.creator is .Some(names) {
+        stated |= Field.Creator.bit()
+        counts[1] = names.len()
+        for name in names { lay(name, mut text, mut counts) }
+    }
+    if found.copyright is .Some(notice) {
+        stated |= Field.Rights.bit()
+        lay(notice, mut text, mut counts)
+    }
+    if found.description is .Some(told) {
+        stated |= Field.Description.bit()
+        lay(told, mut text, mut counts)
+    }
+    if found.keywords is .Some(words) {
+        stated |= Field.Subject.bit()
+        counts[2] = words.len()
+        for word in words { lay(word, mut text, mut counts) }
+    }
+    counts[0] = stated.to_u64()
+    doctored.refusal.pieces_handed(context, text, counts)
+}
+
+fn lay(piece: str, mut text: Vec<u8>, mut counts: Vec<u64>) {
+    text.push_bytes(std.bytes.of_str(piece))
+    counts.push(text.len())
+}
+
+/// The three packets, each empty when the document has none.
+@export("drb_info_read")
+pub fn export_read(xmp: [u8], iptc: [u8], exif: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    handed(context, read(xmp, iptc, exif))
+}
+
+/// The packet with an edit made, as the lists' bytes, or a refusal.
+@export("drb_xmp_replaced")
+pub fn export_replaced(
+    packet: [u8],
+    text: [u8],
+    ends: [u64],
+    counts: [u64],
+    replaced: u32,
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        doctored.refusal.bytes_handed(context, xmp_replaced(packet, edit_of(text, ends, counts, replaced))?)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// For the tests, as the two after it are: what one packet states, the XMP packet for a `which` of 0, the 8BIM run for 1, the
+/// EXIF packet for 2.
+@export("drb_info_fields")
+pub fn export_fields(packet: [u8], which: u32, context: u64) -> i32 needs { doctored.source.Source } {
+    let found = match which {
+        0 => xmp_fields(packet),
+        1 => doctored.file_info_legacy.iim_fields(packet),
+        _ => doctored.file_info_legacy.exif_fields(packet),
+    }
+    handed(context, found)
+}
 
 /// The entries as lists: their text, and for each its flag and where its text ends.
 @export("drb_info_list_items")

@@ -1,0 +1,8 @@
+namespace doctored.metadata
+
+test "the check value of CRC-32" { assert crc32(b"123456789") == 0xCBF4_3926 }
+
+test "a density in pixels per metre is the whole ppi it was written from" {
+    assert snapped(11_811.0 * METRES_PER_INCH) == 300.0f32
+    assert snapped(299.5) == 299.5f32
+}

@@ -1,57 +1,18 @@
-//! A bounded byte scanner over the `rdf:RDF` of one XMP packet — just enough
-//! structure to move whole properties between packets and to find one by
-//! its namespace, which is what JPEG ExtendedXMP needs on both sides
-//! (`metadata_xmp_extended` reads, `metadata_xmp_split` writes) and what the
-//! export's removal of Google's pixel-bound properties needs
-//! (`metadata_xmp::xmp_normalized`).
-//!
-//! # What it accepts
-//!
-//! The shape every XMP writer emits: an optional `x:xmpmeta` start tag
-//! before the first `<rdf:RDF` (both found by their literal, conventional
-//! names, as `metadata_xmp` keys on the literal `tiff:` prefix), whose
-//! `rdf:RDF` holds only whitespace, comments and `rdf:Description`
-//! elements, and whose Descriptions hold only whitespace, comments,
-//! processing instructions and child elements. Inside a child element
-//! anything well-formed goes: text (a `>` in text is legal XML), nested
-//! elements matched by name on a stack, comments, CDATA sections and
-//! processing instructions.
-//!
-//! Anything else answers `None` — a packet it cannot describe exactly is a
-//! packet no caller may rewrite, and every caller then leaves the bytes as
-//! they were. That covers an unexpected byte, an unterminated tag, comment,
-//! CDATA section or processing instruction, a mismatched end tag, two
-//! attributes with no whitespace between them, and nesting deeper than
-//! [`MAX_DEPTH`].
-//!
-//! # Cost
-//!
-//! One forward pass. Every byte is visited a bounded number of times —
-//! attribute values are skipped through `metadata_xmp::attribute_value`,
-//! which honours a `>` inside quotes — so the scan is linear in the packet,
-//! and it never panics: every index is checked.
-//!
-//! It is a scanner, not an XML parser: entities are not decoded (a namespace
-//! URI is compared as its raw bytes, which is how every writer spells one),
-//! and nothing outside `rdf:RDF` is interpreted.
-//!
-//! JPEG ExtendedXMP: `xmp_rdf` is the bounded, linear, never-panicking scanner over a
-//! packet's `rdf:RDF` (Descriptions, their property attributes and child elements, namespace
-//! resolution).
+//! `core/src/xmp_rdf.rs` as it was before Blood took it (`blood/xmp_rdf.blood`): the parity tests' oracle.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
-use crate::metadata_xmp::{attribute_value, find, skip_space};
+use crate::metadata_xmp_oracle::{attribute_value, find, skip_space};
 
 /// The deepest element nesting inside one Description child. Real packets
 /// nest a handful of levels (`rdf:Seq` in an `rdf:li` in a struct); the cap
 /// only keeps a crafted packet's stack bounded.
-pub(crate) const MAX_DEPTH: usize = 128;
+pub const MAX_DEPTH: usize = 128;
 
 /// One attribute of a start tag. All offsets index the scanned packet.
 #[derive(Clone, Debug)]
-pub(crate) struct Attr {
+pub struct Attr {
     /// From the whitespace that precedes the name to the closing quote, so
     /// removing it leaves a well-formed tag and copying it carries its own
     /// separator.
@@ -65,7 +26,7 @@ pub(crate) struct Attr {
 
 impl Attr {
     /// The whole qualified name.
-    pub(crate) fn name<'p>(&self, packet: &'p [u8]) -> &'p [u8] {
+    pub fn name<'p>(&self, packet: &'p [u8]) -> &'p [u8] {
         let start = if self.prefix.is_empty() {
             self.local.start
         } else {
@@ -75,14 +36,14 @@ impl Attr {
     }
 
     /// `xmlns` or `xmlns:*` — a namespace declaration, never a property.
-    pub(crate) fn is_declaration(&self, packet: &[u8]) -> bool {
+    pub fn is_declaration(&self, packet: &[u8]) -> bool {
         let prefix = &packet[self.prefix.clone()];
         prefix == b"xmlns" || (prefix.is_empty() && &packet[self.local.clone()] == b"xmlns")
     }
 
     /// The prefix a declaration binds: `P` for `xmlns:P`, empty for
     /// `xmlns`; `None` for any other attribute.
-    pub(crate) fn declared_prefix<'p>(&self, packet: &'p [u8]) -> Option<&'p [u8]> {
+    pub fn declared_prefix<'p>(&self, packet: &'p [u8]) -> Option<&'p [u8]> {
         let (prefix, local) = (&packet[self.prefix.clone()], &packet[self.local.clone()]);
         if prefix == b"xmlns" {
             Some(local)
@@ -94,14 +55,14 @@ impl Attr {
     }
 
     /// `xml:lang`, which is inherited like a declaration.
-    pub(crate) fn is_lang(&self, packet: &[u8]) -> bool {
+    pub fn is_lang(&self, packet: &[u8]) -> bool {
         &packet[self.prefix.clone()] == b"xml" && &packet[self.local.clone()] == b"lang"
     }
 }
 
 /// One child element of a Description — a property in element form.
 #[derive(Clone, Debug)]
-pub(crate) struct Child {
+pub struct Child {
     /// From its `<` to the end of its end tag, or of its `/>`.
     pub span: Range<usize>,
     pub prefix: Range<usize>,
@@ -112,7 +73,7 @@ pub(crate) struct Child {
 
 /// One `rdf:Description`.
 #[derive(Clone, Debug)]
-pub(crate) struct Description {
+pub struct Description {
     pub start_tag: Range<usize>,
     /// Where an attribute can be inserted: the offset of the start tag's
     /// `/>` or `>`.
@@ -125,7 +86,7 @@ pub(crate) struct Description {
 
 impl Description {
     /// The whole element.
-    pub(crate) fn span(&self) -> Range<usize> {
+    pub fn span(&self) -> Range<usize> {
         let end = self
             .end_tag
             .as_ref()
@@ -136,7 +97,7 @@ impl Description {
 
 /// What [`scan`] found.
 #[derive(Clone, Debug)]
-pub(crate) struct Rdf {
+pub struct Rdf {
     /// The `xmlns*` and `xml:lang` attributes of an enclosing `x:xmpmeta`,
     /// then of `rdf:RDF`, in that order.
     pub inherited: Vec<Attr>,
@@ -147,7 +108,7 @@ pub(crate) struct Rdf {
 
 /// The structure of `packet`'s `rdf:RDF`, or `None` when it is not one this
 /// scanner can describe exactly (see the module doc).
-pub(crate) fn scan(packet: &[u8]) -> Option<Rdf> {
+pub fn scan(packet: &[u8]) -> Option<Rdf> {
     let rdf_at = find_element(packet, b"<rdf:RDF", packet.len())?;
     let mut inherited = Vec::new();
     if let Some(meta_at) = find_element(packet, b"<x:xmpmeta", rdf_at) {
@@ -194,12 +155,12 @@ pub(crate) fn scan(packet: &[u8]) -> Option<Rdf> {
 /// the Description's own, the LAST of each prefix winning. Asking per
 /// property instead re-walked the Description's attributes for every one of
 /// them, which is quadratic in a packet with 10⁵ attributes.
-pub(crate) struct Scope<'p> {
+pub struct Scope<'p> {
     bindings: HashMap<&'p [u8], &'p [u8]>,
 }
 
 impl<'p> Scope<'p> {
-    pub(crate) fn new(packet: &'p [u8], rdf: &Rdf, d: &Description) -> Self {
+    pub fn new(packet: &'p [u8], rdf: &Rdf, d: &Description) -> Self {
         let mut bindings = HashMap::new();
         for a in rdf.inherited.iter().chain(&d.attrs) {
             if let Some(prefix) = a.declared_prefix(packet) {
@@ -213,12 +174,7 @@ impl<'p> Scope<'p> {
     /// declarations, else empty) first, its LAST declaration winning, then
     /// this scope. An empty `prefix` asks for the default namespace
     /// (`xmlns`).
-    pub(crate) fn resolve(
-        &self,
-        packet: &'p [u8],
-        own: &[Attr],
-        prefix: &[u8],
-    ) -> Option<&'p [u8]> {
+    pub fn resolve(&self, packet: &'p [u8], own: &[Attr], prefix: &[u8]) -> Option<&'p [u8]> {
         own.iter()
             .rev()
             .find(|a| a.declared_prefix(packet) == Some(prefix))
@@ -229,7 +185,7 @@ impl<'p> Scope<'p> {
 
 /// The text content of a simple-valued child element, `None` when it is
 /// self-closing or holds markup.
-pub(crate) fn element_text(packet: &[u8], child: &Child) -> Option<Range<usize>> {
+pub fn element_text(packet: &[u8], child: &Child) -> Option<Range<usize>> {
     let tag = start_tag(packet, child.span.start)?;
     if tag.self_closing {
         return None;
@@ -242,7 +198,7 @@ pub(crate) fn element_text(packet: &[u8], child: &Child) -> Option<Range<usize>>
 
 /// `packet` with every span in `spans` cut out. The spans must be sorted
 /// and disjoint, which every caller's spans are (they come from one scan).
-pub(crate) fn without(packet: &[u8], spans: &[Range<usize>]) -> Vec<u8> {
+pub fn without(packet: &[u8], spans: &[Range<usize>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(packet.len());
     let mut cursor = 0usize;
     for span in spans {

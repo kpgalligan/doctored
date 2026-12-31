@@ -86,8 +86,8 @@ what goes on around a third-party call.
 them:
 
 - **Phase 4, what waits for a format's own port.** `psd_comp_records`' chain and its lists, over `psd_descriptor`; the resource
-  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records; File Info's scan, removal and writing, over
-  `xmp_rdf` and `metadata_xmp`. `metadata_write::iptc_filtered` is still the master copy of the 8BIM walk that
+  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records; File Info's JSON, its limits and which packets an edit
+  writes. `metadata_write::iptc_filtered` is still the master copy of the 8BIM walk that
   `file_info_legacy.blood` has.
 - **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
   (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
@@ -198,6 +198,31 @@ phases take, and the times. Since:
   - Time against Rust, best of 9: a pipeline prepared 1.13 (0.8 ms, where 4.1 left it at 3.2), the precision check 0.95, a profile parsed
     1.25 (5 µs), a link baked 1.35 (2 ms), an abstract 1.23 (8 ms); one colour 3.2 (0.09 µs), as the continuous encoder now
     crosses for each.
+
+- 4.3, XMP and metadata reading: `xmp_rdf`, `metadata_xmp`, `metadata_xmp_extended`, `metadata_xmp_split`, `metadata_tiff`, `metadata`,
+  `file_info`'s and `file_info_legacy`'s reading. With them what they call: `md5`, `metadata_write`'s JPEG segment, File Info's XMP
+  edit and its one writer of the `dc:` properties (a credit goes through both), and of `tiff_view` the pointers, the resolution and the
+  lens an EXIF block names. `png_declared`'s refusals are Blood's too. `xmp_rdf` and `metadata_xmp_extended` are Blood alone; no kernel
+  module among them, so the count stays 222, 204 of them an adapter.
+  - Still Rust in them: the types and the packets' memory; the inflating of a deflated PNG packet (`psd_zip`); the `tiff` crate's
+    encoder, which lays a relocated EXIF packet out, and the tree it writes; the `image` crate's `Orientation`; File Info's JSON, limits
+    and choice of packets. `Tiff`'s reads of a u16, a u32 and a scalar stay in both languages until `metadata_write` moves.
+  - No difference from Rust is excused, and no input was left out.
+  - For later batches: `metadata.crc32`, `metadata_write.jpeg_segment` and `md5.md5` are there for the writers; a scan's warnings are
+    `String`s now. Two walks are quadratic in Rust and stay so: an element that is never closed, searched for once an occurrence
+    (`metadata_xmp.element_value`), and a wrapper's declarations copied for each Description (bounded by the blob cap).
+  - Tested: `core/tests/blood_{xmp,metadata}.rs` in `suite_blood_2`: 360,000 packets and 300,000 runs of their pieces through every reader
+    and rewriter, nesting to 200,000, 10⁵ bindings, splits of 12,000 large packets, 360,000 JPEGs with their chunks in any order and
+    wrong in any number, 300,000 PNGs, 420,000 TIFFs, every tag in every directory, each file kind cut at every length, and each limit
+    from both sides (4,096 chunks, 16 MiB of each packet, 1,000 entries, a segment, a chunk).
+    `make gate`; and on the Release app the 11A export, production, export depth, CMYK export, TIFF pages, layered TIFF note, spot channel,
+    mode loss, untagged CMYK, duplicate, batch, action files, HDR merge, lens, LUT document colours, 16-bit, paths, Indexed, Bitmap,
+    Grayscale and Lab drives (Lab without its fixture checks), and the metadata probe with its RAW and HEIC opens. 11F (F36; its other
+    gates but F46 pass), 11D (D6), v1 formats and Duotone (the Bitmap sentence) fail at the checks the all-Rust app is known to fail, and
+    the Phase 3 drive at an Assign Profile answer that app gives too. The Lensfun drive did not run: its RAW files are absent.
+  - Time against Rust, best of 9: a small JPEG's walk 0.8, a small TIFF's 1.9 (1.6 µs), a 4 MB merge 0.4, an RDF scan 0.2 to 0.3, an
+    export's packet 0.03, a 1 MB split 0.9, MD5 1.2, CRC-32 3.4 (5 ms a MB), and so a PNG with a large packet 3.2.
+  - Peak memory at 16 MB packets: as Rust's or below, but for a split, 80 MB where Rust's was 74.
 
 ## Open, upstream
 
