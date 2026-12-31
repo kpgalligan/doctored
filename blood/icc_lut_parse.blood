@@ -1,0 +1,670 @@
+// What reads an ICC LUT profile's tables from its bytes, ported from `core/src/icc_lut.rs`, whose module doc says what is
+// modelled and what is refused, and in which order: the v2 `mft1`/`mft2` and v4 `mAB `/`mBA ` tag types as `icc_lut`'s one
+// staged pipeline.
+//
+// A PROFILE IS READ IN TWO PASSES, since the host allocates its tables and says so when it cannot. The first checks the whole
+// profile, takes the budget and leaves the records, each with where its samples are in the file; it refuses everything that is
+// ever refused. The host lends what `Totals` asks for, and `read` fills it.
+namespace doctored.icc_lut_parse
+
+/// The largest decoded CLUT a profile may carry, in bytes of `f32` samples.
+/// 64 MiB is four times the largest table Adobe ships (FOGRA39's 33³×4
+/// `mft1`, 2.2 MiB decoded) and still small enough that a crafted profile
+/// cannot make a proof allocate a gigabyte.
+const MAX_CLUT_BYTES: u64 = 64 << 20
+
+const TRUNCATED: str = "a colour table is truncated"
+const CURVE_TRUNCATED: str = "a colour table's curve is truncated"
+const MATRIX_TRUNCATED: str = "a colour table's matrix is truncated"
+const UNUSABLE_CURVE: str = "a colour table has an unusable curve"
+const TOO_FEW_POINTS: str = "a colour table has fewer than two grid points"
+
+/// The tables' signatures, device→PCS then PCS→device, and in each side by number.
+const TABLES: [[u8; 4]; 6] = [b"A2B0", b"A2B1", b"A2B2", b"B2A0", b"B2A1", b"B2A2"]
+
+/// The floating-point device→PCS tags, then the PCS→device ones, in the order they are probed.
+const D2B_TAGS: [str; 4] = ["D2B0", "D2B1", "D2B2", "D2B3"]
+const B2D_TAGS: [str; 4] = ["B2D0", "B2D1", "B2D2", "B2D3"]
+
+/// What a first pass has found so far.
+struct Reading {
+    stages: Vec<doctored.icc_lut.Stage>
+    curves: Vec<doctored.icc_transform.Curve>
+    /// The curves' samples and the CLUTs' asked for so far.
+    tones: u64
+    samples: u64
+    /// The CLUT bytes still allowed.
+    budget: u64
+}
+
+fn reading() -> Reading { Reading { stages: [], curves: [], tones: 0, samples: 0, budget: MAX_CLUT_BYTES } }
+
+/// The one table asked for, its file's bytes and where among them its data lies.
+@derive(Copy)
+struct Request {
+    inputs: u64
+    outputs: u64
+    pcs: doctored.icc_lut.PcsSpace
+    from_pcs: bool
+    /// Where the table's data starts in the file.
+    base: u64
+}
+
+fn blank(kind: u32) -> doctored.icc_lut.Stage {
+    doctored.icc_lut.Stage {
+        kind,
+        first: 0,
+        count: 0,
+        inputs: 0,
+        outputs: 0,
+        width: 0,
+        grid: [0, 0, 0, 0],
+        at: 0,
+        len: 0,
+        from: 0,
+        matrix: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    }
+}
+
+fn matrix_stage(m: [f64; 12]) -> doctored.icc_lut.Stage {
+    let made = blank(doctored.icc_lut.MATRIX)
+    made.matrix = m
+    made
+}
+
+/// Keeps `curves` and answers their stage.
+fn Reading.curves(mut r: Reading, curves: Vec<doctored.icc_transform.Curve>) -> doctored.icc_lut.Stage {
+    let made = blank(doctored.icc_lut.CURVES)
+    made.first = r.curves.len().to_u32()
+    made.count = curves.len().to_u32()
+    for curve in curves {
+        let kept = curve.clone()
+        if kept.kind == doctored.icc_transform.SAMPLED {
+            kept.at = r.tones
+            r.tones += kept.len
+        }
+        r.curves.push(kept)
+    }
+    made
+}
+
+/// The CLUT of `grid` whose samples, `count` of `width` bytes, are at `from` in the file, once the budget has it.
+fn Reading.clut(mut r: Reading, asked: Request, grid: [u32; 4], width: u64, from: u64, count: u64)
+    -> doctored.icc_lut.Stage
+{
+    let made = blank(doctored.icc_lut.CLUT)
+    made.inputs = asked.inputs.to_u32()
+    made.outputs = asked.outputs.to_u32()
+    made.grid = grid
+    made.width = width.to_u32()
+    made.from = from
+    made.at = r.samples
+    made.len = count
+    r.samples += count
+    made
+}
+
+fn Reading.charge(mut r: Reading, bytes: u64) fails { doctored.refusal.Refused } {
+    if bytes > r.budget {
+        fail doctored.refusal.Refused {
+            why: "the profile's colour tables exceed the ${MAX_CLUT_BYTES >> 20} MiB limit",
+        }
+    }
+    r.budget -= bytes
+}
+
+/// Whether the file has `count` samples of `width` bytes at `at`.
+fn holds(data: [u8], at: u64, count: u64, width: u64) fails { doctored.refusal.Refused } {
+    // At most 2^34 samples of two bytes past a u32: no sum here wraps.
+    if at + count * width > data.len() { fail doctored.refusal.Refused { why: TRUNCATED.clone() } }
+}
+
+fn byte(data: [u8], at: u64) -> u64 fails { doctored.refusal.Refused } {
+    if at >= data.len() { fail doctored.refusal.Refused { why: TRUNCATED.clone() } }
+    data[at].to_u64()
+}
+
+/// Both channel counts a table declares, against what the DIRECTION requires; a table that declares different counts is refused
+/// rather than reinterpreted.
+fn declared(data: [u8], asked: Request) fails { doctored.refusal.Refused } {
+    let inputs = byte(data, 8)?
+    let outputs = byte(data, 9)?
+    if inputs != asked.inputs || outputs != asked.outputs {
+        fail doctored.refusal.Refused {
+            why: "a colour table declares $inputs inputs and $outputs outputs where ${asked.inputs} and ${asked.outputs} were expected",
+        }
+    }
+}
+
+/// Dispatches on the tag's own type signature.
+fn Reading.table(mut r: Reading, data: [u8], asked: Request) -> doctored.icc_lut.Table
+    fails { doctored.refusal.Refused }
+{
+    if doctored.icc.starts(data, b"mft1") { return r.mft(data, asked, 1)? }
+    if doctored.icc.starts(data, b"mft2") { return r.mft(data, asked, 2)? }
+    if doctored.icc.starts(data, b"mAB ") { return r.mab(data, asked, false)? }
+    if doctored.icc.starts(data, b"mBA ") { return r.mab(data, asked, true)? }
+    // ICC v4 allows the `mpet` (multiProcessElements) type only in the
+    // floating-point D2Bx/B2Dx tags; an `mpet`-typed A2Bx/B2Ax is a
+    // non-conformant or iccMAX profile, which lcms refuses too.
+    if doctored.icc.starts(data, b"mpet") {
+        fail doctored.refusal.Refused { why: "a multiProcessElements tag is not supported" }
+    }
+    if data.len() < 4 { fail doctored.refusal.Refused { why: TRUNCATED.clone() } }
+    let kind = doctored.refusal.signature(data[0..4])
+    fail doctored.refusal.Refused { why: "the \"$kind\" table type is not supported" }
+}
+
+/// Keeps `stages`, one table's in their order.
+fn Reading.finish(
+    mut r: Reading,
+    asked: Request,
+    move stages: Vec<doctored.icc_lut.Stage>,
+    pcs: doctored.icc_lut.PcsEncoding,
+) -> doctored.icc_lut.Table {
+    let made = doctored.icc_lut.Table {
+        first: r.stages.len().to_u32(),
+        count: stages.len().to_u32(),
+        inputs: asked.inputs.to_u32(),
+        outputs: asked.outputs.to_u32(),
+        pcs: pcs.code(),
+        present: 1,
+    }
+    for stage in stages { r.stages.push(stage.clone()) }
+    made
+}
+
+/// `lut8Type` and `lut16Type`: matrix (XYZ input only), input tables, CLUT,
+/// output tables, in that order.
+fn Reading.mft(mut r: Reading, data: [u8], asked: Request, width: u64) -> doctored.icc_lut.Table
+    fails { doctored.refusal.Refused }
+{
+    // The grid byte is read before the two counts are looked at, so a tag cut at it is truncated.
+    byte(data, 10)?
+    declared(data, asked)?
+    let grid = byte(data, 10)?
+    if grid < 2 { fail doctored.refusal.Refused { why: TOO_FEW_POINTS.clone() } }
+    let stages: Vec<doctored.icc_lut.Stage> = []
+    // The 3x3 matrix applies only when the table's INPUT is PCS XYZ; every
+    // other profile writes the identity there and the ICC spec requires it.
+    if asked.from_pcs && asked.pcs == .Xyz {
+        if mft_matrix(data)? is .Some(m) { stages.push(matrix_stage(m)) }
+    }
+    let entries_in: u64 = 256
+    let entries_out: u64 = 256
+    let at: u64 = 48
+    if width == 2 {
+        entries_in = doctored.refusal.given(doctored.icc.be_u16(data, 48), TRUNCATED)?.to_u64()
+        entries_out = doctored.refusal.given(doctored.icc.be_u16(data, 50), TRUNCATED)?.to_u64()
+        if entries_in < 2 || entries_in > 4096 || entries_out < 2 || entries_out > 4096 {
+            fail doctored.refusal.Refused { why: "a colour table has an unusable tone-curve length" }
+        }
+        at = 52
+    }
+    let curves = read_tables(data, asked.base, at, asked.inputs, entries_in, width)?
+    stages.push(r.curves(curves))
+    at += asked.inputs * entries_in * width
+    // 255⁴ of 4 channels at most, so no product of these wraps.
+    let samples = asked.outputs
+    for _ in 0..asked.inputs { samples *= grid }
+    r.charge(samples * 4)?
+    holds(data, at, samples, width)?
+    let g = grid.to_u32()
+    let points: [u32; 4] = [g, g, g, if asked.inputs == 4 { g } else { 0 }]
+    stages.push(r.clut(asked, points, width, asked.base + at, samples))
+    at += samples * width
+    let after = read_tables(data, asked.base, at, asked.outputs, entries_out, width)?
+    stages.push(r.curves(after))
+    r.finish(asked, move stages, mft_encoding(asked.pcs, width))
+}
+
+/// A `lut8`/`lut16` table's 3×3 matrix (no offsets), or `None` when it is
+/// the identity — which every table whose input is not PCS XYZ must carry.
+fn mft_matrix(data: [u8]) -> Option<[f64; 12]> fails { doctored.refusal.Refused } {
+    let m: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let identity = true
+    for i in 0..9 {
+        m[i] = doctored.refusal.given(doctored.icc.s15(data, 12 + 4 * i), MATRIX_TRUNCATED)?
+        let target: f64 = if i % 4 == 0 { 1.0 } else { 0.0 }
+        if m[i] != target { identity = false }
+    }
+    if identity { .None } else { .Some(m) }
+}
+
+/// The module doc's encoding table, as a function.
+fn mft_encoding(pcs: doctored.icc_lut.PcsSpace, width: u64) -> doctored.icc_lut.PcsEncoding {
+    if pcs == .Xyz { return .Xyz }
+    if width == 1 { .LabModern } else { .LabLegacy16 }
+}
+
+/// `count` uniformly sampled tone curves of `entries` samples each, as
+/// sampled curves so the shared evaluator interpolates them.
+fn read_tables(data: [u8], base: u64, start: u64, count: u64, entries: u64, width: u64)
+    -> Vec<doctored.icc_transform.Curve>
+    fails { doctored.refusal.Refused }
+{
+    holds(data, start, count * entries, width)?
+    let curves: Vec<doctored.icc_transform.Curve> = []
+    for i in 0..count {
+        let from = base + start + i * entries * width
+        curves.push(doctored.icc_transform.sampled(from, entries, width.to_u32(), false))
+    }
+    curves
+}
+
+/// `lutAtoBType` / `lutBtoAType`. The five offsets are identical in both; only
+/// the ORDER the elements run in differs — A → CLUT → M → matrix → B for
+/// A-to-B, and B → matrix → M → CLUT → A for B-to-A.
+fn Reading.mab(mut r: Reading, data: [u8], asked: Request, reversed: bool) -> doctored.icc_lut.Table
+    fails { doctored.refusal.Refused }
+{
+    if reversed != asked.from_pcs {
+        fail doctored.refusal.Refused { why: "a colour table runs in the wrong direction" }
+    }
+    declared(data, asked)?
+    let b_at = doctored.refusal.given(doctored.icc.be_u32(data, 12), TRUNCATED)?.to_u64()
+    let matrix_at = doctored.refusal.given(doctored.icc.be_u32(data, 16), TRUNCATED)?.to_u64()
+    let m_at = doctored.refusal.given(doctored.icc.be_u32(data, 20), TRUNCATED)?.to_u64()
+    let clut_at = doctored.refusal.given(doctored.icc.be_u32(data, 24), TRUNCATED)?.to_u64()
+    let a_at = doctored.refusal.given(doctored.icc.be_u32(data, 28), TRUNCATED)?.to_u64()
+
+    // In `mAB ` the A curves take the INPUT channels and the B curves the
+    // output ones; in `mBA ` it is the other way round.
+    let a_count = if reversed { asked.outputs } else { asked.inputs }
+    let b_count = if reversed { asked.inputs } else { asked.outputs }
+    // M curves sit next to the matrix, which is 3x3: three of them.
+    let a = read_curve_run(data, asked.base, a_at, a_count)?
+    let b = read_curve_run(data, asked.base, b_at, b_count)?
+    let m = read_curve_run(data, asked.base, m_at, 3)?
+    let matrix: Option<[f64; 12]> = .None
+    if matrix_at != 0 {
+        let values: [f64; 12] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for i in 0..12 {
+            values[i] = doctored.refusal.given(doctored.icc.s15(data, matrix_at + 4 * i), MATRIX_TRUNCATED)?
+        }
+        matrix = .Some(values)
+    }
+    // In both directions the CLUT takes the tag's inputs and produces its
+    // outputs: `mAB ` runs A → CLUT → M, `mBA ` runs M → CLUT → A, and the
+    // element between the curves is the same table shape either way.
+    let clut: Option<doctored.icc_lut.Stage> = .None
+    if clut_at != 0 { clut = .Some(r.read_clut(data, asked, clut_at)?) }
+    if matrix.is_some() && m.is_none() {
+        fail doctored.refusal.Refused { why: "a colour table has a matrix without its M curves" }
+    }
+    if clut.is_none() && b.is_none() {
+        fail doctored.refusal.Refused { why: "a colour table carries no usable element" }
+    }
+
+    let stages: Vec<doctored.icc_lut.Stage> = []
+    if reversed {
+        if b is .Some(curves) { stages.push(r.curves(curves)) }
+        if matrix is .Some(values) { stages.push(matrix_stage(values)) }
+        if m is .Some(curves) { stages.push(r.curves(curves)) }
+        if clut is .Some(stage) { stages.push(stage.clone()) }
+        if a is .Some(curves) { stages.push(r.curves(curves)) }
+    } else {
+        if a is .Some(curves) { stages.push(r.curves(curves)) }
+        if clut is .Some(stage) { stages.push(stage.clone()) }
+        if m is .Some(curves) { stages.push(r.curves(curves)) }
+        if matrix is .Some(values) { stages.push(matrix_stage(values)) }
+        if b is .Some(curves) { stages.push(r.curves(curves)) }
+    }
+    // v4 `mAB `/`mBA ` use the MODERN Lab encoding (L* = 100 at 0xFFFF);
+    // an XYZ PCS is the same u1Fixed15 as everywhere else. Which of the
+    // two applies is the profile HEADER's question, not the tag's.
+    r.finish(asked, move stages, if asked.pcs == .Lab { .LabModern } else { .Xyz })
+}
+
+/// `count` consecutive `curv`/`para` tags, each padded to a 4-byte boundary.
+/// `None` when the offset is 0, which means the element is absent.
+fn read_curve_run(data: [u8], base: u64, at: u64, count: u64) -> Option<Vec<doctored.icc_transform.Curve>>
+    fails { doctored.refusal.Refused }
+{
+    if at == 0 { return .None }
+    let curves: Vec<doctored.icc_transform.Curve> = []
+    let cursor = at
+    for _ in 0..count {
+        let end = cursor + curve_length(data, cursor)?
+        if end > data.len() { fail doctored.refusal.Refused { why: CURVE_TRUNCATED.clone() } }
+        let made = doctored.icc.curve(data[cursor..end], base + cursor)
+        curves.push(doctored.refusal.given(made, UNUSABLE_CURVE)?)
+        cursor = end + doctored.tiff_layers.padding(end)
+    }
+    .Some(curves)
+}
+
+/// The byte length of one `curv`/`para` element, before its 4-byte padding.
+fn curve_length(data: [u8], at: u64) -> u64 fails { doctored.refusal.Refused } {
+    if at + 4 > data.len() { fail doctored.refusal.Refused { why: UNUSABLE_CURVE.clone() } }
+    if doctored.icc.starts(data[at..at + 4], b"curv") {
+        let count = doctored.refusal.given(doctored.icc.be_u32(data, at + 8), CURVE_TRUNCATED)?
+        // A u32 of two bytes each: it cannot wrap.
+        return 12 + 2 * count.to_u64()
+    }
+    if doctored.icc.starts(data[at..at + 4], b"para") {
+        let kind = doctored.refusal.given(doctored.icc.be_u16(data, at + 8), CURVE_TRUNCATED)?
+        let unknown = "a colour table has an unknown parametric curve"
+        return 12 + 4 * doctored.refusal.given(doctored.icc.parameters(kind), unknown)?
+    }
+    fail doctored.refusal.Refused { why: UNUSABLE_CURVE.clone() }
+}
+
+/// The `mAB `/`mBA ` CLUT element: up to 16 per-axis grid counts, a precision
+/// byte, then the samples.
+fn Reading.read_clut(mut r: Reading, data: [u8], asked: Request, at: u64) -> doctored.icc_lut.Stage
+    fails { doctored.refusal.Refused }
+{
+    if at + 20 > data.len() { fail doctored.refusal.Refused { why: "a colour table's CLUT is truncated" } }
+    let grid: [u32; 4] = [0, 0, 0, 0]
+    // 255⁴ of 4 channels at most, so it cannot wrap.
+    let samples = asked.outputs
+    for axis in 0..asked.inputs {
+        let points = data[at + axis].to_u32()
+        if points < 2 { fail doctored.refusal.Refused { why: TOO_FEW_POINTS.clone() } }
+        samples *= points.to_u64()
+        grid[axis] = points
+    }
+    let width = data[at + 16].to_u64()
+    if width != 1 && width != 2 {
+        fail doctored.refusal.Refused { why: "a CLUT precision of $width bytes is not supported" }
+    }
+    r.charge(samples * 4)?
+    holds(data, at + 20, samples, width)?
+    r.clut(asked, grid, width, asked.base + at + 20, samples)
+}
+
+// ------------------------------------------------------------- the profile --
+
+/// Checks any ICC profile as a proofing model. The refusal names the element
+/// that made it impossible — the sentence a host shows beside the file it
+/// chose.
+fn profile(bytes: [u8], mut r: Reading) -> doctored.icc_lut.Facts fails { doctored.refusal.Refused } {
+    let end = doctored.refusal.given(doctored.icc.header_end(bytes), "the file is not an ICC profile")?
+    // Class before data space: a named-colour, device-link or abstract
+    // profile is refused for what it IS, whatever colour space its header
+    // happens to name (an abstract profile's is Lab, which would
+    // otherwise be reported as an unsupported device space).
+    let class = bytes[12..16]
+    if !doctored.icc.is_pixel_class(bytes) {
+        fail doctored.refusal.Refused {
+            why: if doctored.icc.starts(class, b"nmcl") {
+                "a named-colour profile (nmcl) is a list of colours, not a colour space"
+            } else if doctored.icc.starts(class, b"link") {
+                "a device-link profile (link) describes a transform, not a colour space"
+            } else if doctored.icc.starts(class, b"abst") {
+                "an abstract profile (abst) describes a transform, not a colour space"
+            } else {
+                let name = doctored.refusal.signature(class)
+                "the profile class \"$name\" is not supported"
+            },
+        }
+    }
+    let space = bytes[16..20]
+    let device: doctored.icc_lut.DeviceSpace = if doctored.icc.starts(space, b"RGB ") {
+        .Rgb
+    } else if doctored.icc.starts(space, b"GRAY") {
+        .Gray
+    } else if doctored.icc.starts(space, b"CMYK") {
+        .Cmyk
+    } else {
+        fail doctored.refusal.Refused { why: unmodelled_space_refusal(space) }
+    }
+    let pcs: doctored.icc_lut.PcsSpace = if doctored.icc.starts(bytes[20..24], b"Lab ") {
+        .Lab
+    } else if doctored.icc.starts(bytes[20..24], b"XYZ ") {
+        .Xyz
+    } else {
+        let name = doctored.refusal.signature(bytes[20..24])
+        fail doctored.refusal.Refused { why: "a profile connection space of \"$name\" is not supported" }
+    }
+    let white: Option<[f64; 3]> = .None
+    if doctored.icc.tag(bytes, end, b"wtpt") is .Some(at) { white = doctored.icc.xyz(bytes[at.at..at.at + at.len]) }
+    let absent = doctored.icc_lut.Table { first: 0, count: 0, inputs: 0, outputs: 0, pcs: 0, present: 0 }
+    let made = doctored.icc_lut.Facts {
+        tables: [absent, absent, absent, absent, absent, absent],
+        media_white: white ?? doctored.icc_lut.D50,
+        device: device.code(),
+        pcs: pcs.code(),
+        gray: 0,
+        major_version: bytes[8].to_u32(),
+        output_class: if doctored.icc.starts(class, b"prtr") { 1 } else { 0 },
+        unused: 0,
+    }
+    if device == .Gray {
+        let gray: Option<doctored.icc_transform.Curve> = .None
+        if doctored.icc.tag(bytes, end, b"kTRC") is .Some(at) {
+            gray = doctored.icc.curve(bytes[at.at..at.at + at.len], at.at)
+        }
+        let curve = doctored.refusal.given(move gray, "a grey profile without a kTRC curve is not supported")?
+        r.curves([curve])
+        made.gray = 1
+        return made
+    }
+    for table in 0..3 {
+        for side in 0..2 {
+            let slot = 3 * side + table
+            let .Some(at) = doctored.icc.tag(bytes, end, TABLES[slot]) else { continue }
+            let from_pcs = side == 1
+            made.tables[slot] = r.table(bytes[at.at..at.at + at.len], Request {
+                inputs: if from_pcs { 3 } else { device.channels() },
+                outputs: if from_pcs { device.channels() } else { 3 },
+                pcs,
+                from_pcs,
+                base: at.at,
+            })?
+        }
+    }
+    if !made.can_decode() && !made.can_encode() {
+        fail doctored.refusal.Refused { why: missing_table_refusal(bytes, end) }
+    }
+    made
+}
+
+/// Why a pixel-class profile's data colour space is not one this build
+/// models. An `nCLR` separation space (`2CLR`..`FCLR`, `n` a hex digit) is
+/// named by its colourant count; anything else by its signature.
+fn unmodelled_space_refusal(space: [u8]) -> str {
+    let sig = doctored.refusal.signature(space)
+    let d = space[0]
+    if doctored.tiff_layers.same(space[1..4], b"CLR") {
+        let n: u8 = if d >= '2' && d <= '9' { d - '0' } else if d >= 'A' && d <= 'F' { d - 'A' + 10 } else { 0 }
+        if n != 0 {
+            return "a $n-colour ($sig) device space is not supported; this build reads RGB, Gray and CMYK"
+        }
+    }
+    "a $sig device space is not supported; this build reads RGB, Gray and CMYK"
+}
+
+/// Why a profile with no usable A2B/B2A table cannot be read. It names the
+/// element rather than saying "unsupported": the families below are the
+/// documented Phase 11C boundary. Shared by `profile` and the
+/// Color Lookup profile reader (`icc_lookup`). The probe walks every
+/// floating-point `D2B0..D2B3` then `B2D0..B2D3` tag and names the first it
+/// finds; a named-colour profile never reaches here (its class is refused
+/// first), and an `mpet`-TYPED `A2Bx`/`B2Ax` is refused by `Reading.table`.
+fn missing_table_refusal(bytes: [u8], end: u64) -> str {
+    let found = floating_point_tag(bytes, end, D2B_TAGS)
+    if found.is_none() { found = floating_point_tag(bytes, end, B2D_TAGS) }
+    match found {
+        .Some(name) => "a floating-point $name element is not supported",
+        .None => "the profile carries no A2B or B2A table",
+    }
+}
+
+/// First of `tags` present, by tag name.
+fn floating_point_tag(bytes: [u8], end: u64, tags: [str; 4]) -> Option<str> {
+    for name in tags {
+        let sig = std.bytes.of_str(name)
+        if doctored.icc.tag(bytes, end, [sig[0], sig[1], sig[2], sig[3]]).is_some() { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// Why this profile cannot be proofed through: `None` exactly when it `can_decode` and `can_encode`.
+/// The missing direction is named (decode first), plus its floating-point
+/// twin when `bytes` — what this profile was parsed from — carries one.
+fn proof_refusal(facts: doctored.icc_lut.Facts, bytes: [u8]) -> Option<str> {
+    if facts.can_decode() && facts.can_encode() { return .None }
+    let to_pcs = !facts.can_decode()
+    let missing = if to_pcs {
+        "it has no A2B (device-to-PCS) table"
+    } else {
+        "it has no B2A (PCS-to-device) table"
+    }
+    let .Some(end) = doctored.icc.header_end(bytes) else { return .Some(missing) }
+    match floating_point_tag(bytes, end, if to_pcs { D2B_TAGS } else { B2D_TAGS }) {
+        .Some(tag) => .Some("$missing; its $tag is floating-point, which this build does not read"),
+        .None => .Some(missing),
+    }
+}
+
+/// One 3-in, 3-out `A2B` table read on its own, outside any
+/// profile: a device link's or an abstract profile's `A2B0`
+/// (`icc_lookup`). Parsed in the device→PCS direction under a fresh
+/// `MAX_CLUT_BYTES` budget; `pcs` sets only how the output side is
+/// encoded (`Table.pcs`), which a device link never reads.
+fn transform_table(data: [u8], pcs: doctored.icc_lut.PcsSpace, mut r: Reading) -> doctored.icc_lut.Table
+    fails { doctored.refusal.Refused }
+{
+    r.table(data, Request { inputs: 3, outputs: 3, pcs, from_pcs: false, base: 0 })?
+}
+
+/// An ABSTRACT profile's `A2B0` (`icc_lookup`), whose two sides are
+/// both PCS: `input` is the header's data colour space and `output` its PCS,
+/// each Lab or XYZ. Returns the pipeline, whose `pcs` is the
+/// OUTPUT side's encoding, and the INPUT side's encoding, which the caller
+/// encodes each node with before `Table.eval`. The encodings follow
+/// the module doc's table on each side. A `lut8`/`lut16` table's 3×3 matrix
+/// applies iff `input` is XYZ — the same rule the
+/// PCS→device parse applies, since the matrix sits on the table's input
+/// side whichever direction the profile runs.
+fn abstract_table(
+    data: [u8],
+    input: doctored.icc_lut.PcsSpace,
+    output: doctored.icc_lut.PcsSpace,
+    mut r: Reading,
+) -> (doctored.icc_lut.Table, doctored.icc_lut.PcsEncoding) fails { doctored.refusal.Refused } {
+    let table = transform_table(data, output, mut r)?
+    let width: u64 = if doctored.icc.starts(data, b"mft1") {
+        1
+    } else if doctored.icc.starts(data, b"mft2") {
+        2
+    } else {
+        // `mAB `: the v4 encodings, as `mab` sets the output side's.
+        return (table, if input == .Lab { .LabModern } else { .Xyz })
+    }
+    if input == .Xyz {
+        if mft_matrix(data)? is .Some(m) {
+            let after = std.mem.take(mut r.stages)
+            r.stages.push(matrix_stage(m))
+            for stage in after { r.stages.push(stage.clone()) }
+            table.count += 1
+        }
+    }
+    (table, mft_encoding(input, width))
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_lut.rs`. Each answers 1; a trap answers 0, a refusal `refusal.told`'s.
+
+/// `stages` and `curves` take the most a profile holds; `totals` is how many stages, curves, curve samples and CLUT samples
+/// there are.
+fn Reading.lay(
+    r: Reading,
+    mut stages: [doctored.icc_lut.Stage],
+    mut curves: [doctored.icc_transform.Curve],
+    mut totals: [u64],
+) {
+    for i in 0..r.stages.len() { stages[i] = r.stages[i].clone() }
+    for i in 0..r.curves.len() { curves[i] = r.curves[i].clone() }
+    totals[0] = r.stages.len()
+    totals[1] = r.curves.len()
+    totals[2] = r.tones
+    totals[3] = r.samples
+}
+
+@export("drb_icc_profile")
+pub fn export_profile(
+    bytes: [u8],
+    mut facts: [doctored.icc_lut.Facts],
+    mut stages: [doctored.icc_lut.Stage],
+    mut curves: [doctored.icc_transform.Curve],
+    mut totals: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let r = reading()
+    try {
+        facts[0] = profile(bytes, mut r)?
+    } catch { doctored.refusal.Refused { why } => return doctored.refusal.told(refusal, why) }
+    r.lay(mut stages, mut curves, mut totals)
+    1
+}
+
+/// A device link's `A2B0`, `spaces` its output's PCS, or an abstract profile's, `spaces` that and its input's; `input_encoding` is
+/// the abstract's.
+@export("drb_icc_lone_table")
+pub fn export_lone_table(
+    data: [u8],
+    spaces: [u32],
+    mut table: [doctored.icc_lut.Table],
+    mut input_encoding: u32,
+    mut stages: [doctored.icc_lut.Stage],
+    mut curves: [doctored.icc_transform.Curve],
+    mut totals: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let r = reading()
+    let output = doctored.icc_lut.PcsSpace.from_code(spaces[0])
+    try {
+        if spaces.len() == 1 {
+            table[0] = transform_table(data, output, mut r)?
+        } else {
+            let made = abstract_table(data, doctored.icc_lut.PcsSpace.from_code(spaces[1]), output, mut r)?
+            table[0] = made.0
+            input_encoding = made.1.code()
+        }
+    } catch { doctored.refusal.Refused { why } => return doctored.refusal.told(refusal, why) }
+    r.lay(mut stages, mut curves, mut totals)
+    1
+}
+
+/// The second pass: the samples of what a first pass of the same `bytes` found.
+@export("drb_icc_read_tables")
+pub fn export_read(
+    bytes: [u8],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    mut tones: [u16],
+    mut samples: [f32],
+) -> i32 {
+    for curve in curves {
+        if curve.kind == doctored.icc_transform.SAMPLED {
+            doctored.icc_transform.read_tones(bytes, curve, mut tones[curve.at..curve.at + curve.len])
+        }
+    }
+    for stage in stages {
+        let width = stage.width.to_u64()
+        for i in 0..stage.len {
+            samples[stage.at + i] = doctored.icc_transform.sample(bytes, stage.from + i * width, width).to_f32()
+        }
+    }
+    1
+}
+
+/// Refuses with `missing_table_refusal` of a profile whose bytes end at `end`.
+@export("drb_icc_missing_table")
+pub fn export_missing_table(bytes: [u8], end: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.told(refusal, missing_table_refusal(bytes, end))
+}
+
+/// Refuses with `proof_refusal`, or answers 1 when there is none.
+@export("drb_icc_proof_refusal")
+pub fn export_proof_refusal(facts: [doctored.icc_lut.Facts], bytes: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    match proof_refusal(facts[0], bytes) {
+        .Some(why) => doctored.refusal.told(refusal, why),
+        .None => 1,
+    }
+}

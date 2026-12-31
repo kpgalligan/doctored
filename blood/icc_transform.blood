@@ -1,6 +1,242 @@
-// The matrix arithmetic of a matrix/TRC profile's columns, ported from `core/src/icc_transform.rs`. The profiles, their
-// curves and the conversions are there; the way back from the PCS is `icc_lut.pcs_to_linear`.
+// The ICC matrix/TRC NUMERICS, ported from `core/src/icc_transform.rs`, whose module doc has the pipeline and why it is
+// shaped this way: the one tone-curve evaluator, the matrices of a profile's columns, the equivalence of two profiles, and
+// the 8-bit transform between two of them with its threshold encode. The models that own the curves are there; the way back
+// from the PCS is `icc_lut.pcs_to_linear`.
+//
+// A CURVE CROSSES as a `Curve` record and its samples: `at` and `len` cut them out of the u16 lent beside it.
 namespace doctored.icc_transform
+
+/// How far the COMBINED matrix `inv(b) · a` may sit from the identity, in
+/// any entry, for two profiles to count as the same colour space.
+///
+/// 5e-4, and the number is measured rather than chosen. macOS's shipped
+/// `sRGB Profile.icc` — the HP/IEC profile Photoshop, GIMP and most cameras
+/// embed — has `bXYZ.Z = 0.714096` against this build's `0.713928`, an
+/// ENTRYWISE gap of 1.83e-4; an entrywise 1e-4 tolerance would therefore
+/// reject the world's most common tagged file, making every open of one a
+/// full-image transform with an extra ±1 requantization and making
+/// `convert_to_profile` to the built-in sRGB always report a change. The
+/// COMBINED matrix for that same pair deviates from the identity by only
+/// 2.585e-4, so comparing the combination — which is what a conversion would
+/// actually apply — takes the "nothing would change" branch, which is the
+/// right answer.
+///
+/// 5e-4 is far below one 8-bit code: the induced encoded error is bounded by
+/// `d(encode)/d(lin) · lin · tol ≤ 0.44 · 5e-4 ≈ 0.06 code` above the toe,
+/// and smaller still inside it where `lin` itself is tiny.
+const MATRIX_TOL: f64 = 5e-4
+
+/// How far two tone curves may differ, at any of 256 evenly spaced inputs,
+/// for two profiles to count as the same colour space. One part in 10 000 is
+/// a quarter of an 8-bit code at the steepest point of the sRGB curve.
+const TRC_TOL: f64 = 1e-4
+
+/// The kinds of a `Curve`, `icc_transform::Curve`'s variants in their order.
+/// `curv` with a count of 0 — the linear curve.
+const IDENTITY: u32 = 0
+/// `curv` with a count of 1: the single u8Fixed8 entry is a gamma
+/// exponent (`raw / 256`), `p[0]`. A non-positive exponent is degraded to
+/// `IDENTITY` at parse time.
+const GAMMA: u32 = 1
+/// `curv` with a count above 1: a table sampled uniformly over [0, 1]
+/// with 16-bit outputs, linearly interpolated over `n - 1` intervals.
+/// Monotonized by a running maximum at parse time, so the threshold
+/// search's precondition holds for any input file.
+pub const SAMPLED: u32 = 2
+/// `para`, function types 0 to 4, `p` its g, a, b, c, d, e and f with the unused ones zero.
+const PARA: u32 = 3
+
+/// One tone reproduction curve, in the four shapes ICC `curv` and `para`
+/// tags express. Every kind maps [0, 1] → [0, 1] through
+/// `eval`, which is the ONE evaluator: nothing in this package
+/// inverts a curve (see the module doc).
+@repr(C)
+pub struct Curve {
+    pub kind: u32
+    /// A `para`'s function type.
+    pub function: u32
+    pub p: [f64; 7]
+    /// Where its samples lie among the u16 lent with it, and how many they are.
+    pub at: u64
+    pub len: u64
+    /// Where the file has them, until `read_tones` has read them: their offset, the bytes of each, and 1 when they are
+    /// monotonized.
+    pub from: u64
+    pub width: u32
+    pub rising: u32
+}
+
+fn shape(kind: u32, function: u32, p: [f64; 7]) -> Curve {
+    Curve { kind, function, p, at: 0, len: 0, from: 0, width: 0, rising: 0 }
+}
+
+pub fn identity() -> Curve { shape(IDENTITY, 0, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+pub fn gamma(g: f64) -> Curve { shape(GAMMA, 0, [g, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+pub fn parametric(function: u32, p: [f64; 7]) -> Curve { shape(PARA, function, p) }
+
+/// `len` samples of `width` bytes at `from` in the file.
+pub fn sampled(from: u64, len: u64, width: u32, rising: bool) -> Curve {
+    let made = shape(SAMPLED, 0, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    made.from = from
+    made.len = len
+    made.width = width
+    made.rising = if rising { 1 } else { 0 }
+    made
+}
+
+/// A stored sample of 1 or 2 bytes in [0, 1]; the caller knows the file holds it.
+pub fn sample(bytes: [u8], at: u64, width: u64) -> f64 {
+    if width == 1 {
+        bytes[at].to_f64() / 255.0
+    } else {
+        doctored.tiff_directory.u16_of(true, bytes[at..at + 2]).to_f64() / 65535.0
+    }
+}
+
+/// A sampled curve's table, from where the file has it.
+pub fn read_tones(bytes: [u8], curve: Curve, mut out: [u16]) {
+    let width = curve.width.to_u64()
+    let run: u16 = 0
+    for i in 0..curve.len {
+        let v = (sample(bytes, curve.from + i * width, width) * 65535.0).round().to_u16()
+        run = if curve.rising == 1 && run > v { run } else { v }
+        out[i] = run
+    }
+}
+
+/// The curve at `x`, clamped into [0, 1] on both sides, `table` its samples. A parameter set
+/// that produces a non-finite result (a negative base under a fractional
+/// exponent, a zero base under a negative one) yields 0 rather than a
+/// NaN that would poison the matrix.
+pub fn eval(curve: Curve, table: [u16], x: f64) -> f64 needs { doctored.libm.Libm } {
+    unit(raw_eval(curve, table, unit(x)))
+}
+
+/// `v` in [0, 1], and 0 for what is not finite.
+pub fn unit(v: f64) -> f64 { if v.is_finite() { std.f64.clamp(v, 0.0, 1.0) } else { 0.0 } }
+
+// One formula implementation for legacy defensive evaluation and strict
+// typed validation. The public byte result policy remains unchanged.
+fn raw_eval(curve: Curve, table: [u16], x: f64) -> f64 needs { doctored.libm.Libm } {
+    let g = curve.p[0]
+    let a = curve.p[1]
+    let b = curve.p[2]
+    let c = curve.p[3]
+    let d = curve.p[4]
+    if curve.kind == IDENTITY { return x }
+    if curve.kind == GAMMA { return if g > 0.0 { doctored.libm.Libm.pow(x, g) } else { x } }
+    if curve.kind == SAMPLED {
+        let n = table.len()
+        // Guarded at parse time; defensive, and linear is the
+        // only honest reading of a table with no interval.
+        if n < 2 { return x }
+        let pos = x * (n - 1).to_f64()
+        let i = pos.floor().to_u64()
+        if i >= n - 1 { return table[n - 1].to_f64() / 65535.0 }
+        let f = pos - i.to_f64()
+        return (table[i].to_f64() * (1.0 - f) + table[i + 1].to_f64() * f) / 65535.0
+    }
+    // The ICC parametricCurveType formulas, one per function type.
+    match curve.function {
+        0 => pow(x, g),
+        1 => if a != 0.0 && x >= -b / a { pow(a * x + b, g) } else { 0.0 },
+        2 => if a != 0.0 && x >= -b / a { pow(a * x + b, g) + c } else { c },
+        3 => if x >= d { pow(a * x + b, g) } else { c * x },
+        _ => if x >= d { pow(a * x + b, g) + curve.p[5] } else { c * x + curve.p[6] },
+    }
+}
+
+/// True for a curve that is the identity on [0, 1]: `IDENTITY`, a `GAMMA` of 1,
+/// or a sampled table whose entry `k` is `round(65535·k/(len − 1))` (what a
+/// linear `mft1`/`mft2` input or output table decodes to). A parametric
+/// curve is never taken as linear.
+pub fn is_linear(curve: Curve, table: [u16]) -> bool {
+    if curve.kind == IDENTITY { return true }
+    if curve.kind == GAMMA { return curve.p[0] == 1.0 }
+    if curve.kind != SAMPLED || table.len() < 2 { return false }
+    let last = table.len() - 1
+    for k in 0..table.len() {
+        if table[k].to_u64() != (65535 * k * 2 + last) / (2 * last) { return false }
+    }
+    true
+}
+
+/// `base^exp` with a negative base read as 0 — the ICC formulas are only
+/// defined for a non-negative base, and `pow` would answer NaN.
+fn pow(base: f64, exp: f64) -> f64 needs { doctored.libm.Libm } {
+    if base <= 0.0 { 0.0 } else { doctored.libm.Libm.pow(base, exp) }
+}
+
+/// The pure power `document_v2` Exposure linearizes with when a curve is
+/// not itself one (rule Γ, `effective_gamma`): sRGB-shaped and
+/// sampled curves. 2.2, measured (#2, `scripts/photoshop-probe/
+/// stroke_exposure_578_take.py` take1): Photoshop's Exposure on sRGB (a
+/// sampled `curv`) and on Apple's Display P3 (an offset `para`, g 2.4) fits
+/// x^2.2 within 1.76 codes at 8 and 16 bits, where P3's own g (2.4) misses
+/// by 129 codes and its mid-grey exponent (2.224) by 65, both near a zero
+/// crossing; take2 (`stroke_exposure_578_take2.py`) confirms sRGB 8 and P3
+/// 16 within 1.01. In a profile whose curves FAIL the precision check, an
+/// offset `para` that is not sRGB-shaped takes `FAILING_OFFSET_CURVE_GAMMA`
+/// instead (`MatrixTrc::exposure_domain`); a passing one (ITU-2020) keeps
+/// this value. It is the class exponent: Exposure binds it on the 1/256 grid
+/// (563/256, `adjust_calibrated::grid_exponent`), and Vibrance reads it as
+/// it is.
+const OFFSET_CURVE_GAMMA: f64 = 2.2
+
+/// The pure power `document_v2` Exposure linearizes an offset `para` channel
+/// with (class O of `MatrixTrc::exposure_domain`) when the profile fails the
+/// precision check on a falling branch boundary: Apple's `ITU-709.icc` (g
+/// 2.222, b 0.090, a linear toe whose top lies above the power branch's
+/// start). 1.883, fitted on take1's 16-bit ITU-709 rows (#2,
+/// `scripts/photoshop-probe/stroke_exposure_578_take2.py`, grid 1.500 to
+/// 2.600 by worst code) BEFORE take2, which confirmed it within 1.0 code at
+/// 8 and 16 bits on four fresh parameter sets — where 2.2 misses by 114,
+/// the curve's own g by 116, its mid-grey exponent by 68 and the curve
+/// itself both ways by 57. Exposure binds it on the 1/256 grid (482/256,
+/// `adjust_calibrated::grid_exponent`); Vibrance reads it as it is.
+const FAILING_OFFSET_CURVE_GAMMA: f64 = 1.883
+
+/// Whether a `para`'s power term is not a pure power: b ≠ 0, or the added
+/// constant c (type 2) or e (type 4).
+fn is_offset(curve: Curve) -> bool {
+    curve.p[2] != 0.0 || (curve.function == 2 && curve.p[3] != 0.0)
+        || (curve.function >= 4 && curve.p[5] != 0.0)
+}
+
+
+fn effective_gamma(curve: Curve) -> f64 {
+    let g = curve.p[0]
+    let usable = g.is_finite() && g > 0.0
+    if curve.kind == IDENTITY { return 1.0 }
+    if curve.kind == GAMMA && usable { return g }
+    if curve.kind == PARA && usable && !is_offset(curve) { return g }
+    OFFSET_CURVE_GAMMA
+}
+
+/// Whether this is IEC 61966-2-1's sRGB curve as a `para` of type 3 or
+/// 4: each of (g, a, b, c, d) within 1e-3 of (2.4, 1/1.055,
+/// 0.055/1.055, 1/12.92, 0.04045) — Apple's Display P3 carries it.
+fn is_srgb_shaped(curve: Curve) -> bool {
+    let iec: [f64; 5] = [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045]
+    if curve.kind != PARA || !(curve.function is 3 | 4) { return false }
+    for i in 0..5 { if !((curve.p[i] - iec[i]).abs() <= 1e-3) { return false } }
+    true
+}
+
+/// The exponent of this channel's class in a profile that fails the
+/// precision check (`MatrixTrc::exposure_domain`): an offset `para`
+/// that is not sRGB-shaped (class O) → `FAILING_OFFSET_CURVE_GAMMA`;
+/// everything else (class P, a pure power; class S, sampled or
+/// sRGB-shaped) → `effective_gamma`.
+fn failing_exposure_gamma(curve: Curve) -> f64 {
+    if curve.kind == PARA && is_offset(curve) && !is_srgb_shaped(curve) {
+        FAILING_OFFSET_CURVE_GAMMA
+    } else {
+        effective_gamma(curve)
+    }
+}
 
 /// A determinant this small means the three primaries are collinear (or the
 /// tags are zero): the profile describes no invertible colour space, so it
@@ -49,6 +285,113 @@ pub fn linear_to_pcs(to_pcs: [[f64; 3]; 3], rgb: [f64; 3]) -> [f64; 3] {
 /// Three rows or columns lent as a slice.
 pub fn three(m: [[f64; 3]]) -> [[f64; 3]; 3] { [m[0], m[1], m[2]] }
 
+/// `inv(dst.to_pcs) · src.to_pcs`, row-major, of a source's columns and a destination's rows: the matrix a conversion
+/// applies to linear RGB.
+fn combined(to_pcs: [[f64; 3]; 3], from_pcs: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let out: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    for i in 0..3 {
+        for c in 0..3 {
+            // Rust's float `sum` starts from −0.
+            let sum: f64 = -0.0
+            for k in 0..3 { sum += from_pcs[i][k] * to_pcs[c][k] }
+            out[i][c] = sum
+        }
+    }
+    out
+}
+
+/// Whether a combined matrix is within `MATRIX_TOL` of the identity in every entry.
+fn near_identity(m: [[f64; 3]; 3]) -> bool {
+    for i in 0..3 {
+        for c in 0..3 {
+            let target: f64 = if i == c { 1.0 } else { 0.0 }
+            if (m[i][c] - target).abs() > MATRIX_TOL { return false }
+        }
+    }
+    true
+}
+
+/// Whether two curves agree within `TRC_TOL` at 256 evenly spaced inputs.
+fn curves_agree(mine: Curve, my_table: [u16], theirs: Curve, their_table: [u16]) -> bool
+    needs { doctored.libm.Libm }
+{
+    for s in 0..256 {
+        let x = s.to_f64() / 255.0
+        if (eval(mine, my_table, x) - eval(theirs, their_table, x)).abs() > TRC_TOL { return false }
+    }
+    true
+}
+
+/// A profile's three curves at `rgb`, each beside its samples.
+fn decode_rgb(curves: [Curve], r: [u16], g: [u16], b: [u16], rgb: [f64]) -> [f64; 3]
+    needs { doctored.libm.Libm }
+{
+    [eval(curves[0], r, rgb[0]), eval(curves[1], g, rgb[1]), eval(curves[2], b, rgb[2])]
+}
+
+/// One ENCODED straight RGB triple in [0, 1] as PCS XYZ: linearized
+/// with the profile's own three TRCs, then through its own matrix
+/// columns. The result is ALREADY D50-adapted — that is what the three
+/// XYZ tags mean (module doc) — so nothing downstream adapts again.
+///
+/// Forward direction only. There is deliberately no `from_pcs_xyz`
+/// twin: coming back would need a curve INVERTER, and this package not
+/// having one is a documented decision, not an omission.
+pub fn to_pcs_xyz(to_pcs: [[f64; 3]; 3], curves: [Curve], r: [u16], g: [u16], b: [u16], rgb: [f64])
+    -> [f64; 3]
+    needs { doctored.libm.Libm }
+{
+    linear_to_pcs(to_pcs, decode_rgb(curves, r, g, b, rgb))
+}
+
+// ---------------------------------------------------- the 8-bit transform --
+
+/// Source channel `c`'s contribution, for input byte `v`, to the three DESTINATION linear channels, at `256 c + v` of
+/// `col`: the combined matrix's column `c` scaled by the source curve at `v / 255`.
+fn transform_columns(m: [[f64; 3]; 3], curves: [Curve], r: [u16], g: [u16], b: [u16], mut col: [[f32; 3]])
+    needs { doctored.libm.Libm }
+{
+    for v in 0..256 {
+        let x = v.to_f64() / 255.0
+        let lin = decode_rgb(curves, r, g, b, [x, x, x])
+        for c in 0..3 { for i in 0..3 { col[256 * c + v][i] = (m[i][c] * lin[c]).to_f32() } }
+    }
+}
+
+/// The destination linear value at which output code `k` rounds up to `k + 1`, `out` one channel's: the destination curve
+/// evaluated FORWARD at `(k + 0.5) / 255`, made monotone by a running maximum.
+fn thresholds(curve: Curve, table: [u16], mut out: [f32]) needs { doctored.libm.Libm } {
+    let run = std.f64.NEG_INFINITY
+    for k in 0..255 {
+        // Defensive monotonization is the historical Transform rule.
+        run = doctored.float.max64(run, eval(curve, table, (k.to_f64() + 0.5) / 255.0))
+        out[k] = run.to_f32()
+    }
+}
+
+/// The output code of a linear value: how many of a channel's thresholds are strictly below it, always in 0..=255.
+fn tone_code(thresh: [f32], linear: f32) -> u8 {
+    let v = std.f32.clamp(linear, 0.0, 1.0)
+    let low: u64 = 0
+    let high = thresh.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if thresh[mid] < v { low = mid + 1 } else { high = mid }
+    }
+    low.to_u8()
+}
+
+/// One straight RGB triple converted — the ONE per-colour step. Alpha is
+/// copied untouched.
+fn transform_color(col: [[f32; 3]], thresh: [f32], px: [u8; 4]) -> [u8; 4] {
+    let out = px
+    for i in 0..3 {
+        let sum = col[px[0].to_u64()][i] + col[256 + px[1].to_u64()][i] + col[512 + px[2].to_u64()][i]
+        out[i] = tone_code(thresh[255 * i..255 * i + 255], std.f32.clamp(sum, 0.0, 1.0))
+    }
+    out
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/icc_transform.rs`. Each answers 1; a trap answers 0.
 
@@ -67,5 +410,113 @@ pub fn export_invert(m: [[f64; 3]], mut out: [[f64; 3]], mut found: bool) -> i32
 pub fn export_linear_to_pcs(to_pcs: [[f64; 3]], rgb: [f64], mut out: [f64]) -> i32 {
     let made = linear_to_pcs(three(to_pcs), [rgb[0], rgb[1], rgb[2]])
     for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_icc_combined")
+pub fn export_combined(to_pcs: [[f64; 3]], from_pcs: [[f64; 3]], mut out: [[f64; 3]]) -> i32 {
+    let made = combined(three(to_pcs), three(from_pcs))
+    for i in 0..3 { out[i] = made[i] }
+    1
+}
+
+@export("drb_icc_near_identity")
+pub fn export_near_identity(m: [[f64; 3]], mut out: bool) -> i32 {
+    out = near_identity(three(m))
+    1
+}
+
+/// `pair` is the two curves, `mine` and `theirs` their samples.
+@export("drb_icc_curves_agree")
+pub fn export_curves_agree(pair: [Curve], mine: [u16], theirs: [u16], mut out: bool) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = curves_agree(pair[0], mine, pair[1], theirs)
+    1
+}
+
+/// One curve at `x`; with `raw` its formula alone, no side clamped.
+@export("drb_icc_curve")
+pub fn export_eval(curve: [Curve], table: [u16], x: f64, raw: bool, mut out: f64) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = if raw { raw_eval(curve[0], table, x) } else { eval(curve[0], table, x) }
+    1
+}
+
+/// Each curve's `effective_gamma`, or with `failing` its `failing_exposure_gamma`.
+@export("drb_icc_gammas")
+pub fn export_gammas(curves: [Curve], failing: bool, mut out: [f64]) -> i32 {
+    for c in 0..curves.len() {
+        out[c] = if failing { failing_exposure_gamma(curves[c]) } else { effective_gamma(curves[c]) }
+    }
+    1
+}
+
+@export("drb_icc_decode_rgb")
+pub fn export_decode_rgb(curves: [Curve], r: [u16], g: [u16], b: [u16], rgb: [f64], mut out: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = decode_rgb(curves, r, g, b, rgb)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_icc_to_pcs_xyz")
+pub fn export_to_pcs_xyz(
+    to_pcs: [[f64; 3]],
+    curves: [Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    rgb: [f64],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let made = to_pcs_xyz(three(to_pcs), curves, r, g, b, rgb)
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+/// `col` is 768 triples (`transform_columns`), of the source's curves and the combined matrix `m`.
+@export("drb_icc_transform_columns")
+pub fn export_transform_columns(
+    m: [[f64; 3]],
+    curves: [Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    mut col: [[f32; 3]],
+) -> i32 needs { doctored.libm.Libm } {
+    transform_columns(three(m), curves, r, g, b, mut col)
+    1
+}
+
+/// `out` is one channel's 255 thresholds.
+@export("drb_icc_thresholds")
+pub fn export_thresholds(curve: [Curve], table: [u16], mut out: [f32]) -> i32 needs { doctored.libm.Libm } {
+    thresholds(curve[0], table, mut out)
+    1
+}
+
+/// `thresh` is one channel's.
+@export("drb_icc_tone_code")
+pub fn export_tone_code(thresh: [f32], linear: f32, mut out: u8) -> i32 {
+    out = tone_code(thresh, linear)
+    1
+}
+
+/// Linear light as codes in [0, 1], `thresh` the three channels' thresholds in turn.
+@export("drb_icc_tone_rgb")
+pub fn export_tone_rgb(thresh: [f32], linear: [f64], mut out: [f32]) -> i32 {
+    for c in 0..3 {
+        out[c] = tone_code(thresh[255 * c..255 * c + 255], linear[c].to_f32()).to_f32() / 255.0
+    }
+    1
+}
+
+/// Straight RGBA8 pixels in place.
+@export("drb_icc_transform")
+pub fn export_transform(col: [[f32; 3]], thresh: [f32], mut pixels: [[u8; 4]]) -> i32 {
+    for i in 0..pixels.len() { pixels[i] = transform_color(col, thresh, pixels[i]) }
     1
 }

@@ -57,7 +57,7 @@
 //! writes the params through the `.cube` writer, so the stored shape has one author.
 //! The file is size-checked from its metadata before it is read, against
 //! [`MAX_LOOKUP_PROFILE_BYTES`], and the table's own CLUT is charged against
-//! `icc_lut::MAX_CLUT_BYTES`.
+//! `MAX_CLUT_BYTES` (`blood/icc_lut_parse.blood`).
 //!
 //! The `A2B0` is parsed by `icc_lut::transform_table` (a link) or `icc_lut::abstract_table` (an
 //! abstract, Lab or XYZ on either side); a link is sampled as it stands, an abstract is baked

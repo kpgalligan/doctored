@@ -1,0 +1,45 @@
+// How a format module refuses what it was given: with the sentence a person reads, made where the reason is found. An
+// export that may refuse takes `refusal`, hands the sentence to the host and answers `REFUSED`; `blood_host::refusable`
+// of the Rust core is the other half, and turns the two into an `Err`.
+namespace doctored.refusal
+
+/// Why a file, a table or a request is refused.
+pub struct Refused {
+    pub why: str
+}
+
+/// The status of an export that refused.
+const REFUSED: i32 = 3
+
+/// The value, or the refusal `why`: Rust's `ok_or(why)?`.
+pub fn given<T>(move value: Option<T>, why: str) -> T fails { Refused } {
+    match value {
+        .Some(found) => found,
+        .None => fail Refused { why: why.clone() },
+    }
+}
+
+/// Hands the sentence to the host. The export answers what this answers.
+pub fn told(refusal: u64, why: str) -> i32 needs { doctored.source.Source } {
+    // The host keeps the sentence and cannot fail, so there is no answer to look at but its panic, which it keeps too.
+    let _ = doctored.source.Source.refuse(refusal, std.bytes.of_str(why))
+    REFUSED
+}
+
+/// Whether Rust's `char::is_whitespace` takes `c`: Unicode's White_Space.
+fn is_white(c: u32) -> bool {
+    (c >= 0x09 && c <= 0x0D) || (c >= 0x2000 && c <= 0x200A)
+        || c is 0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
+}
+
+/// A signature of a file as a sentence names it: Rust's `String::from_utf8_lossy(bytes).trim_end()`.
+pub fn signature(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
+    let kept: u64 = 0
+    let at: u64 = 0
+    for c in text.chars() {
+        at += if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x1_0000 { 3 } else { 4 }
+        if !is_white(c) { kept = at }
+    }
+    text[0..kept].clone()
+}

@@ -60,20 +60,19 @@
 //! shipped path**: two matrix/TRC profiles at a non-absolute intent with BPC off hold the existing
 //! `Transform`/`PrecisionTransform` and call them, which is what makes "the default conversion is
 //! byte-identical" a measured claim (`color_intent_tests`).
+//!
+//! The arithmetic is Blood's (`blood/icc_intent.blood`): the terms, the whites' scale and the way to the moved XYZ. Here are the
+//! profiles, the refusals that name one, and the encode into a matrix profile, whose [`PrecisionToneEncoder`] is Rust's.
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::icc::IccProfile;
 use crate::icc_black_point::{black_point, destination_black_point};
 use crate::icc_lut::{self, ProofProfile, D50};
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, PrecisionTransform, Transform};
 
-/// A black point this dark is indistinguishable from zero and would make the
-/// BPC denominator `D50 − BP_src` differ from `D50` by less than the tables'
-/// own resolution; below it, BPC is the identity on that side.
-const BLACK_EPSILON: f64 = 1e-9;
-
-/// The four ICC rendering intents.
+/// The four ICC rendering intents, which cross to Blood by their places here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderingIntent {
     Perceptual,
@@ -127,11 +126,9 @@ impl RenderingIntent {
     /// Which of the three table slots this intent asks for first (the module
     /// doc's table). Absolute shares relative's.
     pub fn table(self) -> usize {
-        match self {
-            RenderingIntent::Perceptual => 0,
-            RenderingIntent::RelativeColorimetric | RenderingIntent::AbsoluteColorimetric => 1,
-            RenderingIntent::Saturation => 2,
-        }
+        let mut out = 0;
+        blood::icc_intent_table(self as u32, &mut out);
+        out
     }
 
     /// True for the one intent that also scales by the two media whites.
@@ -152,15 +149,9 @@ impl Default for RenderingIntent {
 
 /// The ISO 18619 coefficients for one component pair (module doc).
 pub fn bpc_terms(source: [f64; 3], destination: [f64; 3]) -> [(f64, f64); 3] {
-    std::array::from_fn(|i| {
-        let denominator = D50[i] - source[i];
-        if denominator.abs() < BLACK_EPSILON {
-            return (1.0, 0.0);
-        }
-        let a = (D50[i] - destination[i]) / denominator;
-        let b = D50[i] * (destination[i] - source[i]) / denominator;
-        (a, b)
-    })
+    let mut out = [[0.0; 2]; 3];
+    blood::icc_bpc_terms(&source, &destination, &mut out);
+    out.map(|[a, b]| (a, b))
 }
 
 // ---------------------------------------------------------- the pipeline --
@@ -180,8 +171,8 @@ struct General {
     /// Componentwise `MW_src / MW_dst`, `[1, 1, 1]` for every intent but
     /// absolute.
     white: [f64; 3],
-    /// The ISO 18619 `(a, b)` per component, `None` when BPC is off.
-    bpc: Option<[(f64, f64); 3]>,
+    /// The ISO 18619 `[a, b]` per component, `None` when BPC is off.
+    bpc: Option<[[f64; 2]; 3]>,
     /// The destination's CONTINUOUS encoder, present only on the matrix
     /// destination. There is deliberately no byte twin: the general path
     /// encodes continuously at BOTH depths, because a `PrecisionToneEncoder`
@@ -254,15 +245,9 @@ impl ColorPipeline {
             }
         }
         let white = if intent.is_absolute() {
-            let source_white = media_white(src);
-            let destination_white = media_white(dst);
-            std::array::from_fn(|i| {
-                if destination_white[i].abs() < BLACK_EPSILON {
-                    1.0
-                } else {
-                    source_white[i] / destination_white[i]
-                }
-            })
+            let mut scale = [0.0; 3];
+            blood::icc_white_scale(&media_white(src), &media_white(dst), &mut scale);
+            scale
         } else {
             [1.0, 1.0, 1.0]
         };
@@ -270,7 +255,7 @@ impl ColorPipeline {
             .then(|| {
                 let source_black = black_point(src, intent)?;
                 let destination_black = destination_black_point(dst, intent)?;
-                Some(bpc_terms(source_black, destination_black))
+                Some(bpc_terms(source_black, destination_black).map(|(a, b)| [a, b]))
             })
             .flatten();
         let typed_encoder = dst.model().map(PrecisionToneEncoder::new).transpose()?;
@@ -351,10 +336,9 @@ impl ColorPipeline {
             };
         }
         let out = self.color(rgb.map(|v| f32::from(v) / 255.0));
-        // The destination's own encoder already rounded to its grid when it
-        // is a matrix profile; a LUT destination comes back continuous, so
-        // one round is the whole quantization.
-        std::array::from_fn(|c| (out[c].clamp(0.0, 1.0) * 255.0).round() as u8)
+        let mut codes = [0; 3];
+        blood::icc_codes8(&out, &mut codes);
+        codes
     }
 
     /// One straight RGB triple in [0, 1] converted.
@@ -377,39 +361,63 @@ impl ColorPipeline {
         let Side::Matrix(model) = &general.destination else {
             return None;
         };
-        // `General::color`'s steps up to its encode (the master copy), kept
+        // `General::color`'s steps up to its encode, kept
         // in f64 so the caller rounds once. A source table that cannot
         // answer is black, as it is there.
-        let input = rgb.map(|v| f64::from(v).clamp(0.0, 1.0));
-        let Some(mut xyz) = decode(&general.source, input, general.intent) else {
-            return Some([0.0, 0.0, 0.0]);
-        };
-        for (slot, scale) in xyz.iter_mut().zip(general.white) {
-            *slot *= scale;
-        }
-        if let Some(terms) = &general.bpc {
-            for (slot, (a, b)) in xyz.iter_mut().zip(terms.iter()) {
-                *slot = a * *slot + b;
-            }
-        }
-        Some(model.from_pcs_linear(xyz))
+        Some(
+            general
+                .moved(rgb)
+                .map_or([0.0; 3], |xyz| model.from_pcs_linear(xyz)),
+        )
     }
 }
 
 impl General {
-    fn color(&self, rgb: [f32; 3]) -> [f32; 3] {
-        let input = rgb.map(|v| f64::from(v).clamp(0.0, 1.0));
-        let Some(mut xyz) = decode(&self.source, input, self.intent) else {
-            return [0.0, 0.0, 0.0];
-        };
-        for (slot, scale) in xyz.iter_mut().zip(self.white) {
-            *slot *= scale;
-        }
-        if let Some(terms) = &self.bpc {
-            for (slot, (a, b)) in xyz.iter_mut().zip(terms.iter()) {
-                *slot = a * *slot + b;
+    /// `rgb` as PCS XYZ, scaled by the whites and compensated; `None` when the source has no table for the intent.
+    fn moved(&self, rgb: [f32; 3]) -> Option<[f64; 3]> {
+        let terms = self.bpc.as_ref().map_or(&[][..], |terms| &terms[..]);
+        let mut out = [0.0; 3];
+        match &self.source {
+            Side::Matrix(model) => {
+                let (curves, [r, g, b]) = model.curves();
+                blood::icc_matrix_moved(
+                    model.pcs_columns(),
+                    &curves,
+                    r,
+                    g,
+                    b,
+                    &self.white,
+                    terms,
+                    &rgb,
+                    &mut out,
+                );
+                Some(out)
+            }
+            Side::Lut(lut) => {
+                let p = lut.lent();
+                let mut found = false;
+                blood::icc_table_moved(
+                    p.facts,
+                    p.stages,
+                    p.curves,
+                    p.tones,
+                    p.samples,
+                    self.intent as u32,
+                    &self.white,
+                    terms,
+                    &rgb,
+                    &mut out,
+                    &mut found,
+                );
+                found.then_some(out)
             }
         }
+    }
+
+    fn color(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let Some(xyz) = self.moved(rgb) else {
+            return [0.0, 0.0, 0.0];
+        };
         encode(
             &self.destination,
             self.typed_encoder.as_ref(),
@@ -420,7 +428,7 @@ impl General {
 }
 
 /// One side's device values in [0, 1] as PCS XYZ (D50) — the decode half of
-/// [`General::color`] and of [`DocumentPcs`]. `None` when a LUT side has no
+/// [`DocumentPcs`]. `None` when a LUT side has no
 /// table for `intent`.
 fn decode(side: &Side, input: [f64; 3], intent: RenderingIntent) -> Option<[f64; 3]> {
     match side {
@@ -483,14 +491,8 @@ impl DocumentPcs {
     /// Document RGB in [0, 1] as PCS XYZ (D50); black when the profile's
     /// table cannot answer.
     pub(crate) fn to_xyz(&self, rgb: [f64; 3]) -> [f64; 3] {
-        let input = rgb.map(|v| {
-            if v.is_finite() {
-                v.clamp(0.0, 1.0)
-            } else {
-                0.0
-            }
-        });
-        decode(&self.side, input, RenderingIntent::RelativeColorimetric).unwrap_or([0.0; 3])
+        // Both sides' evaluators clamp each component to [0, 1], and take one that is not finite as 0.
+        decode(&self.side, rgb, RenderingIntent::RelativeColorimetric).unwrap_or([0.0; 3])
     }
 
     /// PCS XYZ (D50) as document RGB in [0, 1]. Named as the twin of

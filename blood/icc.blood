@@ -1,0 +1,196 @@
+// An ICC profile's header, its tag table and the tag types every reader of a profile shares, ported from
+// `core/src/icc.rs`, whose module doc has the rules. What a document may carry, a profile's name and its description are
+// there.
+namespace doctored.icc
+
+/// The header, and the tag count after it: the least a profile holds.
+const HEAD: u64 = 132
+
+/// The profile CLASSES whose data colour space describes actual image
+/// pixels: an input device, a display, an output device, and the
+/// "colour space conversion" class a bare space like sRGB or Display P3 is
+/// written as.
+const PIXEL_CLASSES: [[u8; 4]; 4] = [b"scnr", b"mntr", b"prtr", b"spac"]
+
+/// A run of a file's bytes.
+@derive(Copy)
+pub struct Span {
+    pub at: u64
+    pub len: u64
+}
+
+pub fn be_u32(bytes: [u8], at: u64) -> Option<u32> {
+    if at > bytes.len() || bytes.len() - at < 4 { return .None }
+    .Some(doctored.tiff_directory.u32_of(true, bytes[at..at + 4]))
+}
+
+pub fn be_u16(bytes: [u8], at: u64) -> Option<u16> {
+    if at > bytes.len() || bytes.len() - at < 2 { return .None }
+    .Some(doctored.tiff_directory.u16_of(true, bytes[at..at + 2]))
+}
+
+/// An s15Fixed16Number: a SIGNED 32-bit fixed point with 16 fractional bits.
+/// Negative values are normal — Display P3's red primary has a negative Z.
+pub fn s15(bytes: [u8], at: u64) -> Option<f64> {
+    let .Some(raw) = be_u32(bytes, at) else { return .None }
+    .Some(raw.to_i32().to_f64() / 65536.0)
+}
+
+/// Whether `data` starts with the signature `sig`.
+pub fn starts(data: [u8], sig: [u8; 4]) -> bool {
+    data.len() >= 4 && doctored.tiff_layers.same(data[0..4], sig)
+}
+
+/// Validates the 128-byte header and the tag table's extent, returning the
+/// profile's effective length (its own declared size). `None` for anything
+/// that is not an ICC profile.
+pub fn header_end(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < HEAD { return .None }
+    if !doctored.tiff_layers.same(bytes[36..40], b"acsp") { return .None }
+    // The declared size is the authority, but only within the buffer we were
+    // handed: a profile claiming more than it has is corrupt, and one
+    // claiming less than a header is not a profile.
+    let .Some(declared) = be_u32(bytes, 0) else { return .None }
+    let size = declared.to_u64()
+    if size < HEAD || size > bytes.len() { return .None }
+    // The tag table must fit, checked in u64 so a crafted count cannot wrap.
+    let .Some(count) = be_u32(bytes, 128) else { return .None }
+    if HEAD + 12 * count.to_u64() > size { return .None }
+    .Some(size)
+}
+
+/// True for the four classes whose data colour space describes pixels —
+/// `PIXEL_CLASSES`.
+pub fn is_pixel_class(bytes: [u8]) -> bool {
+    for class in PIXEL_CLASSES { if doctored.tiff_layers.same(bytes[12..16], class) { return true } }
+    false
+}
+
+/// Where the data of the first tag with signature `sig` lies, or `None` when it is
+/// absent or its extent is not a 4-aligned range inside the profile. A bad
+/// tag makes the TAG absent, not the profile.
+pub fn tag(bytes: [u8], end: u64, sig: [u8; 4]) -> Option<Span> {
+    let .Some(count) = be_u32(bytes, 128) else { return .None }
+    // Every sum here is of u32s, twelve of them at most.
+    for i in 0..count.to_u64() {
+        let entry = HEAD + 12 * i
+        if entry + 4 > bytes.len() { return .None }
+        if !doctored.tiff_layers.same(bytes[entry..entry + 4], sig) { continue }
+        let .Some(offset) = be_u32(bytes, entry + 4) else { return .None }
+        let .Some(size) = be_u32(bytes, entry + 8) else { return .None }
+        if offset % 4 != 0 || offset < 128 { return .None }
+        if offset.to_u64() + size.to_u64() > end { return .None }
+        return .Some(Span { at: offset.to_u64(), len: size.to_u64() })
+    }
+    .None
+}
+
+/// `XYZType`: the signature, four reserved bytes, three s15Fixed16.
+pub fn xyz(data: [u8]) -> Option<[f64; 3]> {
+    if data.len() < 20 || !starts(data, b"XYZ ") { return .None }
+    let out: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        let .Some(v) = s15(data, 8 + 4 * i) else { return .None }
+        out[i] = v
+    }
+    .Some(out)
+}
+
+/// How many parameters a `para` of this function type states: types 0 to 4
+/// take 1, 3, 4, 5 and 7.
+pub fn parameters(kind: u16) -> Option<u64> {
+    match kind {
+        0 => .Some(1),
+        1 => .Some(3),
+        2 => .Some(4),
+        3 => .Some(5),
+        4 => .Some(7),
+        _ => .None,
+    }
+}
+
+/// `curveType` or `parametricCurveType`. A sampled curve's record says where in the file its samples lie, `data` starting at
+/// `base` there: whoever lends the memory for them has them read (`icc_transform.read_tones`).
+pub fn curve(data: [u8], base: u64) -> Option<doctored.icc_transform.Curve> {
+    if starts(data, b"curv") {
+        let .Some(stated) = be_u32(data, 8) else { return .None }
+        let count = stated.to_u64()
+        if count == 0 { return .Some(doctored.icc_transform.identity()) }
+        if count == 1 {
+            // A single entry is a u8Fixed8Number gamma. A
+            // non-positive exponent describes nothing, so it degrades
+            // to the linear curve rather than producing infinities.
+            let .Some(raw) = be_u16(data, 12) else { return .None }
+            let g = raw.to_f64() / 256.0
+            return .Some(if g > 0.0 {
+                doctored.icc_transform.gamma(g)
+            } else {
+                doctored.icc_transform.identity()
+            })
+        }
+        // A u32 of two bytes each.
+        if 12 + 2 * count > data.len() { return .None }
+        // Monotonized by a running maximum: the threshold encode
+        // in `icc_transform` binary-searches this curve's samples
+        // and a non-monotone table would break the search's
+        // precondition. A monotone table is unchanged.
+        return .Some(doctored.icc_transform.sampled(base + 12, count, 2, true))
+    }
+    if starts(data, b"para") {
+        let .Some(kind) = be_u16(data, 8) else { return .None }
+        let .Some(n) = parameters(kind) else { return .None }
+        if data.len() < 12 + 4 * n { return .None }
+        let p: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for i in 0..n {
+            let .Some(v) = s15(data, 12 + 4 * i) else { return .None }
+            p[i] = v
+        }
+        return .Some(doctored.icc_transform.parametric(kind.to_u32(), p))
+    }
+    .None
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written.
+
+@export("drb_icc_header_end")
+pub fn export_header_end(bytes: [u8], mut out: u64, mut found: bool) -> i32 {
+    let made = header_end(bytes)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+@export("drb_icc_pixel_class")
+pub fn export_pixel_class(bytes: [u8], mut out: bool) -> i32 {
+    out = is_pixel_class(bytes)
+    1
+}
+
+/// `out` is where the tag's data starts, and its length.
+@export("drb_icc_tag")
+pub fn export_tag(bytes: [u8], end: u64, sig: [u8], mut out: [u64], mut found: bool) -> i32 {
+    let made = tag(bytes, end, [sig[0], sig[1], sig[2], sig[3]])
+    found = made.is_some()
+    if made is .Some(span) {
+        out[0] = span.at
+        out[1] = span.len
+    }
+    1
+}
+
+@export("drb_icc_xyz")
+pub fn export_xyz(data: [u8], mut out: [f64], mut found: bool) -> i32 {
+    let made = xyz(data)
+    found = made.is_some()
+    if made is .Some(v) { for i in 0..3 { out[i] = v[i] } }
+    1
+}
+
+@export("drb_icc_read_curve")
+pub fn export_curve(data: [u8], mut out: [doctored.icc_transform.Curve], mut found: bool) -> i32 {
+    let made = curve(data, 0)
+    found = made.is_some()
+    if made is .Some(record) { out[0] = record }
+    1
+}

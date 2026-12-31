@@ -1,0 +1,155 @@
+// The ARITHMETIC that joins two profiles, ported from `core/src/icc_intent.rs`, whose module doc has the tables an intent
+// reads, absolute colorimetric and black-point compensation: which table an intent asks for, the media whites' scale, the
+// ISO 18619 terms, and the way from one side's device values to the PCS XYZ the other side encodes. The profiles, the fast
+// path and the matrix side's continuous encoder are there; the black points are `icc_black_point`'s.
+namespace doctored.icc_intent
+
+/// A black point this dark is indistinguishable from zero and would make the
+/// BPC denominator `D50 − BP_src` differ from `D50` by less than the tables'
+/// own resolution; below it, BPC is the identity on that side.
+const BLACK_EPSILON: f64 = 1e-9
+
+/// The four ICC rendering intents.
+@derive(Copy, Eq)
+pub enum Intent {
+    Perceptual
+    RelativeColorimetric
+    Saturation
+    AbsoluteColorimetric
+}
+
+/// From its place in `icc_intent::RenderingIntent`.
+pub fn Intent.from_code(code: u32) -> Intent {
+    let intents: [Intent; 4] = [.Perceptual, .RelativeColorimetric, .Saturation, .AbsoluteColorimetric]
+    intents[code.to_u64()]
+}
+
+/// Which of the three table slots this intent asks for first (the module
+/// doc's table). Absolute shares relative's.
+pub fn Intent.table(i: Intent) -> u64 {
+    match i {
+        .Perceptual => 0,
+        .RelativeColorimetric => 1,
+        .AbsoluteColorimetric => 1,
+        .Saturation => 2,
+    }
+}
+
+/// Absolute asked as relative.
+pub fn Intent.measured(i: Intent) -> Intent { if i == .AbsoluteColorimetric { .RelativeColorimetric } else { i } }
+
+/// The ISO 18619 coefficients for one component pair (module doc): `a` and `b` of each component.
+fn bpc_terms(source: [f64], destination: [f64]) -> [[f64; 2]; 3] {
+    let out: [[f64; 2]; 3] = [[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]]
+    for i in 0..3 {
+        let white = doctored.icc_lut.D50[i]
+        let denominator = white - source[i]
+        if denominator.abs() < BLACK_EPSILON { continue }
+        out[i] = [
+            (white - destination[i]) / denominator,
+            white * (destination[i] - source[i]) / denominator,
+        ]
+    }
+    out
+}
+
+/// Componentwise `MW_src / MW_dst`, absolute colorimetric's scale.
+fn white_scale(source: [f64], destination: [f64]) -> [f64; 3] {
+    let out: [f64; 3] = [1.0, 1.0, 1.0]
+    for i in 0..3 {
+        if !(destination[i].abs() < BLACK_EPSILON) { out[i] = source[i] / destination[i] }
+    }
+    out
+}
+
+/// The source's XYZ moved for the destination: scaled by the whites, then compensated by `terms`, empty when BPC is off.
+fn moved(xyz: [f64; 3], white: [f64], terms: [[f64; 2]]) -> [f64; 3] {
+    let out: [f64; 3] = [xyz[0] * white[0], xyz[1] * white[1], xyz[2] * white[2]]
+    for i in 0..terms.len() { out[i] = terms[i][0] * out[i] + terms[i][1] }
+    out
+}
+
+/// A colour to convert, clamped to [0, 1].
+fn clamped(rgb: [f32]) -> [f64; 3] {
+    [
+        std.f64.clamp(rgb[0].to_f64(), 0.0, 1.0),
+        std.f64.clamp(rgb[1].to_f64(), 0.0, 1.0),
+        std.f64.clamp(rgb[2].to_f64(), 0.0, 1.0),
+    ]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_intent.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_icc_intent_table")
+pub fn export_table(intent: u32, mut out: u64) -> i32 {
+    out = Intent.from_code(intent).table()
+    1
+}
+
+@export("drb_icc_bpc_terms")
+pub fn export_bpc_terms(source: [f64], destination: [f64], mut out: [[f64; 2]]) -> i32 {
+    let made = bpc_terms(source, destination)
+    for i in 0..3 { out[i] = made[i] }
+    1
+}
+
+@export("drb_icc_white_scale")
+pub fn export_white_scale(source: [f64], destination: [f64], mut out: [f64]) -> i32 {
+    let made = white_scale(source, destination)
+    for i in 0..3 { out[i] = made[i] }
+    1
+}
+
+/// An encoded RGB colour through a matrix/TRC source (`icc_transform.to_pcs_xyz`'s arguments) and `moved`.
+@export("drb_icc_matrix_moved")
+pub fn export_matrix_moved(
+    to_pcs: [[f64; 3]],
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    white: [f64],
+    terms: [[f64; 2]],
+    rgb: [f32],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let columns = doctored.icc_transform.three(to_pcs)
+    let made = moved(doctored.icc_transform.to_pcs_xyz(columns, curves, r, g, b, clamped(rgb)), white, terms)
+    for i in 0..3 { out[i] = made[i] }
+    1
+}
+
+/// The same through a LUT source (`icc_lut`'s `Facts` and `Held`). `found` is false when it has no table for `intent`.
+@export("drb_icc_table_moved")
+pub fn export_table_moved(
+    facts: [doctored.icc_lut.Facts],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    intent: u32,
+    white: [f64],
+    terms: [[f64; 2]],
+    rgb: [f32],
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let h = doctored.icc_lut.held(stages, curves, tones, samples)
+    let made = facts[0].to_xyz(h, clamped(rgb), Intent.from_code(intent))
+    found = made.is_some()
+    if made is .Some(xyz) {
+        let at = moved(xyz, white, terms)
+        for i in 0..3 { out[i] = at[i] }
+    }
+    1
+}
+
+/// A converted colour as 8-bit codes. The destination's own encoder already rounded to its grid when it
+/// is a matrix profile; a LUT destination comes back continuous, so
+/// one round is the whole quantization.
+@export("drb_icc_codes8")
+pub fn export_codes8(rgb: [f32], mut out: [u8]) -> i32 {
+    for c in 0..3 { out[c] = (std.f32.clamp(rgb[c], 0.0, 1.0) * 255.0).round().to_u8() }
+    1
+}

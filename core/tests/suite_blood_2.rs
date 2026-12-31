@@ -117,11 +117,31 @@ mod gradient_field_oracle;
 #[path = "common/gray_working_oracle.rs"]
 mod gray_working_oracle;
 #[allow(dead_code)]
+#[path = "common/icc_black_point_oracle.rs"]
+mod icc_black_point_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_inputs.rs"]
+mod icc_inputs;
+#[allow(dead_code)]
+#[path = "common/icc_intent_oracle.rs"]
+mod icc_intent_oracle;
+#[path = "common/icc_lut_builders.rs"]
+mod icc_lut_builders;
+#[allow(dead_code)]
 #[path = "common/icc_lut_oracle.rs"]
 mod icc_lut_oracle;
+#[allow(dead_code, clippy::wrong_self_convention)]
+#[path = "common/icc_lut_replaced_oracle.rs"]
+mod icc_lut_replaced_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_oracle.rs"]
+mod icc_oracle;
 #[allow(dead_code)]
 #[path = "common/icc_transform_oracle.rs"]
 mod icc_transform_oracle;
+#[allow(dead_code)]
+#[path = "common/icc_transform_replaced_oracle.rs"]
+mod icc_transform_replaced_oracle;
 #[allow(dead_code)]
 #[path = "common/indexed_act_oracle.rs"]
 mod indexed_act_oracle;
@@ -377,6 +397,10 @@ mod blood_display;
 mod blood_duotone;
 #[path = "blood_file_info.rs"]
 mod blood_file_info;
+#[path = "blood_icc_colours.rs"]
+mod blood_icc_colours;
+#[path = "blood_icc_files.rs"]
+mod blood_icc_files;
 #[path = "blood_image_files.rs"]
 mod blood_image_files;
 #[path = "blood_indexed.rs"]

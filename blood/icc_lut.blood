@@ -1,7 +1,122 @@
-// The one Lab/XYZ pair of the ICC side, in binary64 against the PCS white as profiles state it, ported from
-// `core/src/icc_lut.rs`. The profiles and their tables are there. (`lab.blood` is the f32 pair of the editing
-// kernels, on a white with one more digit.)
+// ICC **LUT** profiles, ported from `core/src/icc_lut.rs`, whose module doc has the PCS encodings and the interpolation: the
+// one Lab/XYZ pair of the ICC side, in binary64 against the PCS white as profiles state it (`lab.blood` is the f32 pair of
+// the editing kernels, on a white with one more digit), a table's stages and their evaluation, and a whole profile's two
+// directions. What reads the tables from a file is `icc_lut_parse`.
+//
+// A PARSED PROFILE CROSSES as `Facts` and four slices the host owns, `Held`: every table's stages, the stages' curves, the
+// curves' samples and the CLUTs'. A record says which of the next slice are its own, by the first one and the count.
 namespace doctored.icc_lut
+
+/// The most device channels a LUT may take. Four is CMYK, the widest of the
+/// three device spaces this build models; every `nCLR` separation space is
+/// refused by its data colour space before any table is read.
+pub const MAX_DEVICE_CHANNELS: u64 = 4
+
+/// A profile's device colour space — the three this build models.
+@derive(Copy, Eq)
+pub enum DeviceSpace {
+    Rgb
+    Gray
+    Cmyk
+}
+
+pub fn DeviceSpace.from_code(code: u32) -> DeviceSpace {
+    let spaces: [DeviceSpace; 3] = [.Rgb, .Gray, .Cmyk]
+    spaces[code.to_u64()]
+}
+
+pub fn DeviceSpace.code(d: DeviceSpace) -> u32 {
+    match d {
+        .Rgb => 0,
+        .Gray => 1,
+        .Cmyk => 2,
+    }
+}
+
+pub fn DeviceSpace.channels(d: DeviceSpace) -> u64 {
+    match d {
+        .Rgb => 3,
+        .Gray => 1,
+        .Cmyk => 4,
+    }
+}
+
+/// Which profile connection space a table's PCS side speaks.
+@derive(Copy, Eq)
+pub enum PcsSpace {
+    Lab
+    Xyz
+}
+
+pub fn PcsSpace.from_code(code: u32) -> PcsSpace {
+    let spaces: [PcsSpace; 2] = [.Lab, .Xyz]
+    spaces[code.to_u64()]
+}
+
+pub fn PcsSpace.code(p: PcsSpace) -> u32 { if p == .Lab { 0 } else { 1 } }
+
+/// How one table encodes its PCS side (module doc's table).
+@derive(Copy, Eq)
+pub enum PcsEncoding {
+    /// `L = 100·x`, `a = b = 255·x − 128` — the v4 and the 8-bit v2 form.
+    LabModern
+    /// The v2 legacy 16-bit form, where 100 sits at 0xFF00.
+    LabLegacy16
+    /// u1Fixed15: `XYZ = 65535·x / 32768`.
+    Xyz
+}
+
+pub fn PcsEncoding.from_code(code: u32) -> PcsEncoding {
+    let encodings: [PcsEncoding; 3] = [.LabModern, .LabLegacy16, .Xyz]
+    encodings[code.to_u64()]
+}
+
+pub fn PcsEncoding.code(e: PcsEncoding) -> u32 {
+    match e {
+        .LabModern => 0,
+        .LabLegacy16 => 1,
+        .Xyz => 2,
+    }
+}
+
+/// The scale a legacy 16-bit Lab table's full range sits at: L\* = 100 is
+/// encoded as 0xFF00, not 0xFFFF.
+const LEGACY_LAB_SCALE: f64 = 65535.0 / 65280.0
+
+/// One normalized PCS triple as real units — Lab (L\* in [0, 100], a/b
+/// in [−128, 127]) or XYZ.
+pub fn PcsEncoding.decode(e: PcsEncoding, x: [f64; 3]) -> [f64; 3] {
+    match e {
+        .LabModern => [x[0] * 100.0, x[1] * 255.0 - 128.0, x[2] * 255.0 - 128.0],
+        .LabLegacy16 => [
+            x[0] * 100.0 * LEGACY_LAB_SCALE,
+            x[1] * 255.0 * LEGACY_LAB_SCALE - 128.0,
+            x[2] * 255.0 * LEGACY_LAB_SCALE - 128.0,
+        ],
+        .Xyz => [x[0] * 65535.0 / 32768.0, x[1] * 65535.0 / 32768.0, x[2] * 65535.0 / 32768.0],
+    }
+}
+
+/// The inverse of `decode`, clamped into [0, 1] because a
+/// table index outside its own range describes nothing.
+pub fn PcsEncoding.encode(e: PcsEncoding, v: [f64; 3]) -> [f64; 3] {
+    let raw: [f64; 3] = match e {
+        .LabModern => [v[0] / 100.0, (v[1] + 128.0) / 255.0, (v[2] + 128.0) / 255.0],
+        .LabLegacy16 => [
+            v[0] / (100.0 * LEGACY_LAB_SCALE),
+            (v[1] + 128.0) / (255.0 * LEGACY_LAB_SCALE),
+            (v[2] + 128.0) / (255.0 * LEGACY_LAB_SCALE),
+        ],
+        .Xyz => [v[0] * 32768.0 / 65535.0, v[1] * 32768.0 / 65535.0, v[2] * 32768.0 / 65535.0],
+    }
+    [
+        doctored.icc_transform.unit(raw[0]),
+        doctored.icc_transform.unit(raw[1]),
+        doctored.icc_transform.unit(raw[2]),
+    ]
+}
+
+// ------------------------------------------------------------ Lab and XYZ --
 
 /// The ICC PCS white, D50, as the `wtpt` of every profile whose PCS is D50
 /// already states it (`icc_lut::D50`).
@@ -48,6 +163,391 @@ pub fn pcs_to_linear(rows: [[f64; 3]], xyz: [f64; 3]) -> [f64; 3] {
     out
 }
 
+/// CIE76 ΔE\*ab between two Lab triples — the gamut rule's metric
+/// (`soft_proof`), stated here because Lab lives here.
+fn delta_e76(a: [f64], b: [f64]) -> f64 {
+    let l = a[0] - b[0]
+    let m = a[1] - b[1]
+    let n = a[2] - b[2]
+    (l * l + m * m + n * n).sqrt()
+}
+
+// ------------------------------------------------------- the parsed tables --
+
+/// The kinds of a `Stage`. One curve per channel, evaluated in place.
+pub const CURVES: u32 = 0
+/// A 3×3 matrix with three offsets, row-major then the offsets.
+pub const MATRIX: u32 = 1
+pub const CLUT: u32 = 2
+
+/// One stage of a LUT pipeline. Every ICC LUT tag type is a sequence of
+/// these three, which is why one evaluator serves all four.
+@repr(C)
+pub struct Stage {
+    pub kind: u32
+    /// `CURVES`: the first of its curves, and how many they are.
+    pub first: u32
+    pub count: u32
+    /// `CLUT`: the channels it takes and gives, and the bytes of a sample in the file.
+    pub inputs: u32
+    pub outputs: u32
+    pub width: u32
+    /// Grid points per INPUT channel, most-significant first (channel 0 is
+    /// the outermost index, as ICC specifies).
+    pub grid: [u32; 4]
+    /// Its samples, normalized `f32`: the first, how many, and where the file has them until `icc_lut_parse.read` has read
+    /// them.
+    pub at: u64
+    pub len: u64
+    pub from: u64
+    /// `MATRIX`.
+    pub matrix: [f64; 12]
+}
+
+/// A parsed `mft1`, `mft2`, `mAB ` or `mBA ` table as an ordered stage list,
+/// evaluated in normalized [0, 1] on both sides. `pcs` says
+/// how the PCS side's numbers are encoded, a `PcsEncoding`'s code.
+@repr(C) @derive(Copy)
+pub struct Table {
+    pub first: u32
+    pub count: u32
+    pub inputs: u32
+    pub outputs: u32
+    pub pcs: u32
+    /// 0 for a table the profile does not have.
+    pub present: u32
+}
+
+/// A profile a proof, a gamut check or a LUT conversion can run through:
+/// its device space, its media white, and its six possible tables.
+@repr(C)
+pub struct Facts {
+    /// A2B0, A2B1, A2B2 — device to PCS — then B2A0, B2A1, B2A2, PCS to device.
+    pub tables: [Table; 6]
+    pub media_white: [f64; 3]
+    /// A `DeviceSpace`'s code, and a `PcsSpace`'s.
+    pub device: u32
+    pub pcs: u32
+    /// 1 for a Gray profile, whose `kTRC` is the first curve held.
+    pub gray: u32
+    /// The header's major version. Only the black-point rule reads it: a v4
+    /// perceptual table lands on the spec's fixed perceptual black, a v2 one
+    /// has no such reference (`icc_black_point`).
+    pub major_version: u32
+    /// 1 when the header class is `prtr` (an output device). Only the
+    /// black-point rule reads it: Little CMS's `cmsDetectBlackPoint` asks an
+    /// OUTPUT CMYK profile for its perceptual black at relative colorimetric,
+    /// to discount ink limiting (`icc_black_point`).
+    pub output_class: u32
+    pub unused: u32
+}
+
+/// What the tables of a profile, or one table alone, index into.
+@derive(Copy)
+pub struct Held {
+    pub stages: view [Stage]
+    pub curves: view [doctored.icc_transform.Curve]
+    pub tones: view [u16]
+    pub samples: view [f32]
+}
+
+pub fn held(
+    stages: view [Stage],
+    curves: view [doctored.icc_transform.Curve],
+    tones: view [u16],
+    samples: view [f32],
+) -> Held from { stages, curves, tones, samples } {
+    Held { stages, curves, tones, samples }
+}
+
+fn Held.curve(h: Held, index: u64, x: f64) -> f64 needs { doctored.libm.Libm } {
+    let curve = h.curves[index]
+    doctored.icc_transform.eval(curve, h.tones[curve.at..curve.at + curve.len], x)
+}
+
+// --------------------------------------------------------------- the CLUT --
+
+/// The table at `input` (each component already clamped to [0, 1]).
+fn Stage.eval(s: Stage, data: [f32], input: [f64; 4]) -> [f64; 4] {
+    if s.inputs == 3 { s.tetrahedral(data, input) } else { s.multilinear(data, input) }
+}
+
+/// Per-axis grid position: the lower index and the fraction above it. A grid has two points at least.
+fn Stage.locate(s: Stage, input: [f64; 4]) -> ([u64; 4], [f64; 4]) {
+    let base: [u64; 4] = [0, 0, 0, 0]
+    let frac: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for axis in 0..s.inputs.to_u64() {
+        let points = s.grid[axis].to_u64()
+        let x = std.f64.clamp(input[axis], 0.0, 1.0) * (points - 1).to_f64()
+        let i = std.num.min(x.floor().to_u64(), points - 2)
+        base[axis] = i
+        frac[axis] = std.f64.clamp(x - i.to_f64(), 0.0, 1.0)
+    }
+    (base, frac)
+}
+
+/// The first sample of a corner given per-axis offsets of 0 or 1.
+fn Stage.corner(s: Stage, base: [u64; 4], offset: [u64; 4]) -> u64 {
+    let index: u64 = 0
+    for axis in 0..s.inputs.to_u64() {
+        let points = s.grid[axis].to_u64()
+        let position = std.num.min(base[axis] + offset[axis], points - 1)
+        index = index * points + position
+    }
+    index * s.outputs.to_u64()
+}
+
+/// The 2ⁿ-corner read. Used for every input count but three.
+fn Stage.multilinear(s: Stage, data: [f32], input: [f64; 4]) -> [f64; 4] {
+    let (base, frac) = s.locate(input)
+    let n = s.inputs.to_u64()
+    let dst: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for mask in 0..(1 << n) {
+        let weight: f64 = 1.0
+        let offset: [u64; 4] = [0, 0, 0, 0]
+        for axis in 0..n {
+            if (mask >> axis) & 1 == 1 {
+                offset[axis] = 1
+                weight *= frac[axis]
+            } else {
+                weight *= 1.0 - frac[axis]
+            }
+        }
+        if weight == 0.0 { continue }
+        let at = s.corner(base, offset)
+        for out in 0..s.outputs.to_u64() { dst[out] += weight * data[at + out].to_f64() }
+    }
+    dst
+}
+
+/// The four-corner simplex read for a 3-input table.
+///
+/// The cube is split into six tetrahedra by the ORDERING of the three
+/// fractions. Each result walks the simplex's own corner path
+/// `v000 → ca → cb → v111` and adds the three differences weighted by the
+/// fractions in DESCENDING order:
+///
+/// ```text
+/// f = v000 + w0·(ca − v000) + w1·(cb − ca) + w2·(v111 − cb)
+/// ```
+///
+/// which expands to the barycentric form
+/// `v000·(1 − w0) + ca·(w0 − w1) + cb·(w1 − w2) + v111·w2`. The weights are
+/// the fractions THEMSELVES, not their differences: at (1, 1, 1) the
+/// difference form collapses to `v000 + v111 − cb`, which is not `v111`
+/// unless the table happens to be affine there — a systematic error small
+/// enough to hide inside a 33-point press table and obvious on a
+/// two-point one, which is why `icc_lut_tests` builds one.
+fn Stage.tetrahedral(s: Stage, data: [f32], input: [f64; 4]) -> [f64; 4] {
+    let (base, frac) = s.locate(input)
+    let rx = frac[0]
+    let ry = frac[1]
+    let rz = frac[2]
+    // The two intermediate corners and the descending weights.
+    let (first, second, w0, w1, w2): ([u64; 4], [u64; 4], f64, f64, f64) = if rx >= ry {
+        if ry >= rz {
+            ([1, 0, 0, 0], [1, 1, 0, 0], rx, ry, rz)
+        } else if rx >= rz {
+            ([1, 0, 0, 0], [1, 0, 1, 0], rx, rz, ry)
+        } else {
+            ([0, 0, 1, 0], [1, 0, 1, 0], rz, rx, ry)
+        }
+    } else if rz >= ry {
+        ([0, 0, 1, 0], [0, 1, 1, 0], rz, ry, rx)
+    } else if rz >= rx {
+        ([0, 1, 0, 0], [0, 1, 1, 0], ry, rz, rx)
+    } else {
+        ([0, 1, 0, 0], [1, 1, 0, 0], ry, rx, rz)
+    }
+    let c000 = s.corner(base, [0, 0, 0, 0])
+    let ca = s.corner(base, first)
+    let cb = s.corner(base, second)
+    let c111 = s.corner(base, [1, 1, 1, 0])
+    let dst: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for out in 0..s.outputs.to_u64() {
+        let v000 = data[c000 + out].to_f64()
+        let va = data[ca + out].to_f64()
+        let vb = data[cb + out].to_f64()
+        dst[out] = v000 + w0 * (va - v000) + w1 * (vb - va) + w2 * (data[c111 + out].to_f64() - vb)
+    }
+    dst
+}
+
+// ------------------------------------------------------------ the pipeline --
+
+/// Runs the pipeline. `input` holds the table's `inputs` values in
+/// [0, 1]; the result holds its `outputs` of them.
+pub fn Table.eval(t: Table, h: Held, input: [f64]) -> [f64; 4] needs { doctored.libm.Libm } {
+    let buffer: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let count = std.num.min(t.inputs.to_u64(), MAX_DEVICE_CHANNELS)
+    for i in 0..std.num.min(count, input.len()) { buffer[i] = doctored.icc_transform.unit(input[i]) }
+    for index in t.first.to_u64()..(t.first + t.count).to_u64() {
+        let stage = h.stages[index]
+        if stage.kind == CURVES {
+            for i in 0..std.num.min(count, stage.count.to_u64()) {
+                buffer[i] = h.curve(stage.first.to_u64() + i, buffer[i])
+            }
+        } else if stage.kind == MATRIX {
+            if count >= 3 {
+                let v: [f64; 3] = [buffer[0], buffer[1], buffer[2]]
+                for i in 0..3 {
+                    let m = stage.matrix
+                    buffer[i] = std.f64.clamp(
+                        m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2] + m[9 + i],
+                        0.0,
+                        1.0,
+                    )
+                }
+            }
+        } else {
+            buffer = stage.eval(h.samples[stage.at..stage.at + stage.len], buffer)
+            count = stage.outputs.to_u64()
+        }
+    }
+    for i in 0..4 { buffer[i] = doctored.icc_transform.unit(buffer[i]) }
+    buffer
+}
+
+/// Conservative decoded size, for the scratch a pipeline declares.
+fn Table.bytes(t: Table, h: Held) -> u64 {
+    let total: u64 = 256
+    for index in t.first.to_u64()..(t.first + t.count).to_u64() {
+        let stage = h.stages[index]
+        if stage.kind == CLUT {
+            total += stage.len * 4
+        } else if stage.kind == CURVES {
+            for i in 0..stage.count.to_u64() {
+                let curve = h.curves[stage.first.to_u64() + i]
+                total += if curve.kind == doctored.icc_transform.SAMPLED { curve.len * 2 } else { 32 }
+            }
+        } else {
+            total += 96
+        }
+    }
+    total
+}
+
+/// `Some(n)` when the pipeline is curves → ONE 3-input `n³` CLUT →
+/// curves, with no matrix and every curve linear (`is_linear`): its
+/// CLUT nodes are then the whole transform at `k / (n − 1)`, so a look
+/// can store them at their own grid (`icc_lookup`).
+fn Table.plain_grid(t: Table, h: Held) -> Option<u32> {
+    let grid: Option<u32> = .None
+    for index in t.first.to_u64()..(t.first + t.count).to_u64() {
+        let stage = h.stages[index]
+        if stage.kind == CURVES {
+            for i in 0..stage.count.to_u64() {
+                let curve = h.curves[stage.first.to_u64() + i]
+                if !doctored.icc_transform.is_linear(curve, h.tones[curve.at..curve.at + curve.len]) {
+                    return .None
+                }
+            }
+        } else if stage.kind == MATRIX {
+            return .None
+        } else {
+            let n = stage.grid[0]
+            if grid.is_some() || stage.inputs != 3 || stage.grid[1] != n || stage.grid[2] != n { return .None }
+            grid = .Some(n)
+        }
+    }
+    grid
+}
+
+/// The largest grid count of the pipeline's 3-input CLUT, if it has one.
+fn Table.clut_grid(t: Table, h: Held) -> Option<u32> {
+    for index in t.first.to_u64()..(t.first + t.count).to_u64() {
+        let stage = h.stages[index]
+        if stage.kind == CLUT && stage.inputs == 3 {
+            return .Some(std.num.max(std.num.max(stage.grid[0], stage.grid[1]), stage.grid[2]))
+        }
+    }
+    .None
+}
+
+// ------------------------------------------------------------- the profile --
+
+/// The slot of the table for `intent` among `tables`' three from `side` on, with the documented fallback:
+/// perceptual takes table 0, relative and absolute take table 1 then
+/// table 0, saturation takes table 2 then table 0.
+fn pick(tables: [Table; 6], side: u64, intent: doctored.icc_intent.Intent) -> Option<u64> {
+    let own = side + intent.table()
+    if tables[own].present == 1 { return .Some(own) }
+    if tables[side].present == 1 { .Some(side) } else { .None }
+}
+
+/// The slot of the device→PCS table for `intent`.
+pub fn Facts.to_pcs(f: Facts, intent: doctored.icc_intent.Intent) -> Option<u64> { pick(f.tables, 0, intent) }
+
+/// The slot of the PCS→device table for `intent`, same fallback.
+pub fn Facts.from_pcs(f: Facts, intent: doctored.icc_intent.Intent) -> Option<u64> { pick(f.tables, 3, intent) }
+
+fn any(tables: [Table]) -> bool {
+    for t in tables { if t.present == 1 { return true } }
+    false
+}
+
+/// True when this profile can turn device values into PCS — the
+/// direction a document, a proof source or a gamut check needs.
+pub fn Facts.can_decode(f: Facts) -> bool { f.gray == 1 || any(f.tables[0..3]) }
+
+/// True when this profile can turn PCS into device values — the
+/// direction a conversion DESTINATION and a proof simulation need.
+pub fn Facts.can_encode(f: Facts) -> bool { f.gray == 1 || any(f.tables[3..6]) }
+
+/// Whether an intent has its OWN table in either direction, for the host's
+/// popup (a missing one still works, through the fallback above).
+fn Facts.has_table(f: Facts, intent: doctored.icc_intent.Intent) -> bool {
+    let slot = intent.table()
+    f.tables[slot].present == 1 || f.tables[3 + slot].present == 1 || f.gray == 1
+}
+
+/// One device colour as PCS XYZ (D50). `device` holds
+/// the device space's channels, normalized.
+pub fn Facts.to_xyz(f: Facts, h: Held, device: [f64], intent: doctored.icc_intent.Intent) -> Option<[f64; 3]>
+    needs { doctored.libm.Libm }
+{
+    if f.gray == 1 {
+        let y = h.curve(0, if device.len() > 0 { device[0] } else { 0.0 })
+        return .Some([D50[0] * y, D50[1] * y, D50[2] * y])
+    }
+    let .Some(slot) = f.to_pcs(intent) else { return .None }
+    let table = f.tables[slot]
+    let raw = table.eval(h, device)
+    let encoding = PcsEncoding.from_code(table.pcs)
+    let decoded = encoding.decode([raw[0], raw[1], raw[2]])
+    .Some(if encoding == .Xyz { decoded } else { lab_to_xyz(decoded) })
+}
+
+/// One PCS XYZ (D50) as device values: the components and how many of
+/// them are meaningful.
+pub fn Facts.from_xyz(f: Facts, h: Held, xyz: [f64; 3], intent: doctored.icc_intent.Intent)
+    -> Option<([f64; 4], u64)>
+    needs { doctored.libm.Libm }
+{
+    if f.gray == 1 {
+        // A Gray profile has no inverse curve and this package has no
+        // curve inverter (the `icc_transform` module doc), so the grey
+        // is found by the same forward-threshold search every encode in
+        // this package uses, at 16-bit resolution.
+        let y = std.f64.clamp(xyz[1] / D50[1], 0.0, 1.0)
+        let low: f64 = 0.0
+        let high: f64 = 1.0
+        for _ in 0..24 {
+            let mid = 0.5 * (low + high)
+            if h.curve(0, mid) < y { low = mid } else { high = mid }
+        }
+        return .Some(([0.5 * (low + high), 0.0, 0.0, 0.0], 1))
+    }
+    let .Some(slot) = f.from_pcs(intent) else { return .None }
+    let table = f.tables[slot]
+    let encoding = PcsEncoding.from_code(table.pcs)
+    let encoded = encoding.encode(if encoding == .Xyz { xyz } else { xyz_to_lab(xyz) })
+    .Some((table.eval(h, encoded), table.outputs.to_u64()))
+}
+
+// ------------------------------------------------------------- the exports --
+// Each answers 1; a trap answers 0. `found` says whether the rest was written.
+
 /// For `core/src/icc_transform.rs`. Answers 1; a trap answers 0.
 @export("drb_pcs_to_linear")
 pub fn export_pcs_to_linear(rows: [[f64; 3]], xyz: [f64], mut out: [f64]) -> i32 {
@@ -62,5 +562,113 @@ pub fn export_lab(v: [f64], back: bool, mut out: [f64]) -> i32 needs { doctored.
     let given: [f64; 3] = [v[0], v[1], v[2]]
     let made = if back { lab_to_xyz(given) } else { xyz_to_lab(given) }
     for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+/// `decode` of a `PcsEncoding`'s code, or with `back` its inverse.
+@export("drb_icc_pcs")
+pub fn export_pcs(encoding: u32, v: [f64], back: bool, mut out: [f64]) -> i32 {
+    let e = PcsEncoding.from_code(encoding)
+    let given: [f64; 3] = [v[0], v[1], v[2]]
+    let made = if back { e.encode(given) } else { e.decode(given) }
+    for c in 0..3 { out[c] = made[c] }
+    1
+}
+
+@export("drb_icc_delta_e76")
+pub fn export_delta_e76(a: [f64], b: [f64], mut out: f64) -> i32 {
+    out = delta_e76(a, b)
+    1
+}
+
+/// `table` is one, over the four slices of `Held`; `out` its four values.
+@export("drb_icc_table_eval")
+pub fn export_table_eval(
+    table: [Table],
+    stages: [Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    input: [f64],
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let made = table[0].eval(held(stages, curves, tones, samples), input)
+    for i in 0..4 { out[i] = made[i] }
+    1
+}
+
+/// `out` is a table's `bytes`, then its `plain_grid` and its `clut_grid`, 0 for none.
+@export("drb_icc_table_facts")
+pub fn export_table_facts(
+    table: [Table],
+    stages: [Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    mut out: [u64],
+) -> i32 {
+    let none: [f32] = []
+    let h = held(stages, curves, tones, none)
+    out[0] = table[0].bytes(h)
+    out[1] = (table[0].plain_grid(h) ?? 0).to_u64()
+    out[2] = (table[0].clut_grid(h) ?? 0).to_u64()
+    1
+}
+
+/// The slot of the table `intent` reads, `encode` the PCS→device side, or 6 for none.
+@export("drb_icc_pick")
+pub fn export_pick(facts: [Facts], intent: u32, encode: bool, mut slot: u64) -> i32 {
+    let asked = doctored.icc_intent.Intent.from_code(intent)
+    let made = if encode { facts[0].from_pcs(asked) } else { facts[0].to_pcs(asked) }
+    slot = made ?? 6
+    1
+}
+
+/// `out` is `can_decode`, `can_encode`, and `has_table` of perceptual, relative and saturation.
+@export("drb_icc_can")
+pub fn export_can(facts: [Facts], mut out: [bool]) -> i32 {
+    out[0] = facts[0].can_decode()
+    out[1] = facts[0].can_encode()
+    for i in 0..3 { out[2 + i] = facts[0].has_table(doctored.icc_intent.Intent.from_code(i.to_u32())) }
+    1
+}
+
+@export("drb_icc_to_xyz")
+pub fn export_to_xyz(
+    facts: [Facts],
+    stages: [Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    device: [f64],
+    intent: u32,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let asked = doctored.icc_intent.Intent.from_code(intent)
+    let made = facts[0].to_xyz(held(stages, curves, tones, samples), device, asked)
+    found = made.is_some()
+    if made is .Some(xyz) { for i in 0..3 { out[i] = xyz[i] } }
+    1
+}
+
+/// `count` is how many of `out`'s four values are meaningful, 0 where there is no table.
+@export("drb_icc_from_xyz")
+pub fn export_from_xyz(
+    facts: [Facts],
+    stages: [Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    xyz: [f64],
+    intent: u32,
+    mut out: [f64],
+    mut count: u64,
+) -> i32 needs { doctored.libm.Libm } {
+    let asked = doctored.icc_intent.Intent.from_code(intent)
+    count = 0
+    if facts[0].from_xyz(held(stages, curves, tones, samples), [xyz[0], xyz[1], xyz[2]], asked) is .Some(made) {
+        for i in 0..4 { out[i] = made.0[i] }
+        count = made.1
+    }
     1
 }

@@ -44,6 +44,8 @@ use crate::gradient_field::FieldStop;
 use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
 use crate::hdr_toning::Statistics;
+use crate::icc_lut::{Facts as ProfileFacts, StageRecord, TableRecord};
+use crate::icc_transform::CurveRecord;
 use crate::job_control::JobContext;
 use crate::landmark_region::{LoopRecord, RegionRecord};
 use crate::lens_db::Met;
@@ -1930,6 +1932,87 @@ exports! {
 
     // `blood/icc_transform.blood` and `blood/float_primaries.blood`. A profile's matrix crosses as its columns.
     fn icc_invert = drb_icc_invert(slice m: [f64; 3], edit out: [f64; 3], out found: bool);
+    fn icc_combined = drb_icc_combined(
+        slice to_pcs: [f64; 3], slice from_pcs: [f64; 3], edit out: [f64; 3]);
+    fn icc_near_identity = drb_icc_near_identity(slice m: [f64; 3], out out: bool);
+    // A curve crosses as its record and its samples (`icc_transform::CurveRecord`).
+    fn icc_curves_agree = drb_icc_curves_agree(
+        slice pair: CurveRecord, slice mine: u16, slice theirs: u16, out out: bool);
+    fn icc_curve = drb_icc_curve(
+        slice curve: CurveRecord, slice table: u16, val x: f64, val raw: bool, out out: f64);
+    fn icc_gammas = drb_icc_gammas(slice curves: CurveRecord, val failing: bool, edit out: f64);
+    fn icc_decode_rgb = drb_icc_decode_rgb(
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, slice rgb: f64,
+        edit out: f64);
+    fn icc_to_pcs_xyz = drb_icc_to_pcs_xyz(
+        slice to_pcs: [f64; 3], slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16,
+        slice rgb: f64, edit out: f64);
+    fn icc_transform_columns = drb_icc_transform_columns(
+        slice m: [f64; 3], slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16,
+        edit col: [f32; 3]);
+    fn icc_thresholds = drb_icc_thresholds(slice curve: CurveRecord, slice table: u16, edit out: f32);
+    fn icc_tone_code = drb_icc_tone_code(slice thresh: f32, val linear: f32, out out: u8);
+    fn icc_tone_rgb = drb_icc_tone_rgb(slice thresh: f32, slice linear: f64, edit out: f32);
+    fn icc_transform = drb_icc_transform(
+        slice col: [f32; 3], slice thresh: f32, edit pixels: [u8; 4]);
+
+    // `blood/icc.blood`.
+    fn icc_header_end = drb_icc_header_end(slice bytes: u8, out out: u64, out found: bool);
+    fn icc_pixel_class = drb_icc_pixel_class(slice bytes: u8, out out: bool);
+    fn icc_tag = drb_icc_tag(
+        slice bytes: u8, val end: usize, slice sig: u8, edit out: usize, out found: bool);
+    fn icc_xyz = drb_icc_xyz(slice data: u8, edit out: f64, out found: bool);
+    fn icc_read_curve = drb_icc_read_curve(
+        slice data: u8, edit out: CurveRecord, out found: bool);
+
+    // `blood/icc_lut_parse.blood` and `blood/icc_lut.blood`. A parsed profile crosses as its `Facts` and the slices of
+    // `icc_lut::Held`; what may be refused takes `refusal` (`blood_host::refusable`).
+    fn icc_profile = drb_icc_profile(
+        slice bytes: u8, edit facts: ProfileFacts, edit stages: StageRecord, edit curves: CurveRecord,
+        edit totals: usize, val refusal: u64);
+    fn icc_lone_table = drb_icc_lone_table(
+        slice data: u8, slice spaces: u32, edit table: TableRecord, out input_encoding: u32,
+        edit stages: StageRecord, edit curves: CurveRecord, edit totals: usize, val refusal: u64);
+    fn icc_read_tables = drb_icc_read_tables(
+        slice bytes: u8, slice stages: StageRecord, slice curves: CurveRecord, edit tones: u16,
+        edit samples: f32);
+    fn icc_missing_table = drb_icc_missing_table(slice bytes: u8, val end: usize, val refusal: u64);
+    fn icc_proof_refusal = drb_icc_proof_refusal(
+        slice facts: ProfileFacts, slice bytes: u8, val refusal: u64);
+    fn icc_pcs = drb_icc_pcs(val encoding: u32, slice v: f64, val back: bool, edit out: f64);
+    fn icc_delta_e76 = drb_icc_delta_e76(slice a: f64, slice b: f64, out out: f64);
+    fn icc_table_eval = drb_icc_table_eval(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, slice samples: f32, slice input: f64, edit out: f64);
+    fn icc_table_facts = drb_icc_table_facts(
+        slice table: TableRecord, slice stages: StageRecord, slice curves: CurveRecord,
+        slice tones: u16, edit out: u64);
+    fn icc_pick = drb_icc_pick(slice facts: ProfileFacts, val intent: u32, val encode: bool, out slot: usize);
+    fn icc_can = drb_icc_can(slice facts: ProfileFacts, edit out: bool);
+    fn icc_to_xyz = drb_icc_to_xyz(
+        slice facts: ProfileFacts, slice stages: StageRecord, slice curves: CurveRecord, slice tones: u16,
+        slice samples: f32, slice device: f64, val intent: u32, edit out: f64, out found: bool);
+    fn icc_from_xyz = drb_icc_from_xyz(
+        slice facts: ProfileFacts, slice stages: StageRecord, slice curves: CurveRecord, slice tones: u16,
+        slice samples: f32, slice xyz: f64, val intent: u32, edit out: f64, out count: usize);
+
+    // `blood/icc_intent.blood` and `blood/icc_black_point.blood`.
+    fn icc_intent_table = drb_icc_intent_table(val intent: u32, out out: usize);
+    fn icc_bpc_terms = drb_icc_bpc_terms(slice source: f64, slice destination: f64, edit out: [f64; 2]);
+    fn icc_white_scale = drb_icc_white_scale(slice source: f64, slice destination: f64, edit out: f64);
+    fn icc_matrix_moved = drb_icc_matrix_moved(
+        slice to_pcs: [f64; 3], slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16,
+        slice white: f64, slice terms: [f64; 2], slice rgb: f32, edit out: f64);
+    fn icc_table_moved = drb_icc_table_moved(
+        slice facts: ProfileFacts, slice stages: StageRecord, slice curves: CurveRecord, slice tones: u16,
+        slice samples: f32, val intent: u32, slice white: f64, slice terms: [f64; 2],
+        slice rgb: f32, edit out: f64, out found: bool);
+    fn icc_codes8 = drb_icc_codes8(slice rgb: f32, edit out: u8);
+    fn icc_darker_colorant = drb_icc_darker_colorant(slice xyz: f64, edit out: f64);
+    fn icc_lut_black = drb_icc_lut_black(
+        slice facts: ProfileFacts, slice stages: StageRecord, slice curves: CurveRecord, slice tones: u16,
+        slice samples: f32, val intent: u32, val destination: bool, edit out: f64);
+
     fn linear_to_pcs = drb_linear_to_pcs(slice to_pcs: [f64; 3], slice rgb: f64, edit out: f64);
     fn primaries_match = drb_primaries_match(
         slice a: [f32; 2], slice b: [f32; 2], val tolerance: f32, out out: bool);
@@ -2600,6 +2683,11 @@ pub mod probe_files;
 #[doc(hidden)]
 #[path = "blood_probe_records.rs"]
 pub mod probe_records;
+
+/// The ICC profiles, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_icc.rs"]
+pub mod probe_icc;
 
 #[doc(hidden)]
 #[path = "blood_probe_effects.rs"]

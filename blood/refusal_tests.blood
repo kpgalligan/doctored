@@ -1,0 +1,23 @@
+namespace doctored.refusal
+
+test "a signature is trimmed as Rust trims text" {
+    assert(signature(b"RGB ") == "RGB")
+    assert(signature(b"    ") == "")
+    assert(signature([0x78, 0xE2, 0x80, 0x83]) == "x")
+    assert(signature([0x78, 0x20, 0xC2, 0x85]) == "x")
+    assert(signature([0x78, 0xFF, 0x20, 0x79]) == "x\u{FFFD} y")
+}
+
+test "a missing value is refused with the sentence" {
+    let held: Option<u64> = .Some(4)
+    assert(given(move held, "gone")? == 4)
+    let none: Option<u64> = .None
+    let why = ""
+    let kept: u64 = given(move none, "gone") catch {
+        Refused { why: said } => {
+            why = said.clone()
+            0
+        }
+    }
+    assert(kept == 0 && why == "gone")
+}

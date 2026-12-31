@@ -172,6 +172,13 @@ pub(crate) fn reading<'a>(read: &'a mut SpanReader<'a>, kernel: impl FnOnce(u64)
     host.settle(answer).unwrap_or(CANCELLED)
 }
 
+/// `kernel`'s answer for the `refusal` it is handed, or the sentence it refused with (`blood/refusal.blood`).
+pub(crate) fn refusable(kernel: impl FnOnce(u64) -> i32) -> Result<i32, String> {
+    let host = Hosted::new(&());
+    let answer = kernel(host.context());
+    host.settle(answer)
+}
+
 /// A layer's pixels through its document's own profile, a run at a time.
 pub(crate) trait Transfer {
     /// The pixels `at` as PCS XYZ.
@@ -599,6 +606,12 @@ extern "C" fn drb_host_exposed_row(
 extern "C" fn drb_host_span_bytes(context: u64, offset: u64, out: *mut u8, len: usize) -> i32 {
     let (host, out) = unsafe { (hosted::<Stored>(context), lent_mut(out, len)) };
     host.call(|read| read(offset, out))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_refuse(refusal: u64, why: *const u8, len: usize) -> i32 {
+    let (host, why) = unsafe { (hosted::<()>(refusal), lent(why, len)) };
+    host.call(|()| Err(String::from_utf8_lossy(why).into_owned()))
 }
 
 #[no_mangle]

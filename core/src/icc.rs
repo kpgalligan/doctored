@@ -49,13 +49,17 @@
 //! answers `proof_refusal` (null exactly when `proofable`; `ProofProfile::proof_refusal` or the
 //! parser's sentence) and `high_depth_destination` (`adjust_calibrated::precision_model`'s
 //! answer, asked only when a matrix model was read).
+//!
+//! The header's check, the tag table's walk, the pixel classes and the `XYZType` and curve tags are Blood's
+//! (`blood/icc.blood`); one big-endian number is read in both languages.
 
 use std::sync::{Arc, OnceLock};
 
+use crate::blood;
 use crate::drdc::MAX_DRDC_BLOB_LEN;
 use crate::icc_builtin::{self, Builtin};
 use crate::icc_lut::ProofProfile;
-use crate::icc_transform::{Curve, MatrixTrc};
+use crate::icc_transform::{Curve, CurveRecord, MatrixTrc};
 
 /// The LUT half of a profile's model (Phase 11C): the parsed A2B/B2A tables
 /// an RGB profile carries instead of — or as well as — the matrix/TRC tags.
@@ -493,32 +497,18 @@ pub fn describes_same_space(a: &[u8], b: &[u8]) -> bool {
 /// profile's effective length (its own declared size). `None` for anything
 /// that is not an ICC profile.
 fn header_end(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 132 {
-        return None;
-    }
-    if &bytes[36..40] != b"acsp" {
-        return None;
-    }
-    // The declared size is the authority, but only within the buffer we were
-    // handed: a profile claiming more than it has is corrupt, and one
-    // claiming less than a header is not a profile.
-    let size = be_u32(bytes, 0)? as usize;
-    if size < 132 || size > bytes.len() {
-        return None;
-    }
-    // The tag table must fit, checked in u64 so a crafted count cannot wrap.
-    let count = u64::from(be_u32(bytes, 128)?);
-    if 132 + 12 * count > size as u64 {
-        return None;
-    }
-    Some(size)
+    let (mut end, mut found) = (0, false);
+    blood::icc_header_end(bytes, &mut end, &mut found);
+    found.then_some(end as usize)
 }
 
-/// The profile CLASSES whose data colour space describes actual image
-/// pixels: an input device, a display, an output device, and the
-/// "colour space conversion" class a bare space like sRGB or Display P3 is
-/// written as.
-const PIXEL_CLASSES: [&[u8; 4]; 4] = [b"scnr", b"mntr", b"prtr", b"spac"];
+/// Whether the header's class is one whose data colour space describes actual image
+/// pixels.
+fn is_pixel_class(bytes: &[u8]) -> bool {
+    let mut out = false;
+    blood::icc_pixel_class(bytes, &mut out);
+    out
+}
 
 /// Why the header at bytes 12..20 says these are NOT numbers a document's
 /// pixels can be interpreted in, or `None` when they are: an RGB data colour
@@ -539,7 +529,7 @@ fn pixel_space_refusal(bytes: &[u8]) -> Option<Inspect> {
     if bytes.len() < 20 || &bytes[16..20] != b"RGB " {
         return Some(Inspect::NotRgb);
     }
-    if !PIXEL_CLASSES.iter().any(|c| bytes[12..16] == **c) {
+    if !is_pixel_class(bytes) {
         return Some(Inspect::NotImageProfile);
     }
     None
@@ -549,24 +539,9 @@ fn pixel_space_refusal(bytes: &[u8]) -> Option<Inspect> {
 /// absent or its extent is not a 4-aligned range inside the profile. A bad
 /// tag makes the TAG absent, not the profile.
 pub(crate) fn tag<'a>(bytes: &'a [u8], end: usize, sig: &[u8; 4]) -> Option<&'a [u8]> {
-    let count = be_u32(bytes, 128)? as usize;
-    for i in 0..count {
-        let entry = 132 + 12 * i;
-        if bytes.get(entry..entry + 4)? != sig.as_slice() {
-            continue;
-        }
-        let offset = be_u32(bytes, entry + 4)? as usize;
-        let size = be_u32(bytes, entry + 8)? as usize;
-        if !offset.is_multiple_of(4) || offset < 128 {
-            return None;
-        }
-        let tag_end = offset.checked_add(size)?;
-        if tag_end > end {
-            return None;
-        }
-        return Some(&bytes[offset..tag_end]);
-    }
-    None
+    let (mut at, mut found) = ([0; 2], false);
+    blood::icc_tag(bytes, end, sig, &mut at, &mut found);
+    found.then(|| &bytes[at[0]..at[0] + at[1]])
 }
 
 pub(crate) fn be_u32(bytes: &[u8], at: usize) -> Option<u32> {
@@ -620,82 +595,20 @@ fn read_model(bytes: &[u8], end: usize) -> Option<MatrixTrc> {
 
 /// `XYZType`: the signature, four reserved bytes, three s15Fixed16.
 pub(crate) fn xyz(data: &[u8]) -> Option<[f64; 3]> {
-    if data.len() < 20 || &data[0..4] != b"XYZ " {
-        return None;
-    }
-    Some([s15(data, 8)?, s15(data, 12)?, s15(data, 16)?])
+    let (mut out, mut found) = ([0.0; 3], false);
+    blood::icc_xyz(data, &mut out, &mut found);
+    found.then_some(out)
 }
 
 /// `curveType` or `parametricCurveType`.
 pub(crate) fn curve(data: &[u8]) -> Option<Curve> {
-    match data.get(0..4)? {
-        b"curv" => {
-            let count = be_u32(data, 8)? as usize;
-            match count {
-                0 => Some(Curve::Identity),
-                1 => {
-                    // A single entry is a u8Fixed8Number gamma. A
-                    // non-positive exponent describes nothing, so it degrades
-                    // to the linear curve rather than producing infinities.
-                    let g = f64::from(be_u16(data, 12)?) / 256.0;
-                    Some(if g > 0.0 {
-                        Curve::Gamma(g)
-                    } else {
-                        Curve::Identity
-                    })
-                }
-                _ => {
-                    let need = 12usize.checked_add(count.checked_mul(2)?)?;
-                    if need > data.len() {
-                        return None;
-                    }
-                    // Monotonized by a running maximum: the threshold encode
-                    // in `icc_transform` binary-searches this curve's samples
-                    // and a non-monotone table would break the search's
-                    // precondition. A monotone table is unchanged.
-                    let mut run = 0u16;
-                    let table = (0..count)
-                        .map(|i| {
-                            let v = u16::from_be_bytes([data[12 + 2 * i], data[13 + 2 * i]]);
-                            run = run.max(v);
-                            run
-                        })
-                        .collect();
-                    Some(Curve::Sampled(table))
-                }
-            }
-        }
-        b"para" => {
-            let kind = be_u16(data, 8)?;
-            // Function types 0 to 4 take 1, 3, 4, 5 and 7 parameters.
-            let n = match kind {
-                0 => 1usize,
-                1 => 3,
-                2 => 4,
-                3 => 5,
-                4 => 7,
-                _ => return None,
-            };
-            if data.len() < 12 + 4 * n {
-                return None;
-            }
-            let mut p = [0.0f64; 7];
-            for (i, slot) in p.iter_mut().take(n).enumerate() {
-                *slot = s15(data, 12 + 4 * i)?;
-            }
-            Some(Curve::Para {
-                kind: kind as u8,
-                g: p[0],
-                a: p[1],
-                b: p[2],
-                c: p[3],
-                d: p[4],
-                e: p[5],
-                f: p[6],
-            })
-        }
-        _ => None,
-    }
+    let (mut record, mut found) = ([CurveRecord::default()], false);
+    blood::icc_read_curve(data, &mut record, &mut found);
+    found.then(|| {
+        let mut table = vec![0; record[0].len as usize];
+        blood::icc_read_tables(data, &[], &record, &mut table, &mut []);
+        Curve::of(&record[0], table)
+    })
 }
 
 // ---------------------------------------------------------------- name --
@@ -811,6 +724,10 @@ impl<'a> IccBytes<'a> {
         self.end
     }
 
+    pub(crate) fn bytes(&self) -> &'a [u8] {
+        self.bytes
+    }
+
     pub(crate) fn data_space(&self) -> &'a [u8] {
         &self.bytes[16..20]
     }
@@ -829,27 +746,12 @@ impl<'a> IccBytes<'a> {
             .into()
     }
 
-    /// True for the four classes whose data colour space describes pixels —
-    /// [`PIXEL_CLASSES`], the same table `pixel_space_refusal` reads.
-    pub(crate) fn is_pixel_class(&self) -> bool {
-        PIXEL_CLASSES.iter().any(|c| self.bytes[12..16] == **c)
-    }
-
     pub(crate) fn tag(&self, sig: &[u8; 4]) -> Option<&'a [u8]> {
         tag(self.bytes, self.end, sig)
     }
 
     pub(crate) fn name(&self) -> String {
         read_name(self.bytes, self.end)
-    }
-
-    /// The header's major version number.
-    /// The header's MAJOR version number. Bytes 8..12 are BCD-ish: byte 8 is
-    /// the whole major number (2 or 4), byte 9's high nibble the minor one.
-    /// Reading byte 8's high nibble instead makes every v4 profile look like
-    /// v0, which silently moves the perceptual black-point rule.
-    pub(crate) fn major_version(&self) -> u8 {
-        self.bytes[8]
     }
 
     /// The `wtpt` tag, `None` when absent or malformed.

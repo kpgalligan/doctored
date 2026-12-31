@@ -155,6 +155,28 @@ phases take, and the times. Since:
   496 parity tests agree, and every canary in `blood_boundary.rs` answers as it did, so every workaround stays. 75 timed kernels
   keep their times (0.92 to 1.07 of 0.0.26's), but for the byte search, which takes a sixth.
 
+- Phase 4 ports the formats' own code, in sixteen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF), a
+  document's own reads and writes staying Rust until Phase 5.
+
+- 4.1, ICC transforms: `icc_transform`, `icc_lut` (its parser is `blood/icc_lut_parse.blood`), `icc_intent`, `icc_black_point`; of
+  4.2's `icc`, what they read a profile with (`blood/icc.blood`): the header's check, the tag walk, the pixel classes, `XYZType` and
+  the two curve tags.
+  - Settled for the batches after it: how a refusal and a parsed file cross (`blood/CLAUDE.md`, "A format module refuses with its
+    sentence" and "A parsed file crosses as records").
+  - Still Rust in them: the types and the memory, a profile's name, the choice between a profile's two models, `ColorPipeline`'s
+    fast path and the refusals that name a profile. `icc_precision`'s encoder and its precision check are 4.2's, and ask Blood for
+    their curve one value at a time until then.
+  - No difference from Rust is excused, and no input was left out.
+  - Tested: `core/tests/blood_icc_{files,colours}.rs` in `suite_blood_2`: every profile of the fixtures and of ColorSync, 300,000
+    spoilt ones, each tag and each file cut at every length, 200,000 headers, each limit from both sides, and the numbers as bits
+    both ways at every intent. `make gate`; and on the Release app the CMYK colour, plates, export and mode, Color Range, proof presets,
+    LUT document colours, untagged CMYK, export depth, TIFF pages, mode loss, 8E, Indexed, Grayscale and Lab drives (Lab without its
+    fixture checks). 11D (its decoders are not installed), 11F (F36, F46; its other gates pass) and PSD exchange (AUTHORED) fail
+    where the all-Rust app does. The CMYK files and 10B drives did not run, their fixtures being absent or changed.
+  - Time against Rust, best of 9: a CMYK profile parsed 0.4 (0.11 ms), a colour through its tables 1.7 either way (0.1 µs), a destination
+    black 1.2; an 8-bit matrix transform 2.7 (29 ms at 1.5 megapixels); one colour through a pipeline 1.6 to 2.4, as bytes on the fast
+    path 4.8 (31 ns); a pipeline prepared 3.2 (6.6 ms), which 4.2 should win back.
+
 ## Open, upstream
 
 Each checked again with Blood 0.0.28, and still there.

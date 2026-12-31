@@ -88,6 +88,14 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   states only once the file is known to hold it (`source.find_span`). Each sum says why it cannot wrap, or is checked as the Rust
   was; where the Rust's wrapped in release and a later check refused, it is `wrapping_sub` (`tiff_layers.scan`). A malformed file is
   tested against the oracle whole: cut at every length, spoilt, and at each limit from both sides (`common/tiff_inputs.rs`).
+- **A format module refuses with its sentence** (`refusal.blood`): `fail Refused { why }`, and `given(option, "…")?` for Rust's
+  `ok_or("…")?`. The export takes `refusal: u64` last and answers `refusal.told(refusal, why)`; `blood_host::refusable` turns that
+  into the `Err`. A signature inside a sentence is `refusal.signature`: `std`'s `trim_end` trims ASCII alone. No refusal is a code
+  that both languages list.
+- **A parsed file crosses as records over lent lists** (`icc_lut`'s `Facts` and `Held`): a first pass (`icc_lut_parse`) checks
+  everything, takes the budgets and answers the records, each list's length and where in the file its samples are; Rust allocates,
+  with its own sentence when it cannot; a second pass reads the samples and refuses nothing. A record names its part of the next list
+  by the first one and a count, and one export then takes the whole model. The Rust type owns the lists and keeps its methods.
 - **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
   test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.

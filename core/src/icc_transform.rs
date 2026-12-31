@@ -46,38 +46,18 @@
 //! Cost is three 8-step binary searches per pixel. A conversion is a one-shot
 //! user command, so this is not a hot path and there is deliberately no
 //! transform cache.
+//!
+//! The arithmetic is Blood's (`blood/icc_transform.blood`), and so are the tolerances and the two offset-curve exponents. The
+//! models here own the curves, and a curve crosses as a [`CurveRecord`] beside its samples.
 
 use image::RgbaImage;
+
+use crate::blood;
 
 #[path = "icc_precision.rs"]
 mod precision;
 pub(crate) use precision::LinearInk;
 pub use precision::{PrecisionToneEncoder, PrecisionTransform};
-
-/// How far the COMBINED matrix `inv(b) · a` may sit from the identity, in
-/// any entry, for two profiles to count as the same colour space.
-///
-/// 5e-4, and the number is measured rather than chosen. macOS's shipped
-/// `sRGB Profile.icc` — the HP/IEC profile Photoshop, GIMP and most cameras
-/// embed — has `bXYZ.Z = 0.714096` against this build's `0.713928`, an
-/// ENTRYWISE gap of 1.83e-4; an entrywise 1e-4 tolerance would therefore
-/// reject the world's most common tagged file, making every open of one a
-/// full-image transform with an extra ±1 requantization and making
-/// `convert_to_profile` to the built-in sRGB always report a change. The
-/// COMBINED matrix for that same pair deviates from the identity by only
-/// 2.585e-4, so comparing the combination — which is what a conversion would
-/// actually apply — takes the "nothing would change" branch, which is the
-/// right answer.
-///
-/// 5e-4 is far below one 8-bit code: the induced encoded error is bounded by
-/// `d(encode)/d(lin) · lin · tol ≤ 0.44 · 5e-4 ≈ 0.06 code` above the toe,
-/// and smaller still inside it where `lin` itself is tiny.
-const MATRIX_TOL: f64 = 5e-4;
-
-/// How far two tone curves may differ, at any of 256 evenly spaced inputs,
-/// for two profiles to count as the same colour space. One part in 10 000 is
-/// a quarter of an 8-bit code at the steepest point of the sRGB curve.
-const TRC_TOL: f64 = 1e-4;
 
 /// One tone reproduction curve, in the four shapes ICC `curv` and `para`
 /// tags express. Every variant maps [0, 1] → [0, 1] through
@@ -109,53 +89,43 @@ pub enum Curve {
     },
 }
 
+/// A [`Curve`] as it crosses to Blood (`blood/icc_transform.blood` has each field), its samples in a slice beside it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CurveRecord {
+    /// The variant's place in [`Curve`].
+    pub kind: u32,
+    pub function: u32,
+    pub p: [f64; 7],
+    pub at: u64,
+    pub len: u64,
+    pub from: u64,
+    pub width: u32,
+    pub rising: u32,
+}
+
 impl Curve {
-    /// The curve at `x`, clamped into [0, 1] on both sides. A parameter set
-    /// that produces a non-finite result (a negative base under a fractional
-    /// exponent, a zero base under a negative one) yields 0 rather than a
-    /// NaN that would poison the matrix.
-    pub(crate) fn eval(&self, x: f64) -> f64 {
-        let x = if x.is_finite() {
-            x.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let y = self.raw_eval(x);
-        if y.is_finite() {
-            y.clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    }
-    // One formula implementation for legacy defensive evaluation and strict
-    // typed validation. The public byte result policy remains unchanged.
-    fn raw_eval(&self, x: f64) -> f64 {
+    /// The curve as it crosses.
+    pub(crate) fn lent(&self) -> (CurveRecord, &[u16]) {
+        let none = CurveRecord::default();
         match self {
-            Curve::Identity => x,
-            Curve::Gamma(g) => {
-                if *g > 0.0 {
-                    x.powf(*g)
-                } else {
-                    x
-                }
-            }
-            Curve::Sampled(table) => {
-                let n = table.len();
-                if n < 2 {
-                    // Guarded at parse time; defensive, and linear is the
-                    // only honest reading of a table with no interval.
-                    return x;
-                }
-                let pos = x * (n - 1) as f64;
-                let i = pos.floor() as usize;
-                if i >= n - 1 {
-                    f64::from(table[n - 1]) / 65535.0
-                } else {
-                    let f = pos - i as f64;
-                    (f64::from(table[i]) * (1.0 - f) + f64::from(table[i + 1]) * f) / 65535.0
-                }
-            }
-            // The ICC parametricCurveType formulas, one per function type.
+            Curve::Identity => (none, &[]),
+            Curve::Gamma(g) => (
+                CurveRecord {
+                    kind: 1,
+                    p: [*g, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                    ..none
+                },
+                &[],
+            ),
+            Curve::Sampled(table) => (
+                CurveRecord {
+                    kind: 2,
+                    len: table.len() as u64,
+                    ..none
+                },
+                table,
+            ),
             Curve::Para {
                 kind,
                 g,
@@ -165,148 +135,53 @@ impl Curve {
                 d,
                 e,
                 f,
-            } => match kind {
-                0 => pow(x, *g),
-                1 => {
-                    if *a != 0.0 && x >= -b / a {
-                        pow(a * x + b, *g)
-                    } else {
-                        0.0
-                    }
-                }
-                2 => {
-                    if *a != 0.0 && x >= -b / a {
-                        pow(a * x + b, *g) + c
-                    } else {
-                        *c
-                    }
-                }
-                3 => {
-                    if x >= *d {
-                        pow(a * x + b, *g)
-                    } else {
-                        c * x
-                    }
-                }
-                _ => {
-                    if x >= *d {
-                        pow(a * x + b, *g) + e
-                    } else {
-                        c * x + f
-                    }
-                }
-            },
+            } => (
+                CurveRecord {
+                    kind: 3,
+                    function: u32::from(*kind),
+                    p: [*g, *a, *b, *c, *d, *e, *f],
+                    ..none
+                },
+                &[],
+            ),
         }
     }
-}
 
-/// The pure power `document_v2` Exposure linearizes with when a curve is
-/// not itself one (rule Γ, [`Curve::effective_gamma`]): sRGB-shaped and
-/// sampled curves. 2.2, measured (#2, `scripts/photoshop-probe/
-/// stroke_exposure_578_take.py` take1): Photoshop's Exposure on sRGB (a
-/// sampled `curv`) and on Apple's Display P3 (an offset `para`, g 2.4) fits
-/// x^2.2 within 1.76 codes at 8 and 16 bits, where P3's own g (2.4) misses
-/// by 129 codes and its mid-grey exponent (2.224) by 65, both near a zero
-/// crossing; take2 (`stroke_exposure_578_take2.py`) confirms sRGB 8 and P3
-/// 16 within 1.01. In a profile whose curves FAIL the precision check, an
-/// offset `para` that is not sRGB-shaped takes [`FAILING_OFFSET_CURVE_GAMMA`]
-/// instead (`MatrixTrc::exposure_domain`); a passing one (ITU-2020) keeps
-/// this value. It is the class exponent: Exposure binds it on the 1/256 grid
-/// (563/256, `adjust_calibrated::grid_exponent`), and Vibrance reads it as
-/// it is.
-pub(crate) const OFFSET_CURVE_GAMMA: f64 = 2.2;
-
-/// The pure power `document_v2` Exposure linearizes an offset `para` channel
-/// with (class O of `MatrixTrc::exposure_domain`) when the profile fails the
-/// precision check on a falling branch boundary: Apple's `ITU-709.icc` (g
-/// 2.222, b 0.090, a linear toe whose top lies above the power branch's
-/// start). 1.883, fitted on take1's 16-bit ITU-709 rows (#2,
-/// `scripts/photoshop-probe/stroke_exposure_578_take2.py`, grid 1.500 to
-/// 2.600 by worst code) BEFORE take2, which confirmed it within 1.0 code at
-/// 8 and 16 bits on four fresh parameter sets — where 2.2 misses by 114,
-/// the curve's own g by 116, its mid-grey exponent by 68 and the curve
-/// itself both ways by 57. Exposure binds it on the 1/256 grid (482/256,
-/// `adjust_calibrated::grid_exponent`); Vibrance reads it as it is.
-pub(crate) const FAILING_OFFSET_CURVE_GAMMA: f64 = 1.883;
-
-impl Curve {
-    /// Rule Γ (#2): the pure power `document_v2` Exposure evaluates a
-    /// channel of this curve in. `Identity` → 1; `Gamma(g)` → g; a `Para`
-    /// whose power term is a pure power (b = 0, and no added constant: c for
-    /// type 2, e for type 4) → its g, any linear toe ignored (ROMM's γ 1.8
-    /// with its toe fits x^1.8 as well as its own curve, 0.76 codes max,
-    /// and better on the mean, 0.023 against 0.036); a `Sampled` table, a
-    /// `Para` with an offset, or a non-positive / non-finite exponent →
-    /// [`OFFSET_CURVE_GAMMA`].
-    pub(crate) fn effective_gamma(&self) -> f64 {
-        let usable = |g: f64| g.is_finite() && g > 0.0;
-        match self {
-            Curve::Identity => 1.0,
-            Curve::Gamma(g) if usable(*g) => *g,
-            Curve::Para {
-                kind, g, b, c, e, ..
-            } if usable(*g)
-                && *b == 0.0
-                && !(*kind == 2 && *c != 0.0)
-                && !(*kind >= 4 && *e != 0.0) =>
-            {
-                *g
-            }
-            _ => OFFSET_CURVE_GAMMA,
-        }
-    }
-}
-
-impl Curve {
-    /// Whether this is IEC 61966-2-1's sRGB curve as a `para` of type 3 or
-    /// 4: each of (g, a, b, c, d) within 1e-3 of (2.4, 1/1.055,
-    /// 0.055/1.055, 1/12.92, 0.04045) — Apple's Display P3 carries it.
-    pub(crate) fn is_srgb_shaped(&self) -> bool {
-        const IEC: [f64; 5] = [2.4, 1.0 / 1.055, 0.055 / 1.055, 1.0 / 12.92, 0.04045];
-        match self {
-            Curve::Para {
-                kind: 3 | 4,
+    /// The curve a record tells, `table` its samples.
+    pub(crate) fn of(record: &CurveRecord, table: Vec<u16>) -> Curve {
+        let [g, a, b, c, d, e, f] = record.p;
+        match record.kind {
+            0 => Curve::Identity,
+            1 => Curve::Gamma(g),
+            2 => Curve::Sampled(table),
+            _ => Curve::Para {
+                kind: record.function as u8,
                 g,
                 a,
                 b,
                 c,
                 d,
-                ..
-            } => [*g, *a, *b, *c, *d]
-                .iter()
-                .zip(IEC)
-                .all(|(v, w)| (v - w).abs() <= 1e-3),
-            _ => false,
+                e,
+                f,
+            },
         }
     }
 
-    /// The exponent of this channel's class in a profile that fails the
-    /// precision check (`MatrixTrc::exposure_domain`): an offset `para`
-    /// that is not sRGB-shaped (class O) → [`FAILING_OFFSET_CURVE_GAMMA`];
-    /// everything else (class P, a pure power; class S, sampled or
-    /// sRGB-shaped) → [`Self::effective_gamma`]. "Offset" is the negation of
-    /// `effective_gamma`'s pure-power condition, restated: b ≠ 0, or the added
-    /// constant c (type 2) or e (type 4).
-    fn failing_exposure_gamma(&self) -> f64 {
-        match self {
-            Curve::Para { kind, b, c, e, .. }
-                if (*b != 0.0 || (*kind == 2 && *c != 0.0) || (*kind >= 4 && *e != 0.0))
-                    && !self.is_srgb_shaped() =>
-            {
-                FAILING_OFFSET_CURVE_GAMMA
-            }
-            _ => self.effective_gamma(),
-        }
+    /// The curve at `x`, clamped into [0, 1] on both sides, and 0 where its parameters produce no finite value.
+    pub(crate) fn eval(&self, x: f64) -> f64 {
+        self.asked(x, false)
     }
-}
 
-/// `base^exp` with a negative base read as 0 — the ICC formulas are only
-/// defined for a non-negative base, and `f64::powf` would answer NaN.
-fn pow(base: f64, exp: f64) -> f64 {
-    if base <= 0.0 {
-        0.0
-    } else {
-        base.powf(exp)
+    /// The curve's formula alone, for the strict typed validation.
+    fn raw_eval(&self, x: f64) -> f64 {
+        self.asked(x, true)
+    }
+
+    fn asked(&self, x: f64, raw: bool) -> f64 {
+        let (record, table) = self.lent();
+        let mut out = 0.0;
+        blood::icc_curve(&[record], table, x, raw, &mut out);
+        out
     }
 }
 
@@ -356,6 +231,19 @@ impl MatrixTrc {
         }
     }
 
+    /// The three curves as they cross: their records, and each one's samples.
+    pub(crate) fn curves(&self) -> ([CurveRecord; 3], [&[u16]; 3]) {
+        let [r, g, b] = self.trc.each_ref().map(Curve::lent);
+        ([r.0, g.0, b.0], [r.1, g.1, b.1])
+    }
+
+    /// Each channel's exponent for `document_v2` Exposure, in a profile that fails the precision check or in any.
+    fn gammas(&self, failing: bool) -> [f64; 3] {
+        let mut out = [0.0; 3];
+        blood::icc_gammas(&self.curves().0, failing, &mut out);
+        out
+    }
+
     /// Builds the model from the three matrix columns and the three curves.
     /// `None` when the columns are not an invertible basis (collinear
     /// primaries, or all-zero tags) — that profile describes no colour space
@@ -376,29 +264,19 @@ impl MatrixTrc {
 
     /// True when converting between the two would change nothing: the
     /// COMBINED matrix `inv(other.to_pcs) · self.to_pcs` is within
-    /// [`MATRIX_TOL`] of the identity in every entry AND the three curve
-    /// pairs agree within [`TRC_TOL`] at 256 evenly spaced inputs. See
-    /// [`MATRIX_TOL`] for why the combination is compared and not the
+    /// `MATRIX_TOL` of the identity in every entry AND the three curve
+    /// pairs agree within `TRC_TOL` at 256 evenly spaced inputs. See
+    /// `MATRIX_TOL` (`blood/icc_transform.blood`) for why the combination is compared and not the
     /// entries.
     pub fn approx_eq(&self, other: &MatrixTrc) -> bool {
-        let combined = self.combined_with(other);
-        for (i, row) in combined.iter().enumerate() {
-            for (c, &v) in row.iter().enumerate() {
-                let target = if i == c { 1.0 } else { 0.0 };
-                if (v - target).abs() > MATRIX_TOL {
-                    return false;
-                }
-            }
-        }
-        for (mine, theirs) in self.trc.iter().zip(other.trc.iter()) {
-            for s in 0..256 {
-                let x = f64::from(s) / 255.0;
-                if (mine.eval(x) - theirs.eval(x)).abs() > TRC_TOL {
-                    return false;
-                }
-            }
-        }
-        true
+        let mut same = false;
+        blood::icc_near_identity(&self.combined_with(other), &mut same);
+        same && self.trc.iter().zip(&other.trc).all(|(mine, theirs)| {
+            let ((a, mine), (b, theirs)) = (mine.lent(), theirs.lent());
+            let mut agree = false;
+            blood::icc_curves_agree(&[a, b], mine, theirs, &mut agree);
+            agree
+        })
     }
 
     /// One ENCODED straight RGB triple in [0, 1] as PCS XYZ: linearized
@@ -410,14 +288,7 @@ impl MatrixTrc {
     /// twin: coming back would need a curve INVERTER, and this crate not
     /// having one is a documented decision, not an omission.
     pub(crate) fn to_pcs_xyz(&self, rgb: [f32; 3]) -> [f32; 3] {
-        let mut xyz = [0.0f64; 3];
-        for (c, column) in self.to_pcs.iter().enumerate() {
-            let linear = self.trc[c].eval(f64::from(rgb[c]));
-            for (slot, entry) in xyz.iter_mut().zip(column) {
-                *slot += entry * linear;
-            }
-        }
-        xyz.map(|v| v as f32)
+        self.to_pcs_xyz64(rgb.map(f64::from)).map(|v| v as f32)
     }
 
     /// [`MatrixTrc::to_pcs_xyz`] in full f64 — the same nine multiplies and
@@ -432,13 +303,9 @@ impl MatrixTrc {
     /// the decode, and a second decode here would compare two different
     /// questions at a hard threshold.
     pub fn to_pcs_xyz64(&self, rgb: [f64; 3]) -> [f64; 3] {
-        let mut xyz = [0.0f64; 3];
-        for (c, column) in self.to_pcs.iter().enumerate() {
-            let linear = self.trc[c].eval(rgb[c]);
-            for (slot, entry) in xyz.iter_mut().zip(column) {
-                *slot += entry * linear;
-            }
-        }
+        let (curves, [r, g, b]) = self.curves();
+        let mut xyz = [0.0; 3];
+        blood::icc_to_pcs_xyz(&self.to_pcs, &curves, r, g, b, &rgb, &mut xyz);
         xyz
     }
 
@@ -448,7 +315,7 @@ impl MatrixTrc {
     /// magnitude).
     pub(crate) fn linear_to_pcs(&self, rgb: [f64; 3]) -> [f64; 3] {
         let mut out = [0.0; 3];
-        crate::blood::linear_to_pcs(&self.to_pcs, &rgb, &mut out);
+        blood::linear_to_pcs(&self.to_pcs, &rgb, &mut out);
         out
     }
 
@@ -475,7 +342,7 @@ impl MatrixTrc {
     /// `adjust_math::linear_to_srgb`.
     pub(crate) fn pcs_to_linear(&self, xyz: [f64; 3]) -> [f64; 3] {
         let mut out = [0.0; 3];
-        crate::blood::pcs_to_linear(&self.from_pcs, &xyz, &mut out);
+        blood::pcs_to_linear(&self.from_pcs, &xyz, &mut out);
         out
     }
 
@@ -489,10 +356,10 @@ impl MatrixTrc {
         &self.to_pcs
     }
 
-    /// The three channels' rule-Γ exponents ([`Curve::effective_gamma`]),
+    /// The three channels' rule-Γ exponents (`effective_gamma` in `blood/icc_transform.blood`),
     /// in r, g, b order: the per-channel domain of `document_v2` Exposure.
     pub(crate) fn effective_gammas(&self) -> [f64; 3] {
-        std::array::from_fn(|c| self.trc[c].effective_gamma())
+        self.gammas(false)
     }
 
     /// The per-channel exponents `document_v2` Exposure evaluates in (#2),
@@ -501,7 +368,7 @@ impl MatrixTrc {
     /// unchanged: ITU-2020 stays 2.2). One that fails it → `None` when its
     /// sampled curves were repaired (`precision_compatible` false) or a
     /// curve's own parameters are unusable (`Curve::parameters_valid`), else
-    /// each channel's class exponent (`Curve::failing_exposure_gamma`: ROMM's
+    /// each channel's class exponent (`failing_exposure_gamma`: ROMM's
     /// pure power 1.8, ITU-709's offset curve 1.883). Exposure only needs
     /// that one exponent per channel, never the curve's encoder, which is
     /// why a falling branch boundary does not refuse it. These are class
@@ -517,26 +384,23 @@ impl MatrixTrc {
         if !self.precision_compatible || !self.trc.iter().all(Curve::parameters_valid) {
             return None;
         }
-        Some(std::array::from_fn(|c| {
-            self.trc[c].failing_exposure_gamma()
-        }))
+        Some(self.gammas(true))
     }
 
     /// Decode continuous encoded components for calibrated operations. This
     /// shares the profile's forward curve evaluator with the conversion tables.
     pub(crate) fn decode_rgb(&self, rgb: [f32; 3]) -> [f64; 3] {
-        std::array::from_fn(|c| self.trc[c].eval(f64::from(rgb[c])))
+        let (curves, [r, g, b]) = self.curves();
+        let mut out = [0.0; 3];
+        blood::icc_decode_rgb(&curves, r, g, b, &rgb.map(f64::from), &mut out);
+        out
     }
 
     /// `inv(dst.to_pcs) · self.to_pcs`, row-major: the matrix a conversion
     /// from `self` to `dst` applies to linear RGB.
     pub(crate) fn combined_with(&self, dst: &MatrixTrc) -> [[f64; 3]; 3] {
-        let mut out = [[0.0f64; 3]; 3];
-        for (i, row) in out.iter_mut().enumerate() {
-            for (c, entry) in row.iter_mut().enumerate() {
-                *entry = (0..3).map(|k| dst.from_pcs[i][k] * self.to_pcs[c][k]).sum();
-            }
-        }
+        let mut out = [[0.0; 3]; 3];
+        blood::icc_combined(&self.to_pcs, &dst.from_pcs, &mut out);
         out
     }
 }
@@ -545,7 +409,7 @@ impl MatrixTrc {
 /// `None` for a determinant too small to trust (`MIN_DET`, `blood/icc_transform.blood`).
 pub(crate) fn invert(cols: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let (mut out, mut found) = ([[0.0; 3]; 3], false);
-    crate::blood::icc_invert(&cols, &mut out, &mut found);
+    blood::icc_invert(&cols, &mut out, &mut found);
     found.then_some(out)
 }
 
@@ -565,16 +429,10 @@ pub struct Transform {
 impl Transform {
     /// Prepares the conversion from `src` to `dst`.
     pub fn new(src: &MatrixTrc, dst: &MatrixTrc) -> Transform {
-        let combined = src.combined_with(dst);
+        let (curves, [r, g, b]) = src.curves();
         let mut col = [[[0.0f32; 3]; 256]; 3];
-        for (c, channel) in col.iter_mut().enumerate() {
-            for (v, entry) in channel.iter_mut().enumerate() {
-                let lin = src.trc[c].eval(v as f64 / 255.0);
-                for (i, slot) in entry.iter_mut().enumerate() {
-                    *slot = (combined[i][c] * lin) as f32;
-                }
-            }
-        }
+        let columns = col.as_flattened_mut();
+        blood::icc_transform_columns(&src.combined_with(dst), &curves, r, g, b, columns);
         Transform {
             col,
             encoder: ToneEncoder::new(dst),
@@ -595,29 +453,21 @@ impl Transform {
     /// [`Transform::apply`] over a buffer and by `style_composite` over an
     /// authored layer-style colour.
     pub(crate) fn color(&self, rgb: [u8; 3]) -> [u8; 3] {
-        let (cr, cg, cb) = (
-            &self.col[0][rgb[0] as usize],
-            &self.col[1][rgb[1] as usize],
-            &self.col[2][rgb[2] as usize],
-        );
-        let mut out = [0u8; 3];
-        for (i, o) in out.iter_mut().enumerate() {
-            let lin = (cr[i] + cg[i] + cb[i]).clamp(0.0, 1.0);
-            // `partition_point` counts the thresholds strictly below `lin`,
-            // which is the output code — always in 0..=255, so the cast is
-            // total.
-            *o = self.encoder.channel(i, lin);
-        }
-        out
+        let mut pixel = [[rgb[0], rgb[1], rgb[2], 0]];
+        self.run(&mut pixel);
+        let [[r, g, b, _]] = pixel;
+        [r, g, b]
+    }
+
+    fn run(&self, pixels: &mut [[u8; 4]]) {
+        let (col, thresh) = (self.col.as_flattened(), self.encoder.thresh.as_flattened());
+        blood::icc_transform(col, thresh, pixels);
     }
 
     /// Converts straight (non-premultiplied) RGBA8 pixels in place. Alpha is
     /// copied untouched.
     pub fn apply(&self, pixels: &mut RgbaImage) {
-        for px in pixels.as_chunks_mut::<4>().0 {
-            let out = self.color([px[0], px[1], px[2]]);
-            px[..3].copy_from_slice(&out);
-        }
+        self.run(pixels.as_chunks_mut::<4>().0);
     }
 }
 
@@ -631,22 +481,22 @@ pub(crate) struct ToneEncoder {
 impl ToneEncoder {
     pub(crate) fn new(dst: &MatrixTrc) -> Self {
         let mut thresh = [[0.0f32; 255]; 3];
-        for (c, channel) in thresh.iter_mut().enumerate() {
-            let mut run = f64::NEG_INFINITY;
-            for (k, slot) in channel.iter_mut().enumerate() {
-                // Defensive monotonization is the historical Transform rule.
-                run = run.max(dst.trc[c].eval((k as f64 + 0.5) / 255.0));
-                *slot = run as f32;
-            }
+        for (channel, curve) in thresh.iter_mut().zip(&dst.trc) {
+            let (record, table) = curve.lent();
+            blood::icc_thresholds(&[record], table, channel);
         }
         Self { thresh }
     }
 
     pub(crate) fn channel(&self, channel: usize, linear: f32) -> u8 {
-        self.thresh[channel].partition_point(|&t| t < linear.clamp(0.0, 1.0)) as u8
+        let mut out = 0;
+        blood::icc_tone_code(&self.thresh[channel], linear, &mut out);
+        out
     }
 
     pub(crate) fn rgb(&self, linear: [f64; 3]) -> [f32; 3] {
-        std::array::from_fn(|c| f32::from(self.channel(c, linear[c] as f32)) / 255.0)
+        let mut out = [0.0; 3];
+        blood::icc_tone_rgb(self.thresh.as_flattened(), &linear, &mut out);
+        out
     }
 }

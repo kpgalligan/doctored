@@ -1,0 +1,233 @@
+// Black points: the darkest colour a profile can reproduce, ported from `core/src/icc_black_point.rs`, whose module doc has
+// both of Little CMS's rules step by step, the SOURCE's and the DESTINATION's. Which model a profile answers with is there.
+namespace doctored.icc_black_point
+
+/// The perceptual reference medium's black point, Little CMS's
+/// `cmsPERCEPTUAL_BLACK_X/Y/Z` (Y is ICC.1:2010 Annex A's 0.0034731). A v4
+/// perceptual or saturation table is written to land on it, so detecting it
+/// by round trip would measure the table's rounding instead.
+const PERCEPTUAL_BLACK: [f64; 3] = [0.00336, 0.0034731, 0.00287]
+
+/// lcms's clip on a measured black: anything lighter than mid grey is a
+/// broken table rather than a medium.
+const BLACK_LSTAR_MAX: f64 = 50.0
+
+/// lcms's `BlackPointAsDarkerColorant` answers zero for a darker colorant
+/// lighter than this (a synthetic negative profile) or below L* 0.
+const DARKER_COLORANT_LSTAR_ZERO: f64 = 95.0
+
+/// The destination ramp's length: lcms samples L* 0…100 at 256 points.
+const RAMP_POINTS: u64 = 256
+
+/// lcms's "nearly straight midrange" test ignores the lowest fifth of the
+/// round trip's output range — the toe the fit is for.
+const STRAIGHT_SHADOW_FRACTION: f64 = 0.2
+
+/// …and calls the rest straight when every point is within 4 L* of the
+/// identity.
+const STRAIGHT_MAX_DELTA: f64 = 4.0
+
+/// lcms clamps the ramp's a*/b* to ±50, so a wildly tinted guess cannot
+/// walk the ramp out of every table's gamut.
+const RAMP_AB_LIMIT: f64 = 50.0
+
+/// The normalized-output window the quadratic is fitted over at relative
+/// colorimetric: past the flat black section, short of the straight line.
+const RELATIVE_FIT_WINDOW: [f64; 2] = [0.1, 0.5]
+
+/// The same window at perceptual and saturation, whose tables compress the
+/// shadows into a much shorter toe.
+const PERCEPTUAL_FIT_WINDOW: [f64; 2] = [0.03, 0.25]
+
+/// lcms's test for a vanishing quadratic or linear coefficient in the fit.
+const FIT_EPSILON: f64 = 1e-10
+
+const ZERO: [f64; 3] = [0.0, 0.0, 0.0]
+
+/// lcms's `BlackPointAsDarkerColorant` tail: a measured darkest colorant
+/// made neutral with L* ≤ 50, or `[0, 0, 0]` when its L* is outside
+/// 0…95 (or not a number).
+fn darker_colorant(xyz: [f64; 3]) -> [f64; 3] needs { doctored.libm.Libm } {
+    let lstar = doctored.icc_lut.xyz_to_lab(xyz)[0]
+    if !(lstar >= 0.0 && lstar <= DARKER_COLORANT_LSTAR_ZERO) { return ZERO }
+    doctored.icc_lut.lab_to_xyz([doctored.float.min64(lstar, BLACK_LSTAR_MAX), 0.0, 0.0])
+}
+
+/// A v4 profile at perceptual or saturation, whose tables land on the reference medium's black.
+fn v4_reference(f: doctored.icc_lut.Facts, intent: doctored.icc_intent.Intent) -> bool {
+    f.major_version >= 4 && (intent == .Perceptual || intent == .Saturation)
+}
+
+/// XYZ to the profile's device values at `intent` and back at relative colorimetric.
+fn round_trip(
+    f: doctored.icc_lut.Facts,
+    h: doctored.icc_lut.Held,
+    xyz: [f64; 3],
+    intent: doctored.icc_intent.Intent,
+) -> Option<[f64; 3]> needs { doctored.libm.Libm } {
+    let .Some(made) = f.from_xyz(h, xyz, intent) else { return .None }
+    f.to_xyz(h, made.0[0..made.1], .RelativeColorimetric)
+}
+
+/// `cmsDetectBlackPoint` over a LUT (or Gray) profile, in the module doc's
+/// order. Which tables exist is `Facts.to_pcs`/`from_pcs`'s
+/// fallback, not lcms's stricter per-intent tag test.
+fn lut_black(f: doctored.icc_lut.Facts, h: doctored.icc_lut.Held, asked: doctored.icc_intent.Intent) -> [f64; 3]
+    needs { doctored.libm.Libm }
+{
+    if f.gray == 1 {
+        // Its curve at zero, on D50's chromaticity.
+        let device: [f64; 1] = [0.0]
+        return darker_colorant(f.to_xyz(h, device, .RelativeColorimetric) ?? ZERO)
+    }
+    let intent = asked.measured()
+    if v4_reference(f, intent) { return PERCEPTUAL_BLACK }
+    let cmyk = doctored.icc_lut.DeviceSpace.from_code(f.device) == .Cmyk
+    if intent == .RelativeColorimetric && f.output_class == 1 && cmyk {
+        // lcms's `BlackPointUsingPerceptualBlack`: Lab 0 through the
+        // perceptual B2A0, back through the relative A2B1, made neutral and
+        // clipped to L* 50 — with no L* 95 zero, which is the darker
+        // colorant's rule alone.
+        let .Some(xyz) = round_trip(f, h, ZERO, .Perceptual) else { return ZERO }
+        let lstar = doctored.icc_lut.xyz_to_lab(xyz)[0]
+        return doctored.icc_lut.lab_to_xyz([doctored.float.min64(lstar, BLACK_LSTAR_MAX), 0.0, 0.0])
+    }
+    let full: [f64; 4] = [1.0, 1.0, 1.0, 1.0]
+    let none: [f64; 3] = [0.0, 0.0, 0.0]
+    let measured = if cmyk { f.to_xyz(h, full, intent) } else { f.to_xyz(h, none, intent) }
+    match measured {
+        .Some(xyz) => darker_colorant(xyz),
+        .None => ZERO,
+    }
+}
+
+/// `cmsDetectDestinationBlackPoint` over a LUT (or Gray) profile, the module
+/// doc's five steps. The fixed-size ramps are lcms's own arrays.
+fn lut_destination_black(
+    f: doctored.icc_lut.Facts,
+    h: doctored.icc_lut.Held,
+    asked: doctored.icc_intent.Intent,
+) -> [f64; 3] needs { doctored.libm.Libm } {
+    let intent = asked.measured()
+    let relative = intent == .RelativeColorimetric
+    // lcms's exits to `cmsDetectBlackPoint`: no CLUT to round-trip through
+    // in the output direction (a Gray `kTRC`; a profile with no B2A, after
+    // the table-0 fallback that is this crate's stated table rule), or the
+    // v4 perceptual reference medium.
+    if f.gray == 1 || v4_reference(f, intent) || f.from_pcs(intent).is_none() { return lut_black(f, h, intent) }
+    let initial = if relative { doctored.icc_lut.xyz_to_lab(lut_black(f, h, .RelativeColorimetric)) } else { ZERO }
+    let a = std.f64.clamp(initial[1], -RAMP_AB_LIMIT, RAMP_AB_LIMIT)
+    let b = std.f64.clamp(initial[2], -RAMP_AB_LIMIT, RAMP_AB_LIMIT)
+    let input: Vec<f64> = Vec.filled(RAMP_POINTS, 0.0)
+    let output: Vec<f64> = Vec.filled(RAMP_POINTS, 0.0)
+    for l in 0..RAMP_POINTS {
+        let lstar = l.to_f64() * 100.0 / (RAMP_POINTS - 1).to_f64()
+        // lcms's `CreateRoundtripXForm`: Lab → the profile at `intent` →
+        // Lab at relative colorimetric.
+        let .Some(xyz) = round_trip(f, h, doctored.icc_lut.lab_to_xyz([lstar, a, b]), intent) else { return ZERO }
+        input[l] = lstar
+        output[l] = doctored.icc_lut.xyz_to_lab(xyz)[0]
+    }
+    // Monotone from the top down, lcms's `for (l = 254; l > 0; --l)`.
+    for k in 2..RAMP_POINTS {
+        let l = RAMP_POINTS - k
+        output[l] = doctored.float.min64(output[l], output[l + 1])
+    }
+    let min_l = output[0]
+    let max_l = output[RAMP_POINTS - 1]
+    // lcms's `!(outRamp[0] < outRamp[255])`: a ramp that does not rise
+    // (or a NaN) has no black to find.
+    if !(min_l < max_l) { return ZERO }
+    if relative {
+        let shadow = min_l + STRAIGHT_SHADOW_FRACTION * (max_l - min_l)
+        let straight = true
+        for l in 0..RAMP_POINTS {
+            if !(input[l] <= shadow) && !((input[l] - output[l]).abs() < STRAIGHT_MAX_DELTA) { straight = false }
+        }
+        if straight { return doctored.icc_lut.lab_to_xyz(initial) }
+    }
+    let window = if relative { RELATIVE_FIT_WINDOW } else { PERCEPTUAL_FIT_WINDOW }
+    let x: Vec<f64> = []
+    let y: Vec<f64> = []
+    for l in 0..RAMP_POINTS {
+        let normalized = (output[l] - min_l) / (max_l - min_l)
+        if normalized >= window[0] && normalized < window[1] {
+            x.push(input[l])
+            y.push(normalized)
+        }
+    }
+    if x.len() < 3 { return ZERO }
+    let lstar = doctored.float.max64(root_of_least_squares_quadratic(x, y), 0.0)
+    doctored.icc_lut.lab_to_xyz([lstar, initial[1], initial[2]])
+}
+
+/// lcms's `RootOfLeastSquaresFitQuadraticCurve`: the least-squares
+/// `y = a·x² + b·x + c` through the points, solved from its normal equations
+/// with the package's one 3×3 inverse (`icc_transform.invert`), and the root
+/// where the fitted shadow curve leaves zero, clamped to [0, 50]. 0 for
+/// fewer than four points, a singular system or no real root. The linear
+/// case is lcms master's `cmsmax(0, cmsmin(50, −c/b))` clamp of `−c/b`
+/// into [0, 50].
+fn root_of_least_squares_quadratic(x: [f64], y: [f64]) -> f64 {
+    if x.len() < 4 { return 0.0 }
+    let sums: [f64; 7] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] // Σx, Σx², Σx³, Σx⁴, Σy, Σyx, Σyx²
+    for i in 0..x.len() {
+        let xn = x[i]
+        let yn = y[i]
+        sums[0] += xn
+        sums[1] += xn * xn
+        sums[2] += xn * xn * xn
+        sums[3] += xn * xn * xn * xn
+        sums[4] += yn
+        sums[5] += yn * xn
+        sums[6] += yn * xn * xn
+    }
+    let n = x.len().to_f64()
+    // The normal-equation matrix is symmetric, so its columns are its rows
+    // and `invert`'s column convention needs no transpose.
+    let m: [[f64; 3]; 3] = [[n, sums[0], sums[1]], [sums[0], sums[1], sums[2]], [sums[1], sums[2], sums[3]]]
+    let .Some(inverse) = doctored.icc_transform.invert(m) else { return 0.0 }
+    let solved: [f64; 3] = [0.0, 0.0, 0.0]
+    for r in 0..3 {
+        solved[r] = inverse[r][0] * sums[4] + inverse[r][1] * sums[5] + inverse[r][2] * sums[6]
+    }
+    let c = solved[0]
+    let b = solved[1]
+    let a = solved[2]
+    if a.abs() < FIT_EPSILON {
+        if b.abs() < FIT_EPSILON { return 0.0 }
+        return std.f64.clamp(-c / b, 0.0, BLACK_LSTAR_MAX)
+    }
+    let d = b * b - 4.0 * a * c
+    if d <= 0.0 { return 0.0 }
+    std.f64.clamp((-b + d.sqrt()) / (2.0 * a), 0.0, BLACK_LSTAR_MAX)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/icc_black_point.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_icc_darker_colorant")
+pub fn export_darker_colorant(xyz: [f64], mut out: [f64]) -> i32 needs { doctored.libm.Libm } {
+    let made = darker_colorant([xyz[0], xyz[1], xyz[2]])
+    for i in 0..3 { out[i] = made[i] }
+    1
+}
+
+/// A LUT profile's black as a source, or with `destination` as a destination (`icc_lut`'s `Facts` and `Held`).
+@export("drb_icc_lut_black")
+pub fn export_lut_black(
+    facts: [doctored.icc_lut.Facts],
+    stages: [doctored.icc_lut.Stage],
+    curves: [doctored.icc_transform.Curve],
+    tones: [u16],
+    samples: [f32],
+    intent: u32,
+    destination: bool,
+    mut out: [f64],
+) -> i32 needs { doctored.libm.Libm } {
+    let h = doctored.icc_lut.held(stages, curves, tones, samples)
+    let asked = doctored.icc_intent.Intent.from_code(intent)
+    let made = if destination { lut_destination_black(facts[0], h, asked) } else { lut_black(facts[0], h, asked) }
+    for i in 0..3 { out[i] = made[i] }
+    1
+}

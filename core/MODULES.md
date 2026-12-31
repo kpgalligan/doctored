@@ -278,9 +278,9 @@ Detail belongs in the source file's own header comment.
 - `doc_redeye.rs` — red-eye: red DOMINANCE inside a canvas rect, a component gate against the rect's shorter side, and the neutralize-then-darken correction.
 - `precision_redeye.rs` — red-eye on native source codes through byte red-eye's continuous classifier and pupil-component gate; alpha and unselected storage never quantized.
 - `rng.rs` — `SplitMix64`, the crate's ONE PRNG; the generator is `blood/rng.blood`.
-- `icc.rs` / `icc_transform.rs` / `icc_builtin.rs` — ICC v2/v4 RGB matrix-TRC parsing, the SIX-way inspect; curve model, matrix, 8-bit transform; four built-ins and linear twin ↔ gamma source.
-- `icc_lut.rs` / `icc_intent.rs` / `soft_proof.rs` — Phase 11C: LUT profile parsing (`LutPipeline`, `ProofProfile`), rendering intents and BPC (`ColorPipeline`), and soft proofing.
-- `icc_black_point.rs` — every black point BPC reads, Little CMS's two rules: SOURCE (`cmsDetectBlackPoint`) and DESTINATION (`cmsDetectDestinationBlackPoint`).
+- `icc.rs` / `icc_transform.rs` / `icc_builtin.rs` — ICC RGB matrix-TRC parsing, the SIX-way inspect; curves, matrix, 8-bit transform (tags and numbers in `blood/`); four built-ins, linear twin.
+- `icc_lut.rs` / `icc_intent.rs` / `soft_proof.rs` — LUT profiles (`LutPipeline`, `ProofProfile`), intents and BPC (`ColorPipeline`), all but the types in `blood/icc_*.blood`; soft proofing.
+- `icc_black_point.rs` — every black point BPC reads, Little CMS's two rules, SOURCE and DESTINATION (`blood/icc_black_point.blood`): which model of a profile answers.
 - `icc_lookup.rs` — Color Lookup's ICC LOOKS: a plain-grid link ≤ 33 at its own grid, others at 33³; an abstract keeps its bytes, re-baked on every profile write.
 - `doc_look.rs` — the byte adapter of the abstract-look re-bake: `rebake_looks` from `rebind_evaluation`, `rebake_layer_meta` for a Don't-Convert paste.
 - `look_native.rs` — native word 71, one number at both depths, first inside 45/46, no table: written iff a Color Lookup meta keeps `abstract_profile`.
