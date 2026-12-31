@@ -36,12 +36,12 @@ use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
 use crate::precision_mask::{PrecisionChannel, PrecisionPlane};
 use crate::psd_container::Container;
-use crate::psd_export_cmyk::Depth;
 use crate::psd_export_encode::packbits_row;
 use crate::psd_export_preflight::{spot_bytes, spots_capacity};
 use crate::psd_framing::{rle_rows, unpack_packbits, validate_packbits, LayeredContainer};
 use crate::psd_spot_records::{
-    read_saved, spot_lab, stored, DISPLAY_INFO, KIND_SPOT, LAB_SPACE, NAMES, UNICODE_NAMES,
+    read_saved, spot_lab, stored_run, stored_words, DISPLAY_INFO, KIND_SPOT, LAB_SPACE, NAMES,
+    UNICODE_NAMES,
 };
 use crate::spot_channel::SpotInk;
 use crate::tiff_spot::{layered_report_records, layered_spot_records};
@@ -322,16 +322,7 @@ impl Container<'_> {
             }
             _ => return Err("PSD spot planes are read only from a Raw or RLE composite".into()),
         };
-        if sample_bytes == 2 {
-            for pair in out.as_chunks_mut::<2>().0 {
-                let v = stored(u16::from_be_bytes([pair[0], pair[1]]), 65535);
-                pair.copy_from_slice(&v.to_be_bytes());
-            }
-        } else {
-            for v in &mut out {
-                *v = stored(u16::from(*v), 255) as u8;
-            }
-        }
+        stored_run(&mut out, sample_bytes == 2);
         Ok(out)
     }
 
@@ -392,10 +383,8 @@ impl DrDocument {
             let mut scratch = Vec::new();
             for y in 0..channel.data.height() {
                 let row = channel.data.row(y, 0, width as u32, &mut scratch);
-                let row: Vec<u8> = row
-                    .iter()
-                    .map(|&v| stored(u16::from(v), 255) as u8)
-                    .collect();
+                let mut row = row.to_vec();
+                stored_run(&mut row, false);
                 out.rows.push(packbits_row(&row));
             }
         }
@@ -467,7 +456,6 @@ impl PrecisionDocument {
     /// writes them, at 8 bits when `eight`.
     pub(crate) fn psd_spot_planes(&self, eight: bool) -> SpotPlanes {
         let mut out = SpotPlanes::default();
-        let depth = Depth { eight };
         let width = self.dimensions().0 as usize;
         let spots = self
             .channels
@@ -480,11 +468,7 @@ impl PrecisionDocument {
             let mut scratch = Vec::new();
             for y in 0..channel.plane().height() {
                 let samples = channel.plane().row(y, 0, width as u32, &mut scratch);
-                let mut row = Vec::with_capacity(width * depth.bytes() as usize);
-                for &v in samples {
-                    depth.push(&mut row, stored(v, 65535));
-                }
-                out.rows.push(packbits_row(&row));
+                out.rows.push(packbits_row(&stored_words(samples, eight)));
             }
         }
         out

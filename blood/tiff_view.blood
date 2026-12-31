@@ -12,7 +12,7 @@ pub const TYPE_LONG: u16 = 4
 
 /// At most this many entries per IFD. A real IFD has tens; a thousand is
 /// generous and bounds the work a crafted block can ask for.
-const MAX_IFD_ENTRIES: u64 = 1000
+pub const MAX_IFD_ENTRIES: u64 = 1000
 
 /// One IFD entry, located rather than decoded: 2-byte tag, 2-byte type, a
 /// count (4 bytes classic, 8 BigTIFF), then a value field (4 bytes classic,
@@ -44,7 +44,7 @@ pub struct Tiff {
 /// `None` unless the 8-byte header is well formed: `II` or `MM`, magic
 /// 42 in that order, and an IFD0 offset that is at least 8 and inside
 /// the block. Classic only: an EXIF blob is never BigTIFF.
-fn classic(bytes: [u8]) -> Option<Tiff> {
+pub fn classic(bytes: [u8]) -> Option<Tiff> {
     let .Some(t) = ordered(bytes) else { return .None }
     let .Some(version) = t.u16_at(bytes, 2) else { return .None }
     if version != 42 { return .None }

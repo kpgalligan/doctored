@@ -1,0 +1,12 @@
+namespace doctored.psd_framing
+
+test "PackBits: a run, a no-op and a literal" {
+    let row: [u8; 6] = [254, 7, 128, 1, 5, 6]
+    let out: [u8; 5] = [0, 0, 0, 0, 0]
+    assert validate_packbits(row, 5) == 1
+    unpack_packbits(row, mut out)
+    assert out == [7, 7, 7, 5, 6]
+    assert validate_packbits(row, 4) == BAD_ROW
+    assert validate_packbits(row, 6) == WRONG_WIDTH
+    assert validate_packbits(row[0..5], 5) == BAD_ROW
+}

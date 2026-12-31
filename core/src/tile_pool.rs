@@ -37,6 +37,9 @@
 //! pack whose live bytes are under half its payload bytes into another pack,
 //! flushes, rewrites the index again, and only then removes those packs. A
 //! crash at any point leaves unreferenced bytes, never a dangling key.
+//!
+//! The headers, the entries' layout and the sums that place, keep or give up a payload are Blood's
+//! (`blood/tile_pool.blood`); every file, its flushes and their order are here.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -44,7 +47,8 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use crate::tile_pool_codec::{decode, encode, DEFLATE, RAW, SHUFFLE};
+use crate::blood;
+use crate::tile_pool_codec::{decode, encode, DEFLATE, RAW};
 pub use crate::tile_pool_codec::{
     key, key_text, Key, PoolSample, BLOB_CHUNK_BYTES, TAG_BLOB, TAG_CMYKA16, TAG_GRAY16, TAG_GRAY8,
     TAG_RGBA16, TAG_RGBA32F, TAG_RGBA8,
@@ -57,7 +61,6 @@ pub const PACK_LIMIT: u64 = 256 << 20;
 const INDEX: &str = "pool.index";
 const INDEX_MAGIC: &[u8; 4] = b"DRTI";
 const PACK_MAGIC: &[u8; 4] = b"DRTK";
-const VERSION: u32 = 1;
 const HEADER: u64 = 8;
 const ENTRY: usize = 49;
 
@@ -68,6 +71,22 @@ struct Entry {
     stored: u32,
     codec: u8,
 }
+
+/// An [`Entry`] and its key as Blood holds them. `whole` is its verdict on one it reads.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct EntryRecord {
+    key: Key,
+    offset: u64,
+    pack: u32,
+    stored: u32,
+    codec: u8,
+    whole: u8,
+    unused: [u8; 6],
+}
+
+/// The entries of an index read at a time.
+const READ_ENTRIES: usize = 512;
 
 /// What the appends since [`Pool::reset_stats`] stored.
 #[derive(Clone, Copy, Debug, Default)]
@@ -185,11 +204,7 @@ impl Pool {
         }
         // A torn header or entry: cut back to the last whole entry, so the
         // next flush appends on an entry boundary.
-        let whole = if bytes.len() < HEADER as usize {
-            0
-        } else {
-            HEADER as usize + (bytes.len() - HEADER as usize) / ENTRY * ENTRY
-        };
+        let whole = index_whole(bytes.len() as u64) as usize;
         if whole < bytes.len() {
             let file = OpenOptions::new()
                 .write(true)
@@ -200,25 +215,24 @@ impl Pool {
                 .map_err(|e| io("repair", &path, e))?;
         }
         let mut dropped = false;
-        for raw in bytes[HEADER.min(whole as u64) as usize..whole]
-            .as_chunks::<ENTRY>()
-            .0
-        {
-            let mut key = [0_u8; 32];
-            key.copy_from_slice(&raw[..32]);
-            let entry = Entry {
-                pack: u32::from_le_bytes([raw[32], raw[33], raw[34], raw[35]]),
-                offset: u64::from_le_bytes(std::array::from_fn(|i| raw[36 + i])),
-                stored: u32::from_le_bytes([raw[44], raw[45], raw[46], raw[47]]),
-                codec: raw[48],
-            };
-            let fits = self.packs.get(&entry.pack).is_some_and(|&length| {
-                entry.offset >= HEADER && entry.offset + u64::from(entry.stored) <= length
-            });
-            if fits && entry.codec <= SHUFFLE {
-                self.entries.insert(key, entry);
-            } else {
-                dropped = true;
+        let numbers: Vec<u32> = self.packs.keys().copied().collect();
+        let lengths: Vec<u64> = self.packs.values().copied().collect();
+        let mut records = vec![EntryRecord::default(); READ_ENTRIES];
+        for raw in bytes[HEADER.min(whole as u64) as usize..whole].chunks(READ_ENTRIES * ENTRY) {
+            let records = &mut records[..raw.len() / ENTRY];
+            blood::pool_read_entries(raw, &numbers, &lengths, records);
+            for record in records {
+                if record.whole == 0 {
+                    dropped = true;
+                    continue;
+                }
+                let entry = Entry {
+                    pack: record.pack,
+                    offset: record.offset,
+                    stored: record.stored,
+                    codec: record.codec,
+                };
+                self.entries.insert(record.key, entry);
             }
         }
         // A dropped entry is rewritten away now: a later append could
@@ -296,10 +310,11 @@ impl Pool {
     fn writer_for(&mut self, length: u64) -> Result<u32, String> {
         let room = |pool: &Self, number: u32| {
             !pool.sealed.contains(&number)
-                && pool
-                    .packs
-                    .get(&number)
-                    .is_some_and(|&l| l + length <= PACK_LIMIT)
+                && pool.packs.get(&number).is_some_and(|&l| {
+                    let mut out = false;
+                    blood::pool_has_room(l, length, &mut out);
+                    out
+                })
         };
         if let Some((number, _)) = &self.writer {
             let number = *number;
@@ -359,10 +374,10 @@ impl Pool {
                 file.set_len(0).map_err(|e| io("write", &path, e))?;
                 bytes.extend_from_slice(&header(INDEX_MAGIC));
                 self.created = true;
-            } else if !(length - HEADER).is_multiple_of(ENTRY as u64) {
+            } else if index_whole(length) != length {
                 // A write this handle failed part way: back to an entry boundary.
-                let whole = HEADER + (length - HEADER) / ENTRY as u64 * ENTRY as u64;
-                file.set_len(whole).map_err(|e| io("write", &path, e))?;
+                file.set_len(index_whole(length))
+                    .map_err(|e| io("write", &path, e))?;
             }
             for (key, entry) in &self.pending {
                 put_entry(&mut bytes, key, entry);
@@ -454,8 +469,15 @@ impl Pool {
             .packs
             .iter()
             .filter(|(number, &length)| {
-                used.get(number).copied().unwrap_or(0) * 2 < length.saturating_sub(HEADER)
-                    || (self.sealed.contains(number) && !used.contains_key(number))
+                let used = used.get(number).map_or(-1, |&used| used as i64);
+                let mut sparse = false;
+                blood::pool_sparse(
+                    length,
+                    used,
+                    self.sealed.contains(number).into(),
+                    &mut sparse,
+                );
+                sparse
             })
             .map(|(number, _)| *number)
             .collect();
@@ -526,15 +548,27 @@ impl Pool {
 
 fn header(magic: &[u8; 4]) -> [u8; 8] {
     let mut out = [0_u8; 8];
-    out[..4].copy_from_slice(magic);
-    out[4..].copy_from_slice(&VERSION.to_le_bytes());
+    blood::pool_header(magic, &mut out);
+    out
+}
+
+/// The length of an index of `length` bytes up to its last whole entry; 0 for a torn header.
+fn index_whole(length: u64) -> u64 {
+    let mut out = 0;
+    blood::pool_index_whole(length, &mut out);
     out
 }
 
 fn put_entry(bytes: &mut Vec<u8>, key: &Key, entry: &Entry) {
-    bytes.extend_from_slice(key);
-    bytes.extend_from_slice(&entry.pack.to_le_bytes());
-    bytes.extend_from_slice(&entry.offset.to_le_bytes());
-    bytes.extend_from_slice(&entry.stored.to_le_bytes());
-    bytes.push(entry.codec);
+    let record = EntryRecord {
+        key: *key,
+        offset: entry.offset,
+        pack: entry.pack,
+        stored: entry.stored,
+        codec: entry.codec,
+        ..EntryRecord::default()
+    };
+    let from = bytes.len();
+    bytes.resize(from + ENTRY, 0);
+    blood::pool_put_entry(&[record], &mut bytes[from..]);
 }

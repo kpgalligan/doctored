@@ -85,8 +85,8 @@ Detail belongs in the source file's own header comment.
 - `drdc_planes.rs` — 13C-2a: the byte writer's layer, channel and mask fields, offered as tiles or streamed (PNG rows, mask runs); shared with the pool's rebuild.
 - `psd.rs` / `psd_import.rs` / `psd_import16.rs` / `psd_container.rs` — PSD, PSB and layered-TIFF layer import (16-bit typed, 32-bit float), preflight/choice, framing, composites.
 - `ffi_psd.rs` — the layered-file exports: PSD/PSB/layered-TIFF import report, opens (byte, typed, Gray, Lab), export report and save at both depths, `dr_tiff_has_layers`.
-- `psd_framing.rs` — leaf: the three layered containers' field widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
-- `psd_spot_records.rs` (KERNEL) — the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`).
+- `psd_framing.rs` — KERNEL (`blood/`), a leaf: the layered containers' widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
+- `psd_spot_records.rs` — KERNEL (`blood/`): the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`), a run at a time.
 - `psd_spot.rs` — PSD/PSB spot channels: the container read and loss lines, `with_psd_spots` at both depths, `psd_spot_planes` for the writers.
 - `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout, `saved_chunks_held` and the samples both ways (Blood's), the Multiband read and its check; `SpotCoverage`.
 - `tiff_spot.rs` — TIFF spot channels, flat and layered: records from tag 34377, `with_(layered_)tiff_spots`, planes, plan terms, keep refusal.
@@ -292,7 +292,7 @@ Detail belongs in the source file's own header comment.
 - `metadata.rs` / `metadata_write.rs` / `metadata_xmp.rs` / `tiff_view.rs` — the ONE JPEG/PNG container walk (EXIF/XMP/IPTC/ppi in), its write half, and the shared TIFF-stream reader.
 - `xmp_rdf.rs` / `metadata_xmp_extended.rs` / `metadata_xmp_split.rs` / `md5.rs` — JPEG ExtendedXMP: the bounded `rdf:RDF` scanner, merge on open, split on export, the GUID's MD5.
 - `metadata_tiff.rs` / `tiff_encode.rs` — bounded TIFF (classic or BigTIFF) capture-IFD relocation, ICC/PPI/XMP/IPTC extraction and typed TIFF encoding (1-bit bilevel too).
-- `file_info.rs` / `file_info_legacy.rs` / `doc_file_info.rs` / `ffi_file_info.rs` — File Info: creator, copyright, description, keywords in XMP, IIM, EXIF IFD0.
+- `file_info.rs` / `file_info_legacy.rs` / `doc_file_info.rs` / `ffi_file_info.rs` — File Info: creator, copyright, description, keywords in XMP, IIM, EXIF IFD0; packets read in `blood/`.
 - `doc_metadata_import.rs` / `ffi_metadata_import.rs` — attach packets a platform metadata reader serialized, through the shared container scanner; pixels, ICC and PPI untouched.
 - `ffi_metadata_report.rs` — read-only metadata import diagnostics from the opener's bounded TIFF walk; `dr_platform_conversion_sentence`, `dr_set_working_cmyk_profile`.
 - `doc_color.rs` — assign vs convert, the working-space adoption, the resolution, the metadata packets, the per-format capability table, and the document-level image save.
@@ -378,10 +378,10 @@ Detail belongs in the source file's own header comment.
 - `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role and pad queries.
 - `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes Photoshop's Background record.
 - `psd_comp_limits.rs` — What PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing counts, the import's payload weights.
-- `psd_comp_records.rs` (KERNEL) — PSD layer comps as bytes: resource 1065 and a record's `cmls` settings read as a chain, written with every key.
+- `psd_comp_records.rs` — KERNEL: PSD layer comps: resource 1065 and a record's `cmls` settings read as a chain, written with every key; the `shmd` framing is `blood/`'s.
 - `psd_comps.rs` — PSD layer comps in every mode: import binds each record's settings to the layer it built; export writes 1065, `lyid` and `cmls`.
 - `psd_typed_exchange.rs` — every typed PSD codec's one seam for the Background mark, layer comps and raster-less vector masks: `install` on import, `stamp` and `resources` on export.
-- `psd_path_records.rs` (KERNEL) — Adobe's 26-byte path records (8.24 fractions) ↔ `PathShape`, ops as each subpath's word (`uniform_ops`), the `vmsk` body, 2999's flatness tail.
+- `psd_path_records.rs` — KERNEL (`blood/`): Adobe's 26-byte path records (8.24 fractions) ↔ `PathShape`, ops as each subpath's word (`uniform_ops`), the `vmsk` body, 2999's flatness.
 - `psd_paths.rs` — paths in PSD (resources 1025, 2000–2997, clipping path 2999) at every depth and mode; raster-less vector masks as `vmsk`, both ways, by one rule (`vmsk_holds`).
 - `psd_vector_mask_bake.rs` — a raster record's `vmsk` not carried (from all pixels, a one-anchor subpath beside ops, past the cap) drawn as one coverage of the shape with `ops` into its raster mask.
 - `clipping_path_native.rs` — native word 114: a path is the clipping path (its key rides in the PATH table's entry), checked both ways.
@@ -394,7 +394,7 @@ Detail belongs in the source file's own header comment.
 - `style_pattern.rs` — Pattern Overlay: `Pattern`, `PatternOverlay`, the AT-CREATION anchor (`made_at`) of every pattern fill, its level bytes, native word 90 and its predicates.
 - `style_pattern_fill.rs` — `PatternFill`: the overlay's, a Pattern stroke's and a bevel texture's (`BevelTexture`) shared fill, its JSON, origin, sampler, Scale Effects.
 - `style_presets.rs` — style PRESETS (Styles panel): `preset_style` (strict, no inks, no anchors) and the twelve original built-ins.
-- `pattern_tile.rs` — KERNEL: the tile, its PYRAMID levels (RGBA, mapped `tile_level_mapped`, CMYK ink `ink_sampler`), the sampler, the rotation sampler (TWO-PASS).
+- `pattern_tile.rs` — KERNEL (`blood/`): the tile, its PYRAMID levels (RGBA, mapped `tile_level_mapped`, CMYK ink `ink_sampler`), the sampler, the rotation sampler (TWO-PASS).
 - `pattern_presets.rs` — KERNEL: the four frozen pattern presets, `PRESETS` and `preset_tile` (texels in `blood/`).
 - `pattern_samples.rs` — KERNEL: a tile's native samples (`rgb16`, `rgb32`, `cmyk16`): kinds, lengths; codec, RGB level texels, ink texels, turn permutation in `blood/`.
 - `pattern_define.rs` — KERNEL: Define Pattern's float raster and native samples (`blood/`), behind `dr_pattern_tile_from_linear`, `dr_clipboard_payload_pattern_native`.
@@ -544,9 +544,9 @@ Detail belongs in the source file's own header comment.
 - `bitmap_psd.rs` — colour-mode-0 PSD/PSB: import report, stored-composite open, export report and writer (1 is black).
 - `bitmap_export.rs` — the kept 1-bit PNG/TIFF/BMP export (bit_depth 1 reply), its refusals and plan (2 B/px).
 - `tile_store.rs` — the Phase 13B-1 shared immutable tile store: `TilePlane<S>` over the five retained sample types, fixed 256×256 tiles, edge tiles clipped; the ONLY tile equality.
-- `tile_pool.rs` — KERNEL, 13C-1: the content-addressed pool's packs and index: append, flush (payloads before entries), hash-checked fetch, collection.
-- `tile_pool_codec.rs` — KERNEL, 13C-1: the pool's one key derivation (SHA-256 over type, size, samples), `PoolSample`, the raw/deflate/shuffle-deflate codec.
-- `sha256.rs` — KERNEL leaf, 13C-1: FIPS 180-4 SHA-256, the pool's content key and the skeleton digest.
+- `tile_pool.rs` — KERNEL, 13C-1: the content-addressed pool's packs and index: append, flush (payloads before entries), hash-checked fetch, collection; the index's layout is `blood/`'s.
+- `tile_pool_codec.rs` — KERNEL, 13C-1: the pool's one key derivation (SHA-256 over type, size, samples), `PoolSample`, the raw/deflate/shuffle codec; key, layout, shuffle in `blood/`.
+- `sha256.rs` — KERNEL leaf (`blood/`), 13C-1: FIPS 180-4 SHA-256, the pool's content key and the skeleton digest.
 - `pool_skeleton.rs` — 13C-1: the skeleton file (a native file's payloads as pool keys: literal, tile and blob segments, a closing digest).
 - `doc_tile_pool.rs` / `ffi_tile_pool.rs` — 13C-1: `DrTilePool`, the byte and typed writes into a pool, the identity memo, the rebuild, `dr_tile_pool_*`.
 - `zip_store.rs` / `ffi_zip.rs` — the zipped Action bundle: a deterministic ZIP writer and a containment-checked reader (raw deflate via `psd_zip`), `dr_zip_*`.
@@ -643,7 +643,7 @@ Detail belongs in the source file's own header comment.
 - `doc_path.rs` / `precision_path.rs` — PATHS at both depths: `PathEntry`, `DocPaths` / `TypedPaths`, `list_refusal` (the one home of the list rules), `with_paths`.
 - `path_native.rs` — the native `PATH` table, words 74 (byte) / 75 (typed): the path list and the vector-mask section with its raster planes; `op` keys licensed by 116.
 - `doc_vector_mask.rs` / `precision_vector_mask.rs` — VECTOR MASKS: a shape baked into the layer's ordinary mask; records, live or dead, bake, expose/rebake, edits.
-- `vector_mask_combine.rs` (KERNEL, `blood/`) — a PSD path's per-subpath operation words (`op_from_word`, `word_of`) and the rule their fold starts by.
+- `vector_mask_combine.rs` (KERNEL, `blood/`) — a PSD path's per-subpath operation words (`op_from_word`) and the rule their fold starts by.
 - `vector_mask_common.rs` — vector masks' depth-neutral half: `VectorMaskView` and its JSON, `VectorMaskSeed`, `bake_rect`, `slot_outside`, `anchor_refusal`, `table_mask_agrees`.
 - `doc_vector_mask_carry.rs` — byte vector masks carried across ops: seeds, the follow hook, the native table written and `adopted_records`.
 - `precision_vector_mask_carry.rs` — typed vector masks carried across ops: seeds, `following_geometry`, the native table and `adopt_vector_masks`.

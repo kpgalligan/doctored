@@ -267,22 +267,6 @@ impl DepthPlane {
             frame,
         })
     }
-
-    /// The bilinear `(nearness, subject)` at depth-pixel position `(u, v)`
-    /// (centres at half-integers).
-    fn at(&self, (u, v): (f64, f64)) -> (f64, f64) {
-        let mut out = [0.0; 2];
-        blood::depth_at(
-            &self.nearness,
-            self.subject.as_deref().unwrap_or_default(),
-            self.width as usize,
-            self.height as usize,
-            u,
-            v,
-            &mut out,
-        );
-        (out[0], out[1])
-    }
 }
 
 impl DepthBlur {
@@ -429,10 +413,16 @@ impl DepthBlur {
                 .ok_or_else(|| "focus subject found no subject in the depth input".into());
         }
         if let Some([x, y]) = self.focal_point {
-            let [fx, fy, fw, fh] = depth.frame.map(f64::from);
-            let u = (x - fx) / fw * f64::from(depth.width);
-            let v = (y - fy) / fh * f64::from(depth.height);
-            return Ok(1.0 - depth.at((u, v)).0);
+            let mut focus = 0.0;
+            blood::depth_focal(
+                &depth.nearness,
+                depth.width as usize,
+                depth.height as usize,
+                &depth.frame.map(f64::from),
+                &[x, y],
+                &mut focus,
+            );
+            return Ok(focus);
         }
         Ok(self.focal_distance / 100.0)
     }

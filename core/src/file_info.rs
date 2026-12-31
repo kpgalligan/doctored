@@ -45,18 +45,21 @@
 //! handed, as `export_metadata::MAX_STAMP_CHARS` does for a stamp. Control
 //! characters refuse, except a line feed in the description. Every refusal
 //! is an `Err` starting "file info".
+//!
+//! A property's entries are read by Blood (`blood/file_info.blood`): the `rdf:li` walk, the entities, the CDATA section. The
+//! scan of the packet (`xmp_rdf`), the text, the limits and the writing are here.
 
 use std::ops::Range;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::doc_color::check_metadata_packet;
 use crate::file_info_legacy as legacy;
 use crate::metadata::Metadata;
-use crate::metadata_xmp::{
-    attribute_value, dc_description, escaped, find, xmp_minimal_holding, DC_NAMESPACE,
-};
+use crate::metadata_xmp::{dc_description, escaped, find, xmp_minimal_holding, DC_NAMESPACE};
 use crate::xmp_rdf;
 
 /// The longest creator or keyword entry, in characters.
@@ -405,39 +408,10 @@ pub(crate) fn xmp_fields(packet: &[u8]) -> Found {
 /// a container is one entry. Entities are decoded; an entry holding markup
 /// other than one CDATA section is skipped.
 fn list_items(packet: &[u8], child: &xmp_rdf::Child) -> Vec<(bool, String)> {
-    const OPEN: &[u8] = b"<rdf:li";
-    const CLOSE: &[u8] = b"</rdf:li";
     let end = child.span.end.min(packet.len());
     let body = &packet[..end];
-    let mut items = Vec::new();
-    let mut at = child.span.start;
-    while let Some(open) = find(body, OPEN, at) {
-        let after = open + OPEN.len();
-        at = after;
-        // The name must be whole: `<rdf:list` is a different element.
-        if !matches!(body.get(after), Some(b) if b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
-        {
-            continue;
-        }
-        let Some(tag_end) = tag_close(body, after) else {
-            break;
-        };
-        at = tag_end + 1;
-        if body[tag_end - 1] == b'/' {
-            continue;
-        }
-        let Some(close) = find(body, CLOSE, tag_end + 1) else {
-            break;
-        };
-        let default_lang = find(&body[..tag_end], b"xml:lang", after)
-            .and_then(|lang| attribute_value(body, lang + b"xml:lang".len()))
-            .is_some_and(|value| &body[value] == b"x-default");
-        if let Some(text) = item_text(&body[tag_end + 1..close]) {
-            items.push((default_lang, text));
-        }
-        at = close + CLOSE.len();
-    }
-    if items.is_empty() && find(body, OPEN, child.span.start).is_none() {
+    let mut items = entries(body, child.span.start);
+    if items.is_empty() && find(body, b"<rdf:li", child.span.start).is_none() {
         if let Some(text) = xmp_rdf::element_text(packet, child) {
             let text = unescaped(&packet[text]);
             if !text.trim().is_empty() {
@@ -448,72 +422,29 @@ fn list_items(packet: &[u8], child: &xmp_rdf::Child) -> Vec<(bool, String)> {
     items
 }
 
-/// The offset of the `>` that closes a start tag, given an offset inside
-/// it; a `>` inside a quoted attribute value does not count.
-fn tag_close(body: &[u8], from: usize) -> Option<usize> {
-    let mut quote = None;
-    for (index, byte) in body.iter().enumerate().skip(from) {
-        match quote {
-            Some(q) if *byte == q => quote = None,
-            Some(_) => {}
-            None if *byte == b'"' || *byte == b'\'' => quote = Some(*byte),
-            None if *byte == b'>' => return Some(index),
-            None => {}
-        }
+/// The `rdf:li` entries from `start` to the end of `body`, as [`list_items`] answers them.
+pub(crate) fn entries(body: &[u8], start: usize) -> Vec<(bool, String)> {
+    let read = |context| blood::info_list_items(body, start, context);
+    let Ok((_, lists)) = Lists::taken(read) else {
+        return Vec::new();
+    };
+    let mut from = 0;
+    let mut items = Vec::with_capacity(lists.counts.len() / 2);
+    for item in lists.counts.as_chunks::<2>().0 {
+        let text = String::from_utf8_lossy(&lists.bytes[from..item[1]]).into_owned();
+        items.push((item[0] != 0, text));
+        from = item[1];
     }
-    None
-}
-
-/// The text of one `rdf:li`: plain text with its entities decoded, or the
-/// inside of a single CDATA section. `None` for any other markup.
-fn item_text(raw: &[u8]) -> Option<String> {
-    const CDATA: &[u8] = b"<![CDATA[";
-    if !raw.contains(&b'<') {
-        return Some(unescaped(raw));
-    }
-    let trimmed = raw.trim_ascii();
-    let inner = trimmed.strip_prefix(CDATA)?.strip_suffix(b"]]>")?;
-    (find(inner, b"]]>", 0).is_none()).then(|| String::from_utf8_lossy(inner).into_owned())
+    items
 }
 
 /// XML character data with the five named entities and numeric character
 /// references decoded — the inverse of `metadata_xmp::escaped`. Anything
 /// that is not a well-formed reference is kept as it stands.
-fn unescaped(raw: &[u8]) -> String {
-    let mut out = Vec::with_capacity(raw.len());
-    let mut i = 0usize;
-    while i < raw.len() {
-        if raw[i] == b'&' {
-            // The longest reference is `&#x10FFFF;`.
-            let semi = raw[i..].iter().take(12).position(|&b| b == b';');
-            if let Some(semi) = semi {
-                let name = &raw[i + 1..i + semi];
-                let decoded = match name {
-                    b"amp" => Some('&'),
-                    b"lt" => Some('<'),
-                    b"gt" => Some('>'),
-                    b"quot" => Some('"'),
-                    b"apos" => Some('\''),
-                    _ => std::str::from_utf8(name).ok().and_then(|name| {
-                        let code = match name.strip_prefix("#x").or(name.strip_prefix("#X")) {
-                            Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                            None => name.strip_prefix('#')?.parse::<u32>().ok()?,
-                        };
-                        char::from_u32(code)
-                    }),
-                };
-                if let Some(c) = decoded {
-                    let mut buffer = [0u8; 4];
-                    out.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
-                    i += semi + 1;
-                    continue;
-                }
-            }
-        }
-        out.push(raw[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+pub(crate) fn unescaped(raw: &[u8]) -> String {
+    let (mut out, mut count) = (vec![0; raw.len()], 0);
+    blood::info_unescaped(raw, &mut out, &mut count);
+    String::from_utf8_lossy(&out[..count]).into_owned()
 }
 
 /// Which Dublin Core properties an edit replaces, and with what. `None`

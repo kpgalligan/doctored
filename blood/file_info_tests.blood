@@ -1,0 +1,11 @@
+namespace doctored.file_info
+
+test "a reference is a name, a number in either radix, or nothing" {
+    assert reference(b"amp") == .Some(38)
+    assert reference(b"#65") == .Some(65)
+    assert reference(b"#x+41") == .Some(65)
+    assert reference(b"#x") == .None
+    assert reference(b"#xD800") == .None
+    assert reference(b"#4294967296") == .None
+    assert reference(b"nbsp") == .None
+}

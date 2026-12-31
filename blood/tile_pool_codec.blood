@@ -1,0 +1,108 @@
+// The tile pool's key, its samples' little-endian layout and the byte shuffle of its codec, ported from
+// `core/src/tile_pool_codec.rs`, whose module doc has the key's fields and why a payload is shuffled. Deflate, inflate and
+// the choice between the stored forms are there.
+namespace doctored.tile_pool_codec
+
+/// The content key of `bytes` (module doc).
+fn key(tag: u8, width: u32, height: u32, bytes: [u8], mut out: [u8]) {
+    let hasher = doctored.sha256.Sha256.new()
+    hasher.update(b"DRTP")
+    let tagged: [u8; 1] = [tag]
+    hasher.update(tagged)
+    hasher.update(le_bytes(width))
+    hasher.update(le_bytes(height))
+    hasher.update(bytes)
+    hasher.finish(mut out)
+}
+
+fn le_bytes(v: u32) -> [u8; 4] {
+    [(v & 0xFF).to_u8(), ((v >> 8) & 0xFF).to_u8(), ((v >> 16) & 0xFF).to_u8(), (v >> 24).to_u8()]
+}
+
+/// The samples' little-endian bytes.
+fn put_le16(samples: [u16], mut out: [u8]) {
+    for i in 0..samples.len() {
+        let v = samples[i]
+        out[2 * i] = (v & 0xFF).to_u8()
+        out[2 * i + 1] = (v >> 8).to_u8()
+    }
+}
+
+fn put_le32(samples: [f32], mut out: [u8]) {
+    for i in 0..samples.len() {
+        let v = samples[i].to_bits()
+        for k in 0..4 { out[4 * i + k] = ((v >> (8 * k).to_u32()) & 0xFF).to_u8() }
+    }
+}
+
+/// The samples of their little-endian bytes.
+fn from_le16(bytes: [u8], mut out: [u16]) {
+    for i in 0..out.len() { out[i] = std.bytes.load_u16_le(bytes, 2 * i) }
+}
+
+fn from_le32(bytes: [u8], mut out: [f32]) {
+    for i in 0..out.len() { out[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, 4 * i)) }
+}
+
+/// Byte planes: every element's k-th byte together, k = 0, 1, … What is left past the last whole element stays 0, as `out`
+/// holds it before.
+fn shuffle(bytes: [u8], element: u64, mut out: [u8]) {
+    let count = bytes.len() / element
+    for i in 0..count {
+        for k in 0..element { out[k * count + i] = bytes[i * element + k] }
+    }
+}
+
+fn unshuffle(planes: [u8], element: u64, mut out: [u8]) {
+    let count = planes.len() / element
+    for i in 0..count {
+        for k in 0..element { out[i * element + k] = planes[k * count + i] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tile_pool_codec.rs`. Each answers 1; a trap answers 0.
+
+/// `out` holds the key's 32 bytes.
+@export("drb_pool_key")
+pub fn export_key(tag: u8, width: u32, height: u32, bytes: [u8], mut out: [u8]) -> i32 {
+    key(tag, width, height, bytes, mut out)
+    1
+}
+
+@export("drb_pool_put_le16")
+pub fn export_put_le16(samples: [u16], mut out: [u8]) -> i32 {
+    put_le16(samples, mut out)
+    1
+}
+
+@export("drb_pool_put_le32")
+pub fn export_put_le32(samples: [f32], mut out: [u8]) -> i32 {
+    put_le32(samples, mut out)
+    1
+}
+
+@export("drb_pool_from_le16")
+pub fn export_from_le16(bytes: [u8], mut out: [u16]) -> i32 {
+    from_le16(bytes, mut out)
+    1
+}
+
+@export("drb_pool_from_le32")
+pub fn export_from_le32(bytes: [u8], mut out: [f32]) -> i32 {
+    from_le32(bytes, mut out)
+    1
+}
+
+/// `out` is as long as `bytes`, zeros.
+@export("drb_pool_shuffle")
+pub fn export_shuffle(bytes: [u8], element: u64, mut out: [u8]) -> i32 {
+    shuffle(bytes, element, mut out)
+    1
+}
+
+@export("drb_pool_unshuffle")
+pub fn export_unshuffle(planes: [u8], element: u64, mut out: [u8]) -> i32 {
+    unshuffle(planes, element, mut out)
+    1
+}

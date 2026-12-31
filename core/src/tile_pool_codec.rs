@@ -20,8 +20,10 @@
 //! fastest that still compresses: level 6 bought 8 to 12 points at a cost no
 //! quiet machine has measured yet (13C-6), and the level is not in the format.
 //! Deflate and inflate are `psd_zip`'s, the crate's one zlib seam.
+//!
+//! The key, the little-endian layout and the shuffle are Blood's (`blood/tile_pool_codec.blood`).
 
-use crate::sha256::Sha256;
+use crate::blood;
 use crate::tile_store::Sample;
 
 /// A payload's content key.
@@ -50,13 +52,9 @@ pub(crate) const SHUFFLE: u8 = 2;
 
 /// The content key of `bytes` (module doc).
 pub fn key(tag: u8, width: u32, height: u32, bytes: &[u8]) -> Key {
-    let mut hasher = Sha256::new();
-    hasher.update(b"DRTP");
-    hasher.update(&[tag]);
-    hasher.update(&width.to_le_bytes());
-    hasher.update(&height.to_le_bytes());
-    hasher.update(bytes);
-    hasher.finish()
+    let mut out = [0; 32];
+    blood::pool_key(tag, width, height, bytes, &mut out);
+    out
 }
 
 /// The first 16 hex digits of a key: how an error names a payload.
@@ -72,12 +70,15 @@ pub trait PoolSample: Sample {
     const BYTES: usize;
     /// Appends the samples' little-endian bytes.
     fn put_le(samples: &[Self], out: &mut Vec<u8>);
-    /// One sample from its `BYTES` little-endian bytes.
-    fn from_le(bytes: &[u8]) -> Self;
+    /// The samples of their `BYTES` little-endian bytes each.
+    fn from_le(bytes: &[u8]) -> Box<[Self]>;
 }
 
-fn u16_at(bytes: &[u8], i: usize) -> u16 {
-    u16::from_le_bytes([bytes[2 * i], bytes[2 * i + 1]])
+/// Appends the little-endian bytes of `samples`, which `write` lays.
+fn put<T>(samples: &[T], out: &mut Vec<u8>, write: impl FnOnce(&[T], &mut [u8]) -> i32) {
+    let from = out.len();
+    out.resize(from + size_of_val(samples), 0);
+    write(samples, &mut out[from..]);
 }
 
 impl PoolSample for u8 {
@@ -87,8 +88,8 @@ impl PoolSample for u8 {
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
         out.extend_from_slice(samples);
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        bytes[0]
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        bytes.into()
     }
 }
 
@@ -97,12 +98,12 @@ impl PoolSample for u16 {
     const ELEMENT: usize = 2;
     const BYTES: usize = 2;
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
-        samples
-            .iter()
-            .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+        put(samples, out, blood::pool_put_le16);
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        u16_at(bytes, 0)
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        let mut out = vec![0; bytes.len() / Self::BYTES];
+        blood::pool_from_le16(bytes, &mut out);
+        out.into()
     }
 }
 
@@ -113,8 +114,8 @@ impl PoolSample for [u8; 4] {
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
         out.extend_from_slice(samples.as_flattened());
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        [bytes[0], bytes[1], bytes[2], bytes[3]]
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        bytes.as_chunks().0.into()
     }
 }
 
@@ -123,14 +124,12 @@ impl PoolSample for [u16; 4] {
     const ELEMENT: usize = 2;
     const BYTES: usize = 8;
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
-        for sample in samples {
-            sample
-                .iter()
-                .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-        }
+        put(samples.as_flattened(), out, blood::pool_put_le16);
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        std::array::from_fn(|i| u16_at(bytes, i))
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        let mut out = vec![[0; 4]; bytes.len() / Self::BYTES];
+        blood::pool_from_le16(bytes, out.as_flattened_mut());
+        out.into()
     }
 }
 
@@ -139,14 +138,12 @@ impl PoolSample for [u16; 5] {
     const ELEMENT: usize = 2;
     const BYTES: usize = 10;
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
-        for sample in samples {
-            sample
-                .iter()
-                .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-        }
+        put(samples.as_flattened(), out, blood::pool_put_le16);
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        std::array::from_fn(|i| u16_at(bytes, i))
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        let mut out = vec![[0; 5]; bytes.len() / Self::BYTES];
+        blood::pool_from_le16(bytes, out.as_flattened_mut());
+        out.into()
     }
 }
 
@@ -155,44 +152,25 @@ impl PoolSample for [f32; 4] {
     const ELEMENT: usize = 4;
     const BYTES: usize = 16;
     fn put_le(samples: &[Self], out: &mut Vec<u8>) {
-        for sample in samples {
-            sample
-                .iter()
-                .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
-        }
+        put(samples.as_flattened(), out, blood::pool_put_le32);
     }
-    fn from_le(bytes: &[u8]) -> Self {
-        std::array::from_fn(|i| {
-            f32::from_le_bytes([
-                bytes[4 * i],
-                bytes[4 * i + 1],
-                bytes[4 * i + 2],
-                bytes[4 * i + 3],
-            ])
-        })
+    fn from_le(bytes: &[u8]) -> Box<[Self]> {
+        let mut out = vec![[0.0; 4]; bytes.len() / Self::BYTES];
+        blood::pool_from_le32(bytes, out.as_flattened_mut());
+        out.into()
     }
 }
 
 /// Byte planes: every element's k-th byte together, k = 0, 1, …
-fn shuffle(bytes: &[u8], element: usize) -> Vec<u8> {
-    let count = bytes.len() / element;
+pub(crate) fn shuffle(bytes: &[u8], element: usize) -> Vec<u8> {
     let mut out = vec![0_u8; bytes.len()];
-    for (i, value) in bytes.chunks_exact(element).enumerate() {
-        for (k, byte) in value.iter().enumerate() {
-            out[k * count + i] = *byte;
-        }
-    }
+    blood::pool_shuffle(bytes, element, &mut out);
     out
 }
 
-fn unshuffle(planes: &[u8], element: usize) -> Vec<u8> {
-    let count = planes.len() / element;
+pub(crate) fn unshuffle(planes: &[u8], element: usize) -> Vec<u8> {
     let mut out = vec![0_u8; planes.len()];
-    for (i, value) in out.chunks_exact_mut(element).enumerate() {
-        for (k, byte) in value.iter_mut().enumerate() {
-            *byte = planes[k * count + i];
-        }
-    }
+    blood::pool_unshuffle(planes, element, &mut out);
     out
 }
 

@@ -1,0 +1,196 @@
+//! The PSD records, File Info's carriers and the tile pool, for `core/tests/blood_{psd_records,file_info,tile_pool}.rs`:
+//! each through its own adapter under plain types.
+
+use crate::file_info::{self, FileInfo, Found};
+use crate::file_info_legacy as legacy;
+use crate::metadata_xmp;
+use crate::path_geometry::{PathShape, SubpathOp};
+use crate::psd_comp_records as comps;
+use crate::psd_framing as framing;
+use crate::psd_path_records as paths;
+use crate::psd_spot_records as spots;
+use crate::tile_pool_codec as codec;
+
+// --------------------------------------------------------- the PSD records --
+
+pub fn rle_rows(plane: &[u8], rows: usize, large: bool) -> Result<Vec<&[u8]>, String> {
+    framing::rle_rows(plane, rows, large)
+}
+
+pub fn validate_packbits(bytes: &[u8], width: usize) -> Result<(), String> {
+    framing::validate_packbits(bytes, width)
+}
+
+pub fn unpack_packbits(bytes: &[u8], width: usize) -> Result<Vec<u8>, String> {
+    framing::unpack_packbits(bytes, width)
+}
+
+pub fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
+    comps::cmls(shmd)
+}
+
+pub fn framed(data: &[u8]) -> Vec<u8> {
+    comps::framed(data)
+}
+
+/// A decoded path: its shape, whether it starts from all pixels, whether a word is unknown, and its words.
+pub type Path = (PathShape, bool, bool, Vec<i16>);
+
+fn path(d: paths::Decoded) -> Path {
+    (d.shape, d.inverted, d.unheld, d.operations)
+}
+
+pub fn path_decode(bytes: &[u8], canvas: (u32, u32)) -> Result<Path, String> {
+    paths::decode(bytes, canvas).map(path)
+}
+
+pub fn path_encode(
+    shape: &PathShape,
+    canvas: (u32, u32),
+    inverted: bool,
+) -> Result<Vec<u8>, String> {
+    paths::encode(shape, canvas, inverted)
+}
+
+pub fn uniform_ops(shape: &PathShape) -> Option<SubpathOp> {
+    paths::uniform_ops(shape)
+}
+
+pub fn vmsk_decode(body: &[u8], canvas: (u32, u32)) -> Result<(Path, u32), String> {
+    paths::decode_vmsk(body, canvas).map(|(d, flags)| (path(d), flags))
+}
+
+pub fn vmsk_encode(shape: &PathShape, canvas: (u32, u32), flags: u32) -> Result<Vec<u8>, String> {
+    paths::encode_vmsk(shape, canvas, flags)
+}
+
+pub fn clipping_decode(body: &[u8]) -> Option<(&[u8], &[u8])> {
+    paths::decode_clipping(body)
+}
+
+pub fn clipping_encode(name: &[u8], tail: &[u8]) -> Option<Vec<u8>> {
+    paths::encode_clipping(name, tail)
+}
+
+pub fn clipping_kept(tail: &[u8]) -> Vec<u8> {
+    paths::kept_clipping_tail(tail)
+}
+
+pub fn clipping_flatness(tail: &[u8]) -> f64 {
+    paths::clipping_flatness(tail)
+}
+
+pub fn clipping_with_flatness(tail: &[u8], flatness: f64) -> Result<Vec<u8>, String> {
+    paths::clipping_tail_with_flatness(tail, flatness)
+}
+
+/// A saved channel: its name, colour space, colour words, opacity and kind.
+pub type Saved = (String, u16, [u16; 4], u16, u8);
+
+pub fn read_saved(
+    pascal: Option<&[u8]>,
+    unicode: Option<&[u8]>,
+    display: Option<&[u8]>,
+    count: usize,
+    merged_alpha: bool,
+) -> Result<Vec<Saved>, String> {
+    let saved = spots::read_saved(pascal, unicode, display, count, merged_alpha)?;
+    let plain = |s: spots::SavedChannel| {
+        let d = s.display;
+        (s.name, d.color_space, d.color, d.opacity, d.kind)
+    };
+    Ok(saved.into_iter().map(plain).collect())
+}
+
+pub fn spot_lab(color_space: u16, color: [u16; 4], opacity: u16) -> Option<([f64; 3], u8)> {
+    let mut display = spots::DisplayInfo::default();
+    (display.color_space, display.color, display.opacity) = (color_space, color, opacity);
+    spots::spot_lab(&display)
+}
+
+pub fn spot_resources(inks: &[(&str, [f64; 3], u8)], transparency: bool) -> Vec<u8> {
+    spots::encode_resources(inks, transparency)
+}
+
+pub fn stored_run(run: &mut [u8], sixteen: bool) {
+    spots::stored_run(run, sixteen);
+}
+
+pub fn stored_words(run: &[u16], eight: bool) -> Vec<u8> {
+    spots::stored_words(run, eight)
+}
+
+// --------------------------------------------------------------- File Info --
+
+pub fn xmp_find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    metadata_xmp::find(haystack, needle, from)
+}
+
+pub fn xmp_attribute_value(blob: &[u8], after: usize) -> Option<std::ops::Range<usize>> {
+    metadata_xmp::attribute_value(blob, after)
+}
+
+pub fn xmp_skip_space(blob: &[u8], at: usize) -> usize {
+    metadata_xmp::skip_space(blob, at)
+}
+
+pub fn info_entries(body: &[u8], start: usize) -> Vec<(bool, String)> {
+    file_info::entries(body, start)
+}
+
+pub fn info_unescaped(raw: &[u8]) -> String {
+    file_info::unescaped(raw)
+}
+
+/// What a packet states: creator, copyright, description and keywords.
+pub type Stated = (
+    Option<Vec<String>>,
+    Option<String>,
+    Option<String>,
+    Option<Vec<String>>,
+);
+
+fn stated(f: Found) -> Stated {
+    (f.creator, f.copyright, f.description, f.keywords)
+}
+
+pub fn iim_fields(run: &[u8]) -> Stated {
+    stated(legacy::iim_fields(run))
+}
+
+pub fn iim_dropped(run: &[u8]) -> Option<Vec<u8>> {
+    legacy::iim_dropped(run)
+}
+
+pub fn exif_fields(blob: &[u8]) -> Stated {
+    stated(legacy::exif_fields(blob))
+}
+
+pub fn exif_written(blob: &[u8], info: &FileInfo) -> Option<Vec<u8>> {
+    legacy::exif_written(blob, info)
+}
+
+// ----------------------------------------------------------- the tile pool --
+
+pub fn pool_shuffle(bytes: &[u8], element: usize) -> Vec<u8> {
+    codec::shuffle(bytes, element)
+}
+
+pub fn pool_unshuffle(planes: &[u8], element: usize) -> Vec<u8> {
+    codec::unshuffle(planes, element)
+}
+
+pub fn deflate_zlib(bytes: &[u8], level: u8) -> Vec<u8> {
+    crate::psd_zip::deflate_zlib(bytes, level)
+}
+
+pub fn inflate_zlib_exact(encoded: &[u8], expected: usize) -> Result<Vec<u8>, String> {
+    crate::psd_zip::inflate_zlib_exact(encoded, expected)
+}
+
+/// The key a [`crate::sha256::Sha256`] makes of `parts`, one `update` each.
+pub fn digest_of(parts: &[&[u8]]) -> [u8; 32] {
+    let mut hasher = crate::sha256::Sha256::new();
+    parts.iter().for_each(|part| hasher.update(part));
+    hasher.finish()
+}

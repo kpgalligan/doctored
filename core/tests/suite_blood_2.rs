@@ -90,6 +90,12 @@ mod duotone_ink_oracle;
 #[path = "common/effect_inputs.rs"]
 mod effect_inputs;
 #[allow(dead_code)]
+#[path = "common/file_info_legacy_oracle.rs"]
+mod file_info_legacy_oracle;
+#[allow(dead_code)]
+#[path = "common/file_info_oracle.rs"]
+mod file_info_oracle;
+#[allow(dead_code)]
 #[path = "common/filter_kernels_oracle.rs"]
 mod filter_kernels_oracle;
 #[allow(dead_code)]
@@ -144,6 +150,9 @@ mod kernel_parity;
 #[path = "common/landmark_region_oracle.rs"]
 mod landmark_region_oracle;
 #[allow(dead_code)]
+#[path = "common/metadata_xmp_oracle.rs"]
+mod metadata_xmp_oracle;
+#[allow(dead_code)]
 #[path = "common/opacity_byte_oracle.rs"]
 mod opacity_byte_oracle;
 #[allow(dead_code)]
@@ -183,6 +192,9 @@ mod pattern_presets_oracle;
 #[path = "common/pattern_samples_oracle.rs"]
 mod pattern_samples_oracle;
 #[allow(dead_code)]
+#[path = "common/pattern_tile_levels_oracle.rs"]
+mod pattern_tile_levels_oracle;
+#[allow(dead_code)]
 #[path = "common/pattern_tile_oracle.rs"]
 mod pattern_tile_oracle;
 #[allow(dead_code)]
@@ -197,6 +209,18 @@ mod png_rows8_oracle;
 #[allow(dead_code)]
 #[path = "common/png_rows8_read_oracle.rs"]
 mod png_rows8_read_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_comp_records_oracle.rs"]
+mod psd_comp_records_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_framing_oracle.rs"]
+mod psd_framing_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_path_records_oracle.rs"]
+mod psd_path_records_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_spot_records_oracle.rs"]
+mod psd_spot_records_oracle;
 #[allow(dead_code)]
 #[path = "common/radiance_hdr_oracle.rs"]
 mod radiance_hdr_oracle;
@@ -221,6 +245,9 @@ mod sampling_oracle;
 #[allow(dead_code)]
 #[path = "common/sampling_walk_oracle.rs"]
 mod sampling_walk_oracle;
+#[allow(dead_code)]
+#[path = "common/sha256_oracle.rs"]
+mod sha256_oracle;
 #[allow(dead_code)]
 #[path = "common/style_aa_band_oracle.rs"]
 mod style_aa_band_oracle;
@@ -327,6 +354,12 @@ mod tiff_spot_samples_oracle;
 #[path = "common/tiff_view_oracle.rs"]
 mod tiff_view_oracle;
 #[allow(dead_code)]
+#[path = "common/tile_pool_codec_oracle.rs"]
+mod tile_pool_codec_oracle;
+#[allow(dead_code)]
+#[path = "common/tile_pool_oracle.rs"]
+mod tile_pool_oracle;
+#[allow(dead_code)]
 #[path = "common/vector_mask_combine_oracle.rs"]
 mod vector_mask_combine_oracle;
 
@@ -342,6 +375,8 @@ mod blood_coverage;
 mod blood_display;
 #[path = "blood_duotone.rs"]
 mod blood_duotone;
+#[path = "blood_file_info.rs"]
+mod blood_file_info;
 #[path = "blood_image_files.rs"]
 mod blood_image_files;
 #[path = "blood_indexed.rs"]
@@ -354,8 +389,12 @@ mod blood_outlines;
 mod blood_path_trace;
 #[path = "blood_paths.rs"]
 mod blood_paths;
+#[path = "blood_pattern_levels.rs"]
+mod blood_pattern_levels;
 #[path = "blood_png_files.rs"]
 mod blood_png_files;
+#[path = "blood_psd_records.rs"]
+mod blood_psd_records;
 #[path = "blood_style_bevel.rs"]
 mod blood_style_bevel;
 #[path = "blood_style_effects.rs"]
@@ -366,5 +405,7 @@ mod blood_style_gradient;
 mod blood_style_planes;
 #[path = "blood_tiff_files.rs"]
 mod blood_tiff_files;
+#[path = "blood_tile_pool.rs"]
+mod blood_tile_pool;
 #[path = "blood_tiles.rs"]
 mod blood_tiles;

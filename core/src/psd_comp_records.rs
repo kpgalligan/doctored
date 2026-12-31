@@ -52,8 +52,12 @@
 //! Never a refusal: a body that does not decode (a non-finite opacity or
 //! fill among them) is an `Err` reason the caller states as one loss
 //! sentence and imports no setting of that record from.
+//!
+//! The `shmd` block's framing is Blood's both ways (`blood/psd_comp_records.blood`); the descriptors, and so the chain, are
+//! read and written here, over `psd_descriptor`.
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::psd_descriptor::{self, Descriptor, Item};
 
 /// `capturedInfo`'s bits.
@@ -165,30 +169,13 @@ pub(crate) fn write_comps(comps: &[FileComp]) -> Vec<u8> {
 
 /// The `cmls` item's data of a record's `shmd` body, or `None` when the body
 /// holds no `cmls` item.
-fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
-    const SHORT: &str = "layer metadata is shorter than its layout";
-    let word = |at: usize| -> Result<usize, String> {
-        let bytes = shmd.get(at..at + 4).ok_or(SHORT)?;
-        Ok(u32::from_be_bytes(bytes.try_into().map_err(|_| SHORT)?) as usize)
-    };
-    let count = word(0)?;
-    let mut at = 4usize;
-    for _ in 0..count.min(4096) {
-        if shmd.get(at..at + 4) != Some(b"8BIM") {
-            return Err("layer metadata item has no 8BIM signature".into());
-        }
-        let key = shmd.get(at + 4..at + 8).ok_or(SHORT)?;
-        let len = word(at + 12)?;
-        let start = at + 16;
-        let data = shmd
-            .get(start..start.checked_add(len).ok_or(SHORT)?)
-            .ok_or(SHORT)?;
-        if key == b"cmls" {
-            return Ok(Some(data));
-        }
-        at = start + len;
+pub(crate) fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
+    let (mut span, mut found) = ([0; 2], false);
+    match blood::comp_cmls(shmd, &mut span, &mut found) {
+        3 => Err("layer metadata is shorter than its layout".into()),
+        4 => Err("layer metadata item has no 8BIM signature".into()),
+        _ => Ok(found.then(|| &shmd[span[0]..span[1]])),
     }
-    Ok(None)
 }
 
 /// Whether a record's `shmd` body carries `cmls` settings that do not
@@ -355,7 +342,7 @@ pub(crate) fn write_shmd(layer: i32, origin: (f64, f64), settings: Vec<Setting>)
             })
         })
         .collect();
-    let mut data = psd_descriptor::write(&Descriptor {
+    let data = psd_descriptor::write(&Descriptor {
         class: b"null".to_vec(),
         items: vec![
             (b"origFXRefPoint".to_vec(), point_item(origin)),
@@ -363,12 +350,15 @@ pub(crate) fn write_shmd(layer: i32, origin: (f64, f64), settings: Vec<Setting>)
             (b"layerSettings".to_vec(), Item::List(list)),
         ],
     });
-    data.resize(data.len().next_multiple_of(4), 0);
-    let mut out = 1u32.to_be_bytes().to_vec();
-    out.extend_from_slice(b"8BIMcmls");
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(&data);
+    framed(&data)
+}
+
+/// The `shmd` body whose one item is `cmls`, its data `data` padded to a multiple of four.
+pub(crate) fn framed(data: &[u8]) -> Vec<u8> {
+    let mut length = 0;
+    blood::comp_framed(data.len(), &mut length);
+    let mut out = vec![0; length];
+    blood::comp_frame(data, &mut out);
     out
 }
 

@@ -1,0 +1,138 @@
+// The layout of the tile pool's packs and index and the sums that place a payload, ported from `core/src/tile_pool.rs`,
+// whose module doc has the files, the order they are written in and what a crash leaves. Every file, flush, map and memo is
+// there.
+namespace doctored.tile_pool
+
+/// A pack's cap: large enough that a pool of a few documents is a handful of
+/// files, small enough that a compaction copy stays bounded.
+const PACK_LIMIT: u64 = 256 << 20
+
+const VERSION: u32 = 1
+const HEADER: u64 = 8
+const ENTRY: u64 = 49
+
+/// The highest codec (`tile_pool_codec::SHUFFLE`).
+const SHUFFLE: u8 = 2
+
+/// One index entry.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    pub key: [u8; 32]
+    pub offset: u64
+    pub pack: u32
+    pub stored: u32
+    pub codec: u8
+    /// Whether its payload lies inside its pack and its codec is one.
+    pub whole: u8
+    pub unused: [u8; 6]
+}
+
+fn header(magic: [u8], mut out: [u8]) {
+    for i in 0..4 { out[i] = magic[i] }
+    put32(mut out, 4, VERSION)
+}
+
+fn put32(mut out: [u8], at: u64, v: u32) {
+    for i in 0..4 { out[at + i] = ((v >> (8 * i).to_u32()) & 0xFF).to_u8() }
+}
+
+fn put_entry(mut out: [u8], entry: Entry) {
+    for i in 0..32 { out[i] = entry.key[i] }
+    put32(mut out, 32, entry.pack)
+    put32(mut out, 36, (entry.offset & 0xFFFF_FFFF).to_u32())
+    put32(mut out, 40, (entry.offset >> 32).to_u32())
+    put32(mut out, 44, entry.stored)
+    out[48] = entry.codec
+}
+
+/// The length of an index of `length` bytes up to its last whole entry; 0 for a torn header.
+fn index_whole(length: u64) -> u64 {
+    if length < HEADER { 0 } else { HEADER + (length - HEADER) / ENTRY * ENTRY }
+}
+
+/// The length of pack `number`, of the packs `numbers` in rising order and their `lengths`.
+fn length_of(number: u32, numbers: [u32], lengths: [u64]) -> Option<u64> {
+    let at = std.slice.partition_point(numbers, { n => n < number })
+    if at < numbers.len() && numbers[at] == number { .Some(lengths[at]) } else { .None }
+}
+
+/// The entries of `bytes`, whole ones, each with whether it is kept.
+fn read_entries(bytes: [u8], numbers: [u32], lengths: [u64], mut entries: [Entry]) {
+    for i in 0..entries.len() {
+        let raw = bytes[i * ENTRY..(i + 1) * ENTRY]
+        let key: [u8; 32] = [0; 32]
+        for k in 0..32 { key[k] = raw[k] }
+        let pack = std.bytes.load_u32_le(raw, 32)
+        let offset = std.bytes.load_u64_le(raw, 36)
+        let stored = std.bytes.load_u32_le(raw, 44)
+        let codec = raw[48]
+        let fits = if length_of(pack, numbers, lengths) is .Some(length) {
+            // A damaged offset may wrap the sum, as it did in the Rust; the read then refuses the payload.
+            offset >= HEADER && offset.wrapping_add(stored.to_u64()) <= length
+        } else {
+            false
+        }
+        entries[i] = Entry {
+            key, offset, pack, stored, codec,
+            whole: if fits && codec <= SHUFFLE { 1 } else { 0 },
+            unused: [0; 6],
+        }
+    }
+}
+
+/// Whether a pack of `length` bytes takes `more`.
+fn has_room(length: u64, more: u64) -> bool { length.wrapping_add(more) <= PACK_LIMIT }
+
+/// Whether a pack of `length` bytes is copied away and removed: its live bytes, `used`, are under half its payload bytes, or
+/// it is sealed and no live payload is in it, `used` then being −1.
+fn sparse(length: u64, used: i64, sealed: bool) -> bool {
+    let held = std.num.max(used, 0).to_u64()
+    held * 2 < std.u64.saturating_sub(length, HEADER) || (sealed && used < 0)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tile_pool.rs`. Each answers 1; a trap answers 0.
+
+/// `magic` is four bytes and `out` eight.
+@export("drb_pool_header")
+pub fn export_header(magic: [u8], mut out: [u8]) -> i32 {
+    header(magic, mut out)
+    1
+}
+
+/// `entry` is one and `out` its 49 bytes.
+@export("drb_pool_put_entry")
+pub fn export_put_entry(entry: [Entry], mut out: [u8]) -> i32 {
+    put_entry(mut out, entry[0])
+    1
+}
+
+@export("drb_pool_index_whole")
+pub fn export_index_whole(length: u64, mut out: u64) -> i32 {
+    out = index_whole(length)
+    1
+}
+
+/// `bytes` holds `entries`' 49 bytes each.
+@export("drb_pool_read_entries")
+pub fn export_read_entries(
+    bytes: [u8],
+    numbers: [u32],
+    lengths: [u64],
+    mut entries: [Entry],
+) -> i32 {
+    read_entries(bytes, numbers, lengths, mut entries)
+    1
+}
+
+@export("drb_pool_has_room")
+pub fn export_has_room(length: u64, more: u64, mut out: bool) -> i32 {
+    out = has_room(length, more)
+    1
+}
+
+@export("drb_pool_sparse")
+pub fn export_sparse(length: u64, used: i64, sealed: u32, mut out: bool) -> i32 {
+    out = sparse(length, used, sealed != 0)
+    1
+}

@@ -16,7 +16,7 @@
 //! - Their names and inks are the PSD resources 1006/1045/1077/1053 in tag
 //!   34377 (`psd_spot_records`), leading with "Transparency" when the file
 //!   has one (LEAD L1).
-//! - THE POLARITY (`psd_spot_records::stored`): H1 on every file, RGB and CMYK — the
+//! - THE POLARITY (`psd_spot_records.blood`'s `stored`): H1 on every file, RGB and CMYK — the
 //!   plane is stored `max − coverage`, the PSD's rule, even though a CMYK
 //!   TIFF stores its own inks as they are. One function reads and writes it.
 //!

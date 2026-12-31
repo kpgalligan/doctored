@@ -1,0 +1,444 @@
+// Adobe's 26-byte path records, both ways, the clipping path's reference and a vector mask's header, ported from
+// `core/src/psd_path_records.rs`, whose module doc has the records, the fixed-point fractions, the operation words and the
+// flatness. The shape, its names and the refusals' sentences are there.
+//
+// A shape is the records `path_geometry` has it cross as; its operations are their codes (`artwork_ops_coverage`).
+namespace doctored.psd_path_records
+
+/// One record's size.
+const RECORD: u64 = 26
+/// The largest magnitude an 8.24 fraction holds.
+const FIXED_LIMIT: f64 = 128.0
+/// 2²⁴.
+const ONE: f64 = 16_777_216.0
+
+const TOO_FEW_KNOTS: i32 = 3
+const NO_LENGTH_RECORD: i32 = 4
+const OTHER_KIND: i32 = 5
+const UNKNOWN_SELECTOR: i32 = 6
+const OPS_UNDER_EVEN_ODD: i32 = 7
+const TOO_MANY_ANCHORS: i32 = 8
+const OUT_OF_RANGE: i32 = 9
+
+/// How a decoded path's operation words read (`Decoded`).
+const EVEN_ODD: u32 = 0
+const NON_ZERO: u32 = 1
+const HELD: u32 = 2
+const UNHELD: u32 = 3
+
+/// What the records of a path say beside its anchors, subpaths and operation words, which are in the slices `decode` fills
+/// as far as these count.
+@repr(C) @derive(Copy)
+pub struct Decoded {
+    pub anchors: u64
+    pub subpaths: u64
+    /// The initial fill record says the path starts from all pixels.
+    pub inverted: u32
+    /// Every subpath's word 0 (`EVEN_ODD`), every one 1 or none (`NON_ZERO`), known words (`HELD`: `ops` has their
+    /// codes), or one outside 0–3 (`UNHELD`: the shape is its
+    /// outline under `nonzero` with no `ops`; module doc).
+    pub reading: u32
+}
+
+fn word(bytes: [u8], at: u64) -> u16 { doctored.tiff_directory.u16_of(true, bytes[at..at + 2]) }
+
+fn fixed(bytes: [u8], at: u64) -> f64 {
+    doctored.tiff_directory.u32_of(true, bytes[at..at + 4]).to_i32().to_f64() / ONE
+}
+
+/// The records of `bytes` (a whole number of 26-byte records; a trailing
+/// part record, Photoshop's padding, is ignored) as a shape on a `w` × `h` canvas. Each slice holds one for each record.
+fn decode(
+    bytes: [u8],
+    w: f64,
+    h: f64,
+    mut anchors: [doctored.path_geometry.Anchor],
+    mut subpaths: [doctored.path_geometry.Subpath],
+    mut operations: [i16],
+    mut ops: [u8],
+    mut out: Decoded,
+) -> i32 {
+    let knots: u64 = 0
+    let paths: u64 = 0
+    let pending: u64 = 0
+    let inverted = false
+    for r in 0..bytes.len() / RECORD {
+        let record = bytes[r * RECORD..r * RECORD + RECORD]
+        let selector = word(record, 0)
+        match selector {
+            0 | 3 => {
+                if pending != 0 { return TOO_FEW_KNOTS }
+                pending = word(record, 2).to_u64()
+                operations[paths] = word(record, 4).to_i16()
+                subpaths[paths] = doctored.path_geometry.Subpath { count: 0, closed: if selector == 0 { 1 } else { 0 } }
+                paths += 1
+            }
+            1 | 2 | 4 | 5 => {
+                if paths == 0 || pending == 0 { return NO_LENGTH_RECORD }
+                let closed = selector is 1 | 2
+                if (subpaths[paths - 1].closed != 0) != closed { return OTHER_KIND }
+                anchors[knots] = doctored.path_geometry.Anchor {
+                    handle_in: point(record, 2, w, h),
+                    point: point(record, 10, w, h),
+                    handle_out: point(record, 18, w, h),
+                    smooth: if selector is 1 | 4 { 1 } else { 0 },
+                }
+                knots += 1
+                subpaths[paths - 1].count += 1
+                pending -= 1
+            }
+            8 => { inverted = word(record, 2) == 1 }
+            6 | 7 => {}
+            _ => return UNKNOWN_SELECTOR,
+        }
+    }
+    if pending != 0 { return TOO_FEW_KNOTS }
+    out = Decoded {
+        anchors: knots,
+        subpaths: paths,
+        inverted: if inverted { 1 } else { 0 },
+        reading: reading(operations[0..paths], mut ops),
+    }
+    1
+}
+
+/// A knot's point at `at`: vertical, then horizontal.
+fn point(record: [u8], at: u64, w: f64, h: f64) -> [f64; 2] {
+    [fixed(record, at + 4) * w, fixed(record, at) * h]
+}
+
+/// Every 0 is even-odd and every 1 (or none) nonzero, with no `ops`; any
+/// other list of known words is `ops` (module doc).
+fn reading(operations: [i16], mut ops: [u8]) -> u32 {
+    if operations.len() > 0 && std.slice.all(operations, { op => op == 0 }) { return EVEN_ODD }
+    if std.slice.all(operations, { op => op == 1 }) { return NON_ZERO }
+    for i in 0..operations.len() {
+        let .Some(op) = doctored.vector_mask_combine.op_from_word(operations[i]) else { return UNHELD }
+        ops[i] = op
+    }
+    HELD
+}
+
+/// The one operation every subpath holds when it is `unite` or
+/// `exclude`: the list `encode` writes as every word 1 or every word 0,
+/// which `decode` reads back as a fill rule with no `ops` (module doc).
+/// `None` for an empty list and any other list.
+fn uniform_ops(ops: [u8]) -> Option<u8> {
+    if ops.len() == 0 { return .None }
+    let first = ops[0]
+    let written = first == doctored.artwork_ops_coverage.UNITE || first == doctored.artwork_ops_coverage.EXCLUDE
+    if written && std.slice.all(ops, { op => op == first }) { .Some(first) } else { .None }
+}
+
+/// How long `encode` writes a shape.
+fn encoded(anchors: u64, subpaths: u64) -> u64 { RECORD * (2 + anchors + subpaths) }
+
+/// The records of a shape on a `w` × `h` canvas, `inverted` the initial fill, into `out`'s zeros. Refuses
+/// a coordinate past the fixed-point range and a shape holding
+/// per-subpath operations under the even-odd rule (module doc). `ops` is empty for none.
+fn encode(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    ops: [u8],
+    even_odd: bool,
+    inverted: u16,
+    w: f64,
+    h: f64,
+    mut out: [u8],
+) -> i32 {
+    let rule_word: i16 = if even_odd { 0 } else { 1 }
+    put16(mut out, 0, 6)
+    put16(mut out, RECORD, 8)
+    put16(mut out, RECORD + 2, inverted)
+    let at = 2 * RECORD
+    let from: u64 = 0
+    for index in 0..subpaths.len() {
+        let subpath = subpaths[index]
+        if subpath.count > std.u16.MAX.to_u64() { return TOO_MANY_ANCHORS }
+        // Each subpath's word: its own operation's, else the rule's. `ops`
+        // holds one per subpath (`PathShape::validated`).
+        let operation = if index < ops.len() { doctored.vector_mask_combine.word_of(ops[index]) } else { rule_word }
+        put16(mut out, at, if subpath.closed != 0 { 0 } else { 3 })
+        put16(mut out, at + 2, subpath.count.to_u16())
+        put16(mut out, at + 4, operation.to_u16())
+        put16(mut out, at + 6, 1)
+        at += RECORD
+        for k in 0..subpath.count {
+            let anchor = anchors[from + k]
+            let points: [[f64; 2]; 3] = [anchor.handle_in, anchor.point, anchor.handle_out]
+            for i in 0..3 {
+                let .Some(down) = to_fixed(points[i][1], h) else { return OUT_OF_RANGE }
+                let .Some(across) = to_fixed(points[i][0], w) else { return OUT_OF_RANGE }
+                put32(mut out, at + 2 + 8 * i, down)
+                put32(mut out, at + 6 + 8 * i, across)
+            }
+            let selector: u16 = if subpath.closed != 0 {
+                if anchor.smooth != 0 { 1 } else { 2 }
+            } else {
+                if anchor.smooth != 0 { 4 } else { 5 }
+            }
+            put16(mut out, at, selector)
+            at += RECORD
+        }
+        from += subpath.count
+    }
+    1
+}
+
+fn to_fixed(value: f64, side: f64) -> Option<i32> {
+    let fraction = value / side
+    if !fraction.is_finite() { return .None }
+    if fraction.abs() >= FIXED_LIMIT { return .None }
+    .Some((fraction * ONE).round().to_i32())
+}
+
+fn put16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v >> 8).to_u8()
+    out[at + 1] = (v & 0xFF).to_u8()
+}
+
+fn put32(mut out: [u8], at: u64, v: i32) {
+    let bits = v.to_u32()
+    for i in 0..4 { out[at + i] = (bits >> (24 - 8 * i).to_u32()).to_u8() }
+}
+
+/// Where the name of resource 2999's body ends, the tail starting there (module doc). `None` for a
+/// body that ends inside its Pascal string.
+fn decode_clipping(body: [u8]) -> Option<u64> {
+    if body.len() == 0 { return .None }
+    let end = 1 + body[0].to_u64()
+    if end > body.len() { return .None }
+    .Some(end)
+}
+
+/// The tail an authored 2999 holds after the name when no flatness is set:
+/// flatness 0 (16.16), then u16 1 (module doc).
+const CLIPPING_TAIL_NONE: [u8; 6] = [0, 0, 0, 0, 0, 1]
+
+/// How much of a file's `tail` a document keeps: nothing of the authored
+/// no-flatness tail, the form a mark made in Doctored keeps (so a mark's
+/// round trip through a file is itself), else every byte.
+fn kept_clipping_tail(tail: [u8]) -> u64 {
+    if doctored.tiff_layers.same(tail, CLIPPING_TAIL_NONE) { 0 } else { tail.len() }
+}
+
+/// The smallest flatness an edit sets besides 0, in device pixels (module
+/// doc).
+const MIN_CLIPPING_FLATNESS: f64 = 0.2
+/// The largest (module doc).
+const MAX_CLIPPING_FLATNESS: f64 = 100.0
+
+/// A flatness in device pixels as the 16.16 word that holds it, rounded to
+/// nearest; `None` for a value no 16.16 word holds (not finite, or past
+/// ±32768).
+fn flatness_word(flatness: f64) -> Option<i32> {
+    let word = (flatness * 65536.0).round()
+    if word >= std.i32.MIN.to_f64() && word <= std.i32.MAX.to_f64() { .Some(word.to_i32()) } else { .None }
+}
+
+/// The flatness word a kept `tail` holds: its first four bytes as a signed
+/// 16.16 number; 0 (none) for a tail under four bytes or a value of 0 or
+/// less (module doc).
+fn clipping_flatness_word(tail: [u8]) -> i32 {
+    if tail.len() < 4 { return 0 }
+    std.num.max(doctored.tiff_directory.u32_of(true, tail[0..4]).to_i32(), 0)
+}
+
+/// A kept `tail`'s flatness in device pixels, 0 for none: its 16.16 word
+/// rounded to four decimals when that decimal converts back to the same word
+/// (0.3 reads 0.3, not 0.3000030517578125), else the word's exact value. So
+/// a reading handed back always converts to the word it came from.
+fn clipping_flatness(tail: [u8]) -> f64 {
+    let word = clipping_flatness_word(tail)
+    let exact = word.to_f64() / 65536.0
+    let rounded = (exact * 10_000.0).round() / 10_000.0
+    if flatness_word(rounded) is .Some(back) { if back == word { return rounded } }
+    exact
+}
+
+/// Whether an edit may set `flatness` (module doc).
+fn flatness_allowed(flatness: f64) -> bool {
+    if flatness == 0.0 { return true }
+    flatness >= MIN_CLIPPING_FLATNESS && flatness <= MAX_CLIPPING_FLATNESS
+}
+
+/// A kept `tail` with its flatness set to `flatness` device pixels, into `out`, and how long it is: the
+/// 16.16 word, then every byte after the tail's first four, or the authored
+/// `u16 1` for a tail under four bytes, kept as `kept_clipping_tail`
+/// keeps a file's (so flatness 0 with that remainder is the empty tail). A
+/// value whose word is the tail's own is a reading handed back and returns
+/// the tail unchanged. `None` for a value that is not
+/// a finite 0 or within the range (module doc), unless it hands back a
+/// file's own out-of-range reading.
+fn clipping_tail_with_flatness(tail: [u8], flatness: f64, mut out: [u8]) -> Option<u64> {
+    let allowed = flatness_allowed(flatness)
+    let word = flatness_word(flatness)
+    if word is .Some(own) {
+        // A file's own reading outside the range is handed back unchanged;
+        // a value outside it that only rounds to an allowed word is not.
+        if own == clipping_flatness_word(tail) && (allowed || !flatness_allowed(clipping_flatness(tail))) {
+            for i in 0..tail.len() { out[i] = tail[i] }
+            return .Some(tail.len())
+        }
+    }
+    if !allowed { return .None }
+    let .Some(set) = word else { return .None }
+    put32(mut out, 0, set)
+    let length = std.num.max(tail.len(), 4)
+    if tail.len() >= 4 {
+        for i in 4..tail.len() { out[i] = tail[i] }
+    } else {
+        length = 6
+        for i in 4..6 { out[i] = CLIPPING_TAIL_NONE[i] }
+    }
+    .Some(kept_clipping_tail(out[0..length]))
+}
+
+/// `decode_clipping`'s inverse: `name` as a Pascal string, then `tail`, or
+/// the no-flatness tail for an empty one (module doc), into `out`; how long it is. `None` for a name past
+/// the Pascal string's 255 bytes.
+fn encode_clipping(name: [u8], tail: [u8], mut out: [u8]) -> Option<u64> {
+    if name.len() > std.u8.MAX.to_u64() { return .None }
+    out[0] = name.len().to_u8()
+    for i in 0..name.len() { out[1 + i] = name[i] }
+    let from = 1 + name.len()
+    if tail.len() == 0 {
+        for i in 0..6 { out[from + i] = CLIPPING_TAIL_NONE[i] }
+        return .Some(from + 6)
+    }
+    for i in 0..tail.len() { out[from + i] = tail[i] }
+    .Some(from + tail.len())
+}
+
+/// The flags of a vector mask's `vmsk` body: version 3, the flags word, the records.
+/// `flags` bit 0 inverted, bit 1 not linked, bit 2 disabled.
+fn vmsk_flags(body: [u8]) -> Option<u32> {
+    if body.len() < 8 || doctored.tiff_directory.u32_of(true, body[0..4]) != 3 { return .None }
+    .Some(doctored.tiff_directory.u32_of(true, body[4..8]))
+}
+
+/// How long a `vmsk` body of `records` bytes is, padded to a multiple of four as Photoshop's
+/// own is.
+fn vmsk_length(records: u64) -> u64 { (8 + records + 3) / 4 * 4 }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_path_records.rs`. Each answers 1, or a refusal above; a trap answers 0.
+
+/// `canvas` is its width and height.
+@export("drb_path_records_decode")
+pub fn export_decode(
+    bytes: [u8],
+    canvas: [u32],
+    mut anchors: [doctored.path_geometry.Anchor],
+    mut subpaths: [doctored.path_geometry.Subpath],
+    mut operations: [i16],
+    mut ops: [u8],
+    mut out: Decoded,
+) -> i32 {
+    decode(
+        bytes, canvas[0].to_f64(), canvas[1].to_f64(),
+        mut anchors, mut subpaths, mut operations, mut ops, mut out,
+    )
+}
+
+@export("drb_path_records_uniform")
+pub fn export_uniform(ops: [u8], mut out: u8, mut found: bool) -> i32 {
+    let made = uniform_ops(ops)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+@export("drb_path_records_length")
+pub fn export_length(anchors: u64, subpaths: u64, mut out: u64) -> i32 {
+    out = encoded(anchors, subpaths)
+    1
+}
+
+/// `form` has a bit for each of: even-odd, inverted, holding operations. `out` is `length`'s zeros.
+@export("drb_path_records_encode")
+pub fn export_encode(
+    anchors: [doctored.path_geometry.Anchor],
+    subpaths: [doctored.path_geometry.Subpath],
+    ops: [u8],
+    form: u32,
+    canvas: [u32],
+    mut out: [u8],
+) -> i32 {
+    let even_odd = form & 1 != 0
+    if form & 4 != 0 && even_odd { return OPS_UNDER_EVEN_ODD }
+    let inverted: u16 = if form & 2 != 0 { 1 } else { 0 }
+    encode(anchors, subpaths, ops, even_odd, inverted, canvas[0].to_f64(), canvas[1].to_f64(), mut out)
+}
+
+@export("drb_clipping_decode")
+pub fn export_decode_clipping(body: [u8], mut out: u64, mut found: bool) -> i32 {
+    let made = decode_clipping(body)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+@export("drb_clipping_kept")
+pub fn export_kept(tail: [u8], mut out: u64) -> i32 {
+    out = kept_clipping_tail(tail)
+    1
+}
+
+@export("drb_clipping_flatness")
+pub fn export_flatness(tail: [u8], mut out: f64) -> i32 {
+    out = clipping_flatness(tail)
+    1
+}
+
+/// `out` holds `tail`'s length, and six bytes at least.
+@export("drb_clipping_with_flatness")
+pub fn export_with_flatness(
+    tail: [u8],
+    flatness: f64,
+    mut out: [u8],
+    mut length: u64,
+    mut found: bool,
+) -> i32 {
+    let made = clipping_tail_with_flatness(tail, flatness, mut out)
+    found = made.is_some()
+    length = made ?? 0
+    1
+}
+
+/// `out` holds the name, its length byte and the tail, or six bytes for an empty one.
+@export("drb_clipping_encode")
+pub fn export_encode_clipping(
+    name: [u8],
+    tail: [u8],
+    mut out: [u8],
+    mut length: u64,
+    mut found: bool,
+) -> i32 {
+    let made = encode_clipping(name, tail, mut out)
+    found = made.is_some()
+    length = made ?? 0
+    1
+}
+
+@export("drb_vmsk_flags")
+pub fn export_vmsk_flags(body: [u8], mut out: u32, mut found: bool) -> i32 {
+    let made = vmsk_flags(body)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+@export("drb_vmsk_length")
+pub fn export_vmsk_length(records: u64, mut out: u64) -> i32 {
+    out = vmsk_length(records)
+    1
+}
+
+/// `vmsk_flags`' inverse, into `out`'s first eight bytes.
+@export("drb_vmsk_head")
+pub fn export_vmsk_head(flags: u32, mut out: [u8]) -> i32 {
+    put32(mut out, 0, 3)
+    put32(mut out, 4, flags.to_i32())
+    1
+}

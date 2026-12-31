@@ -69,16 +69,34 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 
 ## Phase 3
 
-By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 212 are ported (eighteen
-of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
+Finished with 3q. By family, each batch gated, committed and pushed on its own: all 222 kernel modules
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start) are ported, 204 of them still a Rust adapter and eighteen
+(`adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
 `patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep`, `path_fit`, `style_aa_band`,
-`style_noise` and `style_texture`, are Blood alone).
+`style_noise` and `style_texture`) Blood alone.
 
-- The loops that call these for each pixel are mostly in document modules (`doc.rs`,
-  `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: the rest of the files (3q): the PSD records, file info, SHA-256 and the tile pool.
+What the adapters still compute in Rust is what [blood-port.md](blood-port.md), "Decisions in force", leaves there: plans and
+buffer sizes, a request's sliders in the kernel's units, the walk of a document's own pixels up to the kernel's reads, and
+what goes on around a third-party call.
+
+## What Phases 4 to 7 inherit
+
+`blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
+them:
+
+- **Phase 4, what waits for a format's own port.** `psd_comp_records`' chain and its lists, over `psd_descriptor`; the resource
+  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records; File Info's scan, removal and writing, over
+  `xmp_rdf` and `metadata_xmp`. `metadata_write::iptc_filtered` is still the master copy of the 8BIM walk that
+  `file_info_legacy.blood` has.
+- **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
+  (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
+  `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
+- **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. Blood would need an exclusive create
+  with a mode, a positioned read, an append, the barrier flush and a rename before they can move.
+- **Phase 5, a style contribution's landing on the canvas** (`style_inside_layer`), one pixel at a time over the band's stored
+  backdrop, and Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
+- **Phase 5, who owns a document's memory:** a trap keeps what the call owned (below).
 
 ## Shipped runs
 
@@ -96,7 +114,7 @@ phases take, and the times. Since:
   - None ran on more than one thread. No difference from Rust is excused.
   - For later batches: a parser takes `read(offset, length)`, over a file (`source.find_span`, `blood_host::reading`) or bytes in memory
     (`source.held_span`); `source.span` is a stored payload's read, which may refuse; `tiff_directory.u16_of`, `u32_of` and
-    `u64_of` read a number in either order. `psd_spot_records::stored` crosses once a sample from `psd_spot`: 3q can give it runs.
+    `u64_of` read a number in either order.
   - Tested: `core/tests/blood_{tiff,png,image}_files.rs` in `suite_blood_2` (about 1.4 million spoilt files, small files cut
     at every length, each limit from both sides, the reads made, and written files whole), `make gate`, and on the Release
     app the TIFF pages, layered TIFF note, spot channel, export (depth, workspace, production), save interruption, mode loss,
@@ -107,6 +125,27 @@ phases take, and the times. Since:
   - Time against Rust, best of 9 on 1.5 megapixels: the row filters 15 (24 ms), so an 8-bit PNG 5 (29 ms); a TIFF's first directory 2.8
     (1.4 µs), a 1-bit plane's flip 1.7, a spot plane written 1.5 and read 0.8, JPEG XL 1.4, the count 1.2, the layer scan and
     a chain of pages 1.2, a Radiance header 1.0.
+
+- 3q, files, the rest: `psd_framing`, `psd_comp_records`, `psd_path_records`, `psd_spot_records`, `file_info`, `file_info_legacy`,
+  `sha256`, `tile_pool`, `tile_pool_codec`; what they call, `metadata_xmp`'s byte search and attribute value; and what the check of
+  every kernel module found left: `pattern_tile`'s levels (its samplers moved with 3c) and the depth at Depth Blur's focal point.
+  - Still Rust in them: the containers' limits; the descriptors; names and values as text, and the sentences; `psd_export_encode`'s
+    resource blocks; the XMP scan, its removals and its writing; the stored form's choice around deflate; the pool's files, flushes,
+    order, maps and memo, unchanged.
+  - The spot polarity crosses a run at a time (`stored_run`, `stored_words`), and the pool's samples a tile at a time
+    (`PoolSample::from_le` takes the payload). An RLE plane's rows are walked 1,024 at a time, so the import's plan holds.
+  - None ran on more than one thread. No difference from Rust is excused.
+  - Tested: `core/tests/blood_{psd_records,file_info,tile_pool,pattern_levels}.rs` in `suite_blood_2`: bodies cut at every length
+    and spoilt, each limit from both sides, bytes written, and the pool's own files after appends, damage, reopening and
+    collection; `make gate`; and on the Release app the history, both recovery, save interruption, spot channel, layer comp, path
+    (combine, operations, v1, shape layers), pattern (overlay, define, fill layer), masks and fills, solid fill, brush dynamics,
+    TIFF pages, layered TIFF note, 11A export, production, CMYK export and artwork, mode loss, Indexed, Bitmap, Grayscale and Lab
+    drives (Lab without its fixture checks). PSD exchange (AUTHORED) and Duotone (the Bitmap sentence) each fail at a check the all-Rust
+    app fails too. Depth Blur's drive skips without its fixtures, so its focal point is the parity test's to hold.
+  - Time against Rust, best of 9: SHA-256 1.0 (64 MB in 0.13 s) and so a tile's key; reading a tile's samples 0.13, laying them 1.1
+    (16-bit) and 1.7 (float); the shuffle 1.0 to 1.1, back 1.4; PackBits 1.3, its check 1.0, the row table 1.6; the polarity 0.9 to 1.0;
+    a path's records written 1.0, read 3.1 (0.13 ms for 30,000 anchors); a byte search 0.4, 250 keywords 2.2 (25 µs); a 512² pattern's level 1.4, halved 2.5
+    (1.5 ms), turned 1.7.
 
 ## Open, upstream
 

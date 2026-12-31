@@ -1,5 +1,5 @@
 //! The field widths and row framing the three layered containers share, with
-//! the ONE PackBits decoder. A leaf: it imports nothing from the crate.
+//! the ONE PackBits decoder. A leaf: it imports nothing from the crate but `blood`.
 //!
 //! A layered picture travels in one of three containers
 //! ([`LayeredContainer`]): the classic PSD (version 1), the large-document PSB
@@ -20,7 +20,10 @@
 //! takes its rows from it, so a row can never be framed two ways. It returns
 //! borrowed rows and decodes nothing; [`validate_packbits`] stays the MASTER
 //! copy of the control-byte interpretation and [`unpack_packbits`] is its
-//! decode twin, the only PackBits decoder in the crate.
+//! decode twin, the only PackBits decoder in the crate. The walk and both of those are Blood's
+//! (`blood/psd_framing.blood`).
+
+use crate::blood;
 
 /// Which file a layered export writes, or a layered import read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -100,27 +103,43 @@ pub(crate) const LONG_LENGTH_KEYS: [[u8; 4]; 14] = [
 /// and then the rows themselves, which must end exactly where the plane does.
 /// A truncated table or row, or bytes after the last row, is `Err`.
 pub(crate) fn rle_rows(plane: &[u8], rows: usize, large: bool) -> Result<Vec<&[u8]>, String> {
-    let width = if large { 4 } else { 2 };
-    let table_end = rows.checked_mul(width).ok_or("PSD RLE size overflow")?;
-    let table = plane
-        .get(..table_end)
-        .ok_or("truncated PSD RLE row table")?;
+    let mut offset = 0;
+    framed(blood::rle_table(plane.len(), rows, large, &mut offset))?;
+    let (table, mut start) = (&plane[..offset], offset);
     let mut out = Vec::with_capacity(rows);
-    let mut offset = table_end;
-    for count in table.chunks_exact(width) {
-        let count = if large {
-            u32::from_be_bytes([count[0], count[1], count[2], count[3]]) as usize
-        } else {
-            usize::from(u16::from_be_bytes([count[0], count[1]]))
-        };
-        let end = offset.checked_add(count).ok_or("PSD RLE size overflow")?;
-        out.push(plane.get(offset..end).ok_or("truncated PSD RLE row")?);
-        offset = end;
+    // A batch of rows at a time, so the walk holds little beside the list it answers.
+    let mut ends = [0; 1024];
+    for counts in table.chunks(ends.len() * if large { 4 } else { 2 }) {
+        let ends = &mut ends[..counts.len() / if large { 4 } else { 2 }];
+        framed(blood::rle_ends(
+            counts,
+            large,
+            plane.len(),
+            &mut offset,
+            ends,
+        ))?;
+        for &mut end in ends {
+            out.push(&plane[start..end]);
+            start = end;
+        }
     }
     if offset != plane.len() {
         return Err("PSD plane has trailing RLE data".into());
     }
     Ok(out)
+}
+
+/// `psd_framing.blood`'s answer in words.
+fn framed(answer: i32) -> Result<(), String> {
+    Err(match answer {
+        blood::DONE => return Ok(()),
+        3 => "PSD RLE size overflow",
+        4 => "truncated PSD RLE row table",
+        5 => "truncated PSD RLE row",
+        6 => "invalid PSD RLE row",
+        _ => "PSD RLE row has incorrect decoded width",
+    }
+    .into())
 }
 
 /// The decode twin of [`validate_packbits`], which stays the MASTER copy of
@@ -131,48 +150,13 @@ pub(crate) fn rle_rows(plane: &[u8], rows: usize, large: bool) -> Result<Vec<&[u
 /// tests that decode a written plane with it.
 pub fn unpack_packbits(bytes: &[u8], row_bytes: usize) -> Result<Vec<u8>, String> {
     validate_packbits(bytes, row_bytes)?;
-    let mut out = Vec::with_capacity(row_bytes);
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        let control = bytes[cursor] as i8;
-        cursor += 1;
-        match control {
-            0..=127 => {
-                let count = control as usize + 1;
-                out.extend_from_slice(&bytes[cursor..cursor + count]);
-                cursor += count;
-            }
-            -127..=-1 => {
-                let count = (1i16 - i16::from(control)) as usize;
-                out.extend(std::iter::repeat_n(bytes[cursor], count));
-                cursor += 1;
-            }
-            -128 => {}
-        }
-    }
+    let mut out = vec![0; row_bytes];
+    blood::packbits_unpack(bytes, &mut out);
     Ok(out)
 }
 
 /// Validate one PackBits row's decoded length. This is framing, not a second
 /// decompressor: no output buffer is produced and no samples are interpreted.
 pub(crate) fn validate_packbits(bytes: &[u8], width: usize) -> Result<(), String> {
-    let (mut cursor, mut output) = (0, 0usize);
-    while cursor < bytes.len() {
-        let control = bytes[cursor] as i8;
-        cursor += 1;
-        let (input, count) = match control {
-            0..=127 => (control as usize + 1, control as usize + 1),
-            -127..=-1 => (1, (1i16 - i16::from(control)) as usize),
-            -128 => (0, 0),
-        };
-        cursor = cursor.checked_add(input).ok_or("PSD RLE row overflow")?;
-        output = output.checked_add(count).ok_or("PSD RLE row overflow")?;
-        if cursor > bytes.len() || output > width {
-            return Err("invalid PSD RLE row".into());
-        }
-    }
-    if output != width {
-        return Err("PSD RLE row has incorrect decoded width".into());
-    }
-    Ok(())
+    framed(blood::packbits_validate(bytes, width))
 }

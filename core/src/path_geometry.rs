@@ -140,7 +140,7 @@ impl From<&AnchorRecord> for Anchor {
 
 /// A [`Subpath`] as Blood takes it: how many of the shape's anchors are its own, and its `closed` flag.
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SubpathRecord {
     pub(crate) count: u64,
     pub(crate) closed: u64,

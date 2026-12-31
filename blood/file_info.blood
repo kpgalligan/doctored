@@ -1,0 +1,187 @@
+// The entries of one XMP property as File Info reads them, ported from `core/src/file_info.rs`, whose module doc has where
+// each field lives. The scan that finds the property, the text itself, its limits and the packet's writing are there.
+namespace doctored.file_info
+
+const OPEN: [u8; 7] = b"<rdf:li"
+const CLOSE: [u8; 8] = b"</rdf:li"
+const LANGUAGE: [u8; 8] = b"xml:lang"
+
+/// The `rdf:li` entries from `start` to the end of `body`, each with whether it is
+/// the `x-default` language entry. Entities are decoded; an entry holding markup
+/// other than one CDATA section is skipped. An entry's text is appended to `text`, and its flag and the text's end to
+/// `items`.
+fn list_items(body: [u8], start: u64, mut text: Vec<u8>, mut items: Vec<u64>) {
+    let at = start
+    while doctored.metadata_xmp.find(body, OPEN, at) is .Some(open) {
+        let after = open + OPEN.len()
+        at = after
+        // The name must be whole: `<rdf:list` is a different element.
+        if after >= body.len() { continue }
+        let next = body[after]
+        if !doctored.metadata_xmp.is_space(next) && next != '>' && next != '/' { continue }
+        let .Some(tag_end) = tag_close(body, after) else { break }
+        at = tag_end + 1
+        if body[tag_end - 1] == '/' { continue }
+        let .Some(close) = doctored.metadata_xmp.find(body, CLOSE, tag_end + 1) else { break }
+        let default_lang = is_default(body, after, tag_end)
+        if item_text(body[tag_end + 1..close], mut text) {
+            items.push(if default_lang { 1 } else { 0 })
+            items.push(text.len())
+        }
+        at = close + CLOSE.len()
+    }
+}
+
+/// Whether the start tag from `after` to `tag_end` names the `x-default` language.
+fn is_default(body: [u8], after: u64, tag_end: u64) -> bool {
+    let .Some(lang) = doctored.metadata_xmp.find(body[0..tag_end], LANGUAGE, after) else { return false }
+    let .Some(value) = doctored.metadata_xmp.attribute_value(body, lang + LANGUAGE.len()) else { return false }
+    doctored.tiff_layers.same(body[value.0..value.1], b"x-default")
+}
+
+/// The offset of the `>` that closes a start tag, given an offset inside
+/// it; a `>` inside a quoted attribute value does not count.
+fn tag_close(body: [u8], from: u64) -> Option<u64> {
+    let quote: Option<u8> = .None
+    for index in from..body.len() {
+        let byte = body[index]
+        if quote is .Some(q) {
+            if byte == q { quote = .None }
+        } else if byte == '"' || byte == '\'' {
+            quote = .Some(byte)
+        } else if byte == '>' {
+            return .Some(index)
+        }
+    }
+    .None
+}
+
+/// The text of one `rdf:li`, appended: plain text with its entities decoded, or the
+/// inside of a single CDATA section. False, and nothing appended, for any other markup.
+fn item_text(raw: [u8], mut text: Vec<u8>) -> bool {
+    if std.bytes.find_byte(raw, 0, raw.len(), '<') == raw.len() {
+        unescaped(raw, mut text)
+        return true
+    }
+    let from: u64 = 0
+    let to = raw.len()
+    while from < to && doctored.metadata_xmp.is_space(raw[from]) { from += 1 }
+    while to > from && doctored.metadata_xmp.is_space(raw[to - 1]) { to -= 1 }
+    let opening: [u8; 9] = b"<![CDATA["
+    let closing: [u8; 3] = b"]]>"
+    if to - from < opening.len() + closing.len() { return false }
+    if !doctored.tiff_layers.same(raw[from..from + opening.len()], opening) { return false }
+    if !doctored.tiff_layers.same(raw[to - closing.len()..to], closing) { return false }
+    let inner = raw[from + opening.len()..to - closing.len()]
+    if doctored.metadata_xmp.find(inner, closing, 0).is_some() { return false }
+    text.push_bytes(inner)
+    true
+}
+
+/// XML character data with the five named entities and numeric character
+/// references decoded — the inverse of `metadata_xmp::escaped` — appended to `out`. Anything
+/// that is not a well-formed reference is kept as it stands.
+fn unescaped(raw: [u8], mut out: Vec<u8>) {
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == '&' {
+            // The longest reference is `&#x10FFFF;`.
+            let most = std.num.min(i + 12, raw.len())
+            let semi = std.bytes.find_byte(raw, i, most, ';')
+            if semi < most {
+                if reference(raw[i + 1..semi]) is .Some(c) {
+                    push_character(mut out, c)
+                    i = semi + 1
+                    continue
+                }
+            }
+        }
+        out.push(raw[i])
+        i += 1
+    }
+}
+
+/// The character a reference's name stands for.
+fn reference(name: [u8]) -> Option<u32> {
+    if doctored.tiff_layers.same(name, b"amp") { return .Some(38) }
+    if doctored.tiff_layers.same(name, b"lt") { return .Some(60) }
+    if doctored.tiff_layers.same(name, b"gt") { return .Some(62) }
+    if doctored.tiff_layers.same(name, b"quot") { return .Some(34) }
+    if doctored.tiff_layers.same(name, b"apos") { return .Some(39) }
+    if name.len() == 0 || name[0] != '#' { return .None }
+    let hex = name.len() > 1 && (name[1] == 'x' || name[1] == 'X')
+    let parsed = if hex { number(name[2..], 16) } else { number(name[1..], 10) }
+    let .Some(code) = parsed else { return .None }
+    if code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF) { return .None }
+    .Some(code)
+}
+
+/// Digits as Rust's `u32::from_str_radix` reads them: a leading `+` is taken, nothing after it is not.
+fn number(digits: [u8], radix: u64) -> Option<u32> {
+    let from: u64 = if digits.len() > 0 && digits[0] == '+' { 1 } else { 0 }
+    if from == digits.len() { return .None }
+    let value: u64 = 0
+    for i in from..digits.len() {
+        let d = digits[i]
+        let digit: u64 = if d >= '0' && d <= '9' {
+            (d - '0').to_u64()
+        } else if d >= 'a' && d <= 'f' {
+            (d - 'a').to_u64() + 10
+        } else if d >= 'A' && d <= 'F' {
+            (d - 'A').to_u64() + 10
+        } else {
+            16
+        }
+        if digit >= radix { return .None }
+        value = value * radix + digit
+        if value > std.u32.MAX.to_u64() { return .None }
+    }
+    .Some(value.to_u32())
+}
+
+/// A character's UTF-8 bytes.
+fn push_character(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xC0 | (c >> 6)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    } else if c < 0x1_0000 {
+        out.push((0xE0 | (c >> 12)).to_u8())
+        out.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    } else {
+        out.push((0xF0 | (c >> 18)).to_u8())
+        out.push((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        out.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+        out.push((0x80 | (c & 0x3F)).to_u8())
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/file_info.rs`. A trap answers 0.
+
+/// The entries as lists: their text, and for each its flag and where its text ends.
+@export("drb_info_list_items")
+pub fn export_list_items(body: [u8], start: u64, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let text: Vec<u8> = []
+    let items: Vec<u64> = []
+    list_items(body, start, mut text, mut items)
+    try {
+        doctored.source.lists(context, text, items, [], [])?
+        1
+    } catch {
+        doctored.job.Cancelled {} => 2,
+    }
+}
+
+/// `out` is as long as `raw`, which its text is never past; `count` is how much of it is the text.
+@export("drb_info_unescaped")
+pub fn export_unescaped(raw: [u8], mut out: [u8], mut count: u64) -> i32 {
+    let text: Vec<u8> = Vec.with_capacity(raw.len())
+    unescaped(raw, mut text)
+    count = std.slice.copy_bytes(mut out[0..text.len()], text)
+    1
+}

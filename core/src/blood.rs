@@ -61,9 +61,11 @@ use crate::panorama_seam::{Bounds, Grid as SeamGrid};
 use crate::path_along::Frame as PathFrame;
 use crate::path_edit::HitRecord;
 use crate::path_geometry::{AnchorRecord, SubpathRecord};
-use crate::pattern_tile::Placed;
+use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
+use crate::psd_path_records::DecodedRecord;
+use crate::psd_spot_records::{DisplayInfo, InkRecord};
 use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 use crate::puppet_render::{Buckets, MapTriangle, Preview};
@@ -76,6 +78,7 @@ use crate::sampling_develop_filter::{self, Stages};
 use crate::sampling_lens::{Facts, LensRecord};
 use crate::sampling_presence::Presence;
 use crate::sampling_smart_sharpen::SharpenRecord;
+use crate::sha256::Sha256;
 use crate::sky_decontaminate::Grids;
 use crate::sky_harmonize::{Harmony, Placed as SkyPlaced, SkySliders};
 use crate::style_blend_if::RangeRecord as BlendIfRange;
@@ -89,6 +92,7 @@ use crate::tiff_directory::Entry as DirectoryEntry;
 use crate::tiff_layers::Located;
 use crate::tiff_spot_samples::LayoutRecord as SpotLayoutRecord;
 use crate::tiff_view::Entry as IfdEntry;
+use crate::tile_pool::EntryRecord;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 
@@ -885,6 +889,18 @@ exports! {
         slice mask: u16, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
     fn pattern_sample = drb_pattern_sample(
         slice level: Placed, slice px: f32, val x: f64, val y: f64, edit out: f32);
+    fn pattern_level_dims = drb_pattern_level_dims(
+        val width: u32, val height: u32, val scale: f64, val angle: f64, edit out: u32);
+    fn pattern_mip_level = drb_pattern_mip_level(val scale: f64, out out: u32);
+    fn pattern_residual_scale = drb_pattern_residual_scale(
+        val width: u32, val height: u32, val scale: f64, edit out: f64);
+    fn pattern_halve_axis = drb_pattern_halve_axis(
+        slice src: f32, val channels: usize, slice size: u32, val horizontal: bool, edit out: f32);
+    fn pattern_turned = drb_pattern_turned(
+        slice level: f32, val channels: usize, slice size: u32, slice scale: f64, val angle: f64,
+        edit out: f32, out lattice: LatticeRecord, out found: bool);
+    fn pattern_premultiplied = drb_pattern_premultiplied(slice rgba: [u8; 4], edit out: [f32; 4]);
+    fn pattern_premultiply_ink = drb_pattern_premultiply_ink(edit texels: [f32; 5]);
     fn pattern_clamped_bilinear = drb_pattern_clamped_bilinear(
         slice px: f32, val width: u32, val height: u32, val u: f64, val v: f64, edit out: f64);
 
@@ -1600,9 +1616,9 @@ exports! {
     fn depth_subject_median = drb_depth_subject_median(
         slice nearness: f32, slice subject: u8, edit weighted: [f64; 2], out out: f64,
         out found: bool);
-    fn depth_at = drb_depth_at(
-        slice nearness: f32, slice subject: u8, val w: usize, val h: usize, val u: f64,
-        val v: f64, edit out: f64);
+    fn depth_focal = drb_depth_focal(
+        slice nearness: f32, val w: usize, val h: usize, slice frame: f64, slice point: f64,
+        out out: f64);
     fn depth_reduced_guide = drb_depth_reduced_guide(
         val plane_width: usize, slice frame: usize, val c: usize, val k: u32, edit channel: u8,
         edit small: u8, slice contexts: u64, val job: u64);
@@ -2303,7 +2319,7 @@ exports! {
     fn tiff_type_size = drb_tiff_type_size(val kind: u16, val big: u32, out out: usize, out found: bool);
 
     // `blood/tiff_layers.blood`, `blood/tiff_layer_block.blood`, `blood/tiff_pages.blood`,
-    // `blood/tiff_spot_samples.blood` and `blood/psd_spot_records.blood`.
+    // and `blood/tiff_spot_samples.blood`.
     fn tiff_layers = drb_tiff_layers(slice bytes: u8, edit out: Located, out found: bool);
     fn tiff_has_layers = drb_tiff_has_layers(val size: u64, out out: bool, val context: u64);
     fn tiff_has_layer_block = drb_tiff_has_layer_block(out out: bool, val context: u64);
@@ -2322,7 +2338,90 @@ exports! {
         slice raw: u8, val samples: usize, val sample: usize, edit out: u16);
     fn spot_plane16 = drb_spot_plane16(
         slice raw: u16, val samples: usize, val sample: usize, edit out: u16);
-    fn psd_stored = drb_psd_stored(val coverage: u16, val max: u16, out out: u16);
+
+    // `blood/psd_spot_records.blood`, `blood/psd_framing.blood` and `blood/psd_comp_records.blood`.
+    fn spot_unicode_names = drb_spot_unicode_names(
+        slice body: u8, edit units: u16, edit ends: usize, out count: usize);
+    fn spot_pascal_names = drb_spot_pascal_names(slice body: u8, edit ends: usize, out count: usize);
+    fn spot_display_records = drb_spot_display_records(
+        slice body: u8, edit out: DisplayInfo, out count: usize);
+    fn spot_set_aside = drb_spot_set_aside(
+        val names: usize, val records: usize, val count: usize, val merged_alpha: bool,
+        out out: usize);
+    fn spot_lab = drb_spot_lab(
+        slice display: DisplayInfo, edit lab: f64, out solidity: u8, out found: bool);
+    fn spot_resources = drb_spot_resources(
+        slice inks: InkRecord, val led: bool, slice shorts: u8, slice short_ends: usize,
+        slice units: u16, slice unit_ends: usize, edit pascal: u8, edit unicode: u8,
+        edit display: u8, edit identifiers: u8);
+    fn psd_stored8 = drb_psd_stored8(edit run: u8);
+    fn psd_stored16 = drb_psd_stored16(edit run: u8);
+    fn psd_stored_run = drb_psd_stored_run(slice run: u16, val eight: bool, edit out: u8);
+    fn rle_table = drb_rle_table(val len: usize, val rows: usize, val large: bool, out end: usize);
+    fn rle_ends = drb_rle_ends(
+        slice counts: u8, val large: bool, val len: usize, out offset: usize, edit ends: usize);
+    fn packbits_validate = drb_packbits_validate(slice bytes: u8, val width: usize);
+    fn packbits_unpack = drb_packbits_unpack(slice bytes: u8, edit out: u8);
+    fn comp_cmls = drb_comp_cmls(slice shmd: u8, edit span: usize, out found: bool);
+    fn comp_framed = drb_comp_framed(val len: usize, out out: usize);
+    fn comp_frame = drb_comp_frame(slice data: u8, edit out: u8);
+
+    // `blood/psd_path_records.blood`.
+    fn path_records_decode = drb_path_records_decode(
+        slice bytes: u8, slice canvas: u32, edit anchors: AnchorRecord,
+        edit subpaths: SubpathRecord, edit operations: i16, edit ops: u8, out out: DecodedRecord);
+    fn path_records_uniform = drb_path_records_uniform(slice ops: u8, out out: u8, out found: bool);
+    fn path_records_length = drb_path_records_length(
+        val anchors: usize, val subpaths: usize, out out: usize);
+    fn path_records_encode = drb_path_records_encode(
+        slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice ops: u8, val form: u32,
+        slice canvas: u32, edit out: u8);
+    fn clipping_decode = drb_clipping_decode(slice body: u8, out end: usize, out found: bool);
+    fn clipping_kept = drb_clipping_kept(slice tail: u8, out out: usize);
+    fn clipping_flatness = drb_clipping_flatness(slice tail: u8, out out: f64);
+    fn clipping_with_flatness = drb_clipping_with_flatness(
+        slice tail: u8, val flatness: f64, edit out: u8, out length: usize, out found: bool);
+    fn clipping_encode = drb_clipping_encode(
+        slice name: u8, slice tail: u8, edit out: u8, out length: usize, out found: bool);
+    fn vmsk_flags = drb_vmsk_flags(slice body: u8, out out: u32, out found: bool);
+    fn vmsk_length = drb_vmsk_length(val records: usize, out out: usize);
+    fn vmsk_head = drb_vmsk_head(val flags: u32, edit out: u8);
+
+    // `blood/metadata_xmp.blood`, `blood/file_info.blood` and `blood/file_info_legacy.blood`. A context takes lists.
+    fn xmp_attribute_value = drb_xmp_attribute_value(
+        slice blob: u8, val after_name: usize, out start: usize, out end: usize, out found: bool);
+    fn xmp_skip_space = drb_xmp_skip_space(slice blob: u8, val at: usize, out out: usize);
+    fn xmp_find = drb_xmp_find(
+        slice haystack: u8, slice needle: u8, val from: usize, out out: usize, out found: bool);
+    fn info_list_items = drb_info_list_items(slice body: u8, val start: usize, val context: u64);
+    fn info_unescaped = drb_info_unescaped(slice raw: u8, edit out: u8, out count: usize);
+    fn info_iim_fields = drb_info_iim_fields(slice run: u8, val context: u64);
+    fn info_iim_dropped = drb_info_iim_dropped(
+        slice run: u8, edit out: u8, out length: usize, out found: bool);
+    fn info_exif_fields = drb_info_exif_fields(
+        slice blob: u8, edit spans: [usize; 2], edit held: bool);
+    fn info_exif_written = drb_info_exif_written(
+        slice blob: u8, slice wanted: u8, slice ends: usize, out found: bool, val context: u64);
+
+    // `blood/sha256.blood`, `blood/tile_pool_codec.blood` and `blood/tile_pool.blood`.
+    fn sha256_new = drb_sha256_new(out hasher: Sha256);
+    fn sha256_update = drb_sha256_update(out hasher: Sha256, slice data: u8);
+    fn sha256_finish = drb_sha256_finish(out hasher: Sha256, edit out: u8);
+    fn pool_key = drb_pool_key(
+        val tag: u8, val width: u32, val height: u32, slice bytes: u8, edit out: u8);
+    fn pool_put_le16 = drb_pool_put_le16(slice samples: u16, edit out: u8);
+    fn pool_put_le32 = drb_pool_put_le32(slice samples: f32, edit out: u8);
+    fn pool_from_le16 = drb_pool_from_le16(slice bytes: u8, edit out: u16);
+    fn pool_from_le32 = drb_pool_from_le32(slice bytes: u8, edit out: f32);
+    fn pool_shuffle = drb_pool_shuffle(slice bytes: u8, val element: usize, edit out: u8);
+    fn pool_unshuffle = drb_pool_unshuffle(slice planes: u8, val element: usize, edit out: u8);
+    fn pool_header = drb_pool_header(slice magic: u8, edit out: u8);
+    fn pool_put_entry = drb_pool_put_entry(slice entry: EntryRecord, edit out: u8);
+    fn pool_index_whole = drb_pool_index_whole(val length: u64, out out: u64);
+    fn pool_read_entries = drb_pool_read_entries(
+        slice bytes: u8, slice numbers: u32, slice lengths: u64, edit entries: EntryRecord);
+    fn pool_has_room = drb_pool_has_room(val length: u64, val more: u64, out out: bool);
+    fn pool_sparse = drb_pool_sparse(val length: u64, val used: i64, val sealed: u32, out out: bool);
 
     // `blood/gray_io.blood`, `blood/png_declared.blood`, `blood/png_rows8.blood`, `blood/png_rows8_read.blood` and
     // `blood/flat_png.blood`.
@@ -2492,6 +2591,10 @@ pub mod probe_colour;
 #[doc(hidden)]
 #[path = "blood_probe_files.rs"]
 pub mod probe_files;
+
+#[doc(hidden)]
+#[path = "blood_probe_records.rs"]
+pub mod probe_records;
 
 #[doc(hidden)]
 #[path = "blood_probe_effects.rs"]

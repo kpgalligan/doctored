@@ -86,6 +86,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   states only once the file is known to hold it (`source.find_span`). Each sum says why it cannot wrap, or is checked as the Rust
   was; where the Rust's wrapped in release and a later check refused, it is `wrapping_sub` (`tiff_layers.scan`). A malformed file is
   tested against the oracle whole: cut at every length, spoilt, and at each limit from both sides (`common/tiff_inputs.rs`).
+- **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
+  test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2) and `suite_blood_2.rs` (3l on).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the

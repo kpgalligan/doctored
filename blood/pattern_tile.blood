@@ -1,5 +1,5 @@
-// The pattern tile's one sampler, ported from `core/src/pattern_tile.rs`, whose module doc gives the
-// PYRAMID, the sampling and the rotation. The levels are built there. A level's channels run together
+// The pattern tile's levels and their one sampler, ported from `core/src/pattern_tile.rs`, whose module doc gives the
+// PYRAMID, the sampling and the rotation. A level's memory is lent from there, a halving or the turn at a time. A level's channels run together
 // here: `channels` f32 a texel, 4 for RGBA and 5 for CMYK ink and its alpha, the last one alpha.
 namespace doctored.pattern_tile
 
@@ -151,6 +151,234 @@ fn sample_rotated(level: Placed, px: [f32], channels: u64, x: f64, y: f64) -> [f
     straight(acc, channels, level.unclamped == 1)
 }
 
+// --------------------------------------------------------------- the levels --
+
+/// The render angle's sign against Photoshop's `Angl` (`pattern_tile::ANGLE_SIGN`, which says how it was measured).
+const ANGLE_SIGN: f64 = 1.0
+
+/// How many halvings Scale `scale` reads: max(0, floor(log2(1 / scale))).
+/// A non-finite or non-positive scale reads the tile itself.
+fn mip_level(scale: f64) -> u32 needs { doctored.libm.Libm } {
+    if !scale.is_finite() || scale <= 0.0 { return 0 }
+    let l = doctored.libm.Libm.log2(1.0 / scale).floor()
+    if l <= 0.0 { return 0 }
+    // Scale is clamped to 0.01 by the parser (L <= 6); the cap keeps a
+    // direct construction total.
+    doctored.float.min64(l, 31.0).to_u32()
+}
+
+/// One halving's side (ODD-DOUBLE, module doc): n / 2 on an even side; an
+/// odd side is tiled twice first, so it keeps n texels.
+fn halved(n: u32) -> u32 { if n % 2 == 0 { n / 2 } else { std.num.max(n, 1) } }
+
+/// The level's dimensions for a `width` x `height` tile at `scale` and
+/// `angle` degrees, without building it (the scratch accounting's input):
+/// the pyramid level's, or at an angle the turned raster's.
+fn level_dims(width: u32, height: u32, scale: f64, angle: f64) -> [u32; 2] needs { doctored.libm.Libm } {
+    let w = std.num.max(width, 1)
+    let h = std.num.max(height, 1)
+    for _ in 0..mip_level(scale) {
+        w = halved(w)
+        h = halved(h)
+    }
+    let .Some(cs) = rotation_of(angle) else { return [w, h] }
+    let box = turned_box(cs[0], cs[1], w, h)
+    [box.width, box.height]
+}
+
+/// The residual scale s' per axis of the level `scale` reads of a `width` x `height` tile, both at least 1:
+/// scale · w' / level w, w' the side doubled once for every halving
+/// of an odd side.
+fn residual_scale(width: u32, height: u32, scale: f64) -> [f64; 2] needs { doctored.libm.Libm } {
+    let w = width
+    let h = height
+    // The tile period the level spans, per axis, in source texels.
+    let pw = width.to_f64()
+    let ph = height.to_f64()
+    for _ in 0..mip_level(scale) {
+        if w % 2 != 0 { pw *= 2.0 }
+        if h % 2 != 0 { ph *= 2.0 }
+        w = halved(w)
+        h = halved(h)
+    }
+    let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
+    [s * pw / w.to_f64(), s * ph / h.to_f64()]
+}
+
+/// One periodic halving of a `w` x `h` premultiplied raster along one axis
+/// (`horizontal` = x): target texel j is the mean of source texels 2j and
+/// 2j + 1, modulo the side — the 2 × 2 box on an even side, and on an odd
+/// side the box over the tile tiled twice (module doc).
+fn halve_axis(src: [f32], channels: u64, w: u64, h: u64, horizontal: bool, mut out: [f32]) {
+    let n = if horizontal { w } else { h }
+    let m = halved(n.to_u32()).to_u64()
+    let nw = if horizontal { m } else { w }
+    let nh = if horizontal { h } else { m }
+    for y in 0..nh {
+        for x in 0..nw {
+            let j = if horizontal { x } else { y }
+            let line = if horizontal { y } else { x }
+            let first = 2 * j % n
+            let second = (2 * j + 1) % n
+            let a = if horizontal { line * w + first } else { first * w + line }
+            let b = if horizontal { line * w + second } else { second * w + line }
+            for c in 0..channels {
+                let acc: f64 = 0.0
+                acc += 0.5 * src[a * channels + c].to_f64()
+                acc += 0.5 * src[b * channels + c].to_f64()
+                out[(y * nw + x) * channels + c] = acc.to_f32()
+            }
+        }
+    }
+}
+
+/// The render angle's rotation (module doc's Angle): `None` at 0 or a
+/// non-finite angle, else (cos t, sin t) with t = `ANGLE_SIGN` · the angle
+/// in radians — EXACT (0 or ±1) at a multiple of 90 degrees, so a quarter
+/// turn's seams fall on exact integers and the core, the runner and the
+/// oracles pick the same instance there.
+fn rotation_of(angle: f64) -> Option<[f64; 2]> needs { doctored.libm.Libm } {
+    if !angle.is_finite() || angle == 0.0 { return .None }
+    let t = ANGLE_SIGN * angle
+    if t % 90.0 == 0.0 {
+        let quarter = rem_euclid((t / 90.0).round().to_i64(), 4)
+        return .Some(match quarter {
+            0 => [1.0, 0.0],
+            1 => [0.0, 1.0],
+            2 => [-1.0, 0.0],
+            _ => [0.0, -1.0],
+        })
+    }
+    // Rust's `to_radians`.
+    let turn = doctored.libm.Libm.sin_cos(t * (std.f64.PI / 180.0))
+    .Some([turn.cos, turn.sin])
+}
+
+/// The turned raster's integer grid: where its texel (0, 0) is, and its size.
+@derive(Copy)
+struct Turned {
+    x0: f64
+    y0: f64
+    width: u32
+    height: u32
+}
+
+/// The turned raster's integer grid for a `w` x `h` level at (c, s) =
+/// (cos t, sin t): R(−t) of [0, w] x [0, h] in level texels, as (x0, y0,
+/// width, height) with texel (i, j) at q = (x0 + i, y0 + j). The runner's
+/// `box4`, term for term, so both cut the same raster.
+fn turned_box(c: f64, s: f64, width: u32, height: u32) -> Turned {
+    let w = width.to_f64()
+    let h = height.to_f64()
+    let corners: [[f64; 2]; 4] = [[0.0, 0.0], [w, 0.0], [0.0, h], [w, h]]
+    let xs: [f64; 4] = [0.0; 4]
+    let ys: [f64; 4] = [0.0; 4]
+    for i in 0..4 {
+        let u = corners[i][0]
+        let v = corners[i][1]
+        xs[i] = c * u + s * v
+        ys[i] = -s * u + c * v
+    }
+    let x0 = lowest(xs)
+    let y0 = lowest(ys)
+    Turned { x0, y0, width: side(x0, highest(xs)), height: side(y0, highest(ys)) }
+}
+
+fn lowest(a: [f64; 4]) -> f64 {
+    let lo = std.f64.INFINITY
+    for i in 0..4 { lo = doctored.float.min64(lo, a[i]) }
+    lo.floor()
+}
+
+fn highest(a: [f64; 4]) -> f64 {
+    let hi = -std.f64.INFINITY
+    for i in 0..4 { hi = doctored.float.max64(hi, a[i]) }
+    hi.ceil()
+}
+
+fn side(lo: f64, hi: f64) -> u32 {
+    std.f64.clamp(hi - lo, 0.0, (std.u32.MAX - 1).to_f64()).to_u32() + 1
+}
+
+/// An angled level's lattice (module doc's Angle), everything the rotation
+/// sampler needs that depends on the angle: (cos
+/// t, sin t) (`rotation_of`), the exact rotated period vectors in layer px
+/// v1 = (c w s'x, −s w s'x) and v2 = (s h s'y, c h s'y) (w x h the pyramid
+/// level the raster was turned from), their determinant, and the turned
+/// raster's grid origin in level texels (its texel (0, 0) is q = this).
+@repr(C)
+pub struct Lattice {
+    pub cos: f64
+    pub sin: f64
+    pub v1: [f64; 2]
+    pub v2: [f64; 2]
+    pub det: f64
+    pub raster_origin: [f64; 2]
+}
+
+/// TWO-PASS's first pass (module doc's Angle): the `w` x `h` level turned by
+/// (c, s) into its bounding raster (`turned_box`), raster texel q reading
+/// the level at R(t) q. Answers the
+/// lattice the sampler cuts the plane with.
+fn turned(
+    level: [f32],
+    channels: u64,
+    w: u32,
+    h: u32,
+    scale: [f64],
+    cs: [f64; 2],
+    mut out: [f32],
+) -> Lattice {
+    let c = cs[0]
+    let s = cs[1]
+    let box = turned_box(c, s, w, h)
+    let at: u64 = 0
+    for j in 0..box.height {
+        for i in 0..box.width {
+            let qx = box.x0 + i.to_f64()
+            let qy = box.y0 + j.to_f64()
+            let texel = clamped_bilinear(level, channels, w, h, c * qx - s * qy, s * qx + c * qy)
+            for k in 0..channels { out[at + k] = texel[k].to_f32() }
+            at += channels
+        }
+    }
+    let wf = w.to_f64()
+    let hf = h.to_f64()
+    let v1: [f64; 2] = [c * wf * scale[0], -s * wf * scale[0]]
+    let v2: [f64; 2] = [s * hf * scale[1], c * hf * scale[1]]
+    Lattice {
+        cos: c,
+        sin: s,
+        v1,
+        v2,
+        det: v1[0] * v2[1] - v1[1] * v2[0],
+        raster_origin: [box.x0, box.y0],
+    }
+}
+
+/// Straight byte texels as premultiplied unit RGBA.
+fn premultiplied(rgba: [[u8; 4]], mut out: [[f32; 4]]) {
+    for i in 0..rgba.len() {
+        let px = rgba[i]
+        let a = px[3].to_f32() / 255.0
+        out[i] = [
+            px[0].to_f32() / 255.0 * a,
+            px[1].to_f32() / 255.0 * a,
+            px[2].to_f32() / 255.0 * a,
+            a,
+        ]
+    }
+}
+
+/// Texels of straight unit ink and its alpha, premultiplied where they are.
+fn premultiply_ink(mut texels: [[f32; 5]]) {
+    for i in 0..texels.len() {
+        let p = texels[i]
+        let a = p[4]
+        texels[i] = [p[0] * a, p[1] * a, p[2] * a, p[3] * a, a]
+    }
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/pattern_tile.rs`. `out` holds one texel, whose length is the level's channels. Each
 // answers 1; a trap answers 0.
@@ -173,5 +401,70 @@ pub fn export_clamped_bilinear(
 ) -> i32 {
     let acc = clamped_bilinear(px, out.len(), width, height, u, v)
     for c in 0..out.len() { out[c] = acc[c] }
+    1
+}
+
+/// `out` is the width and the height.
+@export("drb_pattern_level_dims")
+pub fn export_level_dims(width: u32, height: u32, scale: f64, angle: f64, mut out: [u32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = level_dims(width, height, scale, angle)
+    out[0] = made[0]
+    out[1] = made[1]
+    1
+}
+
+@export("drb_pattern_mip_level")
+pub fn export_mip_level(scale: f64, mut out: u32) -> i32 needs { doctored.libm.Libm } {
+    out = mip_level(scale)
+    1
+}
+
+@export("drb_pattern_residual_scale")
+pub fn export_residual_scale(width: u32, height: u32, scale: f64, mut out: [f64]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let made = residual_scale(width, height, scale)
+    out[0] = made[0]
+    out[1] = made[1]
+    1
+}
+
+/// A `size` raster halved along one axis into `out`, whose side there is `halved`'s.
+@export("drb_pattern_halve_axis")
+pub fn export_halve_axis(src: [f32], channels: u64, size: [u32], horizontal: bool, mut out: [f32]) -> i32 {
+    halve_axis(src, channels, size[0].to_u64(), size[1].to_u64(), horizontal, mut out)
+    1
+}
+
+/// A `size` level turned by `angle` into `out`, `level_dims` texels at scale 1; `found` is false, and nothing is written, for
+/// an angle that turns nothing.
+@export("drb_pattern_turned")
+pub fn export_turned(
+    level: [f32],
+    channels: u64,
+    size: [u32],
+    scale: [f64],
+    angle: f64,
+    mut out: [f32],
+    mut lattice: Lattice,
+    mut found: bool,
+) -> i32 needs { doctored.libm.Libm } {
+    let cs = rotation_of(angle)
+    found = cs.is_some()
+    if cs is .Some(turn) { lattice = turned(level, channels, size[0], size[1], scale, turn, mut out) }
+    1
+}
+
+@export("drb_pattern_premultiplied")
+pub fn export_premultiplied(rgba: [[u8; 4]], mut out: [[f32; 4]]) -> i32 {
+    premultiplied(rgba, mut out)
+    1
+}
+
+@export("drb_pattern_premultiply_ink")
+pub fn export_premultiply_ink(mut texels: [[f32; 5]]) -> i32 {
+    premultiply_ink(mut texels)
     1
 }

@@ -76,6 +76,13 @@ fn depth_at(nearness: [f32], subject: [u8], w: u64, h: u64, u: f64, v: f64) -> [
     })
 }
 
+/// The depth at a focal point: `point` in the plane, the model's map laid over `frame` (x, y, width, height) of it.
+fn focal_depth(nearness: [f32], w: u64, h: u64, frame: [f64], point: [f64]) -> f64 {
+    let u = (point[0] - frame[0]) / frame[2] * w.to_f64()
+    let v = (point[1] - frame[1]) / frame[3] * h.to_f64()
+    1.0 - depth_at(nearness, [], w, h, u, v)[0]
+}
+
 /// `R`: the plane's longer side over `RADIUS_DIVISOR`, within the disc
 /// kernel's 1…100.
 fn max_radius(w: u32, h: u32) -> u32 {
@@ -424,20 +431,10 @@ pub fn export_subject_median(
     1
 }
 
-/// The model's nearness and subject at a depth-pixel position.
-@export("drb_depth_at")
-pub fn export_depth_at(
-    nearness: [f32],
-    subject: [u8],
-    w: u64,
-    h: u64,
-    u: f64,
-    v: f64,
-    mut out: [f64],
-) -> i32 {
-    let both = depth_at(nearness, subject, w, h, u, v)
-    out[0] = both[0]
-    out[1] = both[1]
+/// `frame` is four and `point` two.
+@export("drb_depth_focal")
+pub fn export_focal(nearness: [f32], w: u64, h: u64, frame: [f64], point: [f64], mut out: f64) -> i32 {
+    out = focal_depth(nearness, w, h, frame, point)
     1
 }
 

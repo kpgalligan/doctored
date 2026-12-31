@@ -175,7 +175,9 @@ pub fn op_from_word(word: i16) -> Option<SubpathOp> {
 }
 
 pub fn word_of(op: SubpathOp) -> i16 {
-    vector_mask_combine::word_of(op)
+    let mut word = 0;
+    blood::word_of_op(op as u8, &mut word);
+    word
 }
 
 /// The window's pixels, and each of `at`'s index in it.

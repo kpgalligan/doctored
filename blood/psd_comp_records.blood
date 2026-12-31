@@ -1,0 +1,74 @@
+// The framing of a layer record's `shmd` block and its `cmls` item, both ways, ported from
+// `core/src/psd_comp_records.rs`, whose module doc has the layout. The descriptors inside, what they say and the chain are
+// there.
+namespace doctored.psd_comp_records
+
+const SHORT: i32 = 3
+const NO_SIGNATURE: i32 = 4
+
+/// What a body written here holds before the item's data: a count of 1, `8BIM`, `cmls`, a copy byte with three pad bytes, and
+/// the data's length.
+const HEAD: u64 = 20
+
+/// Whether `body` holds `count` bytes at `at`, which no sum here wraps: `at` is inside a body in memory, or a u32 past it.
+fn holds(body: [u8], at: u64, count: u64) -> bool { at + count <= body.len() }
+
+fn word(body: [u8], at: u64) -> u64 { doctored.tiff_directory.u32_of(true, body[at..at + 4]).to_u64() }
+
+/// The `cmls` item's data of a record's `shmd` body, its start and its end, or neither when the body
+/// holds no `cmls` item.
+fn cmls(shmd: [u8], mut span: [u64], mut found: bool) -> i32 {
+    found = false
+    if !holds(shmd, 0, 4) { return SHORT }
+    let count = word(shmd, 0)
+    let at: u64 = 4
+    for _ in 0..std.num.min(count, 4096) {
+        if !holds(shmd, at, 4) || !doctored.tiff_layers.same(shmd[at..at + 4], b"8BIM") { return NO_SIGNATURE }
+        if !holds(shmd, at + 4, 4) { return SHORT }
+        if !holds(shmd, at + 12, 4) { return SHORT }
+        let len = word(shmd, at + 12)
+        let start = at + 16
+        if !holds(shmd, start, len) { return SHORT }
+        if doctored.tiff_layers.same(shmd[at + 4..at + 8], b"cmls") {
+            span[0] = start
+            span[1] = start + len
+            found = true
+            return 1
+        }
+        at = start + len
+    }
+    1
+}
+
+/// `len` bytes of an item's data padded to a multiple of four.
+fn padded(len: u64) -> u64 { (len + 3) / 4 * 4 }
+
+/// A `shmd` body holding one `cmls` item, `data` padded with the zeros `out` holds before.
+fn frame(data: [u8], mut out: [u8]) {
+    out[3] = 1
+    let _ = std.slice.copy_bytes(mut out[4..12], b"8BIMcmls")
+    let len = padded(data.len()).to_u32()
+    for i in 0..4 { out[16 + i] = (len >> (24 - 8 * i).to_u32()).to_u8() }
+    let _ = std.slice.copy_bytes(mut out[HEAD..HEAD + data.len()], data)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_comp_records.rs`. A trap answers 0.
+
+/// 3 and 4 are the refusals above. `span` is two.
+@export("drb_comp_cmls")
+pub fn export_cmls(shmd: [u8], mut span: [u64], mut found: bool) -> i32 { cmls(shmd, mut span, mut found) }
+
+/// How long `frame` makes `len` bytes of data.
+@export("drb_comp_framed")
+pub fn export_framed(len: u64, mut out: u64) -> i32 {
+    out = HEAD + padded(len)
+    1
+}
+
+/// `out` is zeros, as many as `framed` says.
+@export("drb_comp_frame")
+pub fn export_frame(data: [u8], mut out: [u8]) -> i32 {
+    frame(data, mut out)
+    1
+}

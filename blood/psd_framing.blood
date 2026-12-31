@@ -1,0 +1,109 @@
+// The row framing the three layered containers share, with the one PackBits decoder, ported from
+// `core/src/psd_framing.rs`, whose module doc has the widths. The containers themselves, their limits, the refusals'
+// sentences and the borrowed rows are there.
+//
+// `rle_table` and `rle_ends` are the one walk of an RLE plane's row table at either width; `validate_packbits` stays the
+// MASTER copy of the control-byte interpretation and `unpack_packbits` is its decode twin.
+namespace doctored.psd_framing
+
+const OVERFLOW: i32 = 3
+const SHORT_TABLE: i32 = 4
+const SHORT_ROW: i32 = 5
+const BAD_ROW: i32 = 6
+const WRONG_WIDTH: i32 = 7
+
+/// Where the table of a plane of `len` bytes ends: `rows` byte counts, u16, or u32 when `large`. A row of a file held in
+/// memory never makes the offsets after it wrap.
+fn rle_table(len: u64, rows: u64, large: bool, mut end: u64) -> i32 {
+    let width: u64 = if large { 4 } else { 2 }
+    if rows > std.u64.MAX / width { return OVERFLOW }
+    let table_end = rows * width
+    if table_end > len { return SHORT_TABLE }
+    end = table_end
+    1
+}
+
+/// Where each row of a run of the table's counts ends in a plane of `len` bytes, the first starting at `offset`, which
+/// goes on to the last one's end.
+fn rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64]) -> i32 {
+    let width: u64 = if large { 4 } else { 2 }
+    for row in 0..ends.len() {
+        let at = row * width
+        let count = if large {
+            doctored.tiff_directory.u32_of(true, counts[at..at + 4]).to_u64()
+        } else {
+            doctored.tiff_directory.u16_of(true, counts[at..at + 2]).to_u64()
+        }
+        // `offset` is inside the plane, so the sum does not wrap.
+        let end = offset + count
+        if end > len { return SHORT_ROW }
+        ends[row] = end
+        offset = end
+    }
+    1
+}
+
+/// The decode twin of `validate_packbits`, which stays the MASTER copy of
+/// the control-byte interpretation: identical run/literal/no-op handling, with
+/// an output buffer. It is the ONE in-crate PackBits decoder, used by every
+/// plane at both depths. `out` is the decoded row, which `bytes` has been validated to fill.
+fn unpack_packbits(bytes: [u8], mut out: [u8]) {
+    let cursor: u64 = 0
+    let output: u64 = 0
+    while cursor < bytes.len() {
+        let control = bytes[cursor]
+        cursor += 1
+        if control <= 127 {
+            let count = control.to_u64() + 1
+            for i in 0..count { out[output + i] = bytes[cursor + i] }
+            cursor += count
+            output += count
+        } else if control != 128 {
+            // −127 to −1, as a signed byte.
+            let count = 257 - control.to_u64()
+            for i in 0..count { out[output + i] = bytes[cursor] }
+            cursor += 1
+            output += count
+        }
+    }
+}
+
+/// Validate one PackBits row's decoded length. This is framing, not a second
+/// decompressor: no output buffer is produced and no samples are interpreted.
+fn validate_packbits(bytes: [u8], width: u64) -> i32 {
+    let cursor: u64 = 0
+    let output: u64 = 0
+    while cursor < bytes.len() {
+        let control = bytes[cursor]
+        cursor += 1
+        // A literal, a run or nothing. Both sums stay within a control's reach of the lengths they are checked against.
+        let input: u64 = if control <= 127 { control.to_u64() + 1 } else if control != 128 { 1 } else { 0 }
+        let count: u64 = if control <= 127 { control.to_u64() + 1 } else if control != 128 { 257 - control.to_u64() } else { 0 }
+        cursor += input
+        output += count
+        if cursor > bytes.len() || output > width { return BAD_ROW }
+    }
+    if output != width { return WRONG_WIDTH }
+    1
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_framing.rs`, which words each answer but 1; a trap answers 0.
+
+@export("drb_rle_table")
+pub fn export_rle_table(len: u64, rows: u64, large: bool, mut end: u64) -> i32 { rle_table(len, rows, large, mut end) }
+
+/// `counts` holds one count for each of `ends`.
+@export("drb_rle_ends")
+pub fn export_rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64]) -> i32 {
+    rle_ends(counts, large, len, mut offset, mut ends)
+}
+
+@export("drb_packbits_validate")
+pub fn export_validate(bytes: [u8], width: u64) -> i32 { validate_packbits(bytes, width) }
+
+@export("drb_packbits_unpack")
+pub fn export_unpack(bytes: [u8], mut out: [u8]) -> i32 {
+    unpack_packbits(bytes, mut out)
+    1
+}

@@ -8,7 +8,6 @@ use crate::metadata::Resolution;
 use crate::native_stream::{NativeSink, Payload};
 use crate::png_declared;
 use crate::png_rows8::{self, Png8};
-use crate::psd_spot_records;
 use crate::tiff_directory::{bytes_reader, Directory, Overlay};
 use crate::tiff_layer_block;
 use crate::tiff_layers::{self, ByteOrder};
@@ -328,10 +327,6 @@ pub fn spot_stored16(run: &[u16], depth: u16) -> Vec<u16> {
     let mut out = vec![3];
     spot::stored_run16(run, depth, &mut out);
     out.split_off(1)
-}
-
-pub fn psd_stored(coverage: u16, max: u16) -> u16 {
-    psd_spot_records::stored(coverage, max)
 }
 
 // ------------------------------------------------------------------ Bitmap --

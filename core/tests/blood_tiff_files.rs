@@ -551,20 +551,6 @@ fn every_spot_sample_is_stored_the_same() {
             .collect();
         assert_eq!(live::spot_stored16(&sixteen, depth), want);
     }
-    for v in sixteen
-        .iter()
-        .step_by(7)
-        .copied()
-        .chain([254, 255, 256, 65535])
-    {
-        for max in [255, 65535, 0] {
-            assert_eq!(
-                live::psd_stored(v, max),
-                max.saturating_sub(v),
-                "{v} of {max}"
-            );
-        }
-    }
     // A plane out of interleaved samples, long enough and too short.
     let mut random = Random(3611);
     for round in 0..600 {

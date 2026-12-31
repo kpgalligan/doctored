@@ -564,8 +564,7 @@ fn plane<S: PoolSample>(
         job.check()?;
         let (_, _, w, h) = tile_size(dimensions, index);
         let bytes = fetch_tile::<S>(pool, key, (w, h))?;
-        let samples: Box<[S]> = bytes.chunks_exact(S::BYTES).map(S::from_le).collect();
-        tiles.push(Arc::new(Tile::new(w, h, samples)));
+        tiles.push(Arc::new(Tile::new(w, h, S::from_le(&bytes))));
     }
     TilePlane::from_tiles(dimensions.0, dimensions.1, tiles)
 }

@@ -1,6 +1,6 @@
 //! A PSD path's per-subpath OPERATION WORDS (KERNEL): the word each length
 //! record names (`psd_path_records`), read into `path_geometry::SubpathOp`
-//! ([`op_from_word`]) and written back from it ([`word_of`]). 1 unites
+//! ([`op_from_word`]) and written back from it (`word_of`, which only Blood calls). 1 unites
 //! (combine), 2 subtracts, 3 intersects and 0 excludes (xor). The subpaths
 //! fold in file order from no pixels, or from all of them when the initial
 //! fill record says so or the FIRST subpath subtracts (Photoshop's 8-bit
@@ -19,11 +19,4 @@ pub(crate) fn op_from_word(word: i16) -> Option<SubpathOp> {
     let (mut code, mut found) = (0, false);
     blood::op_from_word(word, &mut code, &mut found);
     found.then(|| SubpathOp::from_code(code))?
-}
-
-/// [`op_from_word`]'s inverse: the length record's word for `op`.
-pub(crate) fn word_of(op: SubpathOp) -> i16 {
-    let mut word = 0;
-    blood::word_of_op(op as u8, &mut word);
-    word
 }

@@ -1,13 +1,297 @@
-// The polarity a spot channel's samples are stored in, ported from `core/src/psd_spot_records.rs`. The records are there.
+// A PSD's saved-channel resources both ways and the polarity a spot channel's samples are stored in, ported from
+// `core/src/psd_spot_records.rs`, whose module doc has the four resources, the merged transparency's entry and the
+// polarity. The names as text, the refusals' sentences and the resource blocks around the four bodies are there.
 namespace doctored.psd_spot_records
+
+/// DisplayInfo's colour space for Lab (take1: every spot ink).
+const LAB_SPACE: u16 = 7
+/// DisplayInfo's kind for a spot channel (take1: every spot channel).
+const KIND_SPOT: u8 = 2
+
+/// The only DisplayInfo version Photoshop writes and this reader accepts.
+const DISPLAY_VERSION: u32 = 1
+/// One DisplayInfo record's bytes.
+const DISPLAY_RECORD: u64 = 13
+/// The identifier Photoshop gave the first saved channel (take1).
+const FIRST_IDENTIFIER: u32 = 3
+
+const TRUNCATED: i32 = 3
+const UNKNOWN_VERSION: i32 = 4
+
+/// One saved channel's DisplayInfo record, as stored.
+@repr(C) @derive(Copy)
+pub struct DisplayInfo {
+    pub color_space: u16
+    pub color: [u16; 4]
+    pub opacity: u16
+    pub kind: u8
+    pub unused: u8
+}
+
+/// The merged transparency's entry (module doc).
+fn transparency() -> DisplayInfo {
+    DisplayInfo { color_space: 0, color: [65535, 0, 0, 0], opacity: 100, kind: 1, unused: 0 }
+}
+
+/// A spot channel to write: its D50 Lab and its Solidity.
+@repr(C) @derive(Copy)
+pub struct Ink {
+    pub lab: [f64; 3]
+    pub solidity: u64
+}
+
+fn be_u32(bytes: [u8], at: u64) -> Option<u32> {
+    if at > bytes.len() || bytes.len() - at < 4 { return .None }
+    .Some(doctored.tiff_directory.u32_of(true, bytes[at..at + 4]))
+}
+
+fn be_u16(bytes: [u8], at: u64) -> u16 { doctored.tiff_directory.u16_of(true, bytes[at..at + 2]) }
+
+/// 1045's names, trailing NUL units stripped: each name's units, one after another, and where each ends among them.
+fn unicode_names(body: [u8], mut units: [u16], mut ends: [u64], mut count: u64) -> i32 {
+    let at: u64 = 0
+    let from: u64 = 0
+    let names: u64 = 0
+    while at < body.len() {
+        let .Some(counted) = be_u32(body, at) else { return TRUNCATED }
+        let start = at + 4
+        let end = start + counted.to_u64() * 2
+        if end > body.len() { return TRUNCATED }
+        let kept = counted.to_u64()
+        while kept > 0 && be_u16(body, start + 2 * (kept - 1)) == 0 { kept -= 1 }
+        for i in 0..kept { units[from + i] = be_u16(body, start + 2 * i) }
+        from += kept
+        ends[names] = from
+        names += 1
+        at = end
+    }
+    count = names
+    1
+}
+
+/// 1006's names, a byte per code point: where each ends in `body`, after the length byte it starts with.
+fn pascal_names(body: [u8], mut ends: [u64], mut count: u64) -> i32 {
+    let at: u64 = 0
+    let names: u64 = 0
+    while at < body.len() {
+        let length = body[at].to_u64()
+        if at + 1 + length > body.len() { return TRUNCATED }
+        at += 1 + length
+        ends[names] = at
+        names += 1
+    }
+    count = names
+    1
+}
+
+/// 1077's records, as many as `out` has room for or fewer, and how many.
+fn display_records(body: [u8], mut out: [DisplayInfo], mut count: u64) -> i32 {
+    let version = be_u32(body, 0)
+    if !(version is .Some(DISPLAY_VERSION)) { return UNKNOWN_VERSION }
+    let records = body[4..]
+    if records.len() % DISPLAY_RECORD != 0 { return TRUNCATED }
+    let held = records.len() / DISPLAY_RECORD
+    for k in 0..held {
+        let r = records[k * DISPLAY_RECORD..(k + 1) * DISPLAY_RECORD]
+        out[k] = DisplayInfo {
+            color_space: be_u16(r, 0),
+            color: [be_u16(r, 2), be_u16(r, 4), be_u16(r, 6), be_u16(r, 8)],
+            opacity: be_u16(r, 10),
+            kind: r[12],
+            unused: 0,
+        }
+    }
+    count = held
+    1
+}
+
+/// How many entries lead the lists and are set aside, for a file of `count` saved channels: with `merged_alpha`, lists
+/// carrying `count + 1` entries lead with the merged transparency's (module doc). `None` when a list does not then hold
+/// exactly that many entries.
+fn set_aside(names: u64, records: u64, count: u64, merged_alpha: bool) -> Option<u64> {
+    let extra: u64 = if merged_alpha && names == count + 1 && records == count + 1 { 1 } else { 0 }
+    if names - extra != count || records - extra != count { return .None }
+    .Some(extra)
+}
+
+/// A spot ink's D50 Lab and Solidity from its record: colour space 7 and an
+/// opacity of at most 100, else `None`. The Lab range is the caller's
+/// (`SpotInk::new`).
+fn spot_lab(display: DisplayInfo) -> Option<([f64; 3], u8)> {
+    if display.color_space != LAB_SPACE || display.opacity > 100 { return .None }
+    let c = display.color
+    let lab: [f64; 3] = [signed(c[0]), signed(c[1]), signed(c[2])]
+    .Some((lab, display.opacity.to_u8()))
+}
+
+fn signed(word: u16) -> f64 { word.to_i16().to_f64() / 100.0 }
+
+/// The ink as 1077's colour words: each component × 100, rounded.
+fn lab_words(lab: [f64; 3]) -> [u16; 4] { [lab_word(lab[0]), lab_word(lab[1]), lab_word(lab[2]), 0] }
+
+fn lab_word(v: f64) -> u16 { (v * 100.0).round().to_i16().to_u16() }
+
+/// The bodies of resources 1006, 1045, 1077 and 1053 for `inks`; with
+/// `led` (the file declares merged alpha) each list leads with the
+/// merged transparency's entry (module doc), whose name leads the names. `shorts` and `units` are every entry's name, as
+/// 1006 and 1045 hold it, the second without its NUL, and `short_ends` and `unit_ends` where each ends.
+fn encode_resources(
+    inks: [Ink],
+    led: bool,
+    shorts: [u8],
+    short_ends: [u64],
+    units: [u16],
+    unit_ends: [u64],
+    mut pascal: [u8],
+    mut unicode: [u8],
+    mut display: [u8],
+    mut identifiers: [u8],
+) {
+    put32(mut display, 0, DISPLAY_VERSION)
+    let lead: u64 = if led { 1 } else { 0 }
+    let short_from: u64 = 0
+    let unit_from: u64 = 0
+    let unicode_at: u64 = 0
+    for k in 0..inks.len() + lead {
+        let short_end = short_ends[k]
+        pascal[short_from + k] = (short_end - short_from).to_u8()
+        for i in short_from..short_end { pascal[k + 1 + i] = shorts[i] }
+        short_from = short_end
+
+        // The count includes the NUL, which `unicode`'s zeros hold.
+        let unit_end = unit_ends[k]
+        put32(mut unicode, unicode_at, (unit_end - unit_from + 1).to_u32())
+        unicode_at += 4
+        for i in unit_from..unit_end {
+            put16(mut unicode, unicode_at, units[i])
+            unicode_at += 2
+        }
+        unicode_at += 2
+        unit_from = unit_end
+
+        let info = if k < lead { transparency() } else {
+            DisplayInfo {
+                color_space: LAB_SPACE,
+                color: lab_words(inks[k - lead].lab),
+                opacity: inks[k - lead].solidity.to_u16(),
+                kind: KIND_SPOT,
+                unused: 0,
+            }
+        }
+        let at = 4 + k * DISPLAY_RECORD
+        put16(mut display, at, info.color_space)
+        for i in 0..4 { put16(mut display, at + 2 + 2 * i, info.color[i]) }
+        put16(mut display, at + 10, info.opacity)
+        display[at + 12] = info.kind
+
+        put32(mut identifiers, 4 * k, if k < lead { 0 } else { FIRST_IDENTIFIER + (k - lead).to_u32() })
+    }
+}
+
+fn put16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v >> 8).to_u8()
+    out[at + 1] = (v & 0xFF).to_u8()
+}
+
+fn put32(mut out: [u8], at: u64, v: u32) {
+    for i in 0..4 { out[at + i] = (v >> (24 - 8 * i).to_u32()).to_u8() }
+}
 
 /// THE polarity (module doc), both directions: a coverage sample as stored,
 /// and a stored sample as coverage, `max − v`.
 pub fn stored(coverage: u16, max: u16) -> u16 { if coverage > max { 0 } else { max - coverage } }
 
-/// For `core/src/psd_spot_records.rs`. Answers 1.
-@export("drb_psd_stored")
-pub fn export_stored(coverage: u16, max: u16, mut out: u16) -> i32 {
-    out = stored(coverage, max)
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_spot_records.rs`. Each answers 1, or a refusal above; a trap answers 0.
+
+/// `units` holds one for each two bytes of `body` and `ends` one for each four.
+@export("drb_spot_unicode_names")
+pub fn export_unicode_names(body: [u8], mut units: [u16], mut ends: [u64], mut count: u64) -> i32 {
+    unicode_names(body, mut units, mut ends, mut count)
+}
+
+/// `ends` holds one for each byte of `body`.
+@export("drb_spot_pascal_names")
+pub fn export_pascal_names(body: [u8], mut ends: [u64], mut count: u64) -> i32 {
+    pascal_names(body, mut ends, mut count)
+}
+
+/// `out` holds one for each 13 bytes of `body`.
+@export("drb_spot_display_records")
+pub fn export_display_records(body: [u8], mut out: [DisplayInfo], mut count: u64) -> i32 {
+    display_records(body, mut out, mut count)
+}
+
+@export("drb_spot_set_aside")
+pub fn export_set_aside(
+    names: u64,
+    records: u64,
+    count: u64,
+    merged_alpha: bool,
+    mut out: u64,
+) -> i32 {
+    let .Some(extra) = set_aside(names, records, count, merged_alpha) else { return TRUNCATED }
+    out = extra
+    1
+}
+
+/// `display` is one and `lab` three.
+@export("drb_spot_lab")
+pub fn export_lab(display: [DisplayInfo], mut lab: [f64], mut solidity: u8, mut found: bool) -> i32 {
+    let made = spot_lab(display[0])
+    found = made.is_some()
+    if made is .Some(ink) {
+        for i in 0..3 { lab[i] = ink.0[i] }
+        solidity = ink.1
+    }
+    1
+}
+
+/// Each body is zeros, as many as its entries take.
+@export("drb_spot_resources")
+pub fn export_resources(
+    inks: [Ink],
+    led: bool,
+    shorts: [u8],
+    short_ends: [u64],
+    units: [u16],
+    unit_ends: [u64],
+    mut pascal: [u8],
+    mut unicode: [u8],
+    mut display: [u8],
+    mut identifiers: [u8],
+) -> i32 {
+    encode_resources(
+        inks, led, shorts, short_ends, units, unit_ends,
+        mut pascal, mut unicode, mut display, mut identifiers,
+    )
+    1
+}
+
+/// A run of 8-bit samples, turned where they are.
+@export("drb_psd_stored8")
+pub fn export_stored8(mut run: [u8]) -> i32 {
+    for i in 0..run.len() { run[i] = stored(run[i].to_u16(), 255).to_u8() }
+    1
+}
+
+/// A run of big-endian 16-bit samples, turned where they are; a last odd byte is left.
+@export("drb_psd_stored16")
+pub fn export_stored16(mut run: [u8]) -> i32 {
+    for i in 0..run.len() / 2 {
+        let v = stored(be_u16(run, 2 * i), 65535)
+        put16(mut run, 2 * i, v)
+    }
+    1
+}
+
+/// 16-bit coverage as a file stores it, big-endian, or at 8 bits when `eight`: the stored value narrowed by
+/// `round(v / 257)`, the rule whose master copy is `psd_export_cmyk::Depth::push`.
+@export("drb_psd_stored_run")
+pub fn export_stored_run(run: [u16], eight: bool, mut out: [u8]) -> i32 {
+    for i in 0..run.len() {
+        let v = stored(run[i], 65535)
+        if eight { out[i] = ((v.to_u32() + 128) / 257).to_u8() } else { put16(mut out, 2 * i, v) }
+    }
     1
 }

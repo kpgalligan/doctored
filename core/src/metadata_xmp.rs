@@ -59,9 +59,13 @@
 //! has no internal offsets, which is why it may be resized and an IFD may not). `xmp_normalized`
 //! drops Google's `GImage:`/`GDepth:` properties and any stale note from every flat export while
 //! the stored packet keeps them.
+//!
+//! The byte search and the walk to an attribute's value, which the RDF scanner and File Info share, are Blood's
+//! (`blood/metadata_xmp.blood`).
 
 use std::ops::Range;
 
+use crate::blood;
 use crate::export_metadata::Stamp;
 use crate::metadata::Resolution;
 use crate::metadata_xmp_extended::note_spans;
@@ -336,18 +340,9 @@ fn replace(
 /// `None` unless what follows is optional whitespace, `=`, optional
 /// whitespace and a quote with a closing partner.
 pub(crate) fn attribute_value(blob: &[u8], after_name: usize) -> Option<std::ops::Range<usize>> {
-    let mut i = skip_space(blob, after_name);
-    if *blob.get(i)? != b'=' {
-        return None;
-    }
-    i = skip_space(blob, i + 1);
-    let quote = *blob.get(i)?;
-    if quote != b'"' && quote != b'\'' {
-        return None;
-    }
-    let start = i + 1;
-    let end = start + blob.get(start..)?.iter().position(|&b| b == quote)?;
-    Some(start..end)
+    let (mut start, mut end, mut found) = (0, 0, false);
+    blood::xmp_attribute_value(blob, after_name, &mut start, &mut end, &mut found);
+    found.then_some(start..end)
 }
 
 /// The text span of `<name …>text</name>`, given the offset just past the
@@ -373,20 +368,15 @@ fn element_value(blob: &[u8], after_name: usize, name: &[u8]) -> Option<std::ops
     Some(start..end)
 }
 
-pub(crate) fn skip_space(blob: &[u8], mut at: usize) -> usize {
-    while matches!(blob.get(at), Some(b) if b.is_ascii_whitespace()) {
-        at += 1;
-    }
-    at
+pub(crate) fn skip_space(blob: &[u8], at: usize) -> usize {
+    let mut out = 0;
+    blood::xmp_skip_space(blob, at, &mut out);
+    out
 }
 
 /// The first offset at or after `from` where `needle` occurs.
 pub(crate) fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if from > haystack.len() || needle.is_empty() {
-        return None;
-    }
-    haystack[from..]
-        .windows(needle.len())
-        .position(|w| w == needle)
-        .map(|at| at + from)
+    let (mut out, mut found) = (0, false);
+    blood::xmp_find(haystack, needle, from, &mut out, &mut found);
+    found.then_some(out)
 }

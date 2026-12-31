@@ -1,0 +1,69 @@
+// The byte search and the attribute's value the XMP readers share, ported from `core/src/metadata_xmp.rs`. The rest of that
+// module, which rewrites the packet, is there.
+namespace doctored.metadata_xmp
+
+/// What Rust's `is_ascii_whitespace` takes: a space, a tab, a line feed, a form feed or a carriage return.
+pub fn is_space(b: u8) -> bool { b is ' ' | '\t' | '\n' | 0x0C | '\r' }
+
+/// The value span of `name="…"`, given the offset just past the name.
+/// `None` unless what follows is optional whitespace, `=`, optional
+/// whitespace and a quote with a closing partner.
+pub fn attribute_value(blob: [u8], after_name: u64) -> Option<(u64, u64)> {
+    let i = skip_space(blob, after_name)
+    if i >= blob.len() || blob[i] != '=' { return .None }
+    i = skip_space(blob, i + 1)
+    if i >= blob.len() { return .None }
+    let quote = blob[i]
+    if quote != '"' && quote != '\'' { return .None }
+    let start = i + 1
+    let end = std.bytes.find_byte(blob, start, blob.len(), quote)
+    if end == blob.len() { return .None }
+    .Some((start, end))
+}
+
+pub fn skip_space(blob: [u8], at: u64) -> u64 {
+    let i = at
+    while i < blob.len() && is_space(blob[i]) { i += 1 }
+    i
+}
+
+/// The first offset at or after `from` where `needle` occurs.
+pub fn find(haystack: [u8], needle: [u8], from: u64) -> Option<u64> {
+    if from > haystack.len() || needle.len() == 0 || needle.len() > haystack.len() - from { return .None }
+    let at = std.bytes.find(haystack, from, haystack.len(), needle)
+    if at == haystack.len() { .None } else { .Some(at) }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/metadata_xmp.rs`. Each answers 1; a trap answers 0. `found` says whether the rest was written.
+
+@export("drb_xmp_attribute_value")
+pub fn export_attribute_value(
+    blob: [u8],
+    after_name: u64,
+    mut start: u64,
+    mut end: u64,
+    mut found: bool,
+) -> i32 {
+    let made = attribute_value(blob, after_name)
+    found = made.is_some()
+    if made is .Some(span) {
+        start = span.0
+        end = span.1
+    }
+    1
+}
+
+@export("drb_xmp_skip_space")
+pub fn export_skip_space(blob: [u8], at: u64, mut out: u64) -> i32 {
+    out = skip_space(blob, at)
+    1
+}
+
+@export("drb_xmp_find")
+pub fn export_find(haystack: [u8], needle: [u8], from: u64, mut out: u64, mut found: bool) -> i32 {
+    let made = find(haystack, needle, from)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
