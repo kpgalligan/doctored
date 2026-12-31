@@ -35,6 +35,8 @@ pub enum Refused {
     Overwritten
     /// A row emitted before its input rows.
     NotReady
+    /// A plane with no pixel.
+    Empty
 }
 
 /// The offset window: rows and columns `y − before ..= y + after`, on
@@ -175,6 +177,7 @@ pub fn box_sum(
     job: doctored.job.JobContext,
     read: (u64, mut [f64]) -> () fails E,
 ) needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused, E } {
+    if plane.w == 0 || plane.h == 0 { fail Refused.Empty }
     let rows = plane
     let w = rows.w
     let line: Vec<f64> = Vec.filled(w, 0.0)
@@ -237,11 +240,13 @@ pub fn box_pair(
 // For `core/src/sampling_box.rs`. Each answers 1, 2 when cancelled, or `Refused` past it; a trap
 // answers 0.
 
-fn refusal(why: Refused) -> i32 {
+/// What an export answers for `why`.
+pub fn refusal(why: Refused) -> i32 {
     match why {
         .TooMany => 3,
         .Overwritten => 4,
         .NotReady => 5,
+        .Empty => 6,
     }
 }
 

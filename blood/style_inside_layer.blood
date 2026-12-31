@@ -1,0 +1,152 @@
+// The Inner Shadow composited inside the layer, ported from `core/src/style_inside_layer.rs`, whose module doc has the rule
+// and how it was measured. The walk over a layer's plane, whose stack and ink are a document's, is Rust's still.
+namespace doctored.style_inside_layer
+
+/// Whether an Inner Shadow composites inside the layer (module doc): IK1,
+/// confirmed on part 4's take (`effect-kernels-578-p4/take1`, the runner
+/// `scripts/photoshop-probe/effect_kernels_578_p4_take.py`). Off, every path
+/// composites the shadow over the layer's composite as before.
+const SHADOW_INSIDE_LAYER: bool = true
+
+/// Whether a layer in `mode` (a styled adjustment when `adjusted`) takes the
+/// rule: never in Dissolve, whose coin toss lands a pixel at 0 or full, nor
+/// for a styled adjustment, whose interior is not a pass over its shape
+/// (module doc).
+pub fn inside_layer_applies(mode: doctored.blend.BlendMode, adjusted: bool) -> bool {
+    SHADOW_INSIDE_LAYER && !(mode is .Dissolve) && !adjusted
+}
+
+/// `a = shape / 255` and the shadow's
+/// alpha over the open layer, `sa = min(1, cov / shape) · scale`, for a shape byte `s` with `0 < s < 255` and a shadow
+/// plane's byte `cov > 0`; `a` 0, which no such pixel has, everywhere else, where the contribution keeps
+/// `composite_contribution_sample`.
+@derive(Copy)
+pub struct Weights {
+    pub a: f32
+    pub sa: f32
+}
+
+pub fn weights(s: u8, cov: u8, scale: f32) -> Weights {
+    if s == 0 || s == 255 || cov == 0 { return Weights { a: 0.0, sa: 0.0 } }
+    let shape = s.to_f32()
+    let share = doctored.float.min32(cov.to_f32() / shape, 1.0)
+    Weights { a: shape / 255.0, sa: share * scale }
+}
+
+/// `X` of the rule, in `out` (module doc): `t0 + (now − t0) / a` in premultiplied space
+/// over any number of planes, the last one alpha, returned straight. Colour is divided
+/// by the UNCLAMPED alpha, then alpha is clamped to [0, 1] and colour too
+/// when `clamp` (every scene but a 32-bit float one, which keeps
+/// extended-range colour); transparent at alpha <= 0. The clamp matters only
+/// where `now` landed above the byte shape (a 16-bit or float alpha off the
+/// byte grid, by up to half a byte code; an alpha × mask product): there `X`
+/// overshoots, and the clamped `X` only weights the shadow (`land_inside`).
+pub fn open_inside(t0: [f32], now: [f32], a: f32, clamp: bool, mut out: [f32]) {
+    let k = out.len() - 1
+    let alpha = t0[k] + (now[k] - t0[k]) / a
+    if alpha <= 0.0 {
+        for c in 0..=k { out[c] = 0.0 }
+        return
+    }
+    for c in 0..k {
+        let b = t0[c] * t0[k]
+        let v = (b + (now[c] * now[k] - b) / a) / alpha
+        out[c] = if clamp { std.f32.clamp(v, 0.0, 1.0) } else { v }
+    }
+    out[k] = doctored.float.min32(alpha, 1.0)
+}
+
+/// The rule's last line, in `now` (module doc): `now + a · (shadowed − open)` in
+/// premultiplied space over any number of planes, the last one alpha, returned
+/// straight; alpha clamped to [0, 1], transparent at alpha <= 0, colour
+/// clamped when `clamp`. The ONE landing of the rule.
+///
+/// It is a DELTA on the pixel as it stands, never a re-mix `mix(T0, X', a)`:
+/// the two are the same sum, but the delta never rewrites the layer's own
+/// alpha and colour from the byte shape, so a landed alpha that is not
+/// `a` (a 16-bit or float alpha that is not a `× 257` code, an alpha × mask
+/// product) is kept exactly, where a re-mix moves it by up to half a byte
+/// code (100 codes of 65535 at alpha 32996). What the clamped `open` costs
+/// is only shadow: at most `q · a · |ΔX|`, `q` the shadow's alpha.
+pub fn land_inside(mut now: [f32], open: [f32], shadowed: [f32], a: f32, clamp: bool) {
+    let k = now.len() - 1
+    let was = now[k]
+    let alpha = was + a * (shadowed[k] - open[k])
+    if alpha <= 0.0 {
+        for c in 0..=k { now[c] = 0.0 }
+        return
+    }
+    for c in 0..k {
+        let v = (now[c] * was + a * (shadowed[c] * shadowed[k] - open[c] * open[k])) / alpha
+        now[c] = if clamp { std.f32.clamp(v, 0.0, 1.0) } else { v }
+    }
+    now[k] = doctored.float.min32(alpha, 1.0)
+}
+
+/// One pixel of the ring, `now` in place (module doc): the shadow's colour `cs` over the open layer by its own blend,
+/// landed.
+pub fn shadow_inside(
+    mut now: [f32; 4],
+    t0: [f32; 4],
+    on: Weights,
+    cs: [f32; 3],
+    kind: doctored.blend.BlendKind,
+    clamp: bool,
+    canvas_xy: (i64, i64),
+) {
+    let open: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    open_inside(t0, now, on.a, clamp, mut open)
+    let shadowed: [[f32; 4]; 1] = [open]
+    doctored.blend.composite_source_into(mut shadowed, 0, cs, on.sa, kind, canvas_xy)
+    land_inside(mut now, open, shadowed[0], on.a, clamp)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_inside_layer.rs`. Each answers 1; a trap answers 0.
+
+/// `mode` is a `BlendMode` by its code; `out` is 1 or 0.
+@export("drb_inside_layer_applies")
+pub fn export_applies(mode: i32, adjusted: bool, mut out: u32) -> i32 {
+    out = if inside_layer_applies(doctored.blend.mode_from(mode), adjusted) { 1 } else { 0 }
+    1
+}
+
+/// `weights` of a run of pixels, each `[a, sa]`.
+@export("drb_inside_layer_weights")
+pub fn export_weights(shape: [u8], coverage: [u8], scale: f32, mut out: [[f32; 2]]) -> i32 {
+    for i in 0..out.len() {
+        let on = weights(shape[i], coverage[i], scale)
+        out[i] = [on.a, on.sa]
+    }
+    1
+}
+
+@export("drb_open_inside")
+pub fn export_open(t0: [f32], now: [f32], a: f32, clamp: bool, mut out: [f32]) -> i32 {
+    open_inside(t0, now, a, clamp, mut out)
+    1
+}
+
+@export("drb_land_inside")
+pub fn export_land(mut now: [f32], open: [f32], shadowed: [f32], a: f32, clamp: bool) -> i32 {
+    land_inside(mut now, open, shadowed, a, clamp)
+    1
+}
+
+/// `on` is `[a, sa]` and `code` a kind's (`blend_exports.blood`).
+@export("drb_shadow_inside")
+pub fn export_shadow_inside(
+    mut now: [[f32; 4]],
+    t0: [[f32; 4]],
+    on: [f32],
+    cs: [f32],
+    code: i32,
+    clamp: bool,
+    x: i64,
+    y: i64,
+) -> i32 {
+    let weights = Weights { a: on[0], sa: on[1] }
+    let kind = doctored.blend.kind_from(code)
+    shadow_inside(mut now[0], t0[0], weights, doctored.blend.triple(cs), kind, clamp, (x, y))
+    1
+}

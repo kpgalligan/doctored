@@ -1,0 +1,196 @@
+// A gradient glow's ramp and its Jitter, ported from `core/src/style_glow_gradient.rs`, whose module doc has the ramp, the
+// scatter, where each is read and how they were measured.
+namespace doctored.style_glow_gradient
+
+/// The fixed stream Jitter is drawn from (module doc): the bytes spell
+/// "RZJITTER". Fixed for the reason `style_noise.NOISE_SEED` is.
+const GLOW_JITTER_SEED: u64 = 0x525A_4A49_5454_4552
+
+/// The MAP: true is `t = 1 − v` (EDGE-FIRST), false `t = v` (module doc).
+const GLOW_RAMP_EDGE_FIRST: bool = true
+
+/// The ALPHA: true multiplies the plane by the stop opacity (`v a(t)`),
+/// false takes the stop opacity as the coverage, held to the Below cap
+/// where there is one (module doc).
+const GLOW_RAMP_ALPHA_GLOW: bool = false
+
+/// How the stop opacity meets the cap: true `min(255 a, cap)` (the
+/// post-take hypothesis), false `a cap` (take 4's REFIT; module doc).
+const GLOW_RAMP_ALPHA_MIN: bool = true
+
+/// The RAMP: true reads the colour through the smoothing `S(f)`
+/// within each segment (module doc), false interpolates linearly.
+const GLOW_RAMP_SMOOTH: bool = true
+
+/// Whether the opacity is read at the smoothed `t'` too (take 4's REFIT)
+/// rather than at `t` (the post-take hypothesis; module doc).
+const GLOW_RAMP_SMOOTH_OPACITY: bool = false
+
+/// How Jitter scatters `t` (module doc).
+@derive(Copy)
+enum JitterLaw {
+    /// `t + j k (2u − 1)`: SPREAD-1 is `k` 1, SPREAD-HALF `k` ½.
+    Spread(f32)
+    /// `t := u₂` with probability `j`, else `t` (the fit's losing candidate,
+    /// kept so the constant below can name it).
+    Resample
+}
+
+/// The fit's and take 4's JITTER winner (module doc).
+const GLOW_JITTER_LAW: JitterLaw = JitterLaw.Spread(1.0)
+
+/// The Outer Glow's Below cap (module doc): its `k`, and the plane it reads
+/// (empty: the ramped plane itself).
+@derive(Copy)
+pub struct GlowCap {
+    pub k: f64
+    pub plane: view [u8]
+}
+
+/// The gradient parameter of plane value `v` under `GLOW_RAMP_EDGE_FIRST`,
+/// scattered by `jitter` (0..=1; 0 or NaN draws nothing) under
+/// `GLOW_JITTER_LAW` from `draw`, clamped to 0..1 (module doc). Not yet
+/// smoothed (`smooth_t`).
+fn glow_t(v: u8, jitter: f32, mut draw: doctored.rng.SplitMix64) -> f32 {
+    let unit = v.to_f32() / 255.0
+    let t = if GLOW_RAMP_EDGE_FIRST { 1.0 - unit } else { unit }
+    if !(jitter > 0.0) { return t }
+    let j = doctored.float.min32(jitter, 1.0)
+    match GLOW_JITTER_LAW {
+        .Spread(k) => {
+            let u = draw.next_unit_f32()
+            std.f32.clamp(t + j * k * (2.0 * u - 1.0), 0.0, 1.0)
+        }
+        .Resample => {
+            let u = draw.next_unit_f32()
+            let u2 = draw.next_unit_f32()
+            if u < j { u2 } else { t }
+        }
+    }
+}
+
+/// `t` read through the smoothing within its segment (module doc):
+/// `p_i + (p_j − p_i) S(f)`, the bracket from `gradient_field.segment` (the
+/// one search of a stops list); `t` at or past an end stop is unchanged.
+fn smooth_t(stops: [doctored.style_gradient.Stop], t: f32) -> f32 {
+    let place = doctored.gradient_field.segment(stops.len(), t, { i => stops[i].position })
+    let .Some(at) = place else { return t }
+    if at.i == at.j { return t }
+    let a = stops[at.i].position
+    let b = stops[at.j].position
+    let f = at.f
+    a + (b - a) * (f + 3.0 * f * f - 2.0 * f * f * f) / 2.0
+}
+
+/// The stop opacity of `stops` at `t`, clamped to 0..1 (0 for NaN).
+fn opacity_at(stops: [doctored.style_gradient.Stop], t: f32) -> f64 {
+    let a = doctored.style_gradient.gradient_color(stops, t).opacity
+    if a.is_finite() { std.f32.clamp(a, 0.0, 1.0).to_f64() } else { 0.0 }
+}
+
+/// `plane` at `i`, or `other` past its end.
+fn or_else(plane: [u8], i: u64, other: u8) -> u8 { if i < plane.len() { plane[i] } else { other } }
+
+/// The glow's per-pixel `t` field and its coverage, in one pass over a plane
+/// `w` pixels wide whose pixel `(x, y)` is layer pixel `(x + origin[0], y +
+/// origin[1])` (module doc). Puts `round(65535 t')` per pixel in `field` (zeros at the start), `t'` the
+/// jittered and smoothed parameter the colour is read at (0 where the plane
+/// is 0), and rewrites `plane` to the coverage (module doc, the ramp): the
+/// stop opacity `a` against `cap`'s `min(255, round(k v₀))`, `v₀` the cap's
+/// own plane, or 255 without a cap. `source` is
+/// the plane `t` is read from when the site is BEFORE the contour (empty:
+/// the plane itself). `stream` is the effect kind (module doc, Jitter).
+/// Polls `job` once per row.
+@overflow(wrap)
+pub fn ramp_field(
+    mut plane: [u8],
+    source: [u8],
+    w: u32,
+    origin: [i64; 2],
+    stops: [doctored.style_gradient.Stop],
+    jitter: f32,
+    stream: u64,
+    cap: Option<GlowCap>,
+    mut field: [u16],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if w == 0 { return }
+    let across = w.to_u64()
+    for i in 0..plane.len() {
+        if i % across == 0 { job.check()? }
+        let v = plane[i]
+        if v == 0 { continue }
+        let lx = (i % across).to_i64() + origin[0]
+        let ly = (i / across).to_i64() + origin[1]
+        let s = or_else(source, i, v)
+        let draw = doctored.rng.SplitMix64.at(GLOW_JITTER_SEED, lx.to_u64(), ly.to_u64(), stream)
+        let t = glow_t(s, jitter, mut draw)
+        let smoothed = if GLOW_RAMP_SMOOTH { smooth_t(stops, t) } else { t }
+        let code = (std.f32.clamp(smoothed, 0.0, 1.0) * 65535.0).round().to_u16()
+        field[i] = code
+        // At the smoothed opacity, the stored parameter, as the colour reads it.
+        let a = opacity_at(stops, if GLOW_RAMP_SMOOTH_OPACITY { code.to_f32() / 65535.0 } else { t })
+        plane[i] = std.f64.clamp(covered(v, a, cap, i), 0.0, 255.0).to_u8()
+    }
+}
+
+/// The coverage of plane value `v` at pixel `i` under the stop opacity `a`, rounded.
+fn covered(v: u8, a: f64, cap: Option<GlowCap>, i: u64) -> f64 {
+    if GLOW_RAMP_ALPHA_GLOW { return (v.to_f64() * a).round() }
+    let limit: f64 = 255.0
+    if cap is .Some(given) {
+        let v0 = or_else(given.plane, i, v)
+        limit = doctored.float.min64((given.k * v0.to_f64()).round(), 255.0)
+    }
+    if GLOW_RAMP_ALPHA_MIN {
+        doctored.float.min64(255.0 * a, limit).round()
+    } else {
+        (limit * a).round()
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_glow_gradient.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `cap_plane` is read where `capped`.
+@export("drb_glow_ramp_field")
+pub fn export_ramp_field(
+    mut plane: [u8],
+    source: [u8],
+    w: u32,
+    x: i64,
+    y: i64,
+    stops: [doctored.style_gradient.Stop],
+    jitter: f32,
+    stream: u64,
+    capped: bool,
+    k: f64,
+    cap_plane: [u8],
+    mut field: [u16],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    let cap: Option<GlowCap> = if capped { .Some(GlowCap { k, plane: cap_plane }) } else { .None }
+    try {
+        ramp_field(mut plane, source, w, [x, y], stops, jitter, stream, cap, mut field, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Plane value `v`'s parameter at layer pixel `(lx, ly)`, scattered and then smoothed, which the field's code hides.
+@export("drb_glow_t")
+pub fn export_glow_t(
+    v: u8,
+    jitter: f32,
+    stream: u64,
+    lx: i64,
+    ly: i64,
+    stops: [doctored.style_gradient.Stop],
+    mut t: f32,
+    mut smoothed: f32,
+) -> i32 {
+    let draw = doctored.rng.SplitMix64.at(GLOW_JITTER_SEED, lx.to_u64(), ly.to_u64(), stream)
+    t = glow_t(v, jitter, mut draw)
+    smoothed = smooth_t(stops, t)
+    1
+}

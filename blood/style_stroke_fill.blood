@@ -1,0 +1,117 @@
+// The Stroke's Shape Burst ramp and its gradient's box, ported from `core/src/style_stroke_fill.rs`, whose module doc has
+// the law, what it declares without a measurement and how it was chosen.
+namespace doctored.style_stroke_fill
+
+/// The law (module doc), `D` clamped first so `+inf` reads the end.
+fn burst_law(position: doctored.style_model.StrokePosition, size: f32, distance: f32, inside: bool) -> f32 {
+    let d = std.f32.clamp(distance, 0.0, size + 1.0)
+    match position {
+        .Outside => 1.0 - d / (size + 1.0),
+        .Inside => d / (size + 1.0),
+        .Center => if inside {
+            (d + size / 2.0) / (size + 2.0)
+        } else {
+            (size / 2.0 + 1.0 - d) / (size + 2.0)
+        },
+    }
+}
+
+/// The Shape Burst `t × 65535` of every plane pixel of a `w × h` `coverage`
+/// plane, in `out` (zeros at the start), for a stroke at `position` and `size` (module doc). Polls `job` once
+/// per row of each pass. A plane that is not `w × h`, or a non-finite or
+/// non-positive `size`, reads 0 everywhere. The gradient's Scale is not asked:
+/// the take's IGNORED.
+pub fn burst_t(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    position: doctored.style_model.StrokePosition,
+    size: f32,
+    mut out: [u16],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    let across = w.to_u64()
+    let down = h.to_u64()
+    if coverage.len() != across * down || !size.is_finite() || !(size > 0.0) { return }
+    // The outside pixels measure to the inside, then the inside pixels to
+    // the outside; a side the position does not measure reads `D = 0`.
+    // One distance plane at a time.
+    for pass in 0..2 {
+        let to_inside = pass == 0
+        let measured = if to_inside { position != .Inside } else { position != .Outside }
+        let d: Vec<f32> = []
+        if measured {
+            d = Vec.filled(coverage.len(), 0.0)
+            doctored.style_stroke_distance.contour_distance(
+                coverage,
+                across,
+                down,
+                to_inside,
+                mut d,
+                job,
+            )?
+        }
+        job.check()?
+        for i in 0..coverage.len() {
+            if (coverage[i] < 128) != to_inside { continue }
+            let t = burst_law(position, size, if measured { d[i] } else { 0.0 }, !to_inside)
+            out[i] = (std.f32.clamp(t, 0.0, 1.0) * 65535.0).round().to_u16()
+        }
+    }
+}
+
+/// The box a stroke's gradient spans (module doc): `area`, `style_gradient.gradient_box`'s (the ONE
+/// mapping the Gradient Overlay shares), grown by the band's outward reach
+/// when the fill is `aligned` with the layer.
+pub fn stroke_box(
+    area: [f32; 4],
+    aligned: bool,
+    position: doctored.style_model.StrokePosition,
+    size: f32,
+) -> [f32; 4] {
+    if !aligned || !size.is_finite() || !(size > 0.0) { return area }
+    let reach = match position {
+        .Outside => size,
+        .Center => size / 2.0,
+        .Inside => 0.0,
+    }
+    [area[0] - reach, area[1] - reach, area[2] + 2.0 * reach, area[3] + 2.0 * reach]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_stroke_fill.rs`. A position crosses as its place. Each answers 1, or 2 when cancelled; a trap
+// answers 0.
+
+@export("drb_burst_t")
+pub fn export_burst_t(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    position: u32,
+    size: f32,
+    mut out: [u16],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    let at = doctored.style_model.StrokePosition.from_code(position)
+    try {
+        burst_t(coverage, w, h, at, size, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_stroke_box")
+pub fn export_stroke_box(mut area: [f32], aligned: bool, position: u32, size: f32) -> i32 {
+    let at = doctored.style_model.StrokePosition.from_code(position)
+    let grown = stroke_box([area[0], area[1], area[2], area[3]], aligned, at, size)
+    for c in 0..4 { area[c] = grown[c] }
+    1
+}
+
+/// The law at a distance, before it is a code.
+@export("drb_burst_law")
+pub fn export_burst_law(position: u32, size: f32, distance: f32, inside: bool, mut out: f32) -> i32 {
+    out = burst_law(doctored.style_model.StrokePosition.from_code(position), size, distance, inside)
+    1
+}

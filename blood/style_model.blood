@@ -1,0 +1,80 @@
+// The layer-style choices a kernel branches on, ported from `core/src/style_model.rs` in its order; a choice crosses
+// as its place there. What a style holds, its parsing and its defaults are Rust's.
+namespace doctored.style_model
+
+/// A gradient's shape over its box.
+@derive(Copy, Eq)
+pub enum GradientStyle {
+    Linear
+    Radial
+    Angle
+    Reflected
+    Diamond
+    /// The Stroke's own style: `t` follows the band's distance across
+    /// its width (`style_stroke_fill`), never the box.
+    ShapeBurst
+}
+
+pub fn GradientStyle.from_code(code: u32) -> GradientStyle {
+    let styles: [GradientStyle; 6] = [.Linear, .Radial, .Angle, .Reflected, .Diamond, .ShapeBurst]
+    styles[code.to_u64()]
+}
+
+/// Which side of the contour a stroke's band lies on.
+@derive(Copy, Eq)
+pub enum StrokePosition {
+    Outside
+    Inside
+    Center
+}
+
+pub fn StrokePosition.from_code(code: u32) -> StrokePosition {
+    let positions: [StrokePosition; 3] = [.Outside, .Inside, .Center]
+    positions[code.to_u64()]
+}
+
+@derive(Copy, Eq)
+pub enum BevelStyle {
+    OuterBevel
+    InnerBevel
+    Emboss
+    PillowEmboss
+}
+
+pub fn BevelStyle.from_code(code: u32) -> BevelStyle {
+    let styles: [BevelStyle; 4] = [.OuterBevel, .InnerBevel, .Emboss, .PillowEmboss]
+    styles[code.to_u64()]
+}
+
+/// Bevel & Emboss > Technique (#2): Smooth's height is a blur of the
+/// coverage, the two Chisels' a clamped distance ramp.
+@derive(Copy, Eq)
+pub enum BevelTechnique {
+    Smooth
+    ChiselHard
+    ChiselSoft
+}
+
+pub fn BevelTechnique.from_code(code: u32) -> BevelTechnique {
+    let techniques: [BevelTechnique; 3] = [.Smooth, .ChiselHard, .ChiselSoft]
+    techniques[code.to_u64()]
+}
+
+/// The channel a Blend If range reads: Gray, one of an RGB document's three, or one of a CMYK document's plates.
+@derive(Copy, Eq)
+pub enum BlendIfChannel {
+    Gray
+    Red
+    Green
+    Blue
+    Cyan
+    Magenta
+    Yellow
+    Black
+}
+
+pub fn BlendIfChannel.from_code(code: u32) -> BlendIfChannel {
+    let channels: [BlendIfChannel; 8]
+        = [.Gray, .Red, .Green, .Blue, .Cyan, .Magenta, .Yellow, .Black]
+    channels[code.to_u64()]
+}

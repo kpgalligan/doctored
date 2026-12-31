@@ -81,9 +81,35 @@
 //! every value 1 (2.0 under an untouched Underlying range shows), and each ramp's ZERO end sits
 //! one 15-bit code (1/32768) further out than the knee — the split ramp `[.., 60, 140]` spans
 //! `80/255 + 1/32768`, which fits every split-ramp patch where `80/255` misses by up to 1.3e-4.
+//!
+//! The ramps and the weights are Blood's (`blood/style_blend_if.blood`).
 
-use crate::blend::lum;
-use crate::style::{BlendIf, BlendIfChannel, BlendIfRange, FULL_RAMP};
+use crate::blood;
+use crate::style::{BlendIf, MAX_EXTRA_RANGES};
+
+/// A [`crate::style::BlendIfRange`] as Blood takes it, its channel by its place.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct RangeRecord {
+    channel: u32,
+    this_layer: [u8; 4],
+    underlying: [u8; 4],
+}
+
+/// `blend_if`'s ranges, the primary first, and how many they are.
+fn ranges(blend_if: &BlendIf) -> ([RangeRecord; 1 + MAX_EXTRA_RANGES], usize) {
+    let mut out = [RangeRecord::default(); 1 + MAX_EXTRA_RANGES];
+    let mut count = 0;
+    for (slot, range) in out.iter_mut().zip(blend_if.ranges()) {
+        *slot = RangeRecord {
+            channel: range.channel as u32,
+            this_layer: range.this_layer,
+            underlying: range.underlying,
+        };
+        count += 1;
+    }
+    (out, count)
+}
 
 /// Weight in `[0, 1]` multiplied into the layer pixel's alpha: the
 /// this-layer ramp evaluated on `source`'s channel × the underlying ramp on
@@ -91,32 +117,8 @@ use crate::style::{BlendIf, BlendIfChannel, BlendIfRange, FULL_RAMP};
 /// `0..1`; `backdrop` the accumulator pixel beneath the layer as stored
 /// (straight RGB + alpha; the alpha is ignored — module doc).
 pub(crate) fn source_weight(blend_if: &BlendIf, source: [f32; 3], backdrop: [f32; 4]) -> f32 {
-    product(blend_if, |range| {
-        let this = ramp_weight(
-            channel_value(range.channel, source, 255.0),
-            range.this_layer,
-        );
-        let under = ramp_weight(
-            channel_value(
-                range.channel,
-                [backdrop[0], backdrop[1], backdrop[2]],
-                255.0,
-            ),
-            range.underlying,
-        );
-        this * under
-    })
-}
-
-/// The COMBINE rule (module doc): the product of `weight` over every range
-/// of `blend_if`, the primary first. A single-range value returns the
-/// primary's weight itself, so every single-channel result is today's
-/// arithmetic statement for statement.
-fn product(blend_if: &BlendIf, weight: impl Fn(BlendIfRange) -> f32) -> f32 {
-    let mut out = weight(blend_if.primary());
-    for range in blend_if.extra.iter().flatten() {
-        out *= weight(*range);
-    }
+    let (mut out, (ranges, count)) = (0.0, ranges(blend_if));
+    blood::blend_if_weight(&ranges[..count], &source, &backdrop, 8, &mut out);
     out
 }
 
@@ -139,110 +141,21 @@ fn product(blend_if: &BlendIf, weight: impl Fn(BlendIfRange) -> f32) -> f32 {
 /// path. The result multiplies the layer's effective alpha AFTER
 /// `checked_alpha`.
 pub(crate) fn source_weight_16(blend_if: &BlendIf, source: [f32; 3], backdrop: [f32; 3]) -> f32 {
-    let knees = |ramp: [u8; 4]| ramp.map(|k| f32::from(k) * 257.0);
-    product(blend_if, |range| {
-        let this = ramp_weight_at(
-            channel_value(range.channel, source, 65535.0),
-            knees(range.this_layer),
-        );
-        let under = ramp_weight_at(
-            channel_value(range.channel, backdrop, 65535.0),
-            knees(range.underlying),
-        );
-        this * under
-    })
+    let (mut out, (ranges, count)) = (0.0, ranges(blend_if));
+    blood::blend_if_weight(&ranges[..count], &source, &backdrop, 16, &mut out);
+    out
 }
 
 /// The 32-bit float document's weight (module doc): each side's ramp on the
 /// stored linear channel value `× 65535`, unrounded and unclamped, through
-/// the master [`ramp_weight_at`] with the knees at `257·k` and the zero ends
-/// (`lo0`, `hi1`) moved out by [`FLOAT_KNEE_EXTENSION`]; a full ramp weights
+/// the master `ramp_weight_at` with the knees at `257·k` and the zero ends
+/// (`lo0`, `hi1`) moved out by `FLOAT_KNEE_EXTENSION`; a full ramp weights
 /// every value 1. `source` is the layer's stored straight RGB, `backdrop`
 /// the accumulator's (linear light at float).
 pub(crate) fn source_weight_float(blend_if: &BlendIf, source: [f32; 3], backdrop: [f32; 3]) -> f32 {
-    product(blend_if, |range| {
-        float_side(range.channel, source, range.this_layer)
-            * float_side(range.channel, backdrop, range.underlying)
-    })
-}
-
-/// One 15-bit code in the 65535 scale: how far the 32-bit ramps reach past
-/// a zero-end knee (measured against Photoshop, module doc).
-const FLOAT_KNEE_EXTENSION: f32 = 65535.0 / 32768.0;
-
-fn float_side(channel: BlendIfChannel, rgb: [f32; 3], ramp: [u8; 4]) -> f32 {
-    if ramp == FULL_RAMP {
-        return 1.0;
-    }
-    let [lo0, lo1, hi0, hi1] = ramp.map(|k| f32::from(k) * 257.0);
-    ramp_weight_at(
-        channel_unit(channel, rgb) * 65535.0,
-        [
-            lo0 - FLOAT_KNEE_EXTENSION,
-            lo1,
-            hi0,
-            hi1 + FLOAT_KNEE_EXTENSION,
-        ],
-    )
-}
-
-/// One split ramp on a channel value `v` in `0..=255` (the table in the
-/// module doc). Total over every finite `v` and every ramp, joined or not,
-/// ordered or not: the result is always in `[0, 1]` and no division by zero
-/// can be reached. A non-finite `v` fails every comparison and falls to the
-/// last row, weight 0.
-pub(crate) fn ramp_weight(v: f32, ramp: [u8; 4]) -> f32 {
-    ramp_weight_at(v, ramp.map(f32::from))
-}
-
-/// The master ramp table over already-scaled knees: the byte path hands in
-/// `ramp.map(f32::from)` (knees on `0..=255`), the typed path `257 * k`
-/// (knees on `0..=65535`). Every branch guard and both divisions are
-/// exactly [`ramp_weight`]'s, so the byte result is bit-identical.
-pub(crate) fn ramp_weight_at(v: f32, knees: [f32; 4]) -> f32 {
-    let [lo0, lo1, hi0, hi1] = knees;
-    if v < lo0 {
-        0.0
-    } else if v < lo1 {
-        // Reached only with lo0 <= v < lo1, so lo1 - lo0 > 0.
-        (v - lo0) / (lo1 - lo0)
-    } else if v <= hi0 {
-        1.0
-    } else if v <= hi1 {
-        // Reached only with hi0 < v <= hi1, so hi1 - hi0 > 0.
-        (hi1 - v) / (hi1 - hi0)
-    } else {
-        0.0
-    }
-}
-
-/// The integer channel value the ramps read from a straight `0..1` RGB
-/// triple: gray is the `blend::lum` luminosity, the others one channel; scaled
-/// by `scale` (255 for the 8-bit ramps, 65535 for the typed twin), rounded
-/// to the integer the pixel is (or becomes), clamped to `[0, scale]`
-/// (module doc).
-fn channel_value(channel: BlendIfChannel, rgb: [f32; 3], scale: f32) -> f32 {
-    (channel_unit(channel, rgb) * scale)
-        .round()
-        .clamp(0.0, scale)
-}
-
-/// The channel a ramp reads, unscaled: gray is the `blend::lum` luminosity
-/// (0.30, 0.59, 0.11, the fitted Gray — module doc), the
-/// others one component. TOTAL: a CMYK plate on an RGB pixel (a document a
-/// reader admitted one into, which every setter refuses — #1) reads as
-/// Gray, so no reader's input can panic or read out of range.
-fn channel_unit(channel: BlendIfChannel, rgb: [f32; 3]) -> f32 {
-    match channel {
-        BlendIfChannel::Gray
-        | BlendIfChannel::Cyan
-        | BlendIfChannel::Magenta
-        | BlendIfChannel::Yellow
-        | BlendIfChannel::Black => lum(rgb),
-        BlendIfChannel::Red => rgb[0],
-        BlendIfChannel::Green => rgb[1],
-        BlendIfChannel::Blue => rgb[2],
-    }
+    let (mut out, (ranges, count)) = (0.0, ranges(blend_if));
+    blood::blend_if_weight(&ranges[..count], &source, &backdrop, 32, &mut out);
+    out
 }
 
 /// A CMYK document's weight (#1), FITTED to Photoshop 26.10.0 on take1 and
@@ -252,10 +165,10 @@ fn channel_unit(channel: BlendIfChannel, rgb: [f32; 3]) -> f32 {
 /// (`round(code_max·ink)`: the layer's own pixel recovers its code, the
 /// Underlying f32 composite becomes the pixel it is stored as, the RGB byte
 /// path's rule). A plate reads `code_max − code` (P: Photoshop's slider runs
-/// on the stored `L = 1 − ink`, 0 is 100 % ink); Gray reads [`channel_value`]
+/// on the stored `L = 1 − ink`, 0 is 100 % ink); Gray reads `channel_value`
 /// (`blend::lum`, the W3C luminosity) of the codes' naive RGB `(1 − C)(1 −
 /// K), (1 − M)(1 − K), (1 − Y)(1 − K)` (G-LUM). Each ramp goes through the
-/// master [`ramp_weight_at`] with its knees moved by [`ink_knee_shift`]: INC
+/// master `ramp_weight_at` with its knees moved by `ink_knee_shift`: INC
 /// `[lo0 − 1, lo1, hi0, hi1 + 1]` for Gray, Cyan, Magenta and Black, HALF
 /// `[lo0 − ½, lo1 − ½, hi0 + ½, hi1 + ½]` for Yellow (the fit's declared
 /// tie-break: on take1 INC and HALF both met the bound on every plate, worst
@@ -275,65 +188,7 @@ pub(crate) fn source_weight_ink(
     backdrop: [f32; 4],
     code_max: f32,
 ) -> f32 {
-    let scale = code_max / 255.0;
-    product(blend_if, |range| {
-        let shift = ink_knee_shift(range.channel);
-        let knees = |ramp: [u8; 4]| [0, 1, 2, 3].map(|i| (f32::from(ramp[i]) + shift[i]) * scale);
-        ramp_weight_at(
-            ink_channel_value(range.channel, source, code_max),
-            knees(range.this_layer),
-        ) * ramp_weight_at(
-            ink_channel_value(range.channel, backdrop, code_max),
-            knees(range.underlying),
-        )
-    })
-}
-
-/// The fitted knee offsets `[lo0, lo1, hi0, hi1]` in 8-bit units
-/// ([`source_weight_ink`]): HALF on Yellow, INC on every other channel.
-fn ink_knee_shift(channel: BlendIfChannel) -> [f32; 4] {
-    match channel {
-        BlendIfChannel::Yellow => [-0.5, -0.5, 0.5, 0.5],
-        BlendIfChannel::Gray
-        | BlendIfChannel::Cyan
-        | BlendIfChannel::Magenta
-        | BlendIfChannel::Black
-        | BlendIfChannel::Red
-        | BlendIfChannel::Green
-        | BlendIfChannel::Blue => [-1.0, 0.0, 0.0, 1.0],
-    }
-}
-
-/// The `0..=code_max` value a CMYK ramp reads from straight ink
-/// ([`source_weight_ink`]): each ink first rounded to its stored code, then a
-/// plate's `code_max − code`, else [`channel_value`]'s statement on the
-/// codes' naive RGB (Gray's `blend::lum`).
-fn ink_channel_value(channel: BlendIfChannel, ink: [f32; 4], code_max: f32) -> f32 {
-    let code = |v: f32| (v.clamp(0.0, 1.0) * code_max).round();
-    let plate = match channel {
-        BlendIfChannel::Cyan => Some(0),
-        BlendIfChannel::Magenta => Some(1),
-        BlendIfChannel::Yellow => Some(2),
-        BlendIfChannel::Black => Some(3),
-        BlendIfChannel::Gray
-        | BlendIfChannel::Red
-        | BlendIfChannel::Green
-        | BlendIfChannel::Blue => None,
-    };
-    match plate {
-        Some(p) => code_max - code(ink[p]),
-        None => {
-            let q = ink.map(|v| code(v) / code_max);
-            let paper = 1.0 - q[3];
-            channel_value(
-                channel,
-                [
-                    (1.0 - q[0]) * paper,
-                    (1.0 - q[1]) * paper,
-                    (1.0 - q[2]) * paper,
-                ],
-                code_max,
-            )
-        }
-    }
+    let (mut out, (ranges, count)) = (0.0, ranges(blend_if));
+    blood::blend_if_weight_ink(&ranges[..count], &source, &backdrop, code_max, &mut out);
+    out
 }

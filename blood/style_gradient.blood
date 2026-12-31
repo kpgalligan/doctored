@@ -1,0 +1,386 @@
+// The layer-style gradient, ported from `core/src/style_gradient.rs`, whose module doc has each style's geometry and ramp,
+// Smoothness, the midpoints, Dither and how they were measured. What a fill holds is Rust's; a kernel that samples one
+// takes the sampler's numbers, the stops and the effect's own field, if it has one.
+namespace doctored.style_gradient
+
+/// One stop as the samplers read it: its position along the ramp, 0..1, its opacity, its colour and opacity
+/// midpoints toward the next stop, and its straight colour in the caller's unit, up to four components (three of an
+/// RGB one and 0, or a CMYK document's inks). Stops are sorted by position.
+@repr(C) @derive(Copy)
+pub struct Stop {
+    position: f32
+    opacity: f32
+    midpoint: f32
+    opacity_midpoint: f32
+    color: [f32; 4]
+}
+
+/// `gradient_field`'s form of a stop, whose ramps read its colour alone.
+fn Stop.colored(s: Stop) -> doctored.gradient_field.FieldStop {
+    doctored.gradient_field.FieldStop {
+        position: s.position,
+        color: s.color,
+        midpoint: s.midpoint,
+        opacity_midpoint: s.opacity_midpoint,
+    }
+}
+
+/// A place on a gradient: its straight colour, as many components as the stops', and its opacity.
+@derive(Copy)
+pub struct Shade {
+    pub color: [f32; 4]
+    pub opacity: f32
+}
+
+/// A gradient fill over one box, with the per-box trigonometry done once:
+/// a composite samples it per pixel, and a
+/// sine and cosine per pixel would be most of that cost on a large layer. The Rust core holds it.
+@repr(C)
+pub struct Sampler {
+    /// A `style_model.GradientStyle` by its place.
+    style: u32
+    reverse: u32
+    /// `fill.dither` (module doc).
+    dither: u32
+    /// Where the Classic term runs (module doc, Smoothness): 0 `Unbounded`, 1 `Bracket`, a Gradient Fill
+    /// layer's only (`fill_bound`).
+    bracket: u32
+    /// Half a code of the depth the ink is resolved at: 255, or 65535.
+    dither_divisor: f32
+    smoothness: f32
+    /// In radians.
+    angle: f32
+    sin_a: f32
+    cos_a: f32
+    cx: f32
+    cy: f32
+    /// Linear's and Reflected's extent (module doc): `min(bw / |cos a|, bh /
+    /// |sin a|) × scale`, a zero cosine or sine reading an infinite term.
+    line_extent: f32
+    major: f32
+    /// Radial's integer centre (module doc): `(bx + ⌊bw/2⌋, by + ⌊bh/2⌋)`.
+    rcx: f32
+    rcy: f32
+    /// Radial's extent (module doc, `radial_extent`), twice its radius.
+    radial_extent: f32
+    /// Whether `t` is read from a field (`Field`), a Shape Burst stroke's or a gradient glow's.
+    burst: u32
+    field_w: u32
+    field_h: u32
+    /// Unread; it keeps the origin on its alignment.
+    pad: u32
+    field_origin: [i64; 2]
+}
+
+/// `fill`'s numbers over the box `[bx, by, bw, bh]`; `angle` in degrees. No Dither divisor but 255, no bound and no
+/// field.
+pub fn Sampler.over(
+    style: doctored.style_model.GradientStyle,
+    angle: f32,
+    scale: f32,
+    area: [f32; 4],
+) -> Sampler needs { doctored.libm.Libm } {
+    let radians = angle * (std.f32.PI / 180.0f32)
+    let turn = doctored.libm.Libm.sin_cosf(radians)
+    let size: f32 = if scale.is_finite() { doctored.float.max32(scale, 1e-6f32) } else { 1.0 }
+    let bw = area[2]
+    let bh = area[3]
+    let line = doctored.float.min32(bw / turn.cos.abs(), bh / turn.sin.abs())
+    Sampler {
+        style: style_code(style),
+        reverse: 0,
+        dither: 0,
+        bracket: 0,
+        dither_divisor: 255.0,
+        smoothness: 1.0,
+        angle: radians,
+        sin_a: turn.sin,
+        cos_a: turn.cos,
+        cx: area[0] + bw / 2.0,
+        cy: area[1] + bh / 2.0,
+        line_extent: line * size,
+        major: doctored.float.max32(bw, bh) * size,
+        rcx: area[0] + (bw / 2.0).floor(),
+        rcy: area[1] + (bh / 2.0).floor(),
+        radial_extent: radial_extent(angle, bw, bh, size),
+        burst: 0,
+        field_w: 0,
+        field_h: 0,
+        pad: 0,
+        field_origin: [0, 0],
+    }
+}
+
+fn style_code(style: doctored.style_model.GradientStyle) -> u32 {
+    match style {
+        .Linear => 0,
+        .Radial => 1,
+        .Angle => 2,
+        .Reflected => 3,
+        .Diamond => 4,
+        .ShapeBurst => 5,
+    }
+}
+
+/// The attached field's `t` at layer pixel `(lx, ly)`, 0 off its grid: `field` is `t × 65535` over a `field_w ×
+/// field_h` grid whose pixel (0, 0) sits at LAYER pixel `field_origin`.
+@overflow(wrap)
+fn Sampler.field_at(s: Sampler, field: [u16], lx: i64, ly: i64) -> f32 {
+    let x = lx - s.field_origin[0]
+    let y = ly - s.field_origin[1]
+    if x < 0 || y < 0 || x >= s.field_w.to_i64() || y >= s.field_h.to_i64() { return 0.0 }
+    let i = y.to_u64() * s.field_w.to_u64() + x.to_u64()
+    if i < field.len() { field[i].to_f32() / 65535.0 } else { 0.0 }
+}
+
+/// The gradient parameter `t` in [0, 1] at `(x, y)` (a pixel centre in
+/// the box's coordinates). With centre `c`, angle `a` and `u`/`v` the
+/// coordinates rotated by `a`: diamond `2 (|u| + |v|) / (max(bw, bh)
+/// scale)`. Linear, Reflected, Angle and Radial sample the pixel's
+/// top-left corner, `(x - 0.5, y - 0.5)` (module doc), `u` its projection:
+/// radial `2 |p - ci| / radial_extent` from the integer centre `ci`
+/// (`radial_extent`); linear `0.5 + u / line_extent`; reflected
+/// `|2u / line_extent|`; angle `((a - atan2(-(y - cy), x - cx)) mod 2pi)
+/// / 2pi`, clockwise on screen from `a`. So at angle 0 a linear gradient
+/// runs left to right, at 90 bottom to top (y-down).
+/// An attached `field` is read at `(⌊x⌋, ⌊y⌋)`
+/// whatever the style; Shape Burst without one reads 0. Dither then adds its
+/// threshold (module doc). Clamped, then `1 - t` when `reverse`.
+pub fn Sampler.t(s: Sampler, field: [u16], x: f32, y: f32) -> f32 needs { doctored.libm.Libm } {
+    let dx = x - s.cx
+    let dy = y - s.cy
+    // An attached field wins whatever the style (a glow's gradient
+    // keeps the default Linear, `style_glow_gradient`).
+    let placed = if s.burst == 1 {
+        s.field_at(field, x.floor().to_i64(), y.floor().to_i64())
+    } else {
+        s.along(x, y, dx, dy)
+    }
+    let t = placed
+    if s.dither == 1 {
+        let threshold = doctored.blend.dissolve_threshold(x.floor().to_i64(), y.floor().to_i64())
+        t = placed + (threshold - 0.5) / s.dither_divisor
+    }
+    let held: f32 = if t.is_finite() { std.f32.clamp(t, 0.0, 1.0) } else { 0.0 }
+    if s.reverse == 1 { 1.0 - held } else { held }
+}
+
+/// `t` by the box alone, before its clamp; `(dx, dy)` is `(x, y)` from the box's centre.
+fn Sampler.along(s: Sampler, x: f32, y: f32, dx: f32, dy: f32) -> f32 needs { doctored.libm.Libm } {
+    // The top-left corner (module doc), for Linear, Reflected and Angle;
+    // Radial takes it from its own centre.
+    let cdx = dx - 0.5
+    let cdy = dy - 0.5
+    let cu = cdx * s.cos_a - cdy * s.sin_a
+    match doctored.style_model.GradientStyle.from_code(s.style) {
+        .Linear => 0.5 + cu / s.line_extent,
+        .Reflected => (2.0 * cu / s.line_extent).abs(),
+        .Radial => {
+            // The corner from the INTEGER centre (module doc).
+            let rx = x - 0.5 - s.rcx
+            let ry = y - 0.5 - s.rcy
+            2.0 * (rx * rx + ry * ry).sqrt() / s.radial_extent
+        }
+        .Diamond => {
+            let u = dx * s.cos_a - dy * s.sin_a
+            let v = dx * s.sin_a + dy * s.cos_a
+            2.0 * (u.abs() + v.abs()) / s.major
+        }
+        .Angle => {
+            let turned = s.angle - doctored.libm.Libm.atan2f(-cdy, cdx)
+            doctored.float.rem_euclid32(turned, std.f32.TAU) / std.f32.TAU
+        }
+        .ShapeBurst => 0.0,
+    }
+}
+
+/// Whether this sampler's colour follows the Classic ramp (module doc):
+/// with an attached field, a Shape Burst fill (a glow's field, style
+/// Linear, stays linear); without one, a Linear, Angle, Reflected or
+/// Radial fill. The field-less style list is `FieldStyle::classic`'s
+/// (`core/src/gradient_field.rs`): change the two together.
+fn Sampler.classic(s: Sampler) -> bool {
+    let style = doctored.style_model.GradientStyle.from_code(s.style)
+    if s.burst == 1 { return style == .ShapeBurst }
+    match style {
+        .Linear | .Angle | .Reflected | .Radial => true,
+        .Diamond | .ShapeBurst => false,
+    }
+}
+
+/// The straight colour and opacity of this sampler's fill at `t`: the Classic ramp's colour
+/// (`gradient_field.classic_color`) where the style is identified
+/// (module doc), blended toward the linear one by the fill's Smoothness
+/// (`gradient_field.smooth_color`), else `gradient_color`'s
+/// linear one at any Smoothness. The opacity
+/// is linear in both. Every renderer's colour of a box gradient goes
+/// through here, under the sampler's bound
+/// (a Gradient Fill layer's `fill_bound`, every other caller unbounded);
+/// a fill's opacity and a legacy Gradient Map read
+/// `gradient_color` directly, and a `method: classic` or
+/// `"perceptual"` map `gradient_field.smooth_color` with its bracket
+/// bound.
+pub fn Sampler.color(s: Sampler, stops: [Stop], t: f32) -> Shade {
+    let linear = gradient_color(stops, t)
+    if !s.classic() { return linear }
+    let bound: doctored.gradient_field.ClassicBound
+        = if s.bracket == 1 { .Bracket } else { .Unbounded }
+    let color = doctored.gradient_field.smooth_color(
+        stops.len(),
+        t,
+        s.smoothness,
+        bound,
+        { i => stops[i].colored() },
+    )
+    Shade { color, opacity: linear.opacity }
+}
+
+/// The Classic bound a Gradient Fill LAYER of `style` takes (module doc,
+/// Smoothness; `gradient_field`'s "The bracket bound"), the ONE home of the
+/// choice: `Bracket` for Linear, Radial, Angle and Reflected, `Unbounded` for
+/// Diamond (whose ramp stays linear) and the Shape Burst (a stroke's only).
+pub fn fill_bound(style: doctored.style_model.GradientStyle) -> doctored.gradient_field.ClassicBound {
+    match style {
+        .Linear | .Radial | .Angle | .Reflected => .Bracket,
+        .Diamond | .ShapeBurst => .Unbounded,
+    }
+}
+
+/// Radial's extent `E` over a `bw × bh` box at `degrees` and `scale`
+/// (module doc): `2 hypot(trunc(R |cos a|), trunc(R |sin a|))`, `R = min(bw /
+/// |cos a|, bh / |sin a|) · scale / 2`, a term whose cosine or sine is within
+/// 1e-12 of zero dropped. Computed in f64, as the fit runner's `trunc_extent`
+/// judged it: the truncation is what moves a component that lands near an
+/// integer, so the box arithmetic must not round first. A box too small to
+/// hold one whole pixel of radius (`E` 0) reads 1e-6, so every pixel but the
+/// centre (at least one pixel from it) is the end colour, not a NaN or an
+/// infinity, which `t` reads as 0.
+fn radial_extent(degrees: f32, bw: f32, bh: f32, scale: f32) -> f32 needs { doctored.libm.Libm } {
+    let turn = doctored.libm.Libm.sin_cos(doctored.float.radians64(degrees.to_f64()))
+    let ca = turn.cos.abs()
+    let sa = turn.sin.abs()
+    let least = std.f64.INFINITY
+    if ca > 1e-12 { least = doctored.float.min64(least, bw.to_f64() / ca) }
+    if sa > 1e-12 { least = doctored.float.min64(least, bh.to_f64() / sa) }
+    let r = least * scale.to_f64() / 2.0
+    let e = 2.0 * doctored.libm.Libm.hypot((r * ca).trunc(), (r * sa).trunc())
+    if e.is_finite() && e > 0.0 { e.to_f32() } else { 1e-6f32 }
+}
+
+/// The straight colour and opacity of `stops` at `t`: linear between the two
+/// bracketing stops (stops are sorted by position; of two at the same
+/// position the later one wins past it) at the fraction remapped through the
+/// left stop's colour and opacity midpoints (module doc), clamped to the end
+/// stops; zeros for an empty list. The ONE
+/// interpolation, which a 32-bit float document runs over its stops already
+/// carried into LINEAR light (`style_float`: measured against
+/// Photoshop, a 32-bit gradient interpolates between linear stops) and a
+/// CMYK document over its stops' INK, four components (#1,
+/// `cmyk_style_row`; take1's G-INK).
+pub fn gradient_color(stops: [Stop], t: f32) -> Shade {
+    // The bracket is `gradient_field.segment`'s, the one search of a stops
+    // list; an end stop or NaN is returned untouched.
+    let place = doctored.gradient_field.segment(stops.len(), t, { i => stops[i].position })
+    let .Some(at) = place else { return Shade { color: [0.0, 0.0, 0.0, 0.0], opacity: 0.0 } }
+    let a = stops[at.i]
+    if at.i == at.j { return Shade { color: a.color, opacity: a.opacity } }
+    let b = stops[at.j]
+    let fc = doctored.gradient_field.midpoint_fraction(at.f, a.midpoint)
+    let fo = doctored.gradient_field.midpoint_fraction(at.f, a.opacity_midpoint)
+    let color = a.color
+    for c in 0..4 { color[c] = a.color[c] + (b.color[c] - a.color[c]) * fc }
+    Shade { color, opacity: a.opacity + (b.opacity - a.opacity) * fo }
+}
+
+/// A layer on its canvas, as the box of its gradients reads it.
+@repr(C) @derive(Copy)
+pub struct Placement {
+    /// The bounding box `[x0, y0, x1, y1]` (exclusive) of the layer's non-transparent pixels in layer
+    /// coordinates, where `bounded` is 1.
+    bounds: [i64; 4]
+    bounded: u32
+    layer: [u32; 2]
+    canvas: [u32; 2]
+    offset: [i32; 2]
+}
+
+/// The box a gradient fill spans, in LAYER coordinates `[x, y, w, h]`:
+/// `aligned` with the layer the bounding box of the layer's non-transparent
+/// pixels (module doc; the buffer rect when there are
+/// none), so a Move drag keeps the cached plane; else the canvas rect,
+/// `[-offset.x, -offset.y, canvas.w, canvas.h]`, so the gradient stays put
+/// on the canvas while the layer moves. The ONE mapping the stroke's
+/// gradient fill and the gradient overlay share.
+@overflow(wrap)
+pub fn gradient_box(aligned: bool, on: Placement) -> [f32; 4] {
+    let b = on.bounds
+    if !aligned {
+        [
+            -on.offset[0].to_f32(),
+            -on.offset[1].to_f32(),
+            on.canvas[0].to_f32(),
+            on.canvas[1].to_f32(),
+        ]
+    } else if on.bounded == 1 {
+        [b[0].to_f32(), b[1].to_f32(), (b[2] - b[0]).to_f32(), (b[3] - b[1]).to_f32()]
+    } else {
+        [0.0, 0.0, on.layer[0].to_f32(), on.layer[1].to_f32()]
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_gradient.rs`. A style crosses as its place. Each answers 1; a trap answers 0.
+
+@export("drb_gradient_sampler")
+pub fn export_sampler(style: u32, angle: f32, scale: f32, area: [f32], mut out: Sampler) -> i32
+    needs { doctored.libm.Libm }
+{
+    let of = doctored.style_model.GradientStyle.from_code(style)
+    out = Sampler.over(of, angle, scale, [area[0], area[1], area[2], area[3]])
+    1
+}
+
+@export("drb_gradient_t")
+pub fn export_t(sampler: [Sampler], field: [u16], x: f32, y: f32, mut out: f32) -> i32
+    needs { doctored.libm.Libm }
+{
+    out = sampler[0].t(field, x, y)
+    1
+}
+
+fn put(shade: Shade, mut color: [f32], mut opacity: f32) {
+    for c in 0..4 { color[c] = shade.color[c] }
+    opacity = shade.opacity
+}
+
+@export("drb_gradient_sampler_color")
+pub fn export_sampler_color(
+    sampler: [Sampler],
+    stops: [Stop],
+    t: f32,
+    mut color: [f32],
+    mut opacity: f32,
+) -> i32 {
+    put(sampler[0].color(stops, t), mut color, mut opacity)
+    1
+}
+
+@export("drb_gradient_color")
+pub fn export_color(stops: [Stop], t: f32, mut color: [f32], mut opacity: f32) -> i32 {
+    put(gradient_color(stops, t), mut color, mut opacity)
+    1
+}
+
+/// Whether the bound is `Bracket`.
+@export("drb_gradient_fill_bound")
+pub fn export_fill_bound(style: u32, mut bracket: bool) -> i32 {
+    bracket = fill_bound(doctored.style_model.GradientStyle.from_code(style)) is .Bracket
+    1
+}
+
+@export("drb_gradient_box")
+pub fn export_box(aligned: bool, on: [Placement], mut out: [f32]) -> i32 {
+    let area = gradient_box(aligned, on[0])
+    for c in 0..4 { out[c] = area[c] }
+    1
+}

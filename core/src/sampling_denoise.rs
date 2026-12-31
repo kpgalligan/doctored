@@ -44,7 +44,7 @@
 //! window statistic is a sliding box sum; its statistics are binary64 because `S2/S0 - m*m` cancels
 //! far below f32 at a small noise level, and they are STREAMED, never whole
 //! planes: every box sum is a `sampling_box::BoxRows` ring of min(2r+2, h) rows (the ONE
-//! clamped-edge sliding box sum; Box Blur's `box_sum` is its whole-plane wrapper), the regression
+//! clamped-edge sliding box sum; Blood's `box_sum` is its whole-plane form), the regression
 //! runs a row at a time between two ring stages and the halves run one after the other, so
 //! `plan_bounded` charges n×16 plus the larger half's rings (`half_bytes`), bit-identical to the
 //! whole-plane sums (`tests/banded_reduce_noise.rs`); the plane it caches is a DELTA so an inactive

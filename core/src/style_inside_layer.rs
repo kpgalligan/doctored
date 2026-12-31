@@ -36,25 +36,43 @@
 //! `core/tests/style_effect_kernels_578_p4_take.rs` and
 //! `style_effect_kernels_578_take.rs` hold the takes and
 //! `core/tests/style_inner_shadow_inside.rs` the oracle.
+//!
+//! The weights, `X`, the landing and a ring pixel's shadow are Blood's (`blood/style_inside_layer.blood`); the walk over
+//! the plane is here, since the stack and the ink it reads are a document's.
 
-use crate::blend::{composite_source_into, BlendMode};
+use crate::blend::BlendMode;
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style_composite::{composite_contribution_sample, BandBackdrop};
 use crate::style_effects::EffectKind;
 use crate::style_render::{Contribution, Ink, InkDecode, Placement, Shape, StyleColors};
-
-/// Whether an Inner Shadow composites inside the layer (module doc): IK1,
-/// confirmed on part 4's take (`effect-kernels-578-p4/take1`, the runner
-/// `scripts/photoshop-probe/effect_kernels_578_p4_take.py`). Off, every path
-/// composites the shadow over the layer's composite as before.
-const SHADOW_INSIDE_LAYER: bool = true;
 
 /// Whether a layer in `mode` (a styled adjustment when `adjusted`) takes the
 /// rule: never in Dissolve, whose coin toss lands a pixel at 0 or full, nor
 /// for a styled adjustment, whose interior is not a pass over its shape
 /// (module doc).
 pub(crate) fn inside_layer_applies(mode: BlendMode, adjusted: bool) -> bool {
-    SHADOW_INSIDE_LAYER && mode != BlendMode::Dissolve && !adjusted
+    let mut out = 0;
+    blood::inside_layer_applies(mode.to_c(), adjusted, &mut out);
+    out == 1
+}
+
+/// `[a, sa]` of [`inside_layer_weights`] for the run of plane pixels from `plane_xy`, `a` 0 off the ring. The caller
+/// guarantees that the run is inside the plane and the coverage the shape's size.
+fn ring_weights(
+    shape: &Shape,
+    c: &Contribution,
+    plane_xy: (i64, i64),
+    scale: f32,
+    out: &mut [[f32; 2]],
+) {
+    if c.kind != EffectKind::InnerShadow || c.placement != Placement::Interior {
+        out.fill([0.0; 2]);
+        return;
+    }
+    let i = shape.idx(plane_xy.0 as u32, plane_xy.1 as u32);
+    let run = i..i + out.len();
+    blood::inside_layer_weights(&shape.coverage[run.clone()], &c.coverage[run], scale, out);
 }
 
 /// `Some((a, sa))` for an Interior Inner Shadow at plane pixel `plane_xy`
@@ -69,16 +87,10 @@ pub(crate) fn inside_layer_weights(
     plane_xy: (i64, i64),
     scale: f32,
 ) -> Option<(f32, f32)> {
-    if c.kind != EffectKind::InnerShadow || c.placement != Placement::Interior {
-        return None;
-    }
-    let i = shape.idx(plane_xy.0 as u32, plane_xy.1 as u32);
-    let (s, cov) = (shape.coverage[i], c.coverage[i]);
-    if s == 0 || s == 255 || cov == 0 {
-        return None;
-    }
-    let s = f32::from(s);
-    Some((s / 255.0, (f32::from(cov) / s).min(1.0) * scale))
+    let mut out = [[0.0; 2]];
+    ring_weights(shape, c, plane_xy, scale, &mut out);
+    let [[a, sa]] = out;
+    (a > 0.0).then_some((a, sa))
 }
 
 /// `X` of the rule (module doc): `t0 + (now − t0) / a` in premultiplied space
@@ -95,18 +107,8 @@ pub(crate) fn open_inside<const N: usize>(
     a: f32,
     clamp: bool,
 ) -> [f32; N] {
-    let k = N - 1;
-    let alpha = t0[k] + (now[k] - t0[k]) / a;
-    if alpha <= 0.0 {
-        return [0.0; N];
-    }
-    let mut out = [0.0f32; N];
-    for c in 0..k {
-        let b = t0[c] * t0[k];
-        let v = (b + (now[c] * now[k] - b) / a) / alpha;
-        out[c] = if clamp { v.clamp(0.0, 1.0) } else { v };
-    }
-    out[k] = alpha.min(1.0);
+    let mut out = [0.0; N];
+    blood::open_inside(&t0, &now, a, clamp, &mut out);
     out
 }
 
@@ -123,24 +125,34 @@ pub(crate) fn open_inside<const N: usize>(
 /// code (100 codes of 65535 at alpha 32996). What the clamped `open` costs
 /// is only shadow: at most `q · a · |ΔX|`, `q` the shadow's alpha.
 pub(crate) fn land_inside<const N: usize>(
-    now: [f32; N],
+    mut now: [f32; N],
     open: [f32; N],
     shadowed: [f32; N],
     a: f32,
     clamp: bool,
 ) -> [f32; N] {
-    let k = N - 1;
-    let alpha = now[k] + a * (shadowed[k] - open[k]);
-    if alpha <= 0.0 {
-        return [0.0; N];
-    }
-    let mut out = [0.0f32; N];
-    for c in 0..k {
-        let v = (now[c] * now[k] + a * (shadowed[c] * shadowed[k] - open[c] * open[k])) / alpha;
-        out[c] = if clamp { v.clamp(0.0, 1.0) } else { v };
-    }
-    out[k] = alpha.min(1.0);
-    out
+    blood::land_inside(&mut now, &open, &shadowed, a, clamp);
+    now
+}
+
+/// One pixel of the ring onto `target[ti]` (module doc): the shadow over the open layer at the weights `(a, sa)`, by
+/// its own blend, landed.
+#[allow(clippy::too_many_arguments)]
+fn shadow_inside(
+    target: &mut [[f32; 4]],
+    ti: usize,
+    t0: [f32; 4],
+    (a, sa): (f32, f32),
+    shape: &Shape,
+    ink: &Ink,
+    decode: InkDecode<'_>,
+    (px, py): (i64, i64),
+    clamp: bool,
+    (x, y): (i64, i64),
+) {
+    let cs = decode.apply(ink.color.at(px + shape.origin.0, py + shape.origin.1));
+    let now = std::slice::from_mut(&mut target[ti]);
+    blood::shadow_inside(now, &[t0], &[a, sa], &cs, ink.kind.code(), clamp, x, y);
 }
 
 /// One plane pixel of an Interior contribution onto `target[ti]`: the rule
@@ -179,13 +191,18 @@ pub(crate) fn composite_inside_layer_sample(
         );
         return;
     };
-    let now = target[ti];
-    let open = open_inside(t0, now, a, clamp);
-    let (px, py) = plane_xy;
-    let cs = decode.apply(ink.color.at(px + shape.origin.0, py + shape.origin.1));
-    let mut shadowed = [open];
-    composite_source_into(&mut shadowed, 0, cs, sa, ink.kind, canvas_xy);
-    target[ti] = land_inside(now, open, shadowed[0], a, clamp);
+    shadow_inside(
+        target,
+        ti,
+        t0,
+        (a, sa),
+        shape,
+        ink,
+        decode,
+        plane_xy,
+        clamp,
+        canvas_xy,
+    );
 }
 
 /// `style_composite::composite_contribution`'s loop and early returns with
@@ -224,19 +241,34 @@ pub(crate) fn composite_inside_layer(
     if px0 >= px1 || py0 >= py1 {
         return Ok(());
     }
+    let mut ring = vec![[0.0; 2]; (px1 - px0) as usize];
     for py in py0..py1 {
         job.check()?;
+        ring_weights(shape, c, (px0, py), scale, &mut ring);
         let ay = base_y + py;
-        for px in px0..px1 {
+        for (px, &[a, sa]) in (px0..px1).zip(&ring) {
             let ax = base_x + px;
             let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
             let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
             // The store's binary search only on the ring.
-            let under = inside_layer_weights(shape, c, (px, py), scale).and_then(|_| t0.at(ai));
-            composite_inside_layer_sample(
+            if let Some(t0) = (a > 0.0).then(|| t0.at(ai)).flatten() {
+                shadow_inside(
+                    target,
+                    ai,
+                    t0,
+                    (a, sa),
+                    shape,
+                    &ink,
+                    decode,
+                    (px, py),
+                    clamp,
+                    canvas_xy,
+                );
+                continue;
+            }
+            composite_contribution_sample(
                 target,
                 ai,
-                under,
                 shape,
                 c,
                 &ink,
@@ -244,7 +276,6 @@ pub(crate) fn composite_inside_layer(
                 (px, py),
                 scale,
                 occluding_fill,
-                clamp,
                 canvas_xy,
             );
         }

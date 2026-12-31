@@ -18,7 +18,7 @@
 //! at `CONTROLLED_JOB_WORK`, so it carries no work refusal.
 //!
 //! Box Blur is a premultiplied mean over a `(2r+1)²` clamped-edge window,
-//! through `sampling_box::box_sum`'s sliding passes, one channel's sum at a
+//! through `sampling_box.box_sum`'s sliding passes, one channel's sum at a
 //! time, alpha first (one binary64 sum held, never four); like
 //! Gaussian Blur it filters alpha. Surface Blur (`sampling_surface`) is colour only. Add Grain
 //! is colour only, positional (a value depends on where it is asked for, not on
@@ -84,7 +84,7 @@
 //! combine with the tonal fades and Lens Blur's projection; colour only, no frame); its plane is the
 //! final straight sample and it is never an identity. [`spatial_bytes`] is `filter_op`'s spatial
 //! tail, which the export workspace's Smart Sharpen output sharpening (`export_sharpen`) runs too.
-//! Box Blur is the premultiplied mean through `sampling_box::box_sum` (the whole-plane wrapper of
+//! Box Blur is the premultiplied mean through `sampling_box.box_sum` (the whole-plane wrapper of
 //! the streamed `BoxRows`; it holds one channel's sum at a time,
 //! alpha first, and its plan is its own 24n stage + the ring + 2 BK — `BOX_BLUR_BYTES_PER_PIXEL`
 //! (the commit and first projection after it is charged by the host,

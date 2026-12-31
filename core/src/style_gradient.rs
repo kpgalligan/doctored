@@ -83,9 +83,14 @@
 //! `style_stroke_fill`. Diamond's described extent (`trunc`, as Radial)
 //! KEEPS: 108 of its 144 held-out rows meet 2 / 0.5, worst 8 / 2.26. The fit
 //! runner's docstring holds every table.
+//!
+//! The geometry, `t` and the ramps are Blood's (`blood/style_gradient.blood`); a fill, its stops and the field an effect
+//! attached are held here.
 
 use std::sync::Arc;
 
+use crate::blood;
+use crate::gradient_field::{self, ClassicBound};
 use crate::style::{GradientFill, GradientStyle};
 use crate::style_render::{unit_color, RenderContext, Shape};
 
@@ -101,17 +106,14 @@ pub(crate) struct BurstField {
     pub t: Arc<[u16]>,
 }
 
-impl BurstField {
-    /// `t` at layer pixel `(lx, ly)`, 0 off the grid.
-    fn at(&self, lx: i64, ly: i64) -> f32 {
-        let (x, y) = (lx - self.origin.0, ly - self.origin.1);
-        if x < 0 || y < 0 || x >= i64::from(self.w) || y >= i64::from(self.h) {
-            return 0.0;
-        }
-        self.t
-            .get(y as usize * self.w as usize + x as usize)
-            .map_or(0.0, |&v| f32::from(v) / 65535.0)
-    }
+/// A layer on its canvas, as Blood's `gradient_box` reads it; `bounds` only where `bounded` is 1.
+#[repr(C)]
+pub(crate) struct Placement {
+    bounds: [i64; 4],
+    bounded: u32,
+    layer: [u32; 2],
+    canvas: [u32; 2],
+    offset: [i32; 2],
 }
 
 /// The box a `GradientFill` spans, in LAYER coordinates `(x, y, w, h)`:
@@ -126,19 +128,86 @@ pub(crate) fn gradient_box(
     shape: &Shape,
     ctx: &RenderContext,
 ) -> (f32, f32, f32, f32) {
-    if fill.align_with_layer {
-        match shape.bounds {
-            Some((x0, y0, x1, y1)) => (x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32),
-            None => (0.0, 0.0, shape.lw as f32, shape.lh as f32),
+    let bounds = shape.bounds.unwrap_or_default();
+    let on = Placement {
+        bounds: bounds.into(),
+        bounded: shape.bounds.is_some().into(),
+        layer: [shape.lw, shape.lh],
+        canvas: ctx.canvas.into(),
+        offset: ctx.layer_offset.into(),
+    };
+    let mut out = [0.0; 4];
+    blood::gradient_box(fill.align_with_layer, &[on], &mut out);
+    out.into()
+}
+
+/// One stop as Blood reads it: [`crate::style::GradientStop`] with its colour in the caller's unit, up to four
+/// components.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct Stop {
+    position: f32,
+    opacity: f32,
+    midpoint: f32,
+    opacity_midpoint: f32,
+    color: [f32; 4],
+}
+
+impl Stop {
+    /// `fill`'s stop `i` with the colour `color`.
+    fn of<const N: usize>(fill: &GradientFill, i: usize, color: [f32; N]) -> Self {
+        const { assert!(N <= 4) };
+        let stop = &fill.stops[i];
+        let mut wide = [0.0; 4];
+        wide[..N].copy_from_slice(&color);
+        Stop {
+            position: stop.position,
+            opacity: stop.opacity,
+            midpoint: stop.midpoint,
+            opacity_midpoint: stop.opacity_midpoint,
+            color: wide,
         }
-    } else {
-        (
-            -(ctx.layer_offset.0 as f32),
-            -(ctx.layer_offset.1 as f32),
-            ctx.canvas.0 as f32,
-            ctx.canvas.1 as f32,
-        )
     }
+
+    /// Every stop of `fill`, its colour the authored one.
+    pub(crate) fn authored(fill: &GradientFill) -> Vec<Stop> {
+        let color = |i: usize| unit_color(fill.stops[i].color);
+        (0..fill.stops.len())
+            .map(|i| Stop::of(fill, i, color(i)))
+            .collect()
+    }
+}
+
+/// A sampler's numbers as Blood holds them (`blood/style_gradient.blood`'s `Sampler`).
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct Numbers {
+    style: u32,
+    reverse: u32,
+    dither: u32,
+    /// Where the Classic term runs (module doc, Smoothness): 0 `Unbounded`
+    /// from [`GradientSampler::new`], 1 `Bracket` through
+    /// [`GradientSampler::with_classic_bound`] on a Gradient Fill layer only.
+    bracket: u32,
+    /// Half a code of the depth the ink is resolved at: 255 from
+    /// [`GradientSampler::new`], 65535 through [`GradientSampler::with_dither_divisor`].
+    dither_divisor: f32,
+    smoothness: f32,
+    angle: f32,
+    sin_a: f32,
+    cos_a: f32,
+    cx: f32,
+    cy: f32,
+    line_extent: f32,
+    major: f32,
+    rcx: f32,
+    rcy: f32,
+    radial_extent: f32,
+    burst: u32,
+    field_w: u32,
+    field_h: u32,
+    pad: u32,
+    field_origin: [i64; 2],
 }
 
 /// A gradient fill over one box, with the per-box trigonometry done once:
@@ -147,74 +216,57 @@ pub(crate) fn gradient_box(
 #[derive(Clone)]
 pub(crate) struct GradientSampler {
     pub fill: GradientFill,
-    angle: f32,
-    sin_a: f32,
-    cos_a: f32,
-    cx: f32,
-    cy: f32,
-    /// Linear's and Reflected's extent (module doc): `min(bw / |cos a|, bh /
-    /// |sin a|) × scale`, a zero cosine or sine reading an infinite term.
-    line_extent: f32,
-    major: f32,
-    /// Radial's integer centre (module doc): `(bx + ⌊bw/2⌋, by + ⌊bh/2⌋)`.
-    rcx: f32,
-    rcy: f32,
-    /// Radial's extent (module doc, [`radial_extent`]), twice its radius.
-    radial_extent: f32,
+    numbers: Numbers,
     /// A Shape Burst stroke's or a gradient glow's field
     /// ([`Self::with_burst`]); `None` otherwise.
     burst: Option<Arc<BurstField>>,
-    /// `fill.dither` (module doc).
-    dither: bool,
-    /// Half a code of the depth the ink is resolved at: 255 from
-    /// [`Self::new`], 65535 through [`Self::with_dither_divisor`].
-    dither_divisor: f32,
-    /// Where the Classic term runs (module doc, Smoothness): `Unbounded`
-    /// from [`Self::new`], [`fill_bound`]'s through
-    /// [`Self::with_classic_bound`] on a Gradient Fill layer only.
-    bound: crate::gradient_field::ClassicBound,
 }
 
 impl GradientSampler {
     /// `fill` over the box `(bx, by, bw, bh)`.
     pub(crate) fn new(fill: &GradientFill, bx: f32, by: f32, bw: f32, bh: f32) -> Self {
-        let angle = fill.angle.to_radians();
-        let (sin_a, cos_a) = angle.sin_cos();
-        let scale = if fill.scale.is_finite() {
-            fill.scale.max(1e-6)
-        } else {
-            1.0
-        };
+        let mut numbers = Numbers::default();
+        blood::gradient_sampler(
+            fill.style as u32,
+            fill.angle,
+            fill.scale,
+            &[bx, by, bw, bh],
+            &mut numbers,
+        );
+        numbers.dither = fill.dither.into();
         GradientSampler {
             fill: fill.clone(),
-            angle,
-            sin_a,
-            cos_a,
-            cx: bx + bw / 2.0,
-            cy: by + bh / 2.0,
-            line_extent: (bw / cos_a.abs()).min(bh / sin_a.abs()) * scale,
-            major: bw.max(bh) * scale,
-            rcx: bx + (bw / 2.0).floor(),
-            rcy: by + (bh / 2.0).floor(),
-            radial_extent: radial_extent(fill.angle, bw, bh, scale),
+            numbers,
             burst: None,
-            dither: fill.dither,
-            dither_divisor: 255.0,
-            bound: crate::gradient_field::ClassicBound::Unbounded,
         }
+    }
+
+    /// The numbers under the fill as it stands, which a cached plane's re-stamp
+    /// replaces whole (`style_reuse::regraded`).
+    fn numbers(&self) -> [Numbers; 1] {
+        [Numbers {
+            style: self.fill.style as u32,
+            reverse: self.fill.reverse.into(),
+            smoothness: self.fill.smoothness,
+            ..self.numbers
+        }]
     }
 
     /// This sampler with its Classic term held by `bound` (module doc,
     /// Smoothness): the Gradient Fill layer's `artwork_render` and
     /// `cmyk_artwork_render` pass [`fill_bound`]'s, every other caller keeps
     /// [`Self::new`]'s `Unbounded`.
-    pub(crate) fn with_classic_bound(mut self, bound: crate::gradient_field::ClassicBound) -> Self {
-        self.bound = bound;
+    pub(crate) fn with_classic_bound(mut self, bound: ClassicBound) -> Self {
+        self.numbers.bracket = (bound == ClassicBound::Bracket).into();
         self
     }
 
     /// This sampler reading an effect's `field` (module doc).
     pub(crate) fn with_burst(mut self, field: Arc<BurstField>) -> Self {
+        self.numbers.burst = 1;
+        self.numbers.field_w = field.w;
+        self.numbers.field_h = field.h;
+        self.numbers.field_origin = field.origin.into();
         self.burst = Some(field);
         self
     }
@@ -228,7 +280,7 @@ impl GradientSampler {
     /// This sampler dithering by half a code of `divisor` (module doc): set
     /// where the ink is resolved, never stored in a cached plane.
     pub(crate) fn with_dither_divisor(mut self, divisor: f32) -> Self {
-        self.dither_divisor = divisor;
+        self.numbers.dither_divisor = divisor;
         self
     }
 
@@ -255,7 +307,7 @@ impl GradientSampler {
     /// scale)`. Linear, Reflected, Angle and Radial sample the pixel's
     /// top-left corner, `(x - 0.5, y - 0.5)` (module doc), `u` its projection:
     /// radial `2 |p - ci| / radial_extent` from the integer centre `ci`
-    /// ([`radial_extent`]); linear `0.5 + u / line_extent`; reflected
+    /// (Blood's `radial_extent`); linear `0.5 + u / line_extent`; reflected
     /// `|2u / line_extent|`; angle `((a - atan2(-(y - cy), x - cx)) mod 2pi)
     /// / 2pi`, clockwise on screen from `a`. So at angle 0 a linear gradient
     /// runs left to right, at 90 bottom to top (y-down).
@@ -263,68 +315,10 @@ impl GradientSampler {
     /// whatever the style; Shape Burst without one reads 0. Dither then adds its
     /// threshold (module doc). Clamped, then `1 - t` when `reverse`.
     pub(crate) fn t(&self, x: f32, y: f32) -> f32 {
-        let dx = x - self.cx;
-        let dy = y - self.cy;
-        let u = dx * self.cos_a - dy * self.sin_a;
-        let v = dx * self.sin_a + dy * self.cos_a;
-        // The top-left corner (module doc), for Linear, Reflected and Angle;
-        // Radial takes it from its own centre.
-        let (cdx, cdy) = (dx - 0.5, dy - 0.5);
-        let cu = cdx * self.cos_a - cdy * self.sin_a;
-        let t = match (&self.burst, self.fill.style) {
-            // An attached field wins whatever the style (a glow's gradient
-            // keeps the default Linear, `style_glow_gradient`).
-            (Some(field), _) => field.at(x.floor() as i64, y.floor() as i64),
-            (None, GradientStyle::Linear) => 0.5 + cu / self.line_extent,
-            (None, GradientStyle::Reflected) => (2.0 * cu / self.line_extent).abs(),
-            (None, GradientStyle::Radial) => {
-                // The corner from the INTEGER centre (module doc).
-                let (rx, ry) = (x - 0.5 - self.rcx, y - 0.5 - self.rcy);
-                2.0 * (rx * rx + ry * ry).sqrt() / self.radial_extent
-            }
-            (None, GradientStyle::Diamond) => 2.0 * (u.abs() + v.abs()) / self.major,
-            (None, GradientStyle::Angle) => {
-                let tau = std::f32::consts::TAU;
-                (self.angle - (-cdy).atan2(cdx)).rem_euclid(tau) / tau
-            }
-            (None, GradientStyle::ShapeBurst) => 0.0,
-        };
-        let t = if self.dither {
-            let threshold = crate::blend::dissolve_threshold(x.floor() as i64, y.floor() as i64);
-            t + (threshold - 0.5) / self.dither_divisor
-        } else {
-            t
-        };
-        let t = if t.is_finite() {
-            t.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        if self.fill.reverse {
-            1.0 - t
-        } else {
-            t
-        }
-    }
-}
-
-impl GradientSampler {
-    /// Whether this sampler's colour follows the Classic ramp (module doc):
-    /// with an attached field, a Shape Burst fill (a glow's field, style
-    /// Linear, stays linear); without one, a Linear, Angle, Reflected or
-    /// Radial fill. The field-less style list is `FieldStyle::classic`'s
-    /// (gradient_field.rs): change the two together.
-    fn classic(&self) -> bool {
-        if self.burst.is_some() {
-            return self.fill.style == GradientStyle::ShapeBurst;
-        }
-        matches!(
-            self.fill.style,
-            GradientStyle::Linear
-                | GradientStyle::Angle
-                | GradientStyle::Reflected
-                | GradientStyle::Radial
-        )
+        let field = self.burst.as_deref().map_or(&[][..], |field| &field.t);
+        let mut out = 0.0;
+        blood::gradient_t(&self.numbers(), field, x, y, &mut out);
+        out
     }
 
     /// The straight colour and opacity of this sampler's fill at `t`, stop
@@ -346,64 +340,37 @@ impl GradientSampler {
         t: f32,
         color_of: impl Fn(usize) -> [f32; N],
     ) -> ([f32; N], f32) {
-        if !self.classic() {
-            return gradient_color_with(&self.fill, t, color_of);
-        }
-        let stops = &self.fill.stops;
-        // The opacity alone: no colour component is read.
-        let (_, opacity) = gradient_color_with::<0>(&self.fill, t, |_| []);
-        let color = crate::gradient_field::smooth_color(
-            stops.len(),
-            t,
-            self.fill.smoothness,
-            self.bound,
-            |i| stops[i].position,
-            |i| stops[i].midpoint,
-            color_of,
-        );
-        (color, opacity)
+        shade(&self.fill, color_of, |stops, color, opacity| {
+            blood::gradient_sampler_color(&self.numbers(), stops, t, color, opacity);
+        })
     }
+}
+
+/// The colour and opacity `read` finds on `fill`'s stops, coloured by `color_of`, which is asked for each of them.
+fn shade<const N: usize>(
+    fill: &GradientFill,
+    color_of: impl Fn(usize) -> [f32; N],
+    read: impl FnOnce(&[Stop], &mut [f32], &mut f32),
+) -> ([f32; N], f32) {
+    let (mut color, mut opacity) = ([0.0; 4], 0.0);
+    let stop = |i| Stop::of(fill, i, color_of(i));
+    gradient_field::gathered(fill.stops.len(), Stop::default(), stop, |stops| {
+        read(stops, &mut color, &mut opacity);
+    });
+    (std::array::from_fn(|c| color[c]), opacity)
 }
 
 /// The Classic bound a Gradient Fill LAYER of `style` takes (module doc,
 /// Smoothness; `gradient_field`'s "The bracket bound"), the ONE home of the
 /// choice: `Bracket` for Linear, Radial, Angle and Reflected, `Unbounded` for
 /// Diamond (whose ramp stays linear) and the Shape Burst (a stroke's only).
-pub(crate) fn fill_bound(style: GradientStyle) -> crate::gradient_field::ClassicBound {
-    use crate::gradient_field::ClassicBound;
-    match style {
-        GradientStyle::Linear
-        | GradientStyle::Radial
-        | GradientStyle::Angle
-        | GradientStyle::Reflected => ClassicBound::Bracket,
-        GradientStyle::Diamond | GradientStyle::ShapeBurst => ClassicBound::Unbounded,
-    }
-}
-
-/// Radial's extent `E` over a `bw × bh` box at `angle_degrees` and `scale`
-/// (module doc): `2 hypot(trunc(R |cos a|), trunc(R |sin a|))`, `R = min(bw /
-/// |cos a|, bh / |sin a|) · scale / 2`, a term whose cosine or sine is within
-/// 1e-12 of zero dropped. Computed in f64, as the fit runner's `trunc_extent`
-/// judged it: the truncation is what moves a component that lands near an
-/// integer, so the box arithmetic must not round first. A box too small to
-/// hold one whole pixel of radius (`E` 0) reads 1e-6, so every pixel but the
-/// centre (at least one pixel from it) is the end colour, not a NaN or an
-/// infinity, which `t` reads as 0.
-fn radial_extent(angle_degrees: f32, bw: f32, bh: f32, scale: f32) -> f32 {
-    let a = f64::from(angle_degrees).to_radians();
-    let (ca, sa) = (a.cos().abs(), a.sin().abs());
-    let line = [(f64::from(bw), ca), (f64::from(bh), sa)]
-        .into_iter()
-        .filter(|&(_, c)| c > 1e-12)
-        .map(|(b, c)| b / c)
-        .fold(f64::INFINITY, f64::min)
-        * f64::from(scale);
-    let r = line / 2.0;
-    let e = 2.0 * (r * ca).trunc().hypot((r * sa).trunc());
-    if e.is_finite() && e > 0.0 {
-        e as f32
+pub(crate) fn fill_bound(style: GradientStyle) -> ClassicBound {
+    let mut bracket = false;
+    blood::gradient_fill_bound(style as u32, &mut bracket);
+    if bracket {
+        ClassicBound::Bracket
     } else {
-        1e-6
+        ClassicBound::Unbounded
     }
 }
 
@@ -422,30 +389,13 @@ pub(crate) fn gradient_color(fill: &GradientFill, t: f32) -> ([f32; 3], f32) {
 /// Photoshop, a 32-bit gradient interpolates between linear stops) and a
 /// CMYK document over its stops' INK, four components (#1,
 /// `cmyk_style_row`; take1's G-INK). Generic over the component count `N`;
-/// `N = 3` is the RGB arithmetic statement for statement. `color_of` is
-/// asked only for indices of `fill.stops`.
+/// `N = 3` is the RGB arithmetic statement for statement.
 pub(crate) fn gradient_color_with<const N: usize>(
     fill: &GradientFill,
     t: f32,
     color_of: impl Fn(usize) -> [f32; N],
 ) -> ([f32; N], f32) {
-    let stops = &fill.stops;
-    // The bracket is `gradient_field::segment`'s, the one search of a stops
-    // list; `(i, i, _)` is an end stop or NaN, returned untouched.
-    let Some((i, j, f)) = crate::gradient_field::segment(stops.len(), t, |i| stops[i].position)
-    else {
-        return ([0.0; N], 0.0);
-    };
-    let at = |i: usize| (color_of(i), stops[i].opacity);
-    if i == j {
-        return at(i);
-    }
-    let (ca, oa) = at(i);
-    let (cb, ob) = at(j);
-    let fc = crate::gradient_field::midpoint_fraction(f, stops[i].midpoint);
-    let fo = crate::gradient_field::midpoint_fraction(f, stops[i].opacity_midpoint);
-    (
-        std::array::from_fn(|c| ca[c] + (cb[c] - ca[c]) * fc),
-        oa + (ob - oa) * fo,
-    )
+    shade(fill, color_of, |stops, color, opacity| {
+        blood::gradient_color(stops, t, color, opacity);
+    })
 }

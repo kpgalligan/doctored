@@ -70,7 +70,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 157 are ported (fifteen
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 170 are ported (fifteen
 of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
 `stack_moments`, `matting_laplacian`, `matting_samples`, `puppet_cholesky`, `inpaint_exemplar`,
 `patchmatch_nnf`, `edge_trace_corridor`, `edge_trace_cost`, `artwork_pair_sweep` and `path_fit`, are Blood alone).
@@ -337,9 +337,31 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Time against Rust, best of 6: a shape's coverage 1.8 (71 ms for 300 curved subpaths on 1.5 megapixels), with held
   operations 2.0, a landmark region 1.35, a trace 0.95, a flattening 0.9, Warp Text's map 0.7, a hit 1.9 (14 µs). One
   crossing a pixel: a component window's index 5.6 ns against 0.4.
+- 3m, style planes: `style_plane_ops` (the rest), `style_aa_band`, `style_matte`, `style_noise`, `style_texture`,
+  `style_contour`, `style_gradient`, `style_glow_gradient`, `style_stroke_fill`, `style_blend_if`, `style_bevel_smooth`,
+  `style_bevel_chisel`, `style_inside_layer`. With them, `style_model`'s choices, which cross as their places.
+  Still Rust in them: the styles' types, JSON and defaults; the planes and box pairs' memory, whose allocation may fail; a
+  sampler's fill, stops and field; the sites the effects read (`NOISE_AFTER_CONTOUR` and the like); and the walk of the
+  shadow inside the layer, whose stack and ink are a document's.
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: an effect's matte is `style_matte.law_band`, then `law_matte` in the memory of a
+  `sampling_box::PairMemory`; a contour crosses as `ContourRecord`, a gradient as `Numbers` and `Stop`s
+  (`style_gradient.Sampler`); `style_bevel_chisel.CHISEL_SOFT_RATIO` goes home when the bevel is ported.
+  Tested: `core/tests/blood_style_{planes,gradient,bevel}.rs` in `suite_blood_2` (the law's matte, a curve's values and a
+  table's reading in binary64, every preset, Range and grain), `make gate`, and on the Release app the stacked
+  effects, style presets, Pattern Overlay, adjustment style, pass-through style, multichannel Blend If, gradient library,
+  Gradient Map, linear-light, regional style (13A-2b, 3b, 3b-ii, 3c, 4b-ii-b-2), regional plan, Define Pattern, layer comps,
+  12E-2b, path shape layer, Behind and Clear, document duplicate, mode loss, CMYK mode, structure, edit, plates, artwork and
+  adjust, Indexed, Bitmap, Grayscale and Lab drives (Lab without its fixture checks). Stroke fill, 10D Blend If, gradient
+  fill PSD, PSD exchange, Duotone and 11F (F36; its gates after that one pass) each fail at a check the all-Rust app fails
+  too, and the 10B external drive stops at its own fixtures' hashes, so the parity tests and the Rust suite cover those.
+  Time against Rust, best of 6 on 1.5 megapixels: the bevel's shading 0.95, a band, the matte and Soften 1.1 to 1.2, a
+  bevel's height, the Shape Burst, the cut and the facet 1.3 to 1.4, a glow's ramp 2.2, a contour's map 2.5 (0.7 ms),
+  noise 3.3 (1.8 ms), a mapped blur 3.2. One crossing a pixel until Phase 5: Blend If's weight 19 ns against 5, a gradient's
+  place 18 against 6 and its colour 26 against 4; until 3n, a texture's slope 13 against 2 and the gloss 12 against 2.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: style and the rest.
+- Next: the style effects and the rest.
 
 ## Open, upstream
 

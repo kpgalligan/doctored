@@ -3,6 +3,9 @@
 #![allow(clippy::duplicate_mod)]
 
 #[allow(dead_code)]
+#[path = "common/adjust_curves_oracle.rs"]
+mod adjust_curves_oracle;
+#[allow(dead_code)]
 #[path = "common/artwork_coverage_oracle.rs"]
 mod artwork_coverage_oracle;
 #[allow(dead_code)]
@@ -14,6 +17,24 @@ mod artwork_pair_sweep_oracle;
 #[allow(dead_code)]
 #[path = "common/artwork_window_oracle.rs"]
 mod artwork_window_oracle;
+#[allow(dead_code)]
+#[path = "common/blend_oracle.rs"]
+mod blend_oracle;
+#[allow(dead_code)]
+#[path = "common/doc_select_oracle.rs"]
+mod doc_select_oracle;
+#[allow(dead_code)]
+#[path = "common/filter_kernels_oracle.rs"]
+mod filter_kernels_oracle;
+#[allow(dead_code)]
+#[path = "common/gaussian_blur_filter_oracle.rs"]
+mod gaussian_blur_filter_oracle;
+#[allow(dead_code)]
+#[path = "common/gaussian_plane_oracle.rs"]
+mod gaussian_plane_oracle;
+#[allow(dead_code)]
+#[path = "common/gradient_field_oracle.rs"]
+mod gradient_field_oracle;
 #[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
@@ -51,8 +72,77 @@ mod path_inputs;
 #[path = "common/path_trace_oracle.rs"]
 mod path_trace_oracle;
 #[allow(dead_code)]
+#[path = "common/pattern_tile_oracle.rs"]
+mod pattern_tile_oracle;
+#[allow(dead_code)]
+#[path = "common/plane_blur_oracle.rs"]
+mod plane_blur_oracle;
+#[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
+#[allow(dead_code)]
+#[path = "common/rng_oracle.rs"]
+mod rng_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_box_oracle.rs"]
+mod sampling_box_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_gaussian_fast_oracle.rs"]
+mod sampling_gaussian_fast_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_gaussian_oracle.rs"]
+mod sampling_gaussian_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_oracle.rs"]
+mod sampling_oracle;
+#[allow(dead_code)]
+#[path = "common/sampling_walk_oracle.rs"]
+mod sampling_walk_oracle;
+#[allow(dead_code)]
+#[path = "common/style_aa_band_oracle.rs"]
+mod style_aa_band_oracle;
+#[allow(dead_code)]
+#[path = "common/style_bevel_chisel_oracle.rs"]
+mod style_bevel_chisel_oracle;
+#[allow(dead_code)]
+#[path = "common/style_bevel_smooth_oracle.rs"]
+mod style_bevel_smooth_oracle;
+#[allow(dead_code)]
+#[path = "common/style_blend_if_oracle.rs"]
+mod style_blend_if_oracle;
+#[allow(dead_code)]
+#[path = "common/style_contour_oracle.rs"]
+mod style_contour_oracle;
+#[allow(dead_code)]
+#[path = "common/style_glow_gradient_oracle.rs"]
+mod style_glow_gradient_oracle;
+#[allow(dead_code)]
+#[path = "common/style_gradient_oracle.rs"]
+mod style_gradient_oracle;
+#[allow(dead_code)]
+#[path = "common/style_inputs.rs"]
+mod style_inputs;
+#[allow(dead_code)]
+#[path = "common/style_inside_layer_oracle.rs"]
+mod style_inside_layer_oracle;
+#[allow(dead_code)]
+#[path = "common/style_matte_oracle.rs"]
+mod style_matte_oracle;
+#[allow(dead_code)]
+#[path = "common/style_noise_oracle.rs"]
+mod style_noise_oracle;
+#[allow(dead_code)]
+#[path = "common/style_plane_ops_oracle.rs"]
+mod style_plane_ops_oracle;
+#[allow(dead_code)]
+#[path = "common/style_stroke_distance_oracle.rs"]
+mod style_stroke_distance_oracle;
+#[allow(dead_code)]
+#[path = "common/style_stroke_fill_oracle.rs"]
+mod style_stroke_fill_oracle;
+#[allow(dead_code)]
+#[path = "common/style_texture_oracle.rs"]
+mod style_texture_oracle;
 #[allow(dead_code)]
 #[path = "common/vector_mask_combine_oracle.rs"]
 mod vector_mask_combine_oracle;
@@ -65,3 +155,9 @@ mod blood_outlines;
 mod blood_path_trace;
 #[path = "blood_paths.rs"]
 mod blood_paths;
+#[path = "blood_style_bevel.rs"]
+mod blood_style_bevel;
+#[path = "blood_style_gradient.rs"]
+mod blood_style_gradient;
+#[path = "blood_style_planes.rs"]
+mod blood_style_planes;

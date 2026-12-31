@@ -1,0 +1,171 @@
+// The Bevel & Emboss Texture, ported from `core/src/style_texture.rs`, whose module doc has the heights, the slopes, the
+// law and how they were measured.
+namespace doctored.style_texture
+
+/// The texture's slope gain per unit of `t` (module doc): the REFIT's G,
+/// fitted on take 2's tx_s100 over the grid −50..50 step 0.01. Negative:
+/// Photoshop raises the dark texels.
+const TEXTURE_GAIN: f32 = -16.1f32
+
+/// The texture's central-difference half-width in px (module doc): ONE.
+/// Take 2's seams (the tile's wrap) read on exactly the two pixels a
+/// one-pixel stencil straddles, where the bevel's own `round(size / 8)`
+/// would spread them over four. `core/src/style_texture.rs` has the same number.
+pub const TEXTURE_STENCIL: i64 = 1
+
+/// The textured bevel's law (module doc): false is the REFIT's NORMALIZED
+/// (the lit side over its headroom `1 − lz`, the unlit side over `lz`),
+/// true is DOUBLE, `2 (n·L − lz)`, which equals it at altitude 30; take 3's
+/// altitude-60 row chose NORMALIZED.
+const TEXTURE_SHADE_DOUBLE: bool = false
+
+/// Whether the gain also scales with the bevel's Depth (module doc: take 3's
+/// COUPLING BOTH).
+const TEXTURE_BY_DEPTH: bool = true
+
+/// Whether the gain also scales with the bevel's Size / 16 (module doc: take
+/// 3's COUPLING BOTH; the REFIT's G was fitted at size 16).
+const TEXTURE_BY_SIZE: bool = true
+
+/// `t` in 0..=1 per plane pixel of a `w` x `h` plane, in `out`, whose pixel (0, 0) is
+/// LAYER pixel `origin`: the Gray luminosity of the straight RGB of `level` (its texels `px`)
+/// times its alpha at layer (x + origin[0], y + origin[1]) (module doc). Polls
+/// `job` once per row.
+@overflow(wrap)
+pub fn texture_heights(
+    level: doctored.pattern_tile.Placed,
+    px: [f32],
+    w: u32,
+    h: u32,
+    origin: [i64; 2],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let across = w.to_u64()
+    for y in 0..h.to_u64() {
+        job.check()?
+        let ly = (y.to_i64() + origin[1]).to_f64()
+        for x in 0..across {
+            let lx = (x.to_i64() + origin[0]).to_f64()
+            let p = doctored.pattern_tile.sample(level, px, 4, lx, ly)
+            out[y * across + x] = doctored.blend.lum([p[0], p[1], p[2]]) * p[3]
+        }
+    }
+}
+
+/// `t` multiplied in place by `mask / 255` (module doc: the coverage, or the
+/// bevel's height under `TEXTURE_MASK_HEIGHT`). The caller owns `t`.
+pub fn mask_heights(mut t: [f32], mask: [u8]) {
+    for i in 0..std.num.min(t.len(), mask.len()) { t[i] *= mask[i].to_f32() / 255.0 }
+}
+
+/// The texture's slope gain (module doc): G · `depth` · (−1 when `invert`)
+/// · (`bevel_depth` when `TEXTURE_BY_DEPTH`) · (`size` / 16 when
+/// `TEXTURE_BY_SIZE`).
+pub fn texture_gain(depth: f32, invert: bool, bevel_depth: f32, size: f32) -> f32 {
+    let gain = TEXTURE_GAIN * depth
+    if invert { gain = -gain }
+    if TEXTURE_BY_DEPTH { gain *= bevel_depth }
+    if TEXTURE_BY_SIZE { gain *= size / 16.0 }
+    gain
+}
+
+/// The `w` x `h` plane `t` at (x, y), the read clamped to the plane.
+@inline(always)
+pub fn clamped(t: [f32], w: i64, h: i64, x: i64, y: i64) -> f32 {
+    t[(std.num.clamp(y, 0, h - 1) * w + std.num.clamp(x, 0, w - 1)).to_u64()]
+}
+
+/// `(gain (t[x+k] − t[x−k]) / 2k, gain (t[y+k] − t[y−k]) / 2k)` at plane
+/// pixel (x, y) of the `w` x `h` plane `t`, reads clamped to the plane (`k`
+/// at least 1).
+@inline(always)
+pub fn texture_slope(t: [f32], size: [u32; 2], x: i64, y: i64, k: i64, gain: f32) -> [f32; 2] {
+    let w = size[0].to_i64()
+    let h = size[1].to_i64()
+    if w == 0 || h == 0 || t.len() != size[0].to_u64() * size[1].to_u64() { return [0.0, 0.0] }
+    let step = std.num.max(k, 1)
+    let scale = gain / (2 * step).to_f32()
+    [
+        (clamped(t, w, h, x + step, y) - clamped(t, w, h, x - step, y)) * scale,
+        (clamped(t, w, h, x, y + step) - clamped(t, w, h, x, y - step)) * scale,
+    ]
+}
+
+/// The textured bevel's signed shading for slopes (`hx`, `hy`) under the
+/// light `[lx, ly, lz]` (`TEXTURE_SHADE_DOUBLE`; module doc). A light with no
+/// height (`lz` 0) or straight overhead (`lz` 1) leaves the side it cannot
+/// reach at 0 rather than dividing by zero.
+@inline(always)
+pub fn shade(hx: f32, hy: f32, light: [f32; 3]) -> f32 {
+    let lx = light[0]
+    let ly = light[1]
+    let lz = light[2]
+    let inv_len = 1.0 / (1.0 + hx * hx + hy * hy).sqrt()
+    let nl = (-hx * lx - hy * ly + lz) * inv_len
+    if TEXTURE_SHADE_DOUBLE {
+        2.0 * (nl - lz)
+    } else if nl >= lz {
+        if lz < 1.0 { (nl - lz) / (1.0 - lz) } else { 0.0 }
+    } else if lz > 0.0 {
+        (nl - lz) / lz
+    } else {
+        0.0
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_texture.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_texture_heights")
+pub fn export_heights(
+    level: [doctored.pattern_tile.Placed],
+    px: [f32],
+    w: u32,
+    h: u32,
+    x: i64,
+    y: i64,
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        texture_heights(level[0], px, w, h, [x, y], mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_mask_heights")
+pub fn export_mask_heights(mut t: [f32], mask: [u8]) -> i32 {
+    mask_heights(mut t, mask)
+    1
+}
+
+@export("drb_texture_gain")
+pub fn export_gain(depth: f32, invert: bool, bevel_depth: f32, size: f32, mut out: f32) -> i32 {
+    out = texture_gain(depth, invert, bevel_depth, size)
+    1
+}
+
+@export("drb_texture_slope")
+pub fn export_slope(
+    t: [f32],
+    w: u32,
+    h: u32,
+    x: i64,
+    y: i64,
+    k: i64,
+    gain: f32,
+    mut out: [f32],
+) -> i32 {
+    let slope = texture_slope(t, [w, h], x, y, k, gain)
+    out[0] = slope[0]
+    out[1] = slope[1]
+    1
+}
+
+@export("drb_texture_shade")
+pub fn export_shade(hx: f32, hy: f32, light: [f32], mut out: f32) -> i32 {
+    out = shade(hx, hy, [light[0], light[1], light[2]])
+    1
+}

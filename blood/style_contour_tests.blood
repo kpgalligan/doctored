@@ -1,0 +1,42 @@
+// The contours' tables where a curve is known without a picture.
+namespace doctored.style_contour
+
+fn through(points: [[f32; 2]]) -> Contour {
+    let none = ContourPoint { x: 0.0, y: 0.0, corner: 0 }
+    let held: [ContourPoint; 16] = [
+        none, none, none, none, none, none, none, none, none, none, none, none, none, none, none, none,
+    ]
+    for i in 0..points.len() { held[i] = ContourPoint { x: points[i][0], y: points[i][1], corner: 0 } }
+    Contour { preset: CUSTOM, count: points.len().to_u32(), points: held }
+}
+
+test "a straight curve is no table" {
+    let ends: [[f32; 2]; 2] = [[0.0, 0.0], [255.0, 255.0]]
+    assert effect_lut(through(ends), .None).is_none()
+    assert effect_lut(through(ends), .Some(0.5)).is_none()
+}
+
+test "a falling line inverts, and a cap holds it down where the plane is faint" {
+    let ends: [[f32; 2]; 2] = [[0.0, 255.0], [255.0, 0.0]]
+    let lut = effect_lut(through(ends), .None)
+    assert lut.is_some()
+    if lut is .Some(table) {
+        assert table[0] == 255
+        assert table[255] == 0
+        assert table[100] == 155
+    }
+    let capped = below_lut(through(ends), .None, 2.0)
+    assert capped.is_some()
+    if capped is .Some(table) {
+        assert table[0] == 0
+        assert table[10] == 20
+        assert table[200] == 55
+    }
+}
+
+test "a table is read between its codes" {
+    let lut = below_cap_table(.None, 2.0)
+    assert read_lut(lut, 10.5) == 21.0
+    assert read_lut(lut, 1000.0) == 255.0
+    assert read_lut(lut, std.f64.NAN) == 0.0
+}

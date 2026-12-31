@@ -19,7 +19,7 @@
 //!
 //! The slope of `t` is the central difference over ONE pixel
 //! ([`TEXTURE_STENCIL`]), `gain (t[x+1] − t[x−1]) / 2` and the same in y,
-//! with `gain` = [`TEXTURE_GAIN`] × Depth (1 = +100 %) × −1 for Invert × the
+//! with `gain` = `TEXTURE_GAIN` × Depth (1 = +100 %) × −1 for Invert × the
 //! bevel's Depth × its Size / 16 ([`texture_gain`]); it is ADDED to the
 //! bevel's own slope. While the
 //! texture is on, the bevel shades with the NORMALIZED law: `nl = n·L`, `d =
@@ -49,7 +49,7 @@
 //! verdict MISSES)
 //!
 //! - COUPLING BOTH met: the gain scales with the bevel's Depth
-//!   ([`TEXTURE_BY_DEPTH`]) and its Size / 16 ([`TEXTURE_BY_SIZE`]): size 8,
+//!   (`TEXTURE_BY_DEPTH`) and its Size / 16 (`TEXTURE_BY_SIZE`): size 8,
 //!   size 32, bevel depth 300 % and texture depth 300 % within 2 codes max,
 //!   0.36 to 0.93 mean (NONE 41.7, DEPTH 23.6, SIZE 41.7).
 //! - MASK missed under both rules on Outer Bevel, Emboss and Pillow Emboss,
@@ -63,35 +63,18 @@
 //! Every renderer (8, 16 and 32 bits, CMYK) consumes the bevel's u8 planes,
 //! so the texture is one implementation at every depth. Its sampler polls
 //! nothing; [`texture_heights_with_job`] polls `job` once per row.
+//!
+//! The heights, the gain, the slopes and the shading are Blood's (`blood/style_texture.blood`).
 
-use crate::blend::lum;
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::pattern_tile::PatternSampler;
-
-/// The texture's slope gain per unit of `t` (module doc): the REFIT's G,
-/// fitted on take 2's tx_s100 over the grid −50..50 step 0.01. Negative:
-/// Photoshop raises the dark texels.
-pub(crate) const TEXTURE_GAIN: f32 = -16.1;
 
 /// The texture's central-difference half-width in px (module doc): ONE.
 /// Take 2's seams (the tile's wrap) read on exactly the two pixels a
 /// one-pixel stencil straddles, where the bevel's own `round(size / 8)`
-/// would spread them over four.
+/// would spread them over four. `blood/style_texture.blood` has the same number.
 pub(crate) const TEXTURE_STENCIL: i64 = 1;
-
-/// The textured bevel's law (module doc): false is the REFIT's NORMALIZED
-/// (the lit side over its headroom `1 − lz`, the unlit side over `lz`),
-/// true is DOUBLE, `2 (n·L − lz)`, which equals it at altitude 30; take 3's
-/// altitude-60 row chose NORMALIZED.
-pub(crate) const TEXTURE_SHADE_DOUBLE: bool = false;
-
-/// Whether the gain also scales with the bevel's Depth (module doc: take 3's
-/// COUPLING BOTH).
-pub(crate) const TEXTURE_BY_DEPTH: bool = true;
-
-/// Whether the gain also scales with the bevel's Size / 16 (module doc: take
-/// 3's COUPLING BOTH; the REFIT's G was fitted at size 16).
-pub(crate) const TEXTURE_BY_SIZE: bool = true;
 
 /// Whether the texture is masked by the bevel's height / 255 instead of the
 /// shape's coverage / 255 (module doc: take 3's MASK, the smaller miss).
@@ -108,40 +91,29 @@ pub(crate) fn texture_heights_with_job(
     origin: (i64, i64),
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    let mut out = Vec::with_capacity(w as usize * h as usize);
-    for y in 0..i64::from(h) {
-        job.check()?;
-        for x in 0..i64::from(w) {
-            let p = sampler.at(x + origin.0, y + origin.1);
-            out.push(lum([p[0], p[1], p[2]]) * p[3]);
-        }
-    }
+    let mut out = vec![0.0; w as usize * h as usize];
+    let (placed, (x, y)) = ([sampler.placed()], origin);
+    let texels = sampler.level.premultiplied.as_flattened();
+    let host = blood::host(&job);
+    blood::finished(blood::texture_heights(
+        &placed, texels, w, h, x, y, &mut out, host,
+    ))?;
     Ok(out)
 }
 
 /// `t` multiplied in place by `mask / 255` (module doc: the coverage, or the
 /// bevel's height under [`TEXTURE_MASK_HEIGHT`]). The caller owns `t`.
 pub(crate) fn mask_heights(t: &mut [f32], mask: &[u8]) {
-    for (v, &m) in t.iter_mut().zip(mask) {
-        *v *= f32::from(m) / 255.0;
-    }
+    blood::mask_heights(t, mask);
 }
 
 /// The texture's slope gain (module doc): G · `depth` · (−1 when `invert`)
-/// · (`bevel_depth` when [`TEXTURE_BY_DEPTH`]) · (`size` / 16 when
-/// [`TEXTURE_BY_SIZE`]).
+/// · (`bevel_depth` when `TEXTURE_BY_DEPTH`) · (`size` / 16 when
+/// `TEXTURE_BY_SIZE`).
 pub(crate) fn texture_gain(depth: f32, invert: bool, bevel_depth: f32, size: f32) -> f32 {
-    let mut gain = TEXTURE_GAIN * depth;
-    if invert {
-        gain = -gain;
-    }
-    if TEXTURE_BY_DEPTH {
-        gain *= bevel_depth;
-    }
-    if TEXTURE_BY_SIZE {
-        gain *= size / 16.0;
-    }
-    gain
+    let mut out = 0.0;
+    blood::texture_gain(depth, invert, bevel_depth, size, &mut out);
+    out
 }
 
 /// `(gain (t[x+k] − t[x−k]) / 2k, gain (t[y+k] − t[y−k]) / 2k)` at plane
@@ -156,41 +128,17 @@ pub(crate) fn texture_slope(
     k: i64,
     gain: f32,
 ) -> (f32, f32) {
-    let (wi, hi) = (i64::from(w), i64::from(h));
-    if wi == 0 || hi == 0 || t.len() != w as usize * h as usize {
-        return (0.0, 0.0);
-    }
-    let k = k.max(1);
-    let at = |x: i64, y: i64| -> f32 {
-        let (x, y) = (x.clamp(0, wi - 1), y.clamp(0, hi - 1));
-        t[(y * wi + x) as usize]
-    };
-    let scale = gain / (2 * k) as f32;
-    (
-        (at(x + k, y) - at(x - k, y)) * scale,
-        (at(x, y + k) - at(x, y - k)) * scale,
-    )
+    let mut out = [0.0; 2];
+    blood::texture_slope(t, w, h, x, y, k, gain, &mut out);
+    out.into()
 }
 
 /// The textured bevel's signed shading for slopes (`hx`, `hy`) under the
-/// light `(lx, ly, lz)` ([`TEXTURE_SHADE_DOUBLE`]; module doc). A light with no
+/// light `(lx, ly, lz)` (`TEXTURE_SHADE_DOUBLE`; module doc). A light with no
 /// height (`lz` 0) or straight overhead (`lz` 1) leaves the side it cannot
 /// reach at 0 rather than dividing by zero.
 pub(crate) fn shade(hx: f32, hy: f32, light: (f32, f32, f32)) -> f32 {
-    let (lx, ly, lz) = light;
-    let inv_len = 1.0 / (1.0 + hx * hx + hy * hy).sqrt();
-    let nl = (-hx * lx - hy * ly + lz) * inv_len;
-    if TEXTURE_SHADE_DOUBLE {
-        2.0 * (nl - lz)
-    } else if nl >= lz {
-        if lz < 1.0 {
-            (nl - lz) / (1.0 - lz)
-        } else {
-            0.0
-        }
-    } else if lz > 0.0 {
-        (nl - lz) / lz
-    } else {
-        0.0
-    }
+    let mut out = 0.0;
+    blood::texture_shade(hx, hy, &<[f32; 3]>::from(light), &mut out);
+    out
 }

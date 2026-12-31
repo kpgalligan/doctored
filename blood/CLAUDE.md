@@ -94,6 +94,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   bits do, and a distance that is only compared never shows them, so the test reads them directly
   (`drb_vignette_objective`, `drb_feature_distance`, `drb_focus_area_numbers`), as it reads a search's whole state where
   the order of its visits decides a tie (`graph_cut`'s nodes).
+- **A plain choice** (a bevel's style, a gradient's) crosses as its place in the Rust enum, `style as u32`, and Blood reads it
+  back with the enum's `from_code` (`style_model.blood`): the two declarations keep one order, and a test runs every value.
+  A document's optional number whose NaN already reads as none crosses as NaN (`style_contour`'s Range).
 - **A module's `//!` doc stays with the Rust module** while that exists; item docs and the comments in
   the code move to Blood. A Rust module only Blood would call is removed, its doc moving too, with
   its lines in `core/MODULES.md` and `KERNEL_MODULES`.

@@ -60,7 +60,7 @@
 //! # Numerics
 //!
 //! - [`Matte::split`] is `spread_split`'s dilation and its sigma times `2 ·
-//!   ratio`: at ratio 1/2 ([`TODAY`]) it IS `spread_split`, and `2 · 0.4` is
+//!   ratio`: at ratio 1/2 (`TODAY_RATIO`) it IS `spread_split`, and `2 · 0.4` is
 //!   the outer glow's former `2 / 2.5` in f32 exactly, so the glow renders
 //!   byte for byte as it did.
 //! - [`Matte::blur_with_job`] at `MatteRange::None` and γ 1 is
@@ -77,17 +77,21 @@
 //! - `MatteRange::Scale` is `min(1, a / 0.5)` (the fit's `Rscale`; its
 //!   `Rshift` shipped for no effect, so it has no variant); γ is `a^γ` after
 //!   the range.
+//!
+//! The law, the members and their arithmetic are Blood's (`blood/style_matte.blood`); the memory of the box pair and of
+//! the f32 blur, whose allocation may fail, is lent from here.
 
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::sampling_box::box_pair;
-use crate::style_aa_band::{aa_band_with_job, has_partial};
-use crate::style_plane_ops::{blur_plane_with_job, dilate_plane_with_job, spread_split};
+use crate::sampling_box::{self, PairMemory};
 
 /// Whether the law runs (module doc): Size·(1 − Choke) > 0, read
 /// as `spread_split`'s sigma, so a non-finite or negative size or choke is
 /// sanitized exactly as today's kernel sanitizes it.
 pub(crate) fn law_applies(size: f32, choke: f32) -> bool {
-    spread_split(size, choke).1 > 0.0
+    let mut out = false;
+    blood::law_applies(size, choke, &mut out);
+    out
 }
 
 /// The law's `(n, w)` (module doc; the runner's `law_split`): `S = max(1,
@@ -99,26 +103,18 @@ pub(crate) fn law_applies(size: f32, choke: f32) -> bool {
 /// without the snap `10 × 0.7` would round to 6 where the runner's decimal
 /// 0.7 rounds to 7.
 pub(crate) fn law_split(size: f32, choke: f32) -> (u32, u32) {
-    let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
-    let p = if choke.is_finite() {
-        choke.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let s = (f64::from(size) + 0.5).floor().max(1.0);
-    let snap = |v: f64| (v * 1e6).round() / 1e6;
-    let n = (snap(s * f64::from(p)) + 0.5).floor().min(s);
-    let w = s - n;
-    let w = if w == 1.0 { 2.0 } else { w };
-    (n as u32, w as u32)
+    let (mut n, mut width) = (0, 0);
+    blood::law_split(size, choke, &mut n, &mut width);
+    (n, width)
 }
 
 /// How far the law reads or writes from any pixel (`style_effects::reach`):
 /// the band's `n` px plus one for its anti-aliased edge, plus the box pair's
 /// half-width `w − 1`.
 pub(crate) fn law_reach(size: f32, choke: f32) -> u32 {
-    let (n, w) = law_split(size, choke);
-    n.saturating_add(1).saturating_add(w.saturating_sub(1))
+    let mut out = 0;
+    blood::law_reach(size, choke, &mut out);
+    out
 }
 
 /// Which contour the law's band is measured from (module doc).
@@ -147,31 +143,40 @@ pub(crate) fn law_matte_with_job(
     job: JobContext<'_>,
 ) -> Result<Vec<f64>, String> {
     let (n, width) = law_split(size, spread);
-    job.check()?;
-    let grown = if band == LawBand::AntiAliased && has_partial(u) {
-        aa_band_with_job(u, w, h, n as f32, job)?.joined()
-    } else {
-        let mut grown = u.to_vec();
-        dilate_plane_with_job(&mut grown, w, h, n as f32, job)?;
-        grown
-    };
-    job.check()?;
-    if width > 0 {
-        box_pair(
-            |i| f64::from(grown[i]) / 255.0,
-            w as usize,
-            h as usize,
-            width,
-            job,
-        )
-    } else {
-        Ok(grown.iter().map(|&v| f64::from(v) / 255.0).collect())
+    let host = blood::host(&job);
+    let binarized = band == LawBand::Binarized;
+    let mut grown = vec![0; u.len()];
+    blood::finished(blood::law_band(u, w, h, n, binarized, &mut grown, host))?;
+    let mut memory = PairMemory::new(w as usize, h as usize, width)?;
+    if width == 0 {
+        memory.out = vec![0.0; u.len()];
     }
+    sampling_box::checked(blood::law_matte(
+        &grown,
+        w,
+        h,
+        width,
+        &mut memory.ring,
+        &mut memory.column,
+        &mut memory.pass,
+        &mut memory.out,
+        host,
+    ))?;
+    Ok(memory.out)
+}
+
+/// [`law_byte`] of each value.
+pub(crate) fn law_bytes(m: &[f64]) -> Vec<u8> {
+    let mut out = vec![0; m.len()];
+    blood::law_bytes(m, &mut out);
+    out
 }
 
 /// The law's one rounding of a unit value to a byte, `floor(255·v + 1/2)`.
 pub(crate) fn law_byte(v: f64) -> u8 {
-    (255.0 * v + 0.5).floor().clamp(0.0, 255.0) as u8
+    let mut out = [0];
+    blood::law_bytes(&[v], &mut out);
+    out[0]
 }
 
 /// The map a member applies to its blurred plane (module doc).
@@ -190,13 +195,6 @@ pub(crate) struct Matte {
     pub(crate) gamma: f32,
 }
 
-/// `sigma_for_size`'s member: sigma `size · (1 − spread) / 2`, no map.
-pub(crate) const TODAY: Matte = Matte {
-    ratio: 0.5,
-    range: MatteRange::None,
-    gamma: 1.0,
-};
-
 /// The outer glow's member, `Mdilate · 1/2.5 · Rscale` (module doc).
 pub(crate) const OUTER_GLOW: Matte = Matte {
     ratio: 0.4,
@@ -205,13 +203,20 @@ pub(crate) const OUTER_GLOW: Matte = Matte {
 };
 
 impl Matte {
+    /// A member crosses as its ratio, whether its range is Scale, and its γ.
+    fn code(&self) -> (f32, bool, f32) {
+        (self.ratio, self.range == MatteRange::Scale, self.gamma)
+    }
+
     /// `(dilate_px, sigma)`: `spread_split`'s dilation and its sigma times
-    /// `ratio / TODAY.ratio`, i.e. `2 · ratio` exactly (module doc). The ONE
+    /// `ratio / TODAY_RATIO`, i.e. `2 · ratio` exactly (module doc). The ONE
     /// place an effect's blur is sized: its render, `Effect::reach` and the
     /// typed scratch plan's `blur_sigma` read it.
     pub(crate) fn split(&self, size: f32, spread: f32) -> (f32, f32) {
-        let (dilate, sigma) = spread_split(size, spread);
-        (dilate, sigma * (self.ratio / TODAY.ratio))
+        let (ratio, scaled, gamma) = self.code();
+        let (mut dilate, mut sigma) = (0.0, 0.0);
+        blood::matte_split(ratio, scaled, gamma, size, spread, &mut dilate, &mut sigma);
+        (dilate, sigma)
     }
 
     /// The blur at `sigma` and this member's map (module doc): the byte
@@ -226,52 +231,18 @@ impl Matte {
         sigma: f32,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        if self.range == MatteRange::None && self.gamma == 1.0 {
-            return blur_plane_with_job(plane, w, h, sigma, job);
-        }
-        if sigma.is_nan() || sigma <= 0.0 {
-            for chunk in plane.chunks_mut(4096) {
-                job.check()?;
-                for c in chunk {
-                    *c = self.code(f32::from(*c) / 255.0);
-                }
-            }
-            return Ok(());
-        }
+        let (ratio, scaled, gamma) = self.code();
+        let mut len = 0;
+        blood::matte_field_len(ratio, scaled, gamma, sigma, plane.len(), &mut len);
         // One exact, fallible allocation: the plan charges one f32 plane.
         let mut field: Vec<f32> = Vec::new();
         field
-            .try_reserve_exact(plane.len())
+            .try_reserve_exact(len)
             .map_err(|_| "could not allocate effect blur field".to_string())?;
-        for chunk in plane.chunks(4096) {
-            job.check()?;
-            field.extend(chunk.iter().map(|&c| f32::from(c) / 255.0));
-        }
-        crate::plane_blur::floats(&mut field, w, h, sigma, job)?;
-        for (out, values) in plane.chunks_mut(4096).zip(field.chunks(4096)) {
-            job.check()?;
-            for (c, &v) in out.iter_mut().zip(values) {
-                *c = self.code(v);
-            }
-        }
-        Ok(())
-    }
-
-    /// The range, then γ, on one unit value.
-    fn map(&self, v: f32) -> f32 {
-        let v = match self.range {
-            MatteRange::None => v,
-            MatteRange::Scale => (v / 0.5).min(1.0),
-        };
-        if self.gamma == 1.0 {
-            v
-        } else {
-            v.max(0.0).powf(self.gamma)
-        }
-    }
-
-    /// `round(255 · map(v))` as a byte: the one rounding.
-    fn code(&self, v: f32) -> u8 {
-        (255.0 * self.map(v)).round().clamp(0.0, 255.0) as u8
+        field.resize(len, 0.0);
+        let host = blood::host(&job);
+        blood::finished(blood::matte_blur(
+            ratio, scaled, gamma, plane, w, h, sigma, &mut field, host,
+        ))
     }
 }

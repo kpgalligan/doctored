@@ -1,5 +1,5 @@
-// The numbers a blur of a given sigma runs at, ported from `core/src/style_plane_ops.rs`, whose module
-// doc derives them, and the product of two planes; the other plane operations there are unported.
+// The layer-style plane primitives and their numbers, ported from `core/src/style_plane_ops.rs`, whose module
+// doc derives them. The one blur is `plane_blur.bytes`. Each works in place or into a plane its caller lends.
 namespace doctored.style_plane_ops
 
 /// The blur sigma of a layer-style size of `size_px`: the crate's one sizing rule.
@@ -36,6 +36,97 @@ pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
     doctored.float.max32(sigma * sigma - k * k / 3.0, 0.0).sqrt() / k
 }
 
+/// How far, in px, `plane_blur.bytes` at `sigma` reads or writes from any pixel
+/// (module doc). 0 for no blur.
+@overflow(wrap)
+pub fn blur_reach(sigma: f32) -> u32 {
+    if !(sigma > 0.0) { return 0 }
+    let f = downsample_factor(sigma)
+    if f == 1 {
+        feather_radius(sigma).ceil().to_u32() + 1
+    } else {
+        f * (feather_radius(reduced_sigma(sigma, f)).ceil().to_u32() + 1 + 2)
+    }
+}
+
+/// What `spread_split` answers.
+@derive(Copy)
+pub struct Spread {
+    pub dilate: f32
+    pub sigma: f32
+}
+
+/// Splits a size and its spread/choke fraction into `(dilate_px, sigma)`:
+/// dilate by `size * spread`, then blur by `size * (1 - spread)`.
+pub fn spread_split(size: f32, spread: f32) -> Spread {
+    let px: f32 = if size.is_finite() { doctored.float.max32(size, 0.0) } else { 0.0 }
+    let share: f32 = if spread.is_finite() { std.f32.clamp(spread, 0.0, 1.0) } else { 0.0 }
+    Spread { dilate: px * share, sigma: sigma_for_size(px * (1.0 - share)) }
+}
+
+/// The integer offset a shadow at `angle_deg` and `distance` lands at:
+/// `(round(-d cos a), round(+d sin a))` in y-down pixel space, so 120°
+/// (the default light, upper-left) casts down-right. Rounded to
+/// whole pixels — planes are shifted, never resampled. The products are
+/// snapped to a millionth before rounding: the trig identities produce
+/// exact halves (`cos 120° = -1/2`, so distance 3 at 120° is 1.5 px) that
+/// `cos` returns a few ulps off, and without the snap the same style
+/// could land a pixel apart between platforms.
+pub fn light_offset(angle_deg: f32, distance: f32) -> [i32; 2] needs { doctored.libm.Libm } {
+    if !angle_deg.is_finite() || !distance.is_finite() { return [0, 0] }
+    let a = doctored.libm.Libm.sin_cos(doctored.float.radians64(angle_deg.to_f64()))
+    let d = distance.to_f64()
+    [whole_pixels(-d * a.cos), whole_pixels(d * a.sin)]
+}
+
+/// `v` snapped to a millionth, then rounded.
+fn whole_pixels(v: f64) -> i32 { ((v * 1e6).round() / 1e6).round().to_i32() }
+
+/// Whether a plane of `len` samples is `w × h` and not empty.
+fn is_plane(len: u64, w: u32, h: u32) -> bool {
+    w != 0 && h != 0 && len == w.to_u64() * h.to_u64()
+}
+
+/// Dilates a plane by `px` (`grow_mask`'s bytes; no-op at `px <= 0`),
+/// polling `job` inside the distance transform and every 4096 cells of the
+/// mapping (Phase 13A-5b-i): `grow_mask`'s no-op guard, then
+/// `offset_contour` with the job.
+pub fn dilate_plane(mut plane: [u8], w: u32, h: u32, px: f32, job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    if !px.is_finite() || !(px > 0.0) || !is_plane(plane.len(), w, h) { return }
+    let field: Vec<f32> = Vec.filled(plane.len(), 0.0)
+    doctored.doc_select.offset_contour(mut plane, w.to_u64(), h.to_u64(), px, mut field, job)?
+}
+
+/// Erodes a plane by `px` (`shrink_mask`'s bytes; no-op at `px <= 0`),
+/// polling `job` — `shrink_mask`'s guard, then the contour offset inward
+/// (see `dilate_plane`).
+pub fn erode_plane(mut plane: [u8], w: u32, h: u32, px: f32, job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    if !px.is_finite() || !(px > 0.0) || !is_plane(plane.len(), w, h) { return }
+    let field: Vec<f32> = Vec.filled(plane.len(), 0.0)
+    doctored.doc_select.offset_contour(mut plane, w.to_u64(), h.to_u64(), -px, mut field, job)?
+}
+
+/// `out(x, y) = plane(x - dx, y - dy)`, `fill` where that falls outside.
+pub fn shift_plane(plane: [u8], w: u32, h: u32, by: [i32; 2], fill: u8, mut out: [u8]) {
+    for i in 0..out.len() { out[i] = fill }
+    if plane.len() != w.to_u64() * h.to_u64() { return }
+    let across = w.to_i64()
+    let down = h.to_i64()
+    for y in 0..down {
+        let sy = y - by[1].to_i64()
+        if sy < 0 || sy >= down { continue }
+        for x in 0..across {
+            let sx = x - by[0].to_i64()
+            if sx < 0 || sx >= across { continue }
+            out[(y * across + x).to_u64()] = plane[(sy * across + sx).to_u64()]
+        }
+    }
+}
+
 /// `a = round(a * b / 255)` per pixel (integer form; 255 is odd, so no
 /// product of two bytes lands on a .5 tie).
 pub fn multiply_planes(mut a: [u8], b: [u8]) {
@@ -44,7 +135,58 @@ pub fn multiply_planes(mut a: [u8], b: [u8]) {
     }
 }
 
-/// For `core/src/style_plane_ops.rs`. Each answers 1; a trap answers 0.
+/// `a = a.saturating_sub(b)` per pixel.
+pub fn subtract_planes(mut a: [u8], b: [u8]) {
+    for i in 0..std.num.min(a.len(), b.len()) { a[i] = if a[i] > b[i] { a[i] - b[i] } else { 0 } }
+}
+
+/// `a = 255 - a` per pixel.
+pub fn invert_plane(mut a: [u8]) { for i in 0..a.len() { a[i] = 255 - a[i] } }
+
+/// `dilate(coverage, px)` knocked out by the coverage (`× (255 − coverage)`), in `grown`:
+/// the stroke band outside the 50 % contour (module doc).
+pub fn outside_stroke_band(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    px: f32,
+    mut grown: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    for i in 0..coverage.len() { grown[i] = coverage[i] }
+    job.check()?
+    dilate_plane(mut grown, w, h, px, job)?
+    job.check()?
+    let inverted: Vec<u8> = []
+    for v in coverage { inverted.push(255 - v) }
+    job.check()?
+    multiply_planes(mut grown, inverted)
+}
+
+/// `coverage − erode(coverage, px)`, in `band`: the stroke band inside the 50 %
+/// contour (module doc).
+pub fn inside_stroke_band(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    px: f32,
+    mut band: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    job.check()?
+    let shrunk = coverage.to_vec()
+    job.check()?
+    erode_plane(mut shrunk, w, h, px, job)?
+    job.check()?
+    for i in 0..coverage.len() { band[i] = coverage[i] }
+    job.check()?
+    subtract_planes(mut band, shrunk)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_plane_ops.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
 @export("drb_sigma_for_size")
 pub fn export_sigma_for_size(size_px: f32, mut out: f32) -> i32 {
     out = sigma_for_size(size_px)
@@ -73,4 +215,84 @@ pub fn export_reduced_sigma(sigma: f32, f: u32, mut out: f32) -> i32 {
 pub fn export_multiply_planes(mut a: [u8], b: [u8]) -> i32 {
     multiply_planes(mut a, b)
     1
+}
+
+@export("drb_blur_reach")
+pub fn export_blur_reach(sigma: f32, mut out: u32) -> i32 {
+    out = blur_reach(sigma)
+    1
+}
+
+@export("drb_spread_split")
+pub fn export_spread_split(size: f32, spread: f32, mut dilate: f32, mut sigma: f32) -> i32 {
+    let split = spread_split(size, spread)
+    dilate = split.dilate
+    sigma = split.sigma
+    1
+}
+
+@export("drb_light_offset")
+pub fn export_light_offset(angle_deg: f32, distance: f32, mut out: [i32]) -> i32
+    needs { doctored.libm.Libm }
+{
+    let to = light_offset(angle_deg, distance)
+    out[0] = to[0]
+    out[1] = to[1]
+    1
+}
+
+/// `dilate_plane`, or `erode_plane` where not `outward`.
+@export("drb_grow_plane")
+pub fn export_grow(mut plane: [u8], w: u32, h: u32, px: f32, outward: bool, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if outward {
+            dilate_plane(mut plane, w, h, px, host)?
+        } else {
+            erode_plane(mut plane, w, h, px, host)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_shift_plane")
+pub fn export_shift(plane: [u8], w: u32, h: u32, dx: i32, dy: i32, fill: u8, mut out: [u8]) -> i32 {
+    shift_plane(plane, w, h, [dx, dy], fill, mut out)
+    1
+}
+
+@export("drb_subtract_planes")
+pub fn export_subtract_planes(mut a: [u8], b: [u8]) -> i32 {
+    subtract_planes(mut a, b)
+    1
+}
+
+@export("drb_invert_plane")
+pub fn export_invert_plane(mut a: [u8]) -> i32 {
+    invert_plane(mut a)
+    1
+}
+
+/// The stroke band outside the contour, or inside it, in `out`.
+@export("drb_stroke_band")
+pub fn export_stroke_band(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    px: f32,
+    outside: bool,
+    mut out: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if outside {
+            outside_stroke_band(coverage, w, h, px, mut out, host)?
+        } else {
+            inside_stroke_band(coverage, w, h, px, mut out, host)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

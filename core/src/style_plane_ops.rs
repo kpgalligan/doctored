@@ -61,7 +61,7 @@
 //! `outside_stroke_band` / `inside_stroke_band` (Edit ▸ Stroke… uses both, Layer Style ▸ Stroke
 //! the inside one).
 //!
-//! The numbers a blur of a given sigma runs at are Blood's (`blood/style_plane_ops.blood`).
+//! The kernels are Blood's (`blood/style_plane_ops.blood`).
 
 use crate::blood;
 use crate::job_control::JobContext;
@@ -111,27 +111,17 @@ pub fn reduced_sigma(sigma: f32, f: u32) -> f32 {
 /// How far, in px, `blur_plane_with_job` at `sigma` reads or writes from any pixel
 /// (module doc). 0 for no blur.
 pub(crate) fn blur_reach(sigma: f32) -> u32 {
-    if sigma.is_nan() || sigma <= 0.0 {
-        return 0;
-    }
-    let f = downsample_factor(sigma);
-    if f == 1 {
-        feather_radius(sigma).ceil() as u32 + 1
-    } else {
-        f * (feather_radius(reduced_sigma(sigma, f)).ceil() as u32 + 1 + 2)
-    }
+    let mut out = 0;
+    blood::blur_reach(sigma, &mut out);
+    out
 }
 
 /// Splits a size and its spread/choke fraction into `(dilate_px, sigma)`:
 /// dilate by `size * spread`, then blur by `size * (1 - spread)`.
 pub(crate) fn spread_split(size: f32, spread: f32) -> (f32, f32) {
-    let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
-    let spread = if spread.is_finite() {
-        spread.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (size * spread, sigma_for_size(size * (1.0 - spread)))
+    let (mut dilate, mut sigma) = (0.0, 0.0);
+    blood::spread_split(size, spread, &mut dilate, &mut sigma);
+    (dilate, sigma)
 }
 
 /// The integer offset a shadow at `angle_deg` and `distance` lands at:
@@ -143,18 +133,9 @@ pub(crate) fn spread_split(size: f32, spread: f32) -> (f32, f32) {
 /// `f64::cos` returns a few ulps off, and without the snap the same style
 /// could land a pixel apart between platforms.
 pub(crate) fn light_offset(angle_deg: f32, distance: f32) -> (i32, i32) {
-    if !angle_deg.is_finite() || !distance.is_finite() {
-        return (0, 0);
-    }
-    let a = f64::from(angle_deg).to_radians();
-    let d = f64::from(distance);
-    let snap = |v: f64| {
-        let snapped = (v * 1e6).round() / 1e6;
-        snapped
-            .round()
-            .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32
-    };
-    (snap(-d * a.cos()), snap(d * a.sin()))
+    let mut out = [0; 2];
+    blood::light_offset(angle_deg, distance, &mut out);
+    out.into()
 }
 
 /// THE plane blur (module doc): `sigma <= 0` is a no-op; up to sigma 3 a
@@ -183,10 +164,7 @@ pub(crate) fn dilate_plane_with_job(
     px: f32,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if !px.is_finite() || px <= 0.0 || w == 0 || h == 0 || plane.len() != w as usize * h as usize {
-        return Ok(());
-    }
-    crate::doc_select::offset_contour_with_context(plane, w as usize, h as usize, px, job)
+    blood::finished(blood::grow_plane(plane, w, h, px, true, blood::host(&job)))
 }
 
 /// Erodes a plane by `px` (`shrink_mask`'s bytes; no-op at `px <= 0`),
@@ -199,32 +177,13 @@ pub(crate) fn erode_plane_with_job(
     px: f32,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if !px.is_finite() || px <= 0.0 || w == 0 || h == 0 || plane.len() != w as usize * h as usize {
-        return Ok(());
-    }
-    crate::doc_select::offset_contour_with_context(plane, w as usize, h as usize, -px, job)
+    blood::finished(blood::grow_plane(plane, w, h, px, false, blood::host(&job)))
 }
 
 /// `out(x, y) = plane(x - dx, y - dy)`, `fill` where that falls outside.
 pub(crate) fn shift_plane(plane: &[u8], w: u32, h: u32, dx: i32, dy: i32, fill: u8) -> Vec<u8> {
-    let (wi, hi) = (i64::from(w), i64::from(h));
-    let mut out = vec![fill; plane.len()];
-    if plane.len() != w as usize * h as usize {
-        return out;
-    }
-    for y in 0..hi {
-        let sy = y - i64::from(dy);
-        if sy < 0 || sy >= hi {
-            continue;
-        }
-        for x in 0..wi {
-            let sx = x - i64::from(dx);
-            if sx < 0 || sx >= wi {
-                continue;
-            }
-            out[(y * wi + x) as usize] = plane[(sy * wi + sx) as usize];
-        }
-    }
+    let mut out = vec![0; plane.len()];
+    blood::shift_plane(plane, w, h, dx, dy, fill, &mut out);
     out
 }
 
@@ -234,18 +193,25 @@ pub(crate) fn multiply_planes(a: &mut [u8], b: &[u8]) {
     crate::blood::multiply_planes(a, b);
 }
 
-/// `a = a.saturating_sub(b)` per pixel.
-pub(crate) fn subtract_planes(a: &mut [u8], b: &[u8]) {
-    for (x, &y) in a.iter_mut().zip(b) {
-        *x = x.saturating_sub(y);
-    }
-}
-
 /// `a = 255 - a` per pixel.
 pub(crate) fn invert_plane(a: &mut [u8]) {
-    for x in a.iter_mut() {
-        *x = 255 - *x;
-    }
+    blood::invert_plane(a);
+}
+
+/// The stroke band of `px` outside the 50 % contour, or inside it.
+fn stroke_band(
+    coverage: &[u8],
+    (w, h): (u32, u32),
+    px: f32,
+    outside: bool,
+    job: JobContext<'_>,
+) -> Result<Vec<u8>, String> {
+    let mut band = vec![0; coverage.len()];
+    let host = blood::host(&job);
+    blood::finished(blood::stroke_band(
+        coverage, w, h, px, outside, &mut band, host,
+    ))?;
+    Ok(band)
 }
 
 /// `dilate(coverage, px)` knocked out by the coverage (`× (255 − coverage)`):
@@ -257,15 +223,7 @@ pub(crate) fn outside_stroke_band(
     px: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    job.check()?;
-    let mut grown = coverage.to_vec();
-    job.check()?;
-    dilate_plane_with_job(&mut grown, w, h, px, job)?;
-    job.check()?;
-    let inverted: Vec<u8> = coverage.iter().map(|&v| 255 - v).collect();
-    job.check()?;
-    multiply_planes(&mut grown, &inverted);
-    Ok(grown)
+    stroke_band(coverage, (w, h), px, true, job)
 }
 
 /// `coverage − erode(coverage, px)`: the stroke band inside the 50 %
@@ -277,13 +235,5 @@ pub(crate) fn inside_stroke_band(
     px: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    job.check()?;
-    let mut shrunk = coverage.to_vec();
-    job.check()?;
-    erode_plane_with_job(&mut shrunk, w, h, px, job)?;
-    job.check()?;
-    let mut band = coverage.to_vec();
-    job.check()?;
-    subtract_planes(&mut band, &shrunk);
-    Ok(band)
+    stroke_band(coverage, (w, h), px, false, job)
 }

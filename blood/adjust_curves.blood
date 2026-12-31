@@ -3,7 +3,7 @@
 namespace doctored.adjust_curves
 
 /// The natural cubic spline through `points` (x increasing): `m` holds the second
-/// derivatives `S''` at the points, zero at both ends. The Rust core holds both.
+/// derivatives `S''` at the points, zero at both ends (`solve`). Its caller holds both.
 @derive(Copy)
 pub struct Spline {
     pub points: view [[f64; 2]]
@@ -17,7 +17,7 @@ pub struct Spline {
 /// pivoting). Parsing drops duplicate `x` values, so every interval is
 /// positive; near-equal ones give large but finite `M`. `m` comes zeroed,
 /// one value a point.
-fn solve(points: [[f64; 2]], mut m: [f64]) {
+pub fn solve(points: [[f64; 2]], mut m: [f64]) {
     let n = points.len()
     let h: Vec<f64> = []
     let d: Vec<f64> = []

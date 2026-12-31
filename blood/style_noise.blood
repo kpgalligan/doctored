@@ -1,0 +1,146 @@
+// Layer Style Noise, ported from `core/src/style_noise.rs`, whose module doc has the law, how it was measured, the
+// field and where the pass runs.
+namespace doctored.style_noise
+
+/// The fixed stream the grain is drawn from. Fixed rather than a parameter
+/// because the grain is a look, not a choice: the same layer and settings
+/// always give the same grain, so an Action replays exactly (the precedent
+/// is `RADIAL_DRAFT_SEED`, `sampling_radial.blood`). The bytes spell "RZ NOISE".
+const NOISE_SEED: u64 = 0x525A_204E_4F49_5345
+
+/// `A`: the coverage's fall per unit of noise (module doc, take 2's ADD: 0).
+const NOISE_BIAS: f32 = 0.0
+
+/// `B`: the half-width of the coverage's scaling per unit of noise (module
+/// doc, take 2's ADD: 0).
+const NOISE_SPREAD: f32 = 0.0
+
+/// `C`: the half-width, in codes, of the uniform added per unit of noise
+/// (module doc, take 2's ADD: 255).
+const NOISE_ADDITIVE: f32 = 255.0
+
+/// Take 2's SITE winner: the noise runs after the contour's map (module
+/// doc). `core/src/style_noise.rs` has the same for the effects that place the pass.
+const NOISE_AFTER_CONTOUR: bool = true
+
+/// `u` in `[0, 1)` at layer pixel `(lx, ly)` of `stream` (module doc).
+fn noise_unit(stream: u64, lx: i64, ly: i64) -> f32 {
+    let draw = doctored.rng.SplitMix64.at(NOISE_SEED, lx.to_u64(), ly.to_u64(), stream)
+    draw.next_unit_f32()
+}
+
+/// `round(clamp(v (1 - A n + B n (2u - 1)) + C n (2u - 1), 0, 255))` in f32
+/// (module doc); `v = 0` stays 0 and `amount <= 0` (or NaN) returns `v`.
+fn noise_value(v: u8, amount: f32, u: f32) -> u8 {
+    if v == 0 || !(amount > 0.0) { return v }
+    let n = doctored.float.min32(amount, 1.0)
+    let t = 2.0 * u - 1.0
+    let value = v.to_f32() * (1.0 - NOISE_BIAS * n + NOISE_SPREAD * n * t) + NOISE_ADDITIVE * n * t
+    std.f32.clamp(value, 0.0, 255.0).round().to_u8()
+}
+
+/// The pass, in place, over a plane `w` pixels wide whose pixel `(x, y)` is
+/// layer pixel `(x + origin[0], y + origin[1])`. A no-op at `amount <= 0` (or
+/// NaN); polls `job` once per row. Empty pixels draw no number at all.
+@overflow(wrap)
+pub fn apply_noise(
+    mut plane: [u8],
+    w: u32,
+    origin: [i64; 2],
+    amount: f32,
+    stream: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if !(amount > 0.0) || w == 0 { return }
+    let across = w.to_u64()
+    for i in 0..plane.len() {
+        if i % across == 0 { job.check()? }
+        if plane[i] != 0 {
+            let lx = (i % across).to_i64() + origin[0]
+            let ly = (i / across).to_i64() + origin[1]
+            plane[i] = noise_value(plane[i], amount, noise_unit(stream, lx, ly))
+        }
+    }
+}
+
+/// `v` through a contour's table; an empty one is Linear.
+fn mapped(map: [u8], v: u8) -> u8 { if map.is_empty() { v } else { map[v.to_u64()] } }
+
+/// A Below effect's contour map and noise in ONE pass (module doc, the
+/// site and the Below cap): plane value `s` becomes `min(noise(map[s]),
+/// cap[s])` at `NOISE_AFTER_CONTOUR` (`min(map[noise(s)], cap[s])`
+/// otherwise), `map` the effect's `style_contour.below_lut` (empty = Linear) and `cap`
+/// its `below_cap_table`. Fused because the cap reads the plane BEFORE the
+/// contour mapped it. A no-op at `amount <= 0` (or NaN) — the caller then
+/// maps the contour alone; polls `job` once per row.
+@overflow(wrap)
+pub fn apply_noise_below(
+    mut plane: [u8],
+    w: u32,
+    origin: [i64; 2],
+    amount: f32,
+    stream: u64,
+    map: [u8],
+    cap: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    if !(amount > 0.0) || w == 0 { return }
+    let across = w.to_u64()
+    for i in 0..plane.len() {
+        if i % across == 0 { job.check()? }
+        let s = plane[i]
+        if s == 0 { continue }
+        let lx = (i % across).to_i64() + origin[0]
+        let ly = (i / across).to_i64() + origin[1]
+        let u = noise_unit(stream, lx, ly)
+        let noised = if NOISE_AFTER_CONTOUR {
+            noise_value(mapped(map, s), amount, u)
+        } else {
+            mapped(map, noise_value(s, amount, u))
+        }
+        plane[i] = std.num.min(noised, cap[s.to_u64()])
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_noise.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// `apply_noise`, or `apply_noise_below` where `cap` is not empty.
+@export("drb_apply_noise")
+pub fn export_apply(
+    mut plane: [u8],
+    w: u32,
+    x: i64,
+    y: i64,
+    amount: f32,
+    stream: u64,
+    map: [u8],
+    cap: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if cap.is_empty() {
+            apply_noise(mut plane, w, [x, y], amount, stream, host)?
+        } else {
+            apply_noise_below(mut plane, w, [x, y], amount, stream, map, cap, host)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `noise_value` at the grain of layer pixel `(lx, ly)`, and that grain, which its byte hides.
+@export("drb_noise_value")
+pub fn export_noise_value(
+    v: u8,
+    amount: f32,
+    stream: u64,
+    lx: i64,
+    ly: i64,
+    mut unit: f32,
+    mut out: u8,
+) -> i32 {
+    unit = noise_unit(stream, lx, ly)
+    out = noise_value(v, amount, unit)
+    1
+}

@@ -1,0 +1,309 @@
+// Blend If's weight, ported from `core/src/style_blend_if.rs`, whose module doc has the ramp's table, the channel values
+// of each depth, the knees and how they were measured.
+namespace doctored.style_blend_if
+
+/// The ramp that weights every value 1.
+const FULL_RAMP: [u8; 4] = [0, 0, 255, 255]
+
+/// One channel's Blend If ranges: two split-slider pairs `[lo0, lo1, hi0,
+/// hi1]` over 0..=255 on `channel` — one evaluated on this layer's pixels,
+/// one on the composite beneath. A layer's are its primary one, then the others in order.
+@repr(C) @derive(Copy)
+pub struct BlendIfRange {
+    /// A `style_model.BlendIfChannel` by its place.
+    channel: u32
+    this_layer: [u8; 4]
+    underlying: [u8; 4]
+}
+
+fn BlendIfRange.channel_read(r: BlendIfRange) -> doctored.style_model.BlendIfChannel {
+    doctored.style_model.BlendIfChannel.from_code(r.channel)
+}
+
+/// Weight in `[0, 1]` multiplied into the layer pixel's alpha: the
+/// this-layer ramp evaluated on `source`'s channel × the underlying ramp on
+/// `backdrop`'s (module doc). `source` is the layer pixel's straight RGB in
+/// `0..1`; `backdrop` the accumulator pixel beneath the layer as stored, its
+/// straight RGB.
+pub fn source_weight(ranges: [BlendIfRange], source: [f32; 3], backdrop: [f32; 3]) -> f32 {
+    product(ranges, { range =>
+        let channel = range.channel_read()
+        let this = ramp_weight(channel_value(channel, source, 255.0), range.this_layer)
+        let under = ramp_weight(channel_value(channel, backdrop, 255.0), range.underlying)
+        this * under
+    })
+}
+
+/// The COMBINE rule (module doc): the product of `weight` over every range
+/// of `ranges`, the primary first. A single-range value returns the
+/// primary's weight itself, so every single-channel result is today's
+/// arithmetic statement for statement.
+fn product(ranges: [BlendIfRange], weight: BlendIfRange -> f32) -> f32 {
+    let out = weight(ranges[0])
+    for i in 1..ranges.len() { out *= weight(ranges[i]) }
+    out
+}
+
+/// A ramp's knees on the 16-bit scale.
+fn wide_knees(ramp: [u8; 4]) -> [f32; 4] {
+    [
+        ramp[0].to_f32() * 257.0,
+        ramp[1].to_f32() * 257.0,
+        ramp[2].to_f32() * 257.0,
+        ramp[3].to_f32() * 257.0,
+    ]
+}
+
+/// The typed compositor's twin of `source_weight` (`precision_render`):
+/// the SAME two ramps evaluated on 16-bit CODES. An 8-bit knee `k` maps to
+/// the code `257 * k` — the `precision_conversion` promotion, exact in f32 —
+/// and each side's channel value is the straight `0..1` colour scaled to
+/// `0..=65535` and rounded, which recovers every stored code exactly for a
+/// raster's own pixel and reads the composite beneath as the code the
+/// projection would store (the byte module doc's rule, one depth up). Both
+/// ramps and both channel values go through the one master table and the
+/// one channel reader, so the arithmetic is the byte compositor's with the
+/// knees and the scale substituted; for a document whose codes are all
+/// promotions the red/green/blue weights are bit-identical to the byte ones
+/// (same correctly rounded quotient of the same rational). Gray keeps the
+/// sub-8-bit luminosity, so its rounding may land on the other side of a
+/// knee where the byte value would not — which agrees with Photoshop's
+/// 16-bit Gray (measured: within 0.05 code). `backdrop` is the
+/// accumulator's straight RGB; a never-touched pixel reads 0 like the byte
+/// path. The result multiplies the layer's effective alpha AFTER
+/// `checked_alpha`.
+pub fn source_weight_16(ranges: [BlendIfRange], source: [f32; 3], backdrop: [f32; 3]) -> f32 {
+    product(ranges, { range =>
+        let channel = range.channel_read()
+        let this = ramp_weight_at(
+            channel_value(channel, source, 65535.0),
+            wide_knees(range.this_layer),
+        )
+        let under = ramp_weight_at(
+            channel_value(channel, backdrop, 65535.0),
+            wide_knees(range.underlying),
+        )
+        this * under
+    })
+}
+
+/// The 32-bit float document's weight (module doc): each side's ramp on the
+/// stored linear channel value `× 65535`, unrounded and unclamped, through
+/// the master `ramp_weight_at` with the knees at `257·k` and the zero ends
+/// (`lo0`, `hi1`) moved out by `FLOAT_KNEE_EXTENSION`; a full ramp weights
+/// every value 1. `source` is the layer's stored straight RGB, `backdrop`
+/// the accumulator's (linear light at float).
+pub fn source_weight_float(ranges: [BlendIfRange], source: [f32; 3], backdrop: [f32; 3]) -> f32 {
+    product(ranges, { range =>
+        let channel = range.channel_read()
+        float_side(channel, source, range.this_layer)
+            * float_side(channel, backdrop, range.underlying)
+    })
+}
+
+/// One 15-bit code in the 65535 scale: how far the 32-bit ramps reach past
+/// a zero-end knee (measured against Photoshop, module doc).
+const FLOAT_KNEE_EXTENSION: f32 = 65535.0f32 / 32768.0f32
+
+fn float_side(channel: doctored.style_model.BlendIfChannel, rgb: [f32; 3], ramp: [u8; 4]) -> f32 {
+    if ramp == FULL_RAMP { return 1.0 }
+    let knees = wide_knees(ramp)
+    ramp_weight_at(
+        channel_unit(channel, rgb) * 65535.0,
+        [knees[0] - FLOAT_KNEE_EXTENSION, knees[1], knees[2], knees[3] + FLOAT_KNEE_EXTENSION],
+    )
+}
+
+/// One split ramp on a channel value `v` in `0..=255` (the table in the
+/// module doc). Total over every finite `v` and every ramp, joined or not,
+/// ordered or not: the result is always in `[0, 1]` and no division by zero
+/// can be reached. A non-finite `v` fails every comparison and falls to the
+/// last row, weight 0.
+fn ramp_weight(v: f32, ramp: [u8; 4]) -> f32 {
+    ramp_weight_at(v, [ramp[0].to_f32(), ramp[1].to_f32(), ramp[2].to_f32(), ramp[3].to_f32()])
+}
+
+/// The master ramp table over already-scaled knees: the byte path hands in
+/// the ramp's own numbers (knees on `0..=255`), the typed path `257 * k`
+/// (knees on `0..=65535`). Every branch guard and both divisions are
+/// exactly `ramp_weight`'s, so the byte result is bit-identical.
+fn ramp_weight_at(v: f32, knees: [f32; 4]) -> f32 {
+    let lo0 = knees[0]
+    let lo1 = knees[1]
+    let hi0 = knees[2]
+    let hi1 = knees[3]
+    if v < lo0 {
+        0.0
+    } else if v < lo1 {
+        // Reached only with lo0 <= v < lo1, so lo1 - lo0 > 0.
+        (v - lo0) / (lo1 - lo0)
+    } else if v <= hi0 {
+        1.0
+    } else if v <= hi1 {
+        // Reached only with hi0 < v <= hi1, so hi1 - hi0 > 0.
+        (hi1 - v) / (hi1 - hi0)
+    } else {
+        0.0
+    }
+}
+
+/// The integer channel value the ramps read from a straight `0..1` RGB
+/// triple: gray is the `blend.lum` luminosity, the others one channel; scaled
+/// by `scale` (255 for the 8-bit ramps, 65535 for the typed twin), rounded
+/// to the integer the pixel is (or becomes), clamped to `[0, scale]`
+/// (module doc).
+fn channel_value(channel: doctored.style_model.BlendIfChannel, rgb: [f32; 3], scale: f32) -> f32 {
+    std.f32.clamp((channel_unit(channel, rgb) * scale).round(), 0.0, scale)
+}
+
+/// The channel a ramp reads, unscaled: gray is the `blend.lum` luminosity
+/// (0.30, 0.59, 0.11, the fitted Gray — module doc), the
+/// others one component. TOTAL: a CMYK plate on an RGB pixel (a document a
+/// reader admitted one into, which every setter refuses — #1) reads as
+/// Gray, so no reader's input can panic or read out of range.
+fn channel_unit(channel: doctored.style_model.BlendIfChannel, rgb: [f32; 3]) -> f32 {
+    match channel {
+        .Gray | .Cyan | .Magenta | .Yellow | .Black => doctored.blend.lum(rgb),
+        .Red => rgb[0],
+        .Green => rgb[1],
+        .Blue => rgb[2],
+    }
+}
+
+/// A CMYK document's weight (#1), FITTED to Photoshop 26.10.0 on take1 and
+/// confirmed on take2 (`scripts/photoshop-probe/cmyk_styles_take.py`, THE
+/// BLEND IF FIT; `cmyk-styles-547/take1`, `take2`). Both sides first round
+/// each ink to the code the projection stores at the document's depth
+/// (`round(code_max·ink)`: the layer's own pixel recovers its code, the
+/// Underlying f32 composite becomes the pixel it is stored as, the RGB byte
+/// path's rule). A plate reads `code_max − code` (P: Photoshop's slider runs
+/// on the stored `L = 1 − ink`, 0 is 100 % ink); Gray reads `channel_value`
+/// (`blend.lum`, the W3C luminosity) of the codes' naive RGB `(1 − C)(1 −
+/// K), (1 − M)(1 − K), (1 − Y)(1 − K)` (G-LUM). Each ramp goes through the
+/// master `ramp_weight_at` with its knees moved by `ink_knee_shift`: INC
+/// `[lo0 − 1, lo1, hi0, hi1 + 1]` for Gray, Cyan, Magenta and Black, HALF
+/// `[lo0 − ½, lo1 − ½, hi0 + ½, hi1 + ½]` for Yellow (the fit's declared
+/// tie-break: on take1 INC and HALF both met the bound on every plate, worst
+/// max 1 code; the knees as declared missed by 3 codes on the ramp's slope,
+/// where the luma `ink_tone` and the ink domain missed by 103 and 255). At 8
+/// bits (`code_max` 255) that is the fitted rule exactly. At 16 bits
+/// (`code_max` 65535) it is EXTRAPOLATED, not measured: the value reads the
+/// 16-bit code with no 8-bit rounding (Gray is `round(65535·lum)`, the
+/// measured 16-bit Gray of `source_weight_16`) and the knees and their
+/// shifts scale by 257. `source` is the layer's straight ink, `backdrop`
+/// the accumulator's (alpha ignored, as at every depth). A Red, Green or
+/// Blue ramp (refused on a CMYK document) reads the naive RGB's channel,
+/// so the function is total.
+pub fn source_weight_ink(
+    ranges: [BlendIfRange],
+    source: [f32; 4],
+    backdrop: [f32; 4],
+    code_max: f32,
+) -> f32 {
+    let scale = code_max / 255.0
+    product(ranges, { range =>
+        let channel = range.channel_read()
+        let shift = ink_knee_shift(channel)
+        let this = ramp_weight_at(
+            ink_channel_value(channel, source, code_max),
+            ink_knees(range.this_layer, shift, scale),
+        )
+        let under = ramp_weight_at(
+            ink_channel_value(channel, backdrop, code_max),
+            ink_knees(range.underlying, shift, scale),
+        )
+        this * under
+    })
+}
+
+fn ink_knees(ramp: [u8; 4], shift: [f32; 4], scale: f32) -> [f32; 4] {
+    [
+        (ramp[0].to_f32() + shift[0]) * scale,
+        (ramp[1].to_f32() + shift[1]) * scale,
+        (ramp[2].to_f32() + shift[2]) * scale,
+        (ramp[3].to_f32() + shift[3]) * scale,
+    ]
+}
+
+/// The fitted knee offsets `[lo0, lo1, hi0, hi1]` in 8-bit units
+/// (`source_weight_ink`): HALF on Yellow, INC on every other channel.
+fn ink_knee_shift(channel: doctored.style_model.BlendIfChannel) -> [f32; 4] {
+    match channel {
+        .Yellow => [-0.5, -0.5, 0.5, 0.5],
+        .Gray | .Cyan | .Magenta | .Black | .Red | .Green | .Blue => [-1.0, 0.0, 0.0, 1.0],
+    }
+}
+
+/// An ink as the code it is stored as.
+fn ink_code(v: f32, code_max: f32) -> f32 { (std.f32.clamp(v, 0.0, 1.0) * code_max).round() }
+
+/// The `0..=code_max` value a CMYK ramp reads from straight ink
+/// (`source_weight_ink`): each ink first rounded to its stored code, then a
+/// plate's `code_max − code`, else `channel_value`'s statement on the
+/// codes' naive RGB (Gray's `blend.lum`).
+fn ink_channel_value(
+    channel: doctored.style_model.BlendIfChannel,
+    ink: [f32; 4],
+    code_max: f32,
+) -> f32 {
+    match channel {
+        .Cyan => code_max - ink_code(ink[0], code_max),
+        .Magenta => code_max - ink_code(ink[1], code_max),
+        .Yellow => code_max - ink_code(ink[2], code_max),
+        .Black => code_max - ink_code(ink[3], code_max),
+        .Gray | .Red | .Green | .Blue => {
+            let paper = 1.0 - ink_code(ink[3], code_max) / code_max
+            let r = (1.0 - ink_code(ink[0], code_max) / code_max) * paper
+            let g = (1.0 - ink_code(ink[1], code_max) / code_max) * paper
+            let b = (1.0 - ink_code(ink[2], code_max) / code_max) * paper
+            channel_value(channel, [r, g, b], code_max)
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_blend_if.rs`. Each answers 1; a trap answers 0.
+
+fn triple(c: [f32]) -> [f32; 3] { [c[0], c[1], c[2]] }
+
+/// `source_weight` at 8 `bits`, `source_weight_16` at 16, `source_weight_float` at 32.
+@export("drb_blend_if_weight")
+pub fn export_weight(
+    ranges: [BlendIfRange],
+    source: [f32],
+    backdrop: [f32],
+    bits: u32,
+    mut out: f32,
+) -> i32 {
+    let above = triple(source)
+    let under = triple(backdrop)
+    out = if bits == 8 {
+        source_weight(ranges, above, under)
+    } else if bits == 16 {
+        source_weight_16(ranges, above, under)
+    } else {
+        source_weight_float(ranges, above, under)
+    }
+    1
+}
+
+@export("drb_blend_if_weight_ink")
+pub fn export_weight_ink(
+    ranges: [BlendIfRange],
+    source: [f32],
+    backdrop: [f32],
+    code_max: f32,
+    mut out: f32,
+) -> i32 {
+    let above: [f32; 4] = [source[0], source[1], source[2], source[3]]
+    let under: [f32; 4] = [backdrop[0], backdrop[1], backdrop[2], backdrop[3]]
+    out = source_weight_ink(ranges, above, under, code_max)
+    1
+}
+
+/// The master ramp table, whose divisions a product of weights can hide.
+@export("drb_blend_if_ramp")
+pub fn export_ramp(v: f32, knees: [f32], mut out: f32) -> i32 {
+    out = ramp_weight_at(v, [knees[0], knees[1], knees[2], knees[3]])
+    1
+}

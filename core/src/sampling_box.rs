@@ -53,16 +53,18 @@ pub(crate) struct Rows {
 }
 
 /// A stream's answer as a result: Blood's `Refused` past the statuses every kernel has.
-fn checked(answer: i32) -> Result<(), String> {
+pub(crate) fn checked(answer: i32) -> Result<(), String> {
     match answer {
         3 => Err("box sum received more rows than its plane holds".into()),
         4 => Err("box sum row pushed before the row it replaces was emitted".into()),
         5 => Err("box sum row emitted before its input rows".into()),
+        6 => Err("box sum needs a non-empty plane".into()),
         _ => blood::finished(answer),
     }
 }
 
-fn zeros(len: usize) -> Result<Vec<f64>, String> {
+/// `len` zeros, what a box sum's memory starts as.
+pub(crate) fn zeros(len: usize) -> Result<Vec<f64>, String> {
     let mut out: Vec<f64> = reserved_vec(len)?;
     out.resize(len, 0.0);
     Ok(out)
@@ -167,19 +169,8 @@ impl BoxRows {
     }
 }
 
-/// The whole plane (Box Blur's form): every row pushed and emitted in order,
-/// collecting the `w·h` sums.
-pub(crate) fn box_sum(
-    read: impl Fn(usize) -> f64,
-    w: usize,
-    h: usize,
-    r: usize,
-    job: JobContext<'_>,
-) -> Result<Vec<f64>, String> {
-    box_sum_window(read, w, h, r, r, job)
-}
-
-/// `box_sum` over the offset window `−before ..= after` on each axis.
+/// The whole plane over the offset window `−before ..= after` on each axis: every row pushed and emitted in order,
+/// collecting the `w·h` sums (Blood's `box_sum`, for the tests).
 pub(crate) fn box_sum_window(
     read: impl Fn(usize) -> f64,
     w: usize,
@@ -202,6 +193,27 @@ pub(crate) fn box_sum_window(
     );
     settled(host, answer)?;
     Ok(out)
+}
+
+/// What Blood's `box_pair` borrows at `width` over a `w × h` plane: zeros, and `out` its answer.
+pub(crate) struct PairMemory {
+    pub(crate) ring: Vec<f64>,
+    pub(crate) column: Vec<f64>,
+    pub(crate) pass: Vec<f64>,
+    pub(crate) out: Vec<f64>,
+}
+
+impl PairMemory {
+    /// Nothing at a width of 0, where no pair runs.
+    pub(crate) fn new(w: usize, h: usize, width: u32) -> Result<Self, String> {
+        let some = |len: usize| zeros(if width == 0 { 0 } else { len });
+        Ok(Self {
+            ring: some((width as usize + 1).min(h) * w)?,
+            column: some(w)?,
+            pass: some(w * h)?,
+            out: some(w * h)?,
+        })
+    }
 }
 
 /// `read` a row at a time.
@@ -233,22 +245,20 @@ pub(crate) fn box_pair(
     if w == 0 || h == 0 {
         return Err("box sum needs a non-empty plane".into());
     }
-    let mut ring = zeros((width as usize + 1).min(h) * w)?;
-    let mut column = zeros(w)?;
-    let (mut pass, mut out) = (zeros(w * h)?, zeros(w * h)?);
+    let mut memory = PairMemory::new(w, h, width)?;
     let field = field(read);
     let host = Hosted::<Values>::new(&field);
     let answer = blood::box_pair(
         w,
         h,
         width,
-        &mut ring,
-        &mut column,
-        &mut pass,
-        &mut out,
+        &mut memory.ring,
+        &mut memory.column,
+        &mut memory.pass,
+        &mut memory.out,
         host.context(),
         blood::host(&job),
     );
     settled(host, answer)?;
-    Ok(out)
+    Ok(memory.out)
 }

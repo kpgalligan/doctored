@@ -1,0 +1,165 @@
+// The measured law of the Chisel bevels, ported from `core/src/style_bevel_chisel.rs`, whose module doc has the facet, the
+// order of the steps, the scale and how they were measured. The steps the Smooth law shares are
+// `style_bevel_smooth`'s.
+namespace doctored.style_bevel_chisel
+
+/// Chisel Hard's `delta` (module doc): the runner's FIT, 0.86 on the grid
+/// 0.00..=1.60 step 0.02.
+const CHISEL_HARD_DELTA: f32 = 0.86f32
+
+/// Chisel Soft's `delta` (module doc): the runner's FIT, 0.48.
+const CHISEL_SOFT_DELTA: f32 = 0.48f32
+
+/// Chisel Soft's blur as a share of the Size, `style_fx_bevel_emboss::CHISEL_SOFT_RATIO`, whose comment has the
+/// measurement; that kernel is Rust still.
+const CHISEL_SOFT_RATIO: f32 = 0.1f32
+
+/// Whether the Chisel law renders this bevel (module doc): one arm per
+/// (style, technique), true only for the arms `--judge-chisel-take3`
+/// shipped (Pillow Emboss, Hard and Soft).
+pub fn chisel_law_applies(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+) -> bool {
+    match technique {
+        .Smooth => false,
+        .ChiselHard | .ChiselSoft => match style {
+            .InnerBevel | .OuterBevel | .Emboss => false,
+            .PillowEmboss => true,
+        },
+    }
+}
+
+/// The facet's width `S_f` in px (module doc): `size` for an Inner and an
+/// Outer Bevel, `size / 2` for Emboss and Pillow Emboss.
+pub fn facet_size(style: doctored.style_model.BevelStyle, size: f32) -> f32 {
+    match style {
+        .InnerBevel | .OuterBevel => size,
+        .Emboss | .PillowEmboss => size / 2.0,
+    }
+}
+
+/// The slope gain `k · depth · W_f` (doubled for Emboss and Pillow Emboss)
+/// with `k = (W_f − delta) / (2 W_f)` and `W_f = pair_width(facet_size)`
+/// (module doc); 0 where `W_f` is 0 (no facet). `depth` is 1 at 100 %.
+pub fn facet_gain(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+    size: f32,
+    depth: f32,
+) -> f32 {
+    let width = doctored.style_bevel_smooth.pair_width(facet_size(style, size))
+    if width == 0 { return 0.0 }
+    let delta = match technique {
+        .ChiselSoft => CHISEL_SOFT_DELTA,
+        .Smooth | .ChiselHard => CHISEL_HARD_DELTA,
+    }
+    let w_f = width.to_f32()
+    let k = (w_f - delta) / (2.0 * w_f)
+    let per_side: f32 = match style {
+        .InnerBevel | .OuterBevel => 1.0,
+        .Emboss | .PillowEmboss => 2.0,
+    }
+    k * depth * w_f * per_side
+}
+
+/// A distance over the facet's width, held to 0..1; 0 for a facet of no width.
+fn ramp(d: f32, s_f: f32) -> f32 {
+    if s_f.is_finite() && s_f > 0.0 { std.f32.clamp(d / s_f, 0.0, 1.0) } else { 0.0 }
+}
+
+/// The unreflected facet height `m` per pixel, in `out` (module doc's HEIGHT) from the
+/// signed distance field `signed` (`w` px per row), before Chisel Soft's
+/// blur. A facet of no width (a size that is not finite and positive) is a
+/// flat plane (0 Inner, 1 Outer, 0.5 Emboss and Pillow). Polls `job` once per row.
+pub fn facet_height(
+    signed: [f32],
+    w: u32,
+    style: doctored.style_model.BevelStyle,
+    size: f32,
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let s_f = facet_size(style, size)
+    let row = std.num.max(w.to_u64(), 1)
+    for i in 0..signed.len() {
+        if i % row == 0 { job.check()? }
+        let s = signed[i]
+        let inside = if s > 0.0 { ramp(s + 0.5, s_f) } else { 0.0 }
+        let outside = if s < 0.0 { ramp(0.5 - s, s_f) } else { 0.0 }
+        out[i] = match style {
+            .InnerBevel => inside,
+            .OuterBevel => 1.0 - outside,
+            .Emboss | .PillowEmboss => (1.0 + inside - outside) / 2.0,
+        }
+    }
+}
+
+/// How far the Chisel law reads or writes from any pixel (module doc's
+/// Locality): `ceil(S_f) + 1` (0 for a facet size that is not finite), plus
+/// Chisel Soft's blur reach, plus the Soften box pair's `pair_width(soften) −
+/// 1`, plus the central difference's 1. Every addition saturates.
+pub fn chisel_law_reach(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+    size: f32,
+    soften: f32,
+) -> u32 {
+    let s_f = facet_size(style, size)
+    let facet: u32 = if s_f.is_finite() {
+        std.u32.saturating_add(doctored.float.max32(s_f, 0.0).ceil().to_u32(), 1)
+    } else {
+        0
+    }
+    let soft: u32 = match technique {
+        .ChiselSoft => doctored.style_plane_ops.blur_reach(
+            doctored.style_plane_ops.sigma_for_size(size * CHISEL_SOFT_RATIO),
+        ),
+        .Smooth | .ChiselHard => 0,
+    }
+    let width = doctored.style_bevel_smooth.pair_width(soften)
+    let softened = std.u32.saturating_add(std.u32.saturating_add(facet, soft), std.u32.saturating_sub(width, 1))
+    std.u32.saturating_add(softened, 1)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_bevel_chisel.rs`. A style and a technique cross as their places. Each answers 1, or 2 when
+// cancelled; a trap answers 0.
+
+@export("drb_bevel_chisel_applies")
+pub fn export_applies(style: u32, technique: u32, mut out: bool) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    out = chisel_law_applies(of, doctored.style_model.BevelTechnique.from_code(technique))
+    1
+}
+
+@export("drb_bevel_facet_gain")
+pub fn export_facet_gain(style: u32, technique: u32, size: f32, depth: f32, mut out: f32) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    out = facet_gain(of, doctored.style_model.BevelTechnique.from_code(technique), size, depth)
+    1
+}
+
+@export("drb_bevel_facet_height")
+pub fn export_facet_height(
+    signed: [f32],
+    w: u32,
+    style: u32,
+    size: f32,
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    try {
+        facet_height(signed, w, of, size, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_bevel_chisel_reach")
+pub fn export_reach(style: u32, technique: u32, size: f32, soften: f32, mut out: u32) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    let by = doctored.style_model.BevelTechnique.from_code(technique)
+    out = chisel_law_reach(of, by, size, soften)
+    1
+}

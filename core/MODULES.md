@@ -400,26 +400,26 @@ Detail belongs in the source file's own header comment.
 - `pattern_define.rs` — KERNEL: Define Pattern's float raster and its native samples; exports `dr_pattern_tile_from_linear`, `dr_clipboard_payload_pattern_native` (`ffi_style.rs`).
 - `style_json.rs` / `style_json_write.rs` / `style_names.rs` — the ONE strict/lenient parser (clamp table, four-decimal quantization), the canonical writer, and the name tables both read.
 - `style_json_keys.rs` — the style JSON key table and `unknown_key`: both style setters refuse a key the schema does not name, by its path.
-- `style_render.rs` — the padded shape plane (with sub-planes) and the per-effect dispatch. Its parts: `style_plane_ops.rs`, `style_gradient.rs` (the ONE gradient), `style_cache.rs`, `style_reuse.rs`.
+- `style_render.rs` — the padded shape plane (with sub-planes) and the per-effect dispatch. Its parts: `style_plane_ops.rs` (in `blood/`), `style_gradient.rs`, `style_cache.rs`, `style_reuse.rs`.
 - `style_composite.rs` — the styled-layer compositing path `doc.rs` routes to, and the ONE place a style's AUTHORED sRGB colour converts into the document's space.
-- `style_inside_layer.rs` — KERNEL: the Inner Shadow composited inside the layer on its partial-alpha ring (IK1): the weights, `open_inside`, the `land_inside` delta, the RGB sample and loop.
+- `style_inside_layer.rs` — KERNEL: the Inner Shadow composited inside the layer on its partial-alpha ring (IK1): the walk; the weights, `X` and the delta are `blood/style_inside_layer.blood`.
 - `style_adjustment.rs` — a style / Blend If on an 8-bit adjustment layer: its shape (mask over the canvas) and the in-place interior `style_composite` applies after its Below effects.
 - `style_float.rs` — a style in a 32-bit float document: `FloatStyle`, sRGB → linear effect colour and the effect's float kind, measured in Photoshop.
-- `style_fx_*.rs` / `style_blend_if.rs` — one effect each (drop shadow, inner shadow, outer/inner glow, stroke, colour/gradient overlay, bevel/emboss, satin) and the Blend If weight.
-- `style_bevel_smooth.rs` — KERNEL: the measured Smooth bevel law `B`: box-pair height (half Size for Emboss/Pillow), Depth·W slope, NORMALIZED shading, Soften, Outer's W − 1 cut at ≥ 45°.
-- `style_bevel_chisel.rs` — KERNEL: the measured Chisel law on Pillow Emboss Hard/Soft (other arms keep the lateral kernel: #2): distance facet, k=(W_f−delta)/2W_f, NORMALIZED, Soften on the height.
-- `style_matte.rs` — KERNEL: the effects' box-pair law (`law_split`, `law_matte_with_job`, `LawBand`) for shadows, glows and satin, and `Matte` (satin at Size 0; Spread 100 %).
+- `style_fx_*.rs` / `style_blend_if.rs` — one effect each (shadows, glows, stroke, colour/gradient overlay, bevel/emboss, satin) and the Blend If weight (`blood/style_blend_if.blood`).
+- `style_bevel_smooth.rs` — KERNEL: the measured Smooth bevel law `B`: box-pair height, Depth·W slope, NORMALIZED shading, Soften, Outer's W − 1 cut at ≥ 45° (`blood/style_bevel_smooth.blood`).
+- `style_bevel_chisel.rs` — KERNEL: the measured Chisel law on Pillow Emboss Hard/Soft (other arms keep the lateral kernel: #2): facet, gain, reach (`blood/style_bevel_chisel.blood`).
+- `style_matte.rs` — KERNEL: the effects' box-pair law (`law_matte_with_job`, `LawBand`) for shadows, glows and satin, and `Matte` (satin at Size 0; Spread 100 %); in `blood/`.
 - `style_fx_satin.rs` — Satin: the law's matte at spread 0, the two shifted copies each contour-mapped, `|C(a) − C(b)|`, invert, × coverage.
 - `style_fx_pattern_overlay.rs` — KERNEL: the Pattern Overlay renderer (one Interior contribution; coverage × tile alpha; layer coordinates only).
 - `style_stroke_distance.rs` — KERNEL: 5×5 chamfer, `outside_corner_band`, `band_under_layer`, `inside_corner_band` (Center, AA Inside), `inner_half_alpha`, `contour_distance`; in `blood/`.
-- `style_aa_band.rs` — KERNEL: the Inner Glow law's band measured from the anti-aliased contour: `b_full`, `b_part` (partial pixels), their max.
+- `style_aa_band.rs` — KERNEL: `has_partial`; the law's band measured from the anti-aliased contour (`b_full`, `b_part`, their max) is `blood/style_aa_band.blood`.
 - `opacity_byte.rs` — KERNEL leaf: the byte Opacity and Fill below 32 bits (measured), `code` / `quantized` / `composite` / `joint` (both bytes' product); composites and PSD bytes read it.
-- `style_stroke_fill.rs` — KERNEL: the Stroke's Shape Burst field (`burst_t`, `burst_field`) and its gradient box grown by the band's reach.
-- `style_contour.rs` — KERNEL: layer style contours: 10 measured preset tables, custom spline, Range, the Below cap, the in-place plane map, the gloss map.
+- `style_stroke_fill.rs` — KERNEL: the Stroke's Shape Burst field (`burst_t`, `burst_field`) and its gradient box grown by the band's reach (`blood/style_stroke_fill.blood`).
+- `style_contour.rs` — KERNEL: layer style contours: `Contour`, its presets and curves; the measured tables, spline, Range, Below cap and maps are `blood/style_contour.blood`.
 - `style_contour_json.rs` — the contour keys of the style JSON: the contour object both ways, the conditional writers, `carries_contour`.
-- `style_noise.rs` — KERNEL: layer style Noise: take 2's ADD law, the positional SplitMix64 grain at layer coordinates, the Below-capped fused pass.
-- `style_texture.rs` — KERNEL: the Bevel & Emboss Texture: Gray heights from the placed tile, take 2's REFIT law and gain, the slopes.
-- `style_glow_gradient.rs` — KERNEL: gradient glows and Jitter: the post-take ramp (EDGE-FIRST, min(255·a(t), cap), cap before Range, linear opacity), SPREAD-1, the t field.
+- `style_noise.rs` — KERNEL: layer style Noise: take 2's ADD law, the positional grain at layer coordinates, the Below-capped fused pass (`blood/style_noise.blood`).
+- `style_texture.rs` — KERNEL: the Bevel & Emboss Texture: Gray heights from the placed tile, take 2's REFIT law and gain, the slopes (`blood/style_texture.blood`).
+- `style_glow_gradient.rs` — KERNEL: gradient glows and Jitter: the post-take ramp, SPREAD-1, the t field (`blood/style_glow_gradient.blood`); `ramp_color`, `glow_carries_stops`.
 - `resources.rs` / `ffi_resources.rs` / `render_scratch.rs` — one-live-set allocation identity accounting, synchronized cache eviction and conservative projection scratch estimates.
 - `resources_cache.rs` — pinned style-cache inventory snapshots, kept apart from the cache lookup so accounting cannot change its keys or pixels.
 - `regional.rs` / `regional_plan.rs` / `doc_regional.rs` / `doc_regional_walk.rs` — Phase 13A's REGIONAL COMPOSITOR, 8/16/float (`regional.rs`'s module doc IS the contract); plan types; byte walk.

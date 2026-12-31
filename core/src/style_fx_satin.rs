@@ -102,7 +102,7 @@ use crate::job_control::JobContext;
 use crate::style::{EffectKind, Satin};
 use crate::style_contour::{effect_lut, map_plane_with_job};
 use crate::style_matte::{
-    law_applies, law_byte, law_matte_with_job, law_reach, LawBand, Matte, MatteRange,
+    law_applies, law_bytes, law_matte_with_job, law_reach, LawBand, Matte, MatteRange,
 };
 use crate::style_render::{
     blur_reach, invert_plane, light_offset, multiply_planes, shift_plane, slot_color, Contribution,
@@ -168,7 +168,7 @@ fn matte_with_job(
     if satin_law_applies(size) {
         let m = law_matte_with_job(coverage, w, h, size, 0.0, LawBand::AntiAliased, job)?;
         job.check()?;
-        return Ok(m.into_iter().map(law_byte).collect());
+        return Ok(law_bytes(&m));
     }
     let mut soft = coverage.to_vec();
     job.check()?;

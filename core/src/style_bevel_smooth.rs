@@ -28,12 +28,12 @@
 //! - SOFTEN ([`soften_shading_with_job`]): the signed shading through a box
 //!   pair of `pair_width(soften)`, nothing at width 0.
 //! - OUTSIDE CUT ([`outside_cut`], [`cut_outside_with_job`]): a Smooth Outer
-//!   Bevel lit from an altitude of at least [`CUT_ALTITUDE`] keeps its
+//!   Bevel lit from an altitude of at least `CUT_ALTITUDE` keeps its
 //!   shading outside the shape only within `n_out = W − 1` px of it. After
 //!   the Soften, `d` is zeroed at every pixel of coverage < 128 whose `(2 ·
 //!   n_out + 1)²` box holds no pixel of coverage ≥ 128: a chessboard
 //!   distance to the shape greater than `n_out`, the box pair's own square
-//!   support, counted by `sampling_box::box_sum` (one implementation).
+//!   support, counted by `sampling_box.box_sum` (one implementation).
 //!   Below that altitude, and for every other style and technique, nothing
 //!   is cut.
 //!
@@ -98,30 +98,22 @@
 //! The outside cut reads `n_out < W` px each way, inside that pad.
 //! Every per-pixel loop that takes a `job` polls it once per row (13A-5b-i);
 //! the adapter polls before and after [`pillow_height`]'s one pass.
+//!
+//! The numbers and the planes are Blood's (`blood/style_bevel_smooth.blood`); the box pairs' memory, whose allocation may
+//! fail, is lent from here.
 
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::sampling_box::{box_pair, box_sum};
+use crate::sampling_box::{self, BoxRows, PairMemory};
 use crate::style_model::{BevelStyle, BevelTechnique};
-use crate::style_texture::{shade, texture_slope, TEXTURE_STENCIL};
 
 /// The slope's gain `c` (module doc): the runner's FIT, 1.00 on the grid
-/// 0.90..=1.10.
+/// 0.90..=1.10. `blood/style_bevel_smooth.blood` has the same number.
 pub(crate) const SMOOTH_GAIN: f32 = 1.0;
-
-/// The lowest light altitude, in degrees, at which a Smooth Outer Bevel's
-/// outside is cut (module doc's OUTSIDE CUT). The third identify take
-/// measured the outside count `W` at 30 degrees and `W − 1` at 45 and 60,
-/// with no take between, so the cut starts at the lowest altitude where
-/// `W − 1` was measured; the confirm take's 40 and 50 bracket it.
-pub(crate) const CUT_ALTITUDE: f32 = 45.0;
-
-/// The minimum coverage byte of a shape pixel for the outside cut (module
-/// doc): the 50 % threshold every distance in the crate measures from.
-const CUT_MEMBER: u8 = 128;
 
 /// The outside count `n_out` of the module doc's OUTSIDE CUT: `law_width(
 /// style, size) − 1` for a Smooth Outer Bevel lit from at least
-/// [`CUT_ALTITUDE`] degrees (`altitude` the resolved one); `None` for every
+/// `CUT_ALTITUDE` degrees (`altitude` the resolved one); `None` for every
 /// other bevel, a non-finite altitude, or a width of 0 (a size of 0, which
 /// renders nothing).
 pub(crate) fn outside_cut(
@@ -130,67 +122,56 @@ pub(crate) fn outside_cut(
     size: f32,
     altitude: f32,
 ) -> Option<u32> {
-    let cut = technique == BevelTechnique::Smooth
-        && style == BevelStyle::OuterBevel
-        && altitude.is_finite()
-        && altitude >= CUT_ALTITUDE;
-    if !cut {
-        return None;
-    }
-    law_width(style, size).checked_sub(1)
+    let (mut n_out, mut cut) = (0, false);
+    blood::bevel_outside_cut(
+        style as u32,
+        technique as u32,
+        size,
+        altitude,
+        &mut n_out,
+        &mut cut,
+    );
+    cut.then_some(n_out)
 }
 
-/// The module doc's OUTSIDE CUT on the softened shading `d` (consumed; a new
-/// plane is returned): every pixel of coverage < 128 with no pixel of
-/// coverage ≥ 128 in its `(2 · n_out + 1)²` box (`sampling_box::box_sum`,
+/// The module doc's OUTSIDE CUT on the softened shading `d` (consumed and
+/// returned): every pixel of coverage < 128 with no pixel of
+/// coverage ≥ 128 in its `(2 · n_out + 1)²` box (`sampling_box.box_sum`,
 /// reads clamped to the plane) becomes 0. Polls `job` inside the box sum
 /// and once per row.
 pub(crate) fn cut_outside_with_job(
-    d: Vec<f32>,
+    mut d: Vec<f32>,
     coverage: &[u8],
     w: u32,
     h: u32,
     n_out: u32,
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    job.check()?;
-    let members = box_sum(
-        |i| f64::from(u8::from(coverage[i] >= CUT_MEMBER)),
-        w as usize,
-        h as usize,
-        n_out as usize,
-        job,
-    )?;
-    let row = (w as usize).max(1);
-    let mut out = Vec::with_capacity(d.len());
-    for ((shading, cover), count) in d
-        .chunks(row)
-        .zip(coverage.chunks(row))
-        .zip(members.chunks(row))
-    {
-        job.check()?;
-        out.extend(shading.iter().zip(cover).zip(count).map(|((&v, &c), &n)| {
-            if c < CUT_MEMBER && n == 0.0 {
-                0.0
-            } else {
-                v
-            }
-        }));
-    }
-    Ok(out)
+    let (wu, hu) = (w as usize, h as usize);
+    let mut ring = sampling_box::zeros(BoxRows::ring_len(wu, hu, n_out as usize))?;
+    let mut column = sampling_box::zeros(wu)?;
+    let mut members = sampling_box::zeros(wu * hu)?;
+    sampling_box::checked(blood::bevel_cut_outside(
+        &mut d,
+        coverage,
+        w,
+        h,
+        n_out,
+        &mut ring,
+        &mut column,
+        &mut members,
+        blood::host(&job),
+    ))?;
+    Ok(d)
 }
 
 /// Whether the law renders this bevel (module doc): Smooth, in every style
 /// the runner shipped, one arm each (Inner and Outer Bevel by the style
 /// split, Emboss and Pillow Emboss by TAKE2 MEMBERS).
 pub(crate) fn applies(style: BevelStyle, technique: BevelTechnique) -> bool {
-    technique == BevelTechnique::Smooth
-        && match style {
-            BevelStyle::InnerBevel => true,
-            BevelStyle::OuterBevel => true,
-            BevelStyle::Emboss => true,
-            BevelStyle::PillowEmboss => true,
-        }
+    let mut out = false;
+    blood::bevel_smooth_applies(style as u32, technique as u32, &mut out);
+    out
 }
 
 /// The law's box-pair width for a bevel of `style` and `size` (module doc):
@@ -198,10 +179,9 @@ pub(crate) fn applies(style: BevelStyle, technique: BevelTechnique) -> bool {
 /// for Emboss and Pillow Emboss (the height at half the Size, centred on
 /// the edge). It sets both the height's width and the slope's gain.
 pub(crate) fn law_width(style: BevelStyle, size: f32) -> u32 {
-    match style {
-        BevelStyle::InnerBevel | BevelStyle::OuterBevel => pair_width(size),
-        BevelStyle::Emboss | BevelStyle::PillowEmboss => pair_width(size / 2.0),
-    }
+    let mut out = 0;
+    blood::bevel_law_width(style as u32, size, &mut out);
+    out
 }
 
 /// The box pair's width for a size or soften of `v` px: 0 when `v` is not
@@ -209,24 +189,18 @@ pub(crate) fn law_width(style: BevelStyle, size: f32) -> u32 {
 /// The inner glow's `law_split` rule (a one-pixel box pair would be no blur
 /// at all; the take shows Size 1 and Size 2 as one profile).
 pub(crate) fn pair_width(v: f32) -> u32 {
-    if !v.is_finite() || v <= 0.0 {
-        return 0;
-    }
-    let s = (f64::from(v) + 0.5).floor().max(1.0) as u32;
-    if s == 1 {
-        2
-    } else {
-        s
-    }
+    let mut out = 0;
+    blood::bevel_pair_width(v, &mut out);
+    out
 }
 
 /// How far the law reads or writes from any pixel (module doc's Locality):
 /// `W + 1 + Wf − 1`, with `W = law_width(style, size)` and `Wf =
 /// pair_width(soften)` (0 adds nothing).
 pub(crate) fn smooth_reach(style: BevelStyle, size: f32, soften: f32) -> u32 {
-    law_width(style, size)
-        .saturating_add(1)
-        .saturating_add(pair_width(soften).saturating_sub(1))
+    let mut out = 0;
+    blood::bevel_smooth_reach(style as u32, size, soften, &mut out);
+    out
 }
 
 /// The height `H = box_pair(coverage / 255, W)` as f32, unmasked, with `W =
@@ -241,18 +215,21 @@ pub(crate) fn smooth_height_with_job(
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
     let width = law_width(style, size);
-    job.check()?;
-    if width == 0 {
-        return Ok(vec![0.0; coverage.len()]);
-    }
-    let pair = box_pair(
-        |i| f64::from(coverage[i]) / 255.0,
-        w as usize,
-        h as usize,
+    let mut memory = PairMemory::new(w as usize, h as usize, width)?;
+    let mut out = vec![0.0; coverage.len()];
+    sampling_box::checked(blood::bevel_smooth_height(
+        coverage,
+        w,
+        h,
         width,
-        job,
-    )?;
-    narrowed_with_job(&pair, w, job)
+        &mut memory.ring,
+        &mut memory.column,
+        &mut memory.pass,
+        &mut memory.out,
+        &mut out,
+        blood::host(&job),
+    ))?;
+    Ok(out)
 }
 
 /// Pillow Emboss's shading height from `H` (module doc): `H·a + (1 − H)(1 −
@@ -260,24 +237,9 @@ pub(crate) fn smooth_height_with_job(
 /// falls toward the edge and the outside rises away from it; far outside
 /// the shape it is 1, flat.
 pub(crate) fn pillow_height(height: &[f32], coverage: &[u8]) -> Vec<f32> {
-    height
-        .iter()
-        .zip(coverage)
-        .map(|(&h, &c)| {
-            let (h, a) = (f64::from(h), f64::from(c) / 255.0);
-            (h * a + (1.0 - h) * (1.0 - a)) as f32
-        })
-        .collect()
-}
-
-/// `plane` as f32, one row of `w` at a time, polling `job` per row.
-fn narrowed_with_job(plane: &[f64], w: u32, job: JobContext<'_>) -> Result<Vec<f32>, String> {
-    let mut out = Vec::with_capacity(plane.len());
-    for row in plane.chunks((w as usize).max(1)) {
-        job.check()?;
-        out.extend(row.iter().map(|&v| v as f32));
-    }
-    Ok(out)
+    let mut out = vec![0.0; height.len().min(coverage.len())];
+    blood::bevel_pillow_height(height, coverage, &mut out);
+    out
 }
 
 /// The signed shading `d` per pixel (module doc): the central differences
@@ -295,45 +257,44 @@ pub(crate) fn smooth_shade_with_job(
     down: bool,
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
-    let (wi, hi) = (i64::from(w), i64::from(h));
-    let at = |x: i64, y: i64| -> f32 {
-        let (x, y) = (x.clamp(0, wi - 1), y.clamp(0, hi - 1));
-        height[(y * wi + x) as usize]
-    };
-    let half = gain / 2.0;
-    let sign = if down { -1.0 } else { 1.0 };
-    let mut out = Vec::with_capacity(height.len());
-    for y in 0..hi {
-        job.check()?;
-        for x in 0..wi {
-            let mut hx = (at(x + 1, y) - at(x - 1, y)) * half;
-            let mut hy = (at(x, y + 1) - at(x, y - 1)) * half;
-            if let Some((t, tgain)) = texture {
-                let (tx, ty) = texture_slope(t, w, h, x, y, TEXTURE_STENCIL, tgain);
-                hx += tx;
-                hy += ty;
-            }
-            out.push(shade(hx * sign, hy * sign, light));
-        }
-    }
+    let (t, tgain) = texture.unwrap_or((&[], 0.0));
+    let mut out = vec![0.0; height.len()];
+    blood::finished(blood::bevel_smooth_shade(
+        height,
+        t,
+        tgain,
+        w,
+        h,
+        gain,
+        &<[f32; 3]>::from(light),
+        down,
+        &mut out,
+        blood::host(&job),
+    ))?;
     Ok(out)
 }
 
 /// Soften on the shading (module doc): `d` through a box pair of
 /// `pair_width(soften)`; `d` unchanged at width 0.
 pub(crate) fn soften_shading_with_job(
-    d: Vec<f32>,
+    mut d: Vec<f32>,
     w: u32,
     h: u32,
     soften: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<f32>, String> {
     let width = pair_width(soften);
-    if width == 0 {
-        return Ok(d);
-    }
-    job.check()?;
-    let pair = box_pair(|i| f64::from(d[i]), w as usize, h as usize, width, job)?;
-    drop(d);
-    narrowed_with_job(&pair, w, job)
+    let mut memory = PairMemory::new(w as usize, h as usize, width)?;
+    sampling_box::checked(blood::bevel_soften_shading(
+        &mut d,
+        w,
+        h,
+        width,
+        &mut memory.ring,
+        &mut memory.column,
+        &mut memory.pass,
+        &mut memory.out,
+        blood::host(&job),
+    ))?;
+    Ok(d)
 }

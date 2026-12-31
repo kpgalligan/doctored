@@ -73,6 +73,9 @@ use crate::sampling_presence::Presence;
 use crate::sampling_smart_sharpen::SharpenRecord;
 use crate::sky_decontaminate::Grids;
 use crate::sky_harmonize::{Harmony, Placed as SkyPlaced, SkySliders};
+use crate::style_blend_if::RangeRecord as BlendIfRange;
+use crate::style_contour::ContourRecord;
+use crate::style_gradient::{Numbers as SamplerNumbers, Placement, Stop};
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 
@@ -463,6 +466,148 @@ exports! {
         val shape_alpha: f32, val outer_alpha: f32, val landed: f32, out out: f32);
     fn coverage_byte = drb_coverage_byte(val x: f32, out out: u8);
     fn multiply_planes = drb_multiply_planes(edit a: u8, slice b: u8);
+
+    // The layer styles' planes, each in the `blood/` file its Rust module names; a style, a position, a technique or a
+    // channel crosses as its place in `style_model`.
+    fn blur_reach = drb_blur_reach(val sigma: f32, out out: u32);
+    fn spread_split = drb_spread_split(
+        val size: f32, val spread: f32, out dilate: f32, out sigma: f32);
+    fn light_offset = drb_light_offset(val angle_deg: f32, val distance: f32, edit out: i32);
+    fn grow_plane = drb_grow_plane(
+        edit plane: u8, val w: u32, val h: u32, val px: f32, val outward: bool, val job: u64);
+    fn shift_plane = drb_shift_plane(
+        slice plane: u8, val w: u32, val h: u32, val dx: i32, val dy: i32, val fill: u8,
+        edit out: u8);
+    fn subtract_planes = drb_subtract_planes(edit a: u8, slice b: u8);
+    fn invert_plane = drb_invert_plane(edit a: u8);
+    fn stroke_band = drb_stroke_band(
+        slice coverage: u8, val w: u32, val h: u32, val px: f32, val outside: bool, edit out: u8,
+        val job: u64);
+    fn has_partial = drb_has_partial(slice u: u8, out out: bool);
+    fn aa_band = drb_aa_band(
+        slice u: u8, val w: u32, val h: u32, val n: f32, edit full: u8, edit partial: u8,
+        val job: u64);
+    fn law_split = drb_law_split(val size: f32, val choke: f32, out n: u32, out width: u32);
+    fn law_applies = drb_law_applies(val size: f32, val choke: f32, out out: bool);
+    fn law_reach = drb_law_reach(val size: f32, val choke: f32, out out: u32);
+    fn law_band = drb_law_band(
+        slice u: u8, val w: u32, val h: u32, val n: u32, val binarized: bool, edit grown: u8,
+        val job: u64);
+    fn law_matte = drb_law_matte(
+        slice grown: u8, val w: u32, val h: u32, val width: u32, edit ring: f64, edit column: f64,
+        edit pass: f64, edit out: f64, val job: u64);
+    fn law_bytes = drb_law_bytes(slice m: f64, edit out: u8);
+    fn matte_split = drb_matte_split(
+        val ratio: f32, val scaled: bool, val gamma: f32, val size: f32, val spread: f32,
+        out dilate: f32, out sigma: f32);
+    fn matte_field_len = drb_matte_field_len(
+        val ratio: f32, val scaled: bool, val gamma: f32, val sigma: f32, val n: usize,
+        out out: usize);
+    fn matte_blur = drb_matte_blur(
+        val ratio: f32, val scaled: bool, val gamma: f32, edit plane: u8, val w: u32, val h: u32,
+        val sigma: f32, edit field: f32, val job: u64);
+    fn apply_noise = drb_apply_noise(
+        edit plane: u8, val w: u32, val x: i64, val y: i64, val amount: f32, val stream: u64,
+        slice map: u8, slice cap: u8, val job: u64);
+    fn noise_value = drb_noise_value(
+        val v: u8, val amount: f32, val stream: u64, val lx: i64, val ly: i64, out unit: f32,
+        out out: u8);
+    fn texture_heights = drb_texture_heights(
+        slice level: Placed, slice px: f32, val w: u32, val h: u32, val x: i64, val y: i64,
+        edit out: f32, val job: u64);
+    fn mask_heights = drb_mask_heights(edit t: f32, slice mask: u8);
+    fn texture_gain = drb_texture_gain(
+        val depth: f32, val invert: bool, val bevel_depth: f32, val size: f32, out out: f32);
+    fn texture_slope = drb_texture_slope(
+        slice t: f32, val w: u32, val h: u32, val x: i64, val y: i64, val k: i64, val gain: f32,
+        edit out: f32);
+    fn texture_shade = drb_texture_shade(val hx: f32, val hy: f32, slice light: f32, out out: f32);
+    fn contour_effect_lut = drb_contour_effect_lut(
+        slice contour: ContourRecord, val range: f32, val cap: f64, edit out: u8, out found: bool);
+    fn contour_below_cap = drb_contour_below_cap(val range: f32, val cap: f64, edit out: u8);
+    fn contour_bevel_lut = drb_contour_bevel_lut(
+        slice contour: ContourRecord, val range: f32, edit out: u8, out found: bool);
+    fn contour_values = drb_contour_values(slice contour: ContourRecord, edit out: f64);
+    fn contour_map_plane = drb_contour_map_plane(
+        edit plane: u8, val w: u32, slice lut: u8, val supported: bool, slice support: u8,
+        val job: u64);
+    fn contour_map_unit_plane = drb_contour_map_unit_plane(
+        edit plane: f32, val w: u32, slice lut: u8, val job: u64);
+    fn contour_read_lut = drb_contour_read_lut(slice lut: u8, val code: f64, out out: f64);
+    fn contour_map_gloss = drb_contour_map_gloss(val d: f32, slice lut: u8, out out: f32);
+    fn gradient_sampler = drb_gradient_sampler(
+        val style: u32, val angle: f32, val scale: f32, slice area: f32, out out: SamplerNumbers);
+    fn gradient_t = drb_gradient_t(
+        slice sampler: SamplerNumbers, slice field: u16, val x: f32, val y: f32, out out: f32);
+    fn gradient_sampler_color = drb_gradient_sampler_color(
+        slice sampler: SamplerNumbers, slice stops: Stop, val t: f32, edit color: f32, out opacity: f32);
+    fn gradient_color = drb_gradient_color(
+        slice stops: Stop, val t: f32, edit color: f32, out opacity: f32);
+    fn gradient_fill_bound = drb_gradient_fill_bound(val style: u32, out bracket: bool);
+    fn gradient_box = drb_gradient_box(val aligned: bool, slice on: Placement, edit out: f32);
+    fn glow_ramp_field = drb_glow_ramp_field(
+        edit plane: u8, slice source: u8, val w: u32, val x: i64, val y: i64, slice stops: Stop,
+        val jitter: f32, val stream: u64, val capped: bool, val k: f64, slice cap_plane: u8,
+        edit field: u16, val job: u64);
+    fn glow_t = drb_glow_t(
+        val v: u8, val jitter: f32, val stream: u64, val lx: i64, val ly: i64, slice stops: Stop,
+        out t: f32, out smoothed: f32);
+    fn burst_t = drb_burst_t(
+        slice coverage: u8, val w: u32, val h: u32, val position: u32, val size: f32,
+        edit out: u16, val job: u64);
+    fn stroke_box = drb_stroke_box(
+        edit area: f32, val aligned: bool, val position: u32, val size: f32);
+    fn burst_law = drb_burst_law(
+        val position: u32, val size: f32, val distance: f32, val inside: bool, out out: f32);
+    fn blend_if_weight = drb_blend_if_weight(
+        slice ranges: BlendIfRange, slice source: f32, slice backdrop: f32, val bits: u32,
+        out out: f32);
+    fn blend_if_weight_ink = drb_blend_if_weight_ink(
+        slice ranges: BlendIfRange, slice source: f32, slice backdrop: f32, val code_max: f32,
+        out out: f32);
+    fn blend_if_ramp = drb_blend_if_ramp(val v: f32, slice knees: f32, out out: f32);
+    fn bevel_outside_cut = drb_bevel_outside_cut(
+        val style: u32, val technique: u32, val size: f32, val altitude: f32, out n_out: u32,
+        out cut: bool);
+    fn bevel_cut_outside = drb_bevel_cut_outside(
+        edit d: f32, slice coverage: u8, val w: u32, val h: u32, val n_out: u32, edit ring: f64,
+        edit column: f64, edit members: f64, val job: u64);
+    fn bevel_smooth_applies = drb_bevel_smooth_applies(
+        val style: u32, val technique: u32, out out: bool);
+    fn bevel_law_width = drb_bevel_law_width(val style: u32, val size: f32, out out: u32);
+    fn bevel_pair_width = drb_bevel_pair_width(val v: f32, out out: u32);
+    fn bevel_smooth_reach = drb_bevel_smooth_reach(
+        val style: u32, val size: f32, val soften: f32, out out: u32);
+    fn bevel_smooth_height = drb_bevel_smooth_height(
+        slice coverage: u8, val w: u32, val h: u32, val width: u32, edit ring: f64,
+        edit column: f64, edit pass: f64, edit pair: f64, edit out: f32, val job: u64);
+    fn bevel_pillow_height = drb_bevel_pillow_height(
+        slice height: f32, slice coverage: u8, edit out: f32);
+    fn bevel_smooth_shade = drb_bevel_smooth_shade(
+        slice height: f32, slice t: f32, val tgain: f32, val w: u32, val h: u32, val gain: f32,
+        slice light: f32, val down: bool, edit out: f32, val job: u64);
+    fn bevel_soften_shading = drb_bevel_soften_shading(
+        edit d: f32, val w: u32, val h: u32, val width: u32, edit ring: f64, edit column: f64,
+        edit pass: f64, edit pair: f64, val job: u64);
+    fn bevel_chisel_applies = drb_bevel_chisel_applies(
+        val style: u32, val technique: u32, out out: bool);
+    fn bevel_facet_gain = drb_bevel_facet_gain(
+        val style: u32, val technique: u32, val size: f32, val depth: f32, out out: f32);
+    fn bevel_facet_height = drb_bevel_facet_height(
+        slice signed: f32, val w: u32, val style: u32, val size: f32, edit out: f32, val job: u64);
+    fn bevel_chisel_reach = drb_bevel_chisel_reach(
+        val style: u32, val technique: u32, val size: f32, val soften: f32, out out: u32);
+    fn inside_layer_applies = drb_inside_layer_applies(
+        val mode: i32, val adjusted: bool, out out: u32);
+    fn inside_layer_weights = drb_inside_layer_weights(
+        slice shape: u8, slice coverage: u8, val scale: f32, edit out: [f32; 2]);
+    fn open_inside = drb_open_inside(
+        slice t0: f32, slice now: f32, val a: f32, val clamp: bool, edit out: f32);
+    fn land_inside = drb_land_inside(
+        edit now: f32, slice open: f32, slice shadowed: f32, val a: f32, val clamp: bool);
+    fn shadow_inside = drb_shadow_inside(
+        edit now: [f32; 4], slice t0: [f32; 4], slice on: f32, slice cs: f32, val code: i32,
+        val clamp: bool, val x: i64, val y: i64);
 
     // `blood/poisson.blood`.
     fn poisson_solve = drb_poisson_solve(
@@ -1913,6 +2058,10 @@ pub mod probe_select;
 #[doc(hidden)]
 #[path = "blood_probe_sky.rs"]
 pub mod probe_sky;
+
+#[doc(hidden)]
+#[path = "blood_probe_styles.rs"]
+pub mod probe_styles;
 
 #[doc(hidden)]
 #[path = "blood_probe_warp.rs"]

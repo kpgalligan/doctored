@@ -53,7 +53,7 @@
 use crate::job_control::JobContext;
 use crate::style::{DropShadow, EffectKind};
 use crate::style_contour::{below_cap_table, below_lut, map_plane_with_job, BELOW_CAP_DROP_SHADOW};
-use crate::style_matte::{law_applies, law_byte, law_matte_with_job, LawBand, Matte, MatteRange};
+use crate::style_matte::{law_applies, law_bytes, law_matte_with_job, LawBand, Matte, MatteRange};
 use crate::style_noise::apply_noise_below_with_job;
 use crate::style_render::{
     dilate_plane_with_job, light_offset, slot_color, Contribution, Part, Placement, RenderContext,
@@ -101,7 +101,7 @@ pub(crate) fn render(
             job,
         )?;
         job.check()?;
-        m.into_iter().map(law_byte).collect()
+        law_bytes(&m)
     } else {
         let mut plane = shape.coverage.clone();
         let (dilate, sigma) = MATTE.split(fx.size, fx.spread);

@@ -1,0 +1,28 @@
+// A Blend If's ramp at its knees.
+namespace doctored.style_blend_if
+
+test "a split ramp rises, holds and falls" {
+    let ramp: [u8; 4] = [10, 20, 100, 200]
+    assert ramp_weight(9.0, ramp) == 0.0
+    assert ramp_weight(15.0, ramp) == 0.5
+    assert ramp_weight(20.0, ramp) == 1.0
+    assert ramp_weight(150.0, ramp) == 0.5
+    assert ramp_weight(201.0, ramp) == 0.0
+}
+
+test "a joined ramp is a hard edge" {
+    let ramp: [u8; 4] = [10, 10, 100, 100]
+    assert ramp_weight(9.0, ramp) == 0.0
+    assert ramp_weight(10.0, ramp) == 1.0
+    assert ramp_weight(100.0, ramp) == 1.0
+    assert ramp_weight(101.0, ramp) == 0.0
+}
+
+test "two ranges multiply" {
+    let half = BlendIfRange { channel: 1, this_layer: [0, 0, 0, 255], underlying: FULL_RAMP }
+    let ranges: [BlendIfRange; 2] = [half, half]
+    let at: [f32; 3] = [0.6, 0.0, 0.0]
+    let one = source_weight(ranges[0..1], at, at)
+    assert one > 0.0 && one < 1.0
+    assert source_weight(ranges, at, at) == one * one
+}

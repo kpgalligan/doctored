@@ -66,14 +66,16 @@
 //! the grown box (BAND, worst-row mean 10.3 codes, against 33.1 for the
 //! content bounds — the clamp past the bounds' ends decides it; the rest of
 //! the residual is the smoothed ramp again).
+//!
+//! The law and the box's growth are Blood's (`blood/style_stroke_fill.blood`).
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::style::{GradientFill, GradientStyle, Stroke, StrokeFill, StrokePosition};
 use crate::style_gradient::{gradient_box, BurstField};
 use crate::style_render::{RenderContext, Shape};
-use crate::style_stroke_distance::contour_distance;
 
 /// The Shape Burst `t × 65535` of every plane pixel of a `w × h` `coverage`
 /// plane for a stroke at `position` and `size` (module doc). Polls `job` once
@@ -89,46 +91,17 @@ pub(crate) fn burst_t(
     _scale: f32,
     job: JobContext<'_>,
 ) -> Result<Vec<u16>, String> {
-    job.check()?;
-    let (wu, hu) = (w as usize, h as usize);
-    let mut out = vec![0u16; wu * hu];
-    if coverage.len() != wu * hu || !size.is_finite() || size <= 0.0 {
-        return Ok(out);
-    }
-    let code = |t: f32| -> u16 { (t.clamp(0.0, 1.0) * 65535.0).round() as u16 };
-    // The law (module doc), `D` clamped first so `+inf` reads the end.
-    let law = |d: f32, inside: bool| -> f32 {
-        let d = d.clamp(0.0, size + 1.0);
-        match position {
-            StrokePosition::Outside => 1.0 - d / (size + 1.0),
-            StrokePosition::Inside => d / (size + 1.0),
-            StrokePosition::Center if inside => (d + size / 2.0) / (size + 2.0),
-            StrokePosition::Center => (size / 2.0 + 1.0 - d) / (size + 2.0),
-        }
-    };
-    // The outside pixels measure to the inside, then the inside pixels to
-    // the outside; a side the position does not measure reads `D = 0`.
-    // One distance plane at a time.
-    for to_inside in [true, false] {
-        let measured = if to_inside {
-            position != StrokePosition::Inside
-        } else {
-            position != StrokePosition::Outside
-        };
-        let d = if measured {
-            Some(contour_distance(coverage, wu, hu, to_inside, job)?)
-        } else {
-            None
-        };
-        job.check()?;
-        for (i, (slot, &c)) in out.iter_mut().zip(coverage).enumerate() {
-            if (c < 128) != to_inside {
-                continue;
-            }
-            let di = d.as_ref().map_or(0.0, |d| d[i]);
-            *slot = code(law(di, !to_inside));
-        }
-    }
+    let mut out = vec![0; w as usize * h as usize];
+    let host = blood::host(&job);
+    blood::finished(blood::burst_t(
+        coverage,
+        w,
+        h,
+        position as u32,
+        size,
+        &mut out,
+        host,
+    ))?;
     Ok(out)
 }
 
@@ -168,14 +141,12 @@ pub(crate) fn stroke_box(
     shape: &Shape,
     ctx: &RenderContext,
 ) -> (f32, f32, f32, f32) {
-    let (bx, by, bw, bh) = gradient_box(fill, shape, ctx);
-    if !fill.align_with_layer || !fx.size.is_finite() || fx.size <= 0.0 {
-        return (bx, by, bw, bh);
-    }
-    let reach = match fx.position {
-        StrokePosition::Outside => fx.size,
-        StrokePosition::Center => fx.size / 2.0,
-        StrokePosition::Inside => 0.0,
-    };
-    (bx - reach, by - reach, bw + 2.0 * reach, bh + 2.0 * reach)
+    let mut area: [f32; 4] = gradient_box(fill, shape, ctx).into();
+    blood::stroke_box(
+        &mut area,
+        fill.align_with_layer,
+        fx.position as u32,
+        fx.size,
+    );
+    area.into()
 }

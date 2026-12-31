@@ -1,0 +1,556 @@
+// Layer-style contours, ported from `core/src/style_contour.rs`, whose module doc has the model, how each table and rule
+// was measured and which sites the passes run at. A contour's JSON, names and limits are Rust's.
+namespace doctored.style_contour
+
+/// The most points a custom curve may hold.
+const MAX_CONTOUR_POINTS: u64 = 16
+
+/// One custom-curve point, both coordinates in 0..=255; `corner` 1 ends a
+/// smooth run (Photoshop's `Cnty` false).
+@repr(C) @derive(Copy)
+pub struct ContourPoint {
+    x: f32
+    y: f32
+    corner: u32
+}
+
+/// `Contour.preset` of a custom curve, past the ten presets' places.
+const CUSTOM: u32 = 10
+
+/// An effect's contour: a preset by its place in `PRESET_TABLES`, or `CUSTOM`, a curve through the first `count` of
+/// `points`, sorted by `x` with distinct `x` values, 2..=16 of them.
+@repr(C)
+pub struct Contour {
+    preset: u32
+    count: u32
+    points: [ContourPoint; 16]
+}
+
+/// The gloss contour's support (module doc, Gloss): a pixel's gloss is
+/// mapped only where one of its two pre-gloss bytes reaches this. The
+/// take's EXTENT winner (`contour_take.py`, which missed: a Below effect
+/// uses the cap instead). `core/src/style_contour.rs` has the same number.
+const SUPPORT_MIN: u8 = 8
+
+/// How Range reshapes the LUT's input `x` in 0..1 at range `r` (0.01..=1);
+/// each is the identity at 0.5.
+@derive(Copy)
+enum RangeRule {
+    /// The outer glow's, and the inner glow's where Size·(1 − Choke) is 0
+    /// and today's kernel runs (the take's RANGE winner): `min(1, x / 2r)`.
+    /// The edge glow's Choke 100 % member applies the same rule to its
+    /// partial pixels itself (`style_fx_inner_glow::full_choke_plane`).
+    Divide
+    /// The bevel contour's (the take's BEVEL best fit): `max(0, 1 - (1 - x) / 2r)`.
+    Complement
+}
+
+/// A Range and its rule.
+@derive(Copy)
+struct Ranged {
+    r: f64
+    rule: RangeRule
+}
+
+fn range_input(x: f64, range: Ranged) -> f64 {
+    match range.rule {
+        .Divide => doctored.float.min64(x / (2.0 * range.r), 1.0),
+        .Complement => doctored.float.max64(1.0 - (1.0 - x) / (2.0 * range.r), 0.0),
+    }
+}
+
+/// The take's GLOSS best fit: whether the gloss subtracts its flat level
+/// `2 C(0.5) - 1` (it does not: PLAIN).
+const GLOSS_FLAT: bool = false
+
+/// The ten presets' measured tables, in `ContourPreset::ALL`'s order (module
+/// doc; `tests/fixtures/psd_photoshop/contour/tables.json`). Linear is the
+/// identity.
+const PRESET_TABLES: [[u8; 256]; 10] = [
+    // linear
+    [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
+        32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
+        48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
+        64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79,
+        80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95,
+        96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111,
+        112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127,
+        128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143,
+        144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159,
+        160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175,
+        176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191,
+        192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207,
+        208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223,
+        224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239,
+        240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255,
+    ],
+    // cone
+    [
+        0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 38, 41, 44,
+        48, 51, 54, 56, 60, 62, 66, 68, 71, 74, 76, 80, 82, 85, 88, 90,
+        94, 96, 99, 102, 105, 108, 110, 112, 116, 118, 121, 124, 126, 129, 132, 134,
+        137, 140, 142, 144, 147, 149, 151, 154, 156, 159, 161, 164, 166, 168, 171, 173,
+        175, 178, 180, 182, 184, 186, 189, 190, 192, 195, 197, 198, 200, 203, 204, 206,
+        208, 210, 212, 213, 215, 217, 219, 220, 221, 223, 224, 227, 228, 229, 230, 231,
+        233, 234, 236, 237, 238, 239, 240, 241, 242, 243, 244, 246, 246, 247, 248, 249,
+        249, 250, 251, 251, 252, 252, 253, 253, 254, 254, 254, 254, 255, 255, 255, 255,
+        255, 255, 255, 255, 255, 254, 254, 254, 254, 253, 253, 252, 252, 251, 251, 250,
+        249, 249, 248, 247, 246, 245, 244, 243, 242, 241, 240, 239, 238, 237, 236, 234,
+        232, 231, 230, 229, 228, 226, 224, 222, 221, 220, 218, 216, 214, 213, 211, 209,
+        207, 205, 204, 202, 199, 198, 196, 194, 191, 190, 188, 185, 184, 181, 179, 176,
+        174, 172, 170, 167, 165, 162, 160, 157, 155, 153, 150, 148, 145, 143, 140, 138,
+        136, 132, 130, 128, 124, 122, 120, 116, 114, 111, 109, 106, 103, 100, 97, 94,
+        91, 88, 86, 82, 80, 78, 74, 71, 68, 66, 63, 60, 57, 54, 51, 48,
+        45, 42, 39, 36, 33, 30, 27, 24, 21, 18, 15, 12, 9, 6, 3, 0,
+    ],
+    // cone_inverted
+    [
+        251, 248, 246, 243, 240, 237, 234, 231, 229, 226, 223, 220, 217, 215, 212, 209,
+        206, 203, 200, 198, 195, 192, 189, 186, 184, 180, 178, 175, 172, 170, 167, 164,
+        162, 158, 156, 152, 150, 146, 144, 142, 139, 136, 133, 131, 128, 125, 123, 120,
+        117, 115, 113, 110, 108, 105, 103, 100, 98, 96, 93, 90, 88, 86, 83, 82,
+        79, 77, 74, 72, 70, 68, 66, 64, 62, 59, 58, 56, 54, 52, 50, 49,
+        46, 44, 43, 41, 39, 37, 36, 34, 33, 32, 30, 28, 27, 25, 24, 23,
+        22, 20, 18, 17, 16, 15, 14, 13, 12, 11, 11, 10, 8, 7, 7, 6,
+        5, 5, 4, 3, 3, 2, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5,
+        6, 7, 8, 8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22,
+        23, 24, 26, 27, 28, 30, 32, 33, 35, 36, 37, 40, 42, 43, 45, 46,
+        49, 50, 52, 54, 57, 58, 60, 62, 64, 66, 68, 71, 72, 74, 77, 80,
+        82, 84, 86, 88, 91, 93, 96, 98, 101, 103, 106, 108, 110, 113, 116, 118,
+        120, 124, 126, 128, 132, 134, 136, 139, 142, 144, 147, 150, 152, 156, 158, 162,
+        164, 167, 170, 172, 176, 178, 180, 184, 187, 190, 193, 196, 199, 202, 204, 207,
+        211, 214, 216, 219, 222, 225, 228, 231, 234, 237, 240, 243, 246, 249, 252, 255,
+    ],
+    // gaussian
+    [
+        0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2,
+        2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6, 6, 6,
+        7, 8, 8, 8, 9, 10, 10, 11, 12, 12, 13, 14, 15, 16, 16, 18,
+        18, 20, 20, 22, 22, 24, 24, 26, 27, 28, 29, 30, 32, 34, 35, 36,
+        38, 40, 42, 43, 44, 46, 48, 50, 52, 54, 55, 57, 59, 61, 63, 64,
+        67, 69, 71, 73, 75, 78, 80, 81, 83, 85, 88, 91, 93, 94, 96, 98,
+        100, 103, 106, 108, 110, 112, 114, 116, 118, 120, 122, 125, 128, 130, 132, 134,
+        136, 138, 140, 141, 143, 145, 147, 149, 151, 153, 155, 157, 159, 161, 162, 164,
+        166, 168, 170, 171, 173, 174, 176, 178, 179, 181, 182, 184, 185, 186, 188, 189,
+        191, 192, 193, 194, 196, 198, 199, 200, 201, 202, 203, 204, 206, 207, 208, 209,
+        210, 211, 212, 213, 214, 216, 216, 217, 218, 219, 219, 220, 222, 222, 223, 224,
+        225, 226, 226, 227, 228, 229, 229, 230, 231, 231, 232, 233, 233, 234, 234, 235,
+        236, 236, 236, 237, 238, 238, 239, 239, 240, 240, 241, 241, 242, 242, 242, 243,
+        243, 244, 244, 244, 245, 245, 245, 246, 246, 246, 246, 247, 247, 248, 248, 248,
+        248, 249, 249, 249, 249, 250, 250, 250, 250, 250, 251, 251, 251, 251, 252, 252,
+        252, 252, 252, 253, 253, 253, 253, 253, 254, 254, 254, 254, 254, 255, 255, 255,
+    ],
+    // half_round
+    [
+        0, 2, 5, 8, 10, 13, 15, 18, 21, 23, 26, 28, 30, 33, 35, 38,
+        40, 43, 46, 48, 50, 53, 56, 58, 60, 62, 64, 66, 68, 70, 72, 76,
+        78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108,
+        109, 112, 113, 114, 116, 118, 120, 122, 123, 124, 126, 128, 130, 132, 133, 134,
+        136, 137, 140, 141, 142, 144, 145, 146, 148, 149, 150, 152, 154, 155, 156, 157,
+        158, 160, 161, 162, 164, 165, 166, 167, 168, 169, 170, 172, 173, 174, 175, 176,
+        177, 178, 180, 181, 182, 182, 183, 184, 185, 186, 187, 188, 190, 191, 191, 192,
+        193, 194, 195, 196, 197, 197, 198, 199, 200, 201, 202, 202, 203, 204, 205, 205,
+        206, 207, 208, 208, 209, 210, 211, 211, 212, 213, 213, 214, 215, 215, 216, 216,
+        217, 218, 218, 219, 220, 220, 221, 221, 222, 222, 223, 223, 224, 224, 225, 226,
+        226, 227, 227, 227, 228, 228, 229, 229, 230, 230, 230, 231, 232, 232, 232, 233,
+        233, 234, 234, 234, 235, 235, 235, 236, 236, 237, 237, 237, 238, 238, 238, 239,
+        239, 239, 240, 240, 240, 241, 241, 241, 242, 242, 242, 242, 243, 243, 243, 244,
+        244, 244, 244, 245, 245, 245, 246, 246, 246, 246, 246, 247, 247, 247, 248, 248,
+        248, 248, 249, 249, 249, 249, 250, 250, 250, 250, 250, 251, 251, 251, 251, 252,
+        252, 252, 252, 252, 253, 253, 253, 253, 254, 254, 254, 254, 254, 255, 255, 255,
+    ],
+    // ring
+    [
+        0, 3, 6, 9, 12, 15, 18, 22, 25, 28, 31, 34, 37, 40, 44, 47,
+        51, 54, 58, 61, 64, 68, 72, 75, 79, 83, 86, 90, 94, 97, 101, 105,
+        110, 114, 118, 123, 128, 132, 136, 140, 145, 150, 154, 158, 163, 167, 171, 176,
+        181, 184, 189, 192, 197, 200, 204, 208, 212, 216, 219, 222, 226, 229, 232, 234,
+        237, 239, 242, 244, 245, 248, 249, 250, 252, 253, 253, 254, 255, 255, 255, 255,
+        255, 255, 255, 255, 254, 254, 253, 252, 252, 251, 249, 247, 246, 245, 243, 241,
+        240, 237, 234, 232, 230, 228, 226, 223, 221, 218, 216, 212, 207, 204, 201, 198,
+        195, 192, 189, 185, 182, 179, 175, 172, 168, 164, 161, 157, 153, 150, 146, 142,
+        138, 134, 130, 126, 123, 119, 115, 111, 107, 104, 100, 96, 93, 89, 86, 82,
+        79, 76, 72, 69, 64, 60, 57, 54, 51, 48, 46, 43, 40, 38, 34, 31,
+        29, 27, 25, 23, 21, 18, 16, 15, 13, 12, 11, 8, 7, 6, 6, 4,
+        3, 3, 2, 2, 1, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5, 6,
+        7, 8, 10, 12, 14, 15, 18, 20, 22, 24, 26, 29, 32, 34, 37, 40,
+        43, 47, 50, 53, 57, 60, 63, 67, 71, 75, 78, 82, 86, 91, 95, 100,
+        104, 108, 112, 117, 121, 125, 130, 135, 140, 144, 149, 154, 159, 163, 168, 173,
+        179, 184, 189, 194, 198, 204, 208, 213, 219, 224, 229, 234, 240, 245, 250, 255,
+    ],
+    // ring_double
+    [
+        0, 1, 3, 4, 6, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 25,
+        27, 29, 32, 34, 36, 39, 42, 44, 47, 50, 53, 56, 59, 62, 66, 70,
+        74, 78, 82, 86, 92, 96, 100, 104, 110, 116, 120, 124, 130, 135, 140, 146,
+        150, 155, 160, 164, 169, 174, 179, 184, 188, 192, 197, 200, 205, 209, 213, 215,
+        219, 222, 225, 228, 230, 232, 234, 235, 236, 238, 239, 239, 240, 240, 240, 240,
+        239, 238, 237, 235, 233, 231, 228, 226, 224, 221, 216, 211, 207, 203, 199, 194,
+        189, 181, 173, 167, 160, 154, 147, 141, 134, 127, 119, 108, 98, 91, 84, 76,
+        69, 63, 56, 49, 43, 37, 32, 26, 21, 17, 13, 9, 6, 4, 2, 1,
+        0, 0, 1, 3, 5, 7, 11, 14, 19, 23, 28, 34, 39, 45, 51, 58,
+        64, 71, 78, 85, 96, 106, 113, 120, 127, 134, 140, 147, 154, 160, 169, 177,
+        183, 188, 193, 197, 202, 208, 213, 217, 220, 223, 225, 229, 231, 233, 234, 236,
+        237, 237, 237, 237, 236, 236, 234, 232, 230, 228, 224, 220, 217, 212, 207, 201,
+        195, 191, 184, 177, 169, 161, 154, 145, 138, 129, 121, 113, 105, 97, 90, 82,
+        74, 66, 58, 52, 44, 38, 33, 26, 21, 17, 14, 10, 6, 4, 2, 2,
+        2, 3, 4, 6, 10, 13, 16, 22, 28, 32, 39, 46, 54, 62, 69, 79,
+        89, 99, 108, 118, 128, 138, 149, 160, 172, 184, 195, 208, 220, 231, 243, 255,
+    ],
+    // rolling_slope_descending
+    [
+        247, 244, 241, 238, 235, 232, 229, 226, 223, 219, 216, 213, 210, 207, 204, 201,
+        198, 195, 191, 188, 185, 182, 179, 177, 173, 170, 166, 163, 160, 157, 154, 151,
+        148, 144, 142, 138, 136, 132, 130, 128, 126, 122, 120, 118, 116, 114, 112, 110,
+        108, 106, 105, 104, 102, 100, 99, 98, 96, 96, 94, 94, 93, 92, 91, 91,
+        90, 90, 90, 90, 90, 90, 89, 90, 90, 90, 90, 90, 91, 91, 92, 92,
+        92, 93, 94, 94, 96, 96, 97, 98, 98, 99, 100, 101, 102, 103, 104, 105,
+        106, 106, 108, 109, 110, 111, 112, 113, 114, 115, 116, 118, 119, 120, 121, 122,
+        123, 124, 125, 126, 127, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139,
+        140, 141, 142, 143, 144, 144, 145, 146, 147, 148, 149, 149, 150, 151, 151, 152,
+        153, 153, 154, 154, 155, 156, 156, 157, 157, 157, 158, 158, 158, 158, 159, 159,
+        159, 159, 159, 159, 159, 159, 159, 159, 158, 158, 158, 158, 157, 157, 156, 156,
+        155, 154, 154, 153, 152, 151, 151, 150, 148, 148, 146, 145, 144, 142, 141, 140,
+        138, 137, 136, 134, 132, 131, 130, 127, 126, 124, 122, 120, 118, 117, 114, 113,
+        111, 108, 106, 104, 102, 100, 98, 96, 93, 91, 90, 86, 84, 82, 79, 76,
+        74, 72, 70, 66, 64, 62, 60, 57, 54, 52, 49, 46, 44, 40, 38, 35,
+        33, 30, 27, 25, 22, 19, 17, 14, 11, 8, 5, 2, 0, 0, 0, 0,
+    ],
+    // rounded_steps
+    [
+        1, 2, 5, 8, 10, 13, 16, 18, 21, 23, 25, 28, 30, 32, 34, 36,
+        38, 40, 42, 43, 44, 46, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58,
+        58, 59, 60, 60, 61, 62, 62, 62, 63, 64, 64, 64, 64, 64, 65, 65,
+        65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 64, 64, 64, 64,
+        64, 66, 69, 72, 73, 76, 78, 80, 83, 85, 87, 89, 91, 94, 95, 97,
+        99, 101, 103, 104, 106, 108, 109, 110, 112, 113, 114, 116, 116, 117, 118, 119,
+        120, 120, 122, 122, 123, 123, 124, 124, 124, 125, 125, 126, 126, 126, 126, 126,
+        126, 126, 127, 127, 127, 127, 127, 127, 127, 126, 126, 126, 126, 126, 126, 126,
+        129, 131, 134, 136, 139, 141, 144, 146, 148, 151, 153, 155, 157, 159, 161, 163,
+        165, 167, 168, 170, 172, 174, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185,
+        186, 187, 187, 188, 188, 189, 190, 190, 190, 190, 191, 191, 191, 191, 192, 192,
+        192, 192, 192, 192, 192, 192, 192, 191, 191, 191, 191, 191, 191, 190, 190, 190,
+        190, 191, 194, 195, 196, 198, 200, 201, 204, 205, 206, 207, 208, 210, 212, 213,
+        214, 216, 216, 218, 218, 219, 220, 221, 222, 222, 223, 223, 224, 224, 224, 224,
+        224, 224, 224, 224, 224, 223, 223, 222, 222, 221, 220, 219, 218, 218, 217, 215,
+        214, 213, 212, 211, 210, 208, 207, 206, 205, 203, 202, 200, 199, 198, 196, 195,
+    ],
+    // sawtooth_1
+    [
+        0, 2, 4, 6, 8, 10, 12, 14, 16, 17, 20, 21, 23, 25, 27, 29,
+        31, 33, 35, 37, 38, 41, 42, 44, 47, 48, 50, 52, 54, 56, 58, 60,
+        62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 81, 84, 86, 87, 89, 92,
+        93, 95, 97, 98, 101, 102, 104, 106, 108, 110, 112, 114, 116, 118, 120, 122,
+        124, 126, 127, 125, 124, 122, 119, 118, 115, 113, 111, 110, 107, 105, 103, 101,
+        99, 96, 94, 93, 90, 87, 86, 84, 82, 80, 78, 75, 73, 71, 70, 68,
+        66, 63, 60, 58, 56, 55, 53, 51, 49, 47, 45, 42, 39, 37, 35, 33,
+        31, 29, 27, 25, 23, 21, 19, 17, 15, 13, 11, 9, 6, 4, 2, 0,
+        2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 25, 27, 29, 31,
+        33, 35, 37, 39, 41, 44, 46, 48, 50, 51, 53, 55, 57, 58, 61, 64,
+        65, 67, 69, 71, 72, 75, 77, 79, 81, 82, 84, 86, 89, 91, 92, 94,
+        97, 99, 100, 102, 105, 106, 108, 110, 112, 114, 116, 118, 120, 122, 124, 125,
+        124, 122, 120, 118, 116, 114, 112, 110, 108, 106, 104, 102, 100, 98, 96, 95,
+        92, 90, 89, 86, 84, 83, 81, 78, 76, 75, 74, 72, 68, 66, 64, 62,
+        60, 58, 56, 55, 54, 52, 50, 47, 46, 44, 41, 40, 37, 36, 34, 31,
+        29, 27, 25, 24, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4, 2, 0,
+    ],
+]
+
+/// A fractional code held to 0..=255, NaN and the infinities as 0.
+fn held(at: f64) -> f64 { if at.is_finite() { std.f64.clamp(at, 0.0, 255.0) } else { 0.0 } }
+
+/// `values` read piecewise linearly at the fractional code `code`, clamped to
+/// 0..=255.
+fn read(values: [f64], code: f64) -> f64 {
+    let at = held(code)
+    let i = std.num.min(at.floor().to_u64(), 254)
+    values[i] + (at - i.to_f64()) * (values[i + 1] - values[i])
+}
+
+/// `read` over a byte table.
+pub fn read_lut(lut: [u8], code: f64) -> f64 {
+    let at = held(code)
+    let i = std.num.min(at.floor().to_u64(), 254)
+    let lo = lut[i].to_f64()
+    lo + (at - i.to_f64()) * (lut[i + 1].to_f64() - lo)
+}
+
+/// The curve's value at each code 0..=255, unrounded (module doc).
+fn curve_values(contour: Contour) -> [f64; 256] {
+    if contour.preset == CUSTOM {
+        let points = contour.points
+        let count = std.num.min(contour.count.to_u64(), MAX_CONTOUR_POINTS)
+        return custom_values(points[0..count])
+    }
+    let values = [0.0f64; 256]
+    for c in 0u64..256 { values[c] = PRESET_TABLES[contour.preset.to_u64()][c].to_f64() }
+    values
+}
+
+/// The natural spline of one run between corners.
+struct Run {
+    points: Vec<[f64; 2]>
+    m: Vec<f64>
+}
+
+fn Run.through(move points: Vec<[f64; 2]>) -> Run {
+    let m: Vec<f64> = Vec.filled(points.len(), 0.0)
+    doctored.adjust_curves.solve(points, mut m)
+    Run { points, m }
+}
+
+fn value_on(points: [[f64; 2]], m: [f64], x: f64) -> f64 {
+    let spline = doctored.adjust_curves.Spline { points, m }
+    spline.value(x)
+}
+
+/// A custom curve's values: the natural spline of each run between corners
+/// (module doc). `points` is sorted with distinct `x` and holds at least 2
+/// (`ContourCurve::new`); anything shorter is the identity.
+fn custom_values(points: [ContourPoint]) -> [f64; 256] {
+    let values = [0.0f64; 256]
+    let n = points.len()
+    if n < 2 {
+        for c in 0u64..256 { values[c] = c.to_f64() }
+        return values
+    }
+    let runs: Vec<Run> = []
+    let run: Vec<[f64; 2]> = [[points[0].x.to_f64(), points[0].y.to_f64()]]
+    for i in 1..n {
+        let p = points[i]
+        let at: [f64; 2] = [p.x.to_f64(), p.y.to_f64()]
+        run.push(at)
+        if p.corner == 1 && i + 1 < n {
+            runs.push(Run.through(std.mem.take(mut run)))
+            run.push(at)
+        }
+    }
+    runs.push(Run.through(run))
+    for c in 0u64..256 {
+        let x = c.to_f64()
+        let k: u64 = 0
+        // The first run that reaches `x`, else the last.
+        while k + 1 < runs.len() && !(x <= runs[k].points[runs[k].points.len() - 1][0]) { k += 1 }
+        values[c] = std.f64.clamp(value_on(runs[k].points, runs[k].m, x), 0.0, 255.0)
+    }
+    values
+}
+
+/// `L[c] = round(min(C(255 R(c / 255)), cap · 255 R(c / 255)))`; `None` when
+/// it is the identity. Anti-aliased is carried but draws nothing: take1's
+/// AA rows read the AA-off table (AA NONE met, max 2 / mean 0.46 codes).
+fn build(contour: Contour, range: Option<Ranged>, cap: Option<f64>) -> Option<[u8; 256]> {
+    let values = curve_values(contour)
+    let lut = [0u8; 256]
+    let same = true
+    for c in 0u64..256 {
+        let x = ranged_input(c, range)
+        let v = read(values, 255.0 * x)
+        if cap is .Some(k) { v = doctored.float.min64(v, cap_value(x, k)) }
+        lut[c] = std.f64.clamp(v.round(), 0.0, 255.0).to_u8()
+        if lut[c].to_u64() != c { same = false }
+    }
+    if same { .None } else { .Some(lut) }
+}
+
+/// A Range that is finite, clamped into 0.01..=1 with its rule; `None` for
+/// no Range (or a non-finite one, which reads as none).
+fn sanitized_range(range: Option<f32>, rule: RangeRule) -> Option<Ranged> {
+    let .Some(r) = range else { return .None }
+    if !r.is_finite() { return .None }
+    .Some(Ranged { r: std.f64.clamp(r.to_f64(), 0.01, 1.0), rule })
+}
+
+/// The LUT input `x` of table code `c`: `c / 255` through the Range, when
+/// there is one (`range_input`).
+fn ranged_input(c: u64, range: Option<Ranged>) -> f64 {
+    let x = c.to_f64() / 255.0
+    if range is .Some(given) { range_input(x, given) } else { x }
+}
+
+/// The ONE Below cap formula (module doc, Extent): `cap · 255 x`, unrounded.
+fn cap_value(x: f64, cap: f64) -> f64 { cap * 255.0 * x }
+
+/// The ONE byte table an Interior effect's contour applies (module doc);
+/// `None` when it is the identity, so the caller skips the pass. `range` is
+/// the glow's Range (0.01..=1) where it has one. Anti-aliased draws
+/// nothing (`build`).
+pub fn effect_lut(contour: Contour, range: Option<f32>) -> Option<[u8; 256]> {
+    build(contour, sanitized_range(range, .Divide), .None)
+}
+
+/// A Below effect's table (module doc, Extent): `effect_lut` capped at
+/// `cap` times the LUT's own input, so the contour fades out with the plane
+/// and never draws past the effect's reach.
+pub fn below_lut(contour: Contour, range: Option<f32>, cap: f64) -> Option<[u8; 256]> {
+    build(contour, sanitized_range(range, .Divide), .Some(cap))
+}
+
+/// The Below cap alone (module doc, Extent): `round(min(255, k R(v)))` per
+/// plane value, the bound `below_lut` holds its table to. The noise
+/// (`style_noise`) holds a Below effect's grain to it too.
+pub fn below_cap_table(range: Option<f32>, cap: f64) -> [u8; 256] {
+    let given = sanitized_range(range, .Divide)
+    let table = [0u8; 256]
+    for c in 0u64..256 {
+        let v = cap_value(ranged_input(c, given), cap).round()
+        table[c] = std.f64.clamp(v, 0.0, 255.0).to_u8()
+    }
+    table
+}
+
+/// The bevel Contour sub-panel's table: its Range follows the bevel's own
+/// rule (`RangeRule.Complement`).
+pub fn bevel_contour_lut(contour: Contour, range: f32) -> Option<[u8; 256]> {
+    build(contour, sanitized_range(.Some(range), .Complement), .None)
+}
+
+/// Maps `plane` through `lut` in place, one row of `w` at a time (polling
+/// `job` per row).
+pub fn map_plane(mut plane: [u8], w: u32, lut: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let row = std.num.max(w.to_u64(), 1)
+    for i in 0..plane.len() {
+        if i % row == 0 { job.check()? }
+        plane[i] = lut[plane[i].to_u64()]
+    }
+}
+
+/// `map_plane` where `support` reaches `SUPPORT_MIN`, 0 elsewhere; it stops with the shorter of the two.
+pub fn map_supported(
+    mut plane: [u8],
+    w: u32,
+    lut: [u8],
+    support: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let row = std.num.max(w.to_u64(), 1)
+    for i in 0..std.num.min(plane.len(), support.len()) {
+        if i % row == 0 { job.check()? }
+        plane[i] = if support[i] >= SUPPORT_MIN { lut[plane[i].to_u64()] } else { 0 }
+    }
+}
+
+/// Maps the unit plane `plane` (0..=1) through `lut` in place: each `v`
+/// becomes `read_lut(lut, 255 · clamp(v, 0, 1)) / 255`, the table read
+/// piecewise linearly as `map_gloss` reads it (a NaN reads as 0). One row
+/// of `w` at a time, polling `job` per row. A Smooth bevel's contour site
+/// (`style_bevel_smooth`, #2).
+pub fn map_unit_plane(mut plane: [f32], w: u32, lut: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let row = std.num.max(w.to_u64(), 1)
+    for i in 0..plane.len() {
+        if i % row == 0 { job.check()? }
+        let at = 255.0 * std.f64.clamp(plane[i].to_f64(), 0.0, 1.0)
+        plane[i] = (read_lut(lut, at) / 255.0).to_f32()
+    }
+}
+
+/// `2 C(x) - 1`, `C` read piecewise linearly from `lut`.
+fn gloss_at(lut: [u8], x: f64) -> f64 { 2.0 * read_lut(lut, 255.0 * x) / 255.0 - 1.0 }
+
+/// The gloss contour on the bevel's signed shading `d` in -1..=1 (module
+/// doc): `2 C((d + 1) / 2) - 1`, `C` read piecewise linearly from `lut`.
+/// A non-finite `d` stays as it is (the bevel shades it to nothing).
+pub fn map_gloss(d: f32, lut: [u8]) -> f32 {
+    if !d.is_finite() { return d }
+    let out = gloss_at(lut, (std.f64.clamp(d.to_f64(), -1.0, 1.0) + 1.0) / 2.0)
+    if GLOSS_FLAT { out -= gloss_at(lut, 0.5) }
+    out.to_f32()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_contour.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. A Range that is not finite
+// is none.
+
+fn put(table: Option<[u8; 256]>, mut out: [u8], mut found: bool) {
+    found = table.is_some()
+    if table is .Some(lut) { for c in 0u64..256 { out[c] = lut[c] } }
+}
+
+/// `effect_lut`, or `below_lut` where `cap` is above 0.
+@export("drb_contour_effect_lut")
+pub fn export_effect_lut(
+    contour: [Contour],
+    range: f32,
+    cap: f64,
+    mut out: [u8],
+    mut found: bool,
+) -> i32 {
+    let table = if cap > 0.0 {
+        below_lut(contour[0], .Some(range), cap)
+    } else {
+        effect_lut(contour[0], .Some(range))
+    }
+    put(table, mut out, mut found)
+    1
+}
+
+@export("drb_contour_below_cap")
+pub fn export_below_cap(range: f32, cap: f64, mut out: [u8]) -> i32 {
+    let table = below_cap_table(.Some(range), cap)
+    for c in 0u64..256 { out[c] = table[c] }
+    1
+}
+
+@export("drb_contour_bevel_lut")
+pub fn export_bevel_lut(contour: [Contour], range: f32, mut out: [u8], mut found: bool) -> i32 {
+    put(bevel_contour_lut(contour[0], range), mut out, mut found)
+    1
+}
+
+/// The curve's values before a table rounds them.
+@export("drb_contour_values")
+pub fn export_values(contour: [Contour], mut out: [f64]) -> i32 {
+    let values = curve_values(contour[0])
+    for c in 0u64..256 { out[c] = values[c] }
+    1
+}
+
+/// `map_supported` where `supported`, else `map_plane`.
+@export("drb_contour_map_plane")
+pub fn export_map_plane(
+    mut plane: [u8],
+    w: u32,
+    lut: [u8],
+    supported: bool,
+    support: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        if supported {
+            map_supported(mut plane, w, lut, support, host)?
+        } else {
+            map_plane(mut plane, w, lut, host)?
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_contour_map_unit_plane")
+pub fn export_map_unit_plane(mut plane: [f32], w: u32, lut: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        map_unit_plane(mut plane, w, lut, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_contour_read_lut")
+pub fn export_read_lut(lut: [u8], code: f64, mut out: f64) -> i32 {
+    out = read_lut(lut, code)
+    1
+}
+
+@export("drb_contour_map_gloss")
+pub fn export_map_gloss(d: f32, lut: [u8], mut out: f32) -> i32 {
+    out = map_gloss(d, lut)
+    1
+}

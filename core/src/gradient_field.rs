@@ -161,7 +161,7 @@ pub enum FieldStyle {
 impl FieldStyle {
     /// Whether this style's colour follows the Classic ramp
     /// ([`classic_color`], module doc): Linear, Angle, Reflected and Radial,
-    /// the identified four. `GradientSampler::classic` (style_gradient.rs)
+    /// the identified four. `Sampler.classic` (blood/style_gradient.blood)
     /// repeats this list for a fill with no attached field: change the two
     /// together.
     pub(crate) fn classic(self) -> bool {
@@ -320,7 +320,12 @@ const FEW_STOPS: usize = 8;
 
 /// Hands `work` the `count` values `value` gives, in a row; allocates only for more than
 /// [`FEW_STOPS`].
-fn gathered<T: Copy>(count: usize, zero: T, value: impl Fn(usize) -> T, work: impl FnOnce(&[T])) {
+pub(crate) fn gathered<T: Copy>(
+    count: usize,
+    zero: T,
+    value: impl Fn(usize) -> T,
+    work: impl FnOnce(&[T]),
+) {
     if count > FEW_STOPS {
         return work(&(0..count).map(value).collect::<Vec<T>>());
     }

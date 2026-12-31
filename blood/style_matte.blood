@@ -1,0 +1,329 @@
+// The soft matte of a blurred layer effect, ported from `core/src/style_matte.rs`, whose module doc has the law, how it
+// was measured, why its members differ and what each takes in memory.
+namespace doctored.style_matte
+
+/// Whether the law runs (module doc): Size·(1 − Choke) > 0, read
+/// as `spread_split`'s sigma, so a non-finite or negative size or choke is
+/// sanitized exactly as today's kernel sanitizes it.
+pub fn law_applies(size: f32, choke: f32) -> bool {
+    doctored.style_plane_ops.spread_split(size, choke).sigma > 0.0
+}
+
+/// The law's band and its box pair's width.
+@derive(Copy)
+pub struct Law {
+    pub n: u32
+    pub width: u32
+}
+
+/// The law's `(n, w)` (module doc; the runner's `law_split`): `S = max(1,
+/// floor(size + 0.5))`, `n = min(S, floor(S·p + 0.5))` with `p` the choke as
+/// `spread_split` clamps it, `w = S − n`, and `w = 2` where `S − n = 1` (a
+/// one-pixel box pair would be no blur at all; the take shows a width of 1
+/// acting as 2). `S·p` is snapped to a millionth before the rounding (the
+/// `light_offset` precedent): an f32 choke such as 0.7 is 0.699999988, and
+/// without the snap `10 × 0.7` would round to 6 where the runner's decimal
+/// 0.7 rounds to 7.
+pub fn law_split(size: f32, choke: f32) -> Law {
+    let px: f32 = if size.is_finite() { doctored.float.max32(size, 0.0) } else { 0.0 }
+    let p: f32 = if choke.is_finite() { std.f32.clamp(choke, 0.0, 1.0) } else { 0.0 }
+    let s = doctored.float.max64((px.to_f64() + 0.5).floor(), 1.0)
+    let snapped = (s * p.to_f64() * 1e6).round() / 1e6
+    let n = doctored.float.min64((snapped + 0.5).floor(), s)
+    let w = s - n
+    Law { n: n.to_u32(), width: if w == 1.0 { 2 } else { w.to_u32() } }
+}
+
+/// How far the law reads or writes from any pixel (`style_effects::reach`):
+/// the band's `n` px plus one for its anti-aliased edge, plus the box pair's
+/// half-width `w − 1`.
+pub fn law_reach(size: f32, choke: f32) -> u32 {
+    let law = law_split(size, choke)
+    let band = std.u32.saturating_add(law.n, 1)
+    std.u32.saturating_add(band, std.u32.saturating_sub(law.width, 1))
+}
+
+/// Which contour the law's band is measured from (module doc).
+@derive(Copy, Eq)
+pub enum LawBand {
+    /// The anti-aliased contour where the coverage has a partial pixel.
+    AntiAliased
+    /// The contour binarized at 1/2, always.
+    Binarized
+}
+
+/// The law's band (module doc), in `grown`: `n` px grown into `u` (a `w ×
+/// h` byte coverage). `AntiAliased`: `aa_band` joined
+/// when `has_partial(u)`, else `dilate_plane`;
+/// `Binarized`: always the dilation. Polls `job` before each primitive and
+/// inside them. `law_matte` makes the matte of it.
+pub fn law_band(
+    u: [u8],
+    w: u32,
+    h: u32,
+    n: u32,
+    band: LawBand,
+    mut grown: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    job.check()?
+    if band == .AntiAliased && doctored.style_aa_band.has_partial(u) {
+        let partial: Vec<u8> = Vec.filled(u.len(), 0)
+        for i in 0..grown.len() { grown[i] = 0 }
+        doctored.style_aa_band.aa_band(u, w, h, n.to_f32(), mut grown, mut partial, job)?
+        doctored.style_aa_band.join(mut grown, partial)
+    } else {
+        for i in 0..u.len() { grown[i] = u[i] }
+        doctored.style_plane_ops.dilate_plane(mut grown, w, h, n.to_f32(), job)?
+    }
+    job.check()?
+}
+
+/// The law's matte (module doc), in `out`: `sampling_box.box_pair` at `width` over the band `grown` (the band
+/// itself at `width == 0`), unit values. The box pair reports its rows on `job`'s range at stage 6,
+/// as the Gaussian it replaced did; `ring`, `column` and `pass` are its working memory, read at no
+/// other width.
+pub fn law_matte(
+    grown: [u8],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut out: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.sampling_box.Refused }
+{
+    if width == 0 {
+        for i in 0..grown.len() { out[i] = grown[i].to_f64() / 255.0 }
+        return
+    }
+    let across = w.to_u64()
+    let down = h.to_u64()
+    doctored.sampling_box.box_pair(
+        across,
+        down,
+        width,
+        mut ring,
+        mut column,
+        mut pass,
+        mut out,
+        job,
+        { start, mut line => for x in 0..line.len() { line[x] = grown[start + x].to_f64() / 255.0 } },
+    )?
+}
+
+/// The law's one rounding of a unit value to a byte, `floor(255·v + 1/2)`.
+pub fn law_byte(v: f64) -> u8 { std.f64.clamp((255.0 * v + 0.5).floor(), 0.0, 255.0).to_u8() }
+
+/// The map a member applies to its blurred plane (module doc).
+@derive(Copy, Eq)
+pub enum MatteRange {
+    None
+    Scale
+}
+
+/// One effect's soft-matte member (module doc).
+@derive(Copy)
+pub struct Matte {
+    /// The Gaussian's sigma as a fraction of `size · (1 − spread)`.
+    pub ratio: f32
+    pub range: MatteRange
+    pub gamma: f32
+}
+
+/// The ratio of `sigma_for_size`'s member: sigma `size · (1 − spread) / 2`, no map.
+const TODAY_RATIO: f32 = 0.5
+
+/// `spread_split`'s dilation and its sigma times
+/// `ratio / TODAY_RATIO`, i.e. `2 · ratio` exactly (module doc). The ONE
+/// place an effect's blur is sized: its render, `Effect::reach` and the
+/// typed scratch plan's `blur_sigma` read it.
+pub fn Matte.split(m: Matte, size: f32, spread: f32) -> doctored.style_plane_ops.Spread {
+    let split = doctored.style_plane_ops.spread_split(size, spread)
+    doctored.style_plane_ops.Spread {
+        dilate: split.dilate,
+        sigma: split.sigma * (m.ratio / TODAY_RATIO),
+    }
+}
+
+/// Whether the blur at `sigma` runs on a field of f32, which `Matte.blur` is then lent.
+pub fn Matte.takes_field(m: Matte, sigma: f32) -> bool { m.maps() && sigma > 0.0 }
+
+fn Matte.maps(m: Matte) -> bool { !(m.range == .None && m.gamma == 1.0) }
+
+/// The samples between two polls of a pass.
+const RUN: u64 = 4096
+
+/// The blur at `sigma` and this member's map (module doc): the byte
+/// blur when there is no map, else the f32 blur, the map and one
+/// rounding. Polls `job` inside the blur and per 4096 pixels of each
+/// pass. `field` is one value a pixel where `takes_field`, not read otherwise.
+pub fn Matte.blur(
+    m: Matte,
+    mut plane: [u8],
+    w: u32,
+    h: u32,
+    sigma: f32,
+    mut field: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    if !m.maps() {
+        doctored.plane_blur.bytes(mut plane, w, h, sigma, job)?
+        return
+    }
+    let n = plane.len()
+    if !(sigma > 0.0) {
+        for i in 0..n {
+            if i % RUN == 0 { job.check()? }
+            plane[i] = m.code(plane[i].to_f32() / 255.0)
+        }
+        return
+    }
+    for i in 0..n {
+        if i % RUN == 0 { job.check()? }
+        field[i] = plane[i].to_f32() / 255.0
+    }
+    doctored.plane_blur.floats(mut field, w, h, sigma, job)?
+    for i in 0..n {
+        if i % RUN == 0 { job.check()? }
+        plane[i] = m.code(field[i])
+    }
+}
+
+/// The range, then γ, on one unit value.
+fn Matte.map(m: Matte, v: f32) -> f32 needs { doctored.libm.Libm } {
+    let ranged = match m.range {
+        .None => v,
+        .Scale => doctored.float.min32(v / 0.5, 1.0),
+    }
+    if m.gamma == 1.0 { return ranged }
+    doctored.libm.Libm.powf(doctored.float.max32(ranged, 0.0), m.gamma)
+}
+
+/// `round(255 · map(v))` as a byte: the one rounding.
+fn Matte.code(m: Matte, v: f32) -> u8 needs { doctored.libm.Libm } {
+    std.f32.clamp((255.0 * m.map(v)).round(), 0.0, 255.0).to_u8()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_matte.rs`. Each answers 1, 2 when cancelled, or a box pair's refusal
+// (`sampling_box.refusal`); a trap answers 0.
+
+@export("drb_law_split")
+pub fn export_law_split(size: f32, choke: f32, mut n: u32, mut width: u32) -> i32 {
+    let law = law_split(size, choke)
+    n = law.n
+    width = law.width
+    1
+}
+
+@export("drb_law_applies")
+pub fn export_law_applies(size: f32, choke: f32, mut out: bool) -> i32 {
+    out = law_applies(size, choke)
+    1
+}
+
+@export("drb_law_reach")
+pub fn export_law_reach(size: f32, choke: f32, mut out: u32) -> i32 {
+    out = law_reach(size, choke)
+    1
+}
+
+@export("drb_law_band")
+pub fn export_law_band(
+    u: [u8],
+    w: u32,
+    h: u32,
+    n: u32,
+    binarized: bool,
+    mut grown: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    let band: LawBand = if binarized { .Binarized } else { .AntiAliased }
+    try {
+        law_band(u, w, h, n, band, mut grown, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_law_matte")
+pub fn export_law_matte(
+    grown: [u8],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut out: [f64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        law_matte(grown, w, h, width, mut ring, mut column, mut pass, mut out, host)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => doctored.sampling_box.refusal(why),
+    }
+}
+
+/// `law_byte` of each value.
+@export("drb_law_bytes")
+pub fn export_law_bytes(m: [f64], mut out: [u8]) -> i32 {
+    for i in 0..m.len() { out[i] = law_byte(m[i]) }
+    1
+}
+
+fn matte_of(ratio: f32, scaled: bool, gamma: f32) -> Matte {
+    Matte { ratio, range: if scaled { .Scale } else { .None }, gamma }
+}
+
+/// A member crosses as its ratio, whether its range is Scale, and its γ.
+@export("drb_matte_split")
+pub fn export_split(
+    ratio: f32,
+    scaled: bool,
+    gamma: f32,
+    size: f32,
+    spread: f32,
+    mut dilate: f32,
+    mut sigma: f32,
+) -> i32 {
+    let split = matte_of(ratio, scaled, gamma).split(size, spread)
+    dilate = split.dilate
+    sigma = split.sigma
+    1
+}
+
+/// How many values `field` takes for a plane of `n`.
+@export("drb_matte_field_len")
+pub fn export_field_len(ratio: f32, scaled: bool, gamma: f32, sigma: f32, n: u64, mut out: u64) -> i32 {
+    out = if matte_of(ratio, scaled, gamma).takes_field(sigma) { n } else { 0 }
+    1
+}
+
+@export("drb_matte_blur")
+pub fn export_blur(
+    ratio: f32,
+    scaled: bool,
+    gamma: f32,
+    mut plane: [u8],
+    w: u32,
+    h: u32,
+    sigma: f32,
+    mut field: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        matte_of(ratio, scaled, gamma).blur(mut plane, w, h, sigma, mut field, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

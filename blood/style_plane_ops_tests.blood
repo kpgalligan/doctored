@@ -1,0 +1,30 @@
+// What a layer style's numbers and planes answer where the arithmetic is plain to see.
+namespace doctored.style_plane_ops
+
+test "a size splits into a dilation and a blur" {
+    let half = spread_split(20.0, 0.5)
+    assert half.dilate == 10.0
+    assert half.sigma == 5.0
+    let none = spread_split(std.f32.NAN, 2.0)
+    assert none.dilate == 0.0
+    assert none.sigma == 0.0
+}
+
+test "a plane moves, and what it leaves is filled" {
+    let plane: [u8; 6] = [1, 2, 3, 4, 5, 6]
+    let out: [u8; 6] = [0, 0, 0, 0, 0, 0]
+    shift_plane(plane, 3, 2, [1, -1], 9, mut out)
+    let want: [u8; 6] = [9, 4, 5, 9, 9, 9]
+    assert out == want
+}
+
+test "planes subtract to nothing at the least and invert" {
+    let a: [u8; 3] = [10, 200, 255]
+    let b: [u8; 3] = [20, 50, 0]
+    subtract_planes(mut a, b)
+    let left: [u8; 3] = [0, 150, 255]
+    assert a == left
+    invert_plane(mut a)
+    let inverted: [u8; 3] = [255, 105, 0]
+    assert a == inverted
+}

@@ -125,7 +125,9 @@
 use crate::job_control::JobContext;
 use crate::style::{EffectKind, InnerShadow};
 use crate::style_contour::{effect_lut, map_plane_with_job, read_lut};
-use crate::style_matte::{law_applies, law_byte, law_matte_with_job, LawBand, Matte, MatteRange};
+use crate::style_matte::{
+    law_applies, law_byte, law_bytes, law_matte_with_job, LawBand, Matte, MatteRange,
+};
 use crate::style_noise::{apply_noise_with_job, NOISE_AFTER_CONTOUR};
 use crate::style_render::{
     dilate_plane_with_job, light_offset, multiply_planes, shift_plane, slot_color, Contribution,
@@ -184,7 +186,7 @@ pub(crate) fn render(
                     .map(|v| law_byte(read_lut(lut, 255.0 * v) / 255.0))
                     .collect()
             }
-            None => m.into_iter().map(law_byte).collect(),
+            None => law_bytes(&m),
         };
     } else {
         let (dilate, sigma) = MATTE.split(fx.size, fx.choke);

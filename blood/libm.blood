@@ -44,4 +44,5 @@ pub extern service Libm {
     fn sin_cosf(x: f32) -> SinCosF = "__sincosf_stret";
     fn cos(x: f64) -> f64 = "cos";
     fn atan2(y: f64, x: f64) -> f64 = "atan2";
+    fn atan2f(y: f32, x: f32) -> f32 = "atan2f";
 }

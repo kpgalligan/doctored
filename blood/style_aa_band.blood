@@ -1,0 +1,140 @@
+// The anti-aliased-contour band, ported from `core/src/style_aa_band.rs`, whose module doc has the band's two terms,
+// why the search is bounded and what memory it takes.
+namespace doctored.style_aa_band
+
+/// A partial-coverage byte: neither empty nor full.
+fn is_partial(v: u8) -> bool { v >= 1 && v <= 254 }
+
+/// Whether some byte of `u` is partial (1..=254). A plane with none takes
+/// today's binarized band, which equals the anti-aliased one there.
+pub fn has_partial(u: [u8]) -> bool { u.any { v => is_partial(v) } }
+
+/// The search margin around `d_part` (module doc): `d_part` comes from an
+/// f32 EDT, good to about 1.5e-5 px at a distance of 250.
+const SHELL_MARGIN: f64 = 1e-4
+
+/// An offset from a pixel, and its length.
+@derive(Copy)
+struct Offset {
+    dx: i32
+    dy: i32
+    length: f64
+}
+
+/// The anti-aliased band of `u` (`w × h`) grown by `n` px (module doc), polling `job`
+/// in every pixel loop and inside both distance transforms: its two terms, each a byte plane of the
+/// input's size, zeros at the start. `partial` is not searched where `full` is 255.
+pub fn aa_band(
+    u: [u8],
+    w: u32,
+    h: u32,
+    n: f32,
+    mut full: [u8],
+    mut partial: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let len = u.len()
+    let px: f32 = if n.is_finite() { doctored.float.max32(n, 0.0) } else { 0.0 }
+    job.check()?
+    for i in 0..len {
+        job.every(i)?
+        if u[i] == 255 { full[i] = 255 }
+    }
+    doctored.style_plane_ops.dilate_plane(mut full, w, h, px, job)?
+    if !has_partial(u) { return }
+    let s: Vec<f32> = Vec.filled(len, 0.0)
+    let across = w.to_u64()
+    doctored.doc_select.signed_distance(across, h.to_u64(), mut s, job, { start, mut member =>
+        for x in 0..member.len() { member[x] = is_partial(u[start + x]) }
+    })?
+    let nn = px.to_f64()
+    let offsets = offsets_within(nn + 1.0)
+    for i in 0..len {
+        job.every(i)?
+        let d_part = if is_partial(u[i]) { 0.0 } else { 0.5 - s[i].to_f64() }
+        if d_part <= nn - 1.0 - SHELL_MARGIN {
+            partial[i] = 255
+            continue
+        }
+        if d_part >= nn + 1.0 + SHELL_MARGIN || full[i] == 255 { continue }
+        let best = nearest_partial(u, across, i, nn, offsets, d_part)
+        let b = std.f64.clamp(nn - best, 0.0, 1.0)
+        partial[i] = (255.0 * b).round().to_u8()
+    }
+}
+
+/// `min(|p − q| − u_q)` over the partial pixels `q` within `nn + 1` of pixel `i`, whose nearest is `d_part` away;
+/// infinity where there is none.
+fn nearest_partial(
+    u: [u8],
+    w: u64,
+    i: u64,
+    nn: f64,
+    offsets: [Offset],
+    d_part: f64,
+) -> f64 {
+    let x = (i % w).to_i64()
+    let y = (i / w).to_i64()
+    let across = w.to_i64()
+    let down = (u.len() / w).to_i64()
+    let first = offsets.partition_point { o => o.length < d_part - SHELL_MARGIN }
+    let best = std.f64.INFINITY
+    for o in offsets[first..] {
+        if o.length >= doctored.float.min64(nn + 1.0, best + 1.0) { break }
+        let qx = x + o.dx.to_i64()
+        let qy = y + o.dy.to_i64()
+        if qx < 0 || qy < 0 || qx >= across || qy >= down { continue }
+        let uq = u[(qy * across + qx).to_u64()]
+        if is_partial(uq) { best = doctored.float.min64(best, o.length - uq.to_f64() / 255.0) }
+    }
+    best
+}
+
+/// Every integer offset strictly within `reach` of the origin, with its
+/// length, sorted by length (built once per band; `reach` ≤ 251 for a
+/// Size of 250).
+fn offsets_within(reach: f64) -> Vec<Offset> needs { doctored.libm.Libm } {
+    let r = reach.floor().to_i32()
+    let out: Vec<Offset> = []
+    for dy in -r..=r {
+        for dx in -r..=r {
+            let length = doctored.libm.Libm.hypot(dx.to_f64(), dy.to_f64())
+            if length < reach { out.push(Offset { dx, dy, length }) }
+        }
+    }
+    out.sort_by { a, b =>
+        doctored.float.total_order64(a.length).cmp(doctored.float.total_order64(b.length))
+    }
+    out
+}
+
+/// The band, in `full`: the per-pixel max of the two terms.
+pub fn join(mut full: [u8], partial: [u8]) {
+    for i in 0..full.len() { full[i] = std.num.max(full[i], partial[i]) }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_aa_band.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_has_partial")
+pub fn export_has_partial(u: [u8], mut out: bool) -> i32 {
+    out = has_partial(u)
+    1
+}
+
+@export("drb_aa_band")
+pub fn export_aa_band(
+    u: [u8],
+    w: u32,
+    h: u32,
+    n: f32,
+    mut full: [u8],
+    mut partial: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        aa_band(u, w, h, n, mut full, mut partial, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -1,0 +1,408 @@
+// The measured law of the Smooth bevels, ported from `core/src/style_bevel_smooth.rs`, whose module doc has the height, the
+// slope, the shading, Soften, the outside cut and how they were measured. The Rust side lends every plane whose
+// allocation may fail; the order of the stages is the adapter's (`style_fx_bevel_emboss`).
+namespace doctored.style_bevel_smooth
+
+/// The slope's gain `c` (module doc): the runner's FIT, 1.00 on the grid
+/// 0.90..=1.10. `core/src/style_bevel_smooth.rs` has the same number.
+pub const SMOOTH_GAIN: f32 = 1.0
+
+/// The lowest light altitude, in degrees, at which a Smooth Outer Bevel's
+/// outside is cut (module doc's OUTSIDE CUT). The third identify take
+/// measured the outside count `W` at 30 degrees and `W − 1` at 45 and 60,
+/// with no take between, so the cut starts at the lowest altitude where
+/// `W − 1` was measured; the confirm take's 40 and 50 bracket it.
+const CUT_ALTITUDE: f32 = 45.0
+
+/// The minimum coverage byte of a shape pixel for the outside cut (module
+/// doc): the 50 % threshold every distance in the crate measures from.
+const CUT_MEMBER: u8 = 128
+
+/// The outside count `n_out` of the module doc's OUTSIDE CUT: `law_width(
+/// style, size) − 1` for a Smooth Outer Bevel lit from at least
+/// `CUT_ALTITUDE` degrees (`altitude` the resolved one); `None` for every
+/// other bevel, a non-finite altitude, or a width of 0 (a size of 0, which
+/// renders nothing).
+pub fn outside_cut(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+    size: f32,
+    altitude: f32,
+) -> Option<u32> {
+    if technique != .Smooth || style != .OuterBevel { return .None }
+    if !altitude.is_finite() || !(altitude >= CUT_ALTITUDE) { return .None }
+    let width = law_width(style, size)
+    if width == 0 { .None } else { .Some(width - 1) }
+}
+
+/// The module doc's OUTSIDE CUT on the softened shading `d`, in place: every pixel of coverage < 128 with no pixel of
+/// coverage ≥ 128 in its `(2 · n_out + 1)²` box (`sampling_box.box_sum`,
+/// reads clamped to the plane) becomes 0. Polls `job` inside the box sum
+/// and once per row. `ring` and `column`, lent as zeros, and `members`, the plane's, are its working memory.
+pub fn cut_outside(
+    mut d: [f32],
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    n_out: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut members: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.sampling_box.Refused }
+{
+    job.check()?
+    let across = w.to_u64()
+    let reach = n_out.to_u64()
+    let rows = doctored.sampling_box.BoxRows.window(across, h.to_u64(), reach, reach)
+    doctored.sampling_box.box_sum(rows, mut ring, mut column, mut members, false, job, { start, mut line =>
+        for x in 0..line.len() { line[x] = if coverage[start + x] >= CUT_MEMBER { 1.0 } else { 0.0 } }
+    })?
+    let row = std.num.max(across, 1)
+    for i in 0..d.len() {
+        if i % row == 0 { job.check()? }
+        if coverage[i] < CUT_MEMBER && members[i] == 0.0 { d[i] = 0.0 }
+    }
+}
+
+/// Whether the law renders this bevel (module doc): Smooth, in every style
+/// the runner shipped, one arm each (Inner and Outer Bevel by the style
+/// split, Emboss and Pillow Emboss by TAKE2 MEMBERS).
+pub fn applies(
+    style: doctored.style_model.BevelStyle,
+    technique: doctored.style_model.BevelTechnique,
+) -> bool {
+    if technique != .Smooth { return false }
+    match style {
+        .InnerBevel => true,
+        .OuterBevel => true,
+        .Emboss => true,
+        .PillowEmboss => true,
+    }
+}
+
+/// The law's box-pair width for a bevel of `style` and `size` (module doc):
+/// `pair_width(size)` for an Inner or Outer Bevel, `pair_width(size / 2)`
+/// for Emboss and Pillow Emboss (the height at half the Size, centred on
+/// the edge). It sets both the height's width and the slope's gain.
+pub fn law_width(style: doctored.style_model.BevelStyle, size: f32) -> u32 {
+    match style {
+        .InnerBevel | .OuterBevel => pair_width(size),
+        .Emboss | .PillowEmboss => pair_width(size / 2.0),
+    }
+}
+
+/// The box pair's width for a size or soften of `v` px: 0 when `v` is not
+/// finite or ≤ 0; else `S = max(1, floor(v + 0.5))`, and 2 where `S = 1`.
+/// The inner glow's `law_split` rule (a one-pixel box pair would be no blur
+/// at all; the take shows Size 1 and Size 2 as one profile).
+pub fn pair_width(v: f32) -> u32 {
+    if !v.is_finite() || !(v > 0.0) { return 0 }
+    let s = doctored.float.max64((v.to_f64() + 0.5).floor(), 1.0).to_u32()
+    if s == 1 { 2 } else { s }
+}
+
+/// How far the law reads or writes from any pixel (module doc's Locality):
+/// `W + 1 + Wf − 1`, with `W = law_width(style, size)` and `Wf =
+/// pair_width(soften)` (0 adds nothing).
+pub fn smooth_reach(style: doctored.style_model.BevelStyle, size: f32, soften: f32) -> u32 {
+    let height = std.u32.saturating_add(law_width(style, size), 1)
+    std.u32.saturating_add(height, std.u32.saturating_sub(pair_width(soften), 1))
+}
+
+/// The height `H = box_pair(coverage / 255, W)`, in `out`, unmasked, `width` the bevel's
+/// `law_width` (module doc): the style picks only the width.
+/// `W` is at least 2 for a size > 0; a width of 0 is a flat 0 plane, which reads none of `ring`, `column`, `pass` and
+/// `pair`, `box_pair`'s memory and its answer.
+pub fn smooth_height(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut pair: [f64],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.sampling_box.Refused }
+{
+    job.check()?
+    if width == 0 {
+        for i in 0..out.len() { out[i] = 0.0 }
+        return
+    }
+    let across = w.to_u64()
+    let down = h.to_u64()
+    doctored.sampling_box.box_pair(
+        across,
+        down,
+        width,
+        mut ring,
+        mut column,
+        mut pass,
+        mut pair,
+        job,
+        { start, mut line => for x in 0..line.len() { line[x] = coverage[start + x].to_f64() / 255.0 } },
+    )?
+    narrowed(pair, across, mut out, job)?
+}
+
+/// Pillow Emboss's shading height from `H`, in `out` (module doc): `H·a + (1 − H)(1 −
+/// a)` per pixel with `a = coverage / 255`, in f64, then narrowed. The inside
+/// falls toward the edge and the outside rises away from it; far outside
+/// the shape it is 1, flat.
+pub fn pillow_height(height: [f32], coverage: [u8], mut out: [f32]) {
+    for i in 0..std.num.min(height.len(), coverage.len()) {
+        let h = height[i].to_f64()
+        let a = coverage[i].to_f64() / 255.0
+        out[i] = (h * a + (1.0 - h) * (1.0 - a)).to_f32()
+    }
+}
+
+/// `plane` as f32, one row of `w` at a time, polling `job` per row.
+fn narrowed(plane: [f64], w: u64, mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let row = std.num.max(w, 1)
+    for i in 0..plane.len() {
+        if i % row == 0 { job.check()? }
+        out[i] = plane[i].to_f32()
+    }
+}
+
+/// A texture's heights (`style_texture.texture_heights`) and its slopes' gain.
+@derive(Copy)
+pub struct Texture {
+    pub t: view [f32]
+    pub gain: f32
+}
+
+/// The signed shading `d` per pixel, in `out` (module doc): the central differences
+/// of `height` times `gain / 2` (reads clamped), plus the texture's slopes
+/// when there is one, negated for `down`, through the
+/// NORMALIZED law under `light` `[lx, ly, lz]`. Polls `job` once per row.
+pub fn smooth_shade(
+    height: [f32],
+    texture: Option<Texture>,
+    size: [u32; 2],
+    gain: f32,
+    light: [f32; 3],
+    down: bool,
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let w = size[0].to_i64()
+    let h = size[1].to_i64()
+    let half = gain / 2.0
+    let sign: f32 = if down { -1.0 } else { 1.0 }
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let hx = (at(height, w, h, x + 1, y) - at(height, w, h, x - 1, y)) * half
+            let hy = (at(height, w, h, x, y + 1) - at(height, w, h, x, y - 1)) * half
+            if texture is .Some(given) {
+                let step = doctored.style_texture.TEXTURE_STENCIL
+                let slope = doctored.style_texture.texture_slope(given.t, size, x, y, step, given.gain)
+                hx += slope[0]
+                hy += slope[1]
+            }
+            out[(y * w + x).to_u64()] = doctored.style_texture.shade(hx * sign, hy * sign, light)
+        }
+    }
+}
+
+@inline(always)
+fn at(height: [f32], w: i64, h: i64, x: i64, y: i64) -> f32 {
+    doctored.style_texture.clamped(height, w, h, x, y)
+}
+
+/// Soften on the shading, in place (module doc): `d` through a box pair of
+/// `width`, a Soften's `pair_width`; `d` unchanged at width 0. `ring`, `column`, `pass` and `pair` as
+/// `smooth_height`'s.
+pub fn soften_shading(
+    mut d: [f32],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut pair: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.sampling_box.Refused }
+{
+    if width == 0 { return }
+    job.check()?
+    let across = w.to_u64()
+    let down = h.to_u64()
+    doctored.sampling_box.box_pair(
+        across,
+        down,
+        width,
+        mut ring,
+        mut column,
+        mut pass,
+        mut pair,
+        job,
+        { start, mut line => for x in 0..line.len() { line[x] = d[start + x].to_f64() } },
+    )?
+    narrowed(pair, across, mut d, job)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/style_bevel_smooth.rs`. A style and a technique cross as their places. Each answers 1, 2 when
+// cancelled, or a box sum's refusal (`sampling_box.refusal`); a trap answers 0.
+
+/// `cut` says whether `n_out` was written.
+@export("drb_bevel_outside_cut")
+pub fn export_outside_cut(
+    style: u32,
+    technique: u32,
+    size: f32,
+    altitude: f32,
+    mut n_out: u32,
+    mut cut: bool,
+) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    let by = doctored.style_model.BevelTechnique.from_code(technique)
+    let count = outside_cut(of, by, size, altitude)
+    cut = count.is_some()
+    if count is .Some(n) { n_out = n }
+    1
+}
+
+@export("drb_bevel_cut_outside")
+pub fn export_cut_outside(
+    mut d: [f32],
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    n_out: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut members: [f64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        cut_outside(mut d, coverage, w, h, n_out, mut ring, mut column, mut members, host)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => doctored.sampling_box.refusal(why),
+    }
+}
+
+@export("drb_bevel_smooth_applies")
+pub fn export_applies(style: u32, technique: u32, mut out: bool) -> i32 {
+    let of = doctored.style_model.BevelStyle.from_code(style)
+    out = applies(of, doctored.style_model.BevelTechnique.from_code(technique))
+    1
+}
+
+@export("drb_bevel_law_width")
+pub fn export_law_width(style: u32, size: f32, mut out: u32) -> i32 {
+    out = law_width(doctored.style_model.BevelStyle.from_code(style), size)
+    1
+}
+
+@export("drb_bevel_pair_width")
+pub fn export_pair_width(v: f32, mut out: u32) -> i32 {
+    out = pair_width(v)
+    1
+}
+
+@export("drb_bevel_smooth_reach")
+pub fn export_smooth_reach(style: u32, size: f32, soften: f32, mut out: u32) -> i32 {
+    out = smooth_reach(doctored.style_model.BevelStyle.from_code(style), size, soften)
+    1
+}
+
+@export("drb_bevel_smooth_height")
+pub fn export_smooth_height(
+    coverage: [u8],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut pair: [f64],
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        smooth_height(
+            coverage,
+            w,
+            h,
+            width,
+            mut ring,
+            mut column,
+            mut pass,
+            mut pair,
+            mut out,
+            host,
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => doctored.sampling_box.refusal(why),
+    }
+}
+
+@export("drb_bevel_pillow_height")
+pub fn export_pillow_height(height: [f32], coverage: [u8], mut out: [f32]) -> i32 {
+    pillow_height(height, coverage, mut out)
+    1
+}
+
+/// An empty `t` is no texture.
+@export("drb_bevel_smooth_shade")
+pub fn export_smooth_shade(
+    height: [f32],
+    t: [f32],
+    tgain: f32,
+    w: u32,
+    h: u32,
+    gain: f32,
+    light: [f32],
+    down: bool,
+    mut out: [f32],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    let texture: Option<Texture> = if t.is_empty() { .None } else { .Some(Texture { t, gain: tgain }) }
+    let from: [f32; 3] = [light[0], light[1], light[2]]
+    try {
+        smooth_shade(height, texture, [w, h], gain, from, down, mut out, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_bevel_soften_shading")
+pub fn export_soften_shading(
+    mut d: [f32],
+    w: u32,
+    h: u32,
+    width: u32,
+    mut ring: [f64],
+    mut column: [f64],
+    mut pass: [f64],
+    mut pair: [f64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        soften_shading(mut d, w, h, width, mut ring, mut column, mut pass, mut pair, host)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        why => doctored.sampling_box.refusal(why),
+    }
+}
