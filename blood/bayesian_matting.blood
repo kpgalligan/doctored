@@ -1,0 +1,340 @@
+// Source-only joint Bayesian matting over a picture, ported from `core/src/bayesian_matting.rs`, whose module doc has
+// the paper and what the automatic supports are not. The refusals of a request, its caps and its reservation are
+// there; a pixel's own estimate is `bayesian_color`'s.
+namespace doctored.bayesian_matting
+
+const SUPPORT_DISTANCE: f32 = 8.0
+
+/// A color that is not normalized, or a label that is none of the three.
+@derive(Copy)
+struct BadInput { at: u64 }
+
+/// How many pixels the user left unknown.
+fn count_unknown(colors: [[f32; 3]], user: [u8], job: doctored.job.JobContext) -> u64
+    needs { doctored.job.Host } fails { doctored.job.Cancelled, BadInput }
+{
+    let unknown: u64 = 0
+    for i in 0..colors.len() {
+        job.every(i)?
+        let label = user[i]
+        if !doctored.closed_form_matting.normalized(colors[i]) { fail BadInput { at: i } }
+        if label != 0 && label != 128 && label != 255 { fail BadInput { at: i } }
+        if label == 128 { unknown += 1 }
+    }
+    unknown
+}
+
+/// What an estimate counts. A pair is the background's, then the foreground's.
+@repr(C)
+pub struct Counts {
+    samples: [u64; 2]
+    automatic_support: [u64; 2]
+    evaluations: u64
+    /// Of the allowance the spatial searches were given.
+    visits_left: u64
+    alpha_changed: u64
+    high_prior_alpha_changed: u64
+    foreground_changed: u64
+}
+
+/// Where the user left nothing unknown: the labels and the colors themselves.
+fn hard(
+    colors: [[f32; 3]],
+    prior: [u8],
+    user: [u8],
+    mut alpha: [u8],
+    mut foreground: [[f32; 3]],
+    mut counts: Counts,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..user.len() {
+        job.every(i)?
+        let label = user[i]
+        alpha[i] = label
+        foreground[i] = colors[i]
+        if label != prior[i] {
+            counts.alpha_changed += 1
+            if prior[i] >= 247 { counts.high_prior_alpha_changed += 1 }
+        }
+    }
+    job.report(1.0, 5)?
+}
+
+/// Whether pixel `i` may be of the class `label`: the user's, or the automatic prior's.
+fn supports(prior: [u8], user: [u8], label: u8, i: u64) -> bool {
+    user[i] == label
+        || (user[i] == 128 && (if label == 0 { prior[i] <= 8 } else { prior[i] >= 247 }))
+}
+
+/// The colors each class is known by: the user's labels, and what lies `SUPPORT_DISTANCE` within its automatic
+/// support. The rest is 128.
+fn find_support(
+    w: u64,
+    h: u64,
+    prior: [u8],
+    user: [u8],
+    mut counts: Counts,
+    job: doctored.job.JobContext,
+) -> Vec<u8> needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = w * h
+    let support: Vec<u8> = Vec.filled(n, 128)
+    for class in 0..2 {
+        let label: u8 = if class == 0 { 0 } else { 255 }
+        let distance: Vec<f32> = Vec.filled(n, 0.0)
+        doctored.doc_select.signed_distance(w, h, mut distance, job.range(0.0, 0.1), {
+            start, mut row => {
+                for x in 0..row.len() { row[x] = supports(prior, user, label, start + x) }
+            }
+        })?
+        for i in 0..n {
+            job.every(i)?
+            if user[i] == label || (user[i] == 128 && distance[i] >= SUPPORT_DISTANCE) {
+                support[i] = label
+                if user[i] == 128 { counts.automatic_support[class] += 1 }
+            }
+        }
+    }
+    support
+}
+
+/// Why the supports are no use; `counts` has their sizes.
+@derive(Copy)
+enum Unsupported {
+    Missing
+    TooMany
+}
+
+/// The estimate in `alpha` and `foreground`. At most `most_samples` boundary samples are taken, and
+/// `counts.visits_left` spatial nodes visited.
+fn estimate(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    prior: [u8],
+    user: [u8],
+    most_samples: u64,
+    mut alpha: [u8],
+    mut output: [[f32; 3]],
+    mut counts: Counts,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm }
+    fails {
+        doctored.job.Cancelled,
+        Unsupported,
+        doctored.matting_samples.Exhausted,
+        doctored.bayesian_color.Refused,
+    }
+{
+    let n = w * h
+    let support = find_support(w, h, prior, user, mut counts, job)?
+    for i in 0..n {
+        job.every(i)?
+        if support[i] != 128 && boundary(support, w, h, i) {
+            counts.samples[if support[i] == 255 { 1 } else { 0 }] += 1
+        }
+    }
+    if counts.samples[0] == 0 || counts.samples[1] == 0 { fail Unsupported.Missing }
+    if counts.samples[0] + counts.samples[1] > most_samples { fail Unsupported.TooMany }
+    let background_points: Vec<doctored.matting_samples.Sample>
+        = Vec.with_capacity(counts.samples[0])
+    let foreground_points: Vec<doctored.matting_samples.Sample>
+        = Vec.with_capacity(counts.samples[1])
+    for i in 0..n {
+        job.every(i)?
+        if support[i] != 128 && boundary(support, w, h, i) {
+            let sample = doctored.matting_samples.Sample {
+                x: (i % w).to_u32(),
+                y: (i / w).to_u32(),
+                rgb: colors[i],
+            }
+            if support[i] == 255 {
+                foreground_points.push(sample)
+            } else {
+                background_points.push(sample)
+            }
+        }
+    }
+    let foreground = doctored.matting_samples.SampleIndex.new(move foreground_points, job)?
+    let background = doctored.matting_samples.SampleIndex.new(move background_points, job)?
+    let near_f = doctored.matting_samples.candidates()
+    let near_b = doctored.matting_samples.candidates()
+    for i in 0..n {
+        if i & 63 == 0 { job.check()? }
+        let a = user[i]
+        let f = colors[i]
+        if user[i] == 128 {
+            let x = (i % w).to_u32()
+            let y = (i / w).to_u32()
+            let nf = foreground.nearby_bounded(x, y, mut near_f, job, mut counts.visits_left)?
+            let nb = background.nearby_bounded(x, y, mut near_b, job, mut counts.visits_left)?
+            let result = doctored.bayesian_color.estimate(
+                [f[0].to_f64(), f[1].to_f64(), f[2].to_f64()],
+                prior[i].to_f64() / 255.0,
+                distribution(near_f[0..nf]),
+                distribution(near_b[0..nb]),
+                .None,
+            )?
+            counts.evaluations += result.evaluations
+            a = (result.alpha * 255.0).round().to_u8()
+            // Endpoint source RGB is exact. This is a supplied-alpha contract,
+            // not detection of reference opacity; original gates test it anyway.
+            if a != 0 && a != 255 {
+                for c in 0..3 { f[c] = result.foreground[c].to_f32() }
+            }
+        }
+        if a != prior[i] {
+            counts.alpha_changed += 1
+            if prior[i] >= 247 { counts.high_prior_alpha_changed += 1 }
+        }
+        for c in 0..3 {
+            if (f[c] * 255.0).round() != (colors[i][c] * 255.0).round() {
+                counts.foreground_changed += 1
+                break
+            }
+        }
+        alpha[i] = a
+        output[i] = f
+        if i % w == w - 1 { job.report(0.1 + 0.9 * (i + 1).to_f64() / n.to_f64(), 6)? }
+    }
+    job.report(1.0, 5)?
+}
+
+fn boundary(support: [u8], w: u64, h: u64, i: u64) -> bool {
+    let x = i % w
+    let y = i / w
+    x == 0
+        || y == 0
+        || x + 1 == w
+        || y + 1 == h
+        || support[i - 1] != support[i]
+        || support[i + 1] != support[i]
+        || support[i - w] != support[i]
+        || support[i + w] != support[i]
+}
+
+fn square(v: f32) -> f64 { v.to_f64() * v.to_f64() }
+
+/// The Gaussian of the colors near a place.
+fn distribution(samples: [doctored.matting_samples.Nearby]) -> doctored.bayesian_color.Gaussian {
+    let nearest = square(samples[0].distance)
+    let scale = square(SUPPORT_DISTANCE)
+    // Bounded inverse-quadratic spatial weights retain distant color support;
+    // one Gaussian per class is an explicit approximation to Bayesian mixtures.
+    let weights: [f64; 16] = [0.0f64; 16]
+    let sum: f64 = -0.0
+    for k in 0..samples.len() {
+        weights[k] = (nearest + scale) / (square(samples[k].distance) + scale)
+        sum += weights[k]
+    }
+    let mean: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 {
+        let total: f64 = -0.0
+        for k in 0..samples.len() { total += weights[k] * samples[k].sample.rgb[c].to_f64() }
+        mean[c] = total / sum
+    }
+    let covariance = [[0.0f64; 3]; 3]
+    for c in 0..3 {
+        for d in 0..=c {
+            let total: f64 = -0.0
+            for k in 0..samples.len() {
+                let rgb = samples[k].sample.rgb
+                total += weights[k] * (rgb[c].to_f64() - mean[c]) * (rgb[d].to_f64() - mean[d])
+            }
+            let floor: f64 = if c == d { doctored.bayesian_color.OBSERVATION_VARIANCE } else { 0.0 }
+            let value = total / sum + floor
+            // One rounding path preserves exact symmetry for the shared SPD
+            // factor, including correlated observed color populations.
+            covariance[c][d] = value
+            covariance[d][c] = value
+        }
+    }
+    doctored.bayesian_color.Gaussian { mean, covariance }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bayesian_matting.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// 3 for a color that is not normalized or a label that is none of the three.
+@export("drb_bayesian_unknown")
+pub fn export_unknown(colors: [[f32; 3]], user: [u8], mut out: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        out = count_unknown(colors, user, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        BadInput { .. } => 3,
+    }
+}
+
+@export("drb_bayesian_hard")
+pub fn export_hard(
+    colors: [[f32; 3]],
+    prior: [u8],
+    user: [u8],
+    mut alpha: [u8],
+    mut foreground: [[f32; 3]],
+    mut counts: Counts,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        hard(colors, prior, user, mut alpha, mut foreground, mut counts, host)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// 3 to 8 for a refused pixel (`bayesian_color.Refused`), 9 for a class with no support, 10 for more samples
+/// than `most_samples`, 11 for more visits than `counts.visits_left`.
+@export("drb_bayesian_estimate")
+pub fn export_estimate(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    prior: [u8],
+    user: [u8],
+    most_samples: u64,
+    mut alpha: [u8],
+    mut foreground: [[f32; 3]],
+    mut counts: Counts,
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        estimate(
+            colors,
+            w,
+            h,
+            prior,
+            user,
+            most_samples,
+            mut alpha,
+            mut foreground,
+            mut counts,
+            host,
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        Unsupported.Missing => 9,
+        Unsupported.TooMany => 10,
+        doctored.matting_samples.Exhausted { .. } => 11,
+        doctored.bayesian_color.Refused.Input => 3,
+        doctored.bayesian_color.Refused.Gaussian => 4,
+        doctored.bayesian_color.Refused.GaussianNotDefinite => 5,
+        doctored.bayesian_color.Refused.NotDefinite => 6,
+        doctored.bayesian_color.Refused.Arithmetic => 7,
+        doctored.bayesian_color.Refused.Objective => 8,
+    }
+}
+
+/// `distribution`, for the port's test.
+@export("drb_bayesian_distribution")
+pub fn export_distribution(
+    samples: [doctored.matting_samples.Nearby],
+    mut out: doctored.bayesian_color.Gaussian,
+) -> i32 {
+    out = distribution(samples)
+    1
+}

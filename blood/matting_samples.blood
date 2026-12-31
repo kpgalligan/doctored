@@ -1,0 +1,225 @@
+// Bounded spatial/color sample index for experimental alpha matting.
+//
+// A median-split 2D tree supplies exact nearest boundary samples. A separate
+// farthest-color palette adds at most eight globally distributed colors, so
+// local sampling is not the only source of evidence. This is deliberately not
+// a second PatchMatch implementation: no correspondence propagation/random
+// search is performed. The inpainter's PatchMatch remains its sole master.
+//
+// Ported from `core/src/matting_samples.rs`, which is gone: only Blood calls it (`sampled_matting`,
+// `bayesian_matting`).
+namespace doctored.matting_samples
+
+pub const LOCAL_SAMPLES: u64 = 8
+const GLOBAL_SAMPLES: u64 = 8
+pub const CANDIDATES: u64 = 16
+
+@repr(C) @derive(Copy)
+pub struct Sample {
+    pub x: u32
+    pub y: u32
+    pub rgb: [f32; 3]
+}
+
+pub fn Sample.distance_squared(s: Sample, x: u32, y: u32) -> f32 {
+    let dx = s.x.to_f64() - x.to_f64()
+    let dy = s.y.to_f64() - y.to_f64()
+    (dx * dx + dy * dy).to_f32()
+}
+
+/// No two of `points` are at one place, so the tree has one shape whatever order a split leaves its
+/// sides in.
+pub struct SampleIndex {
+    points: Vec<Sample>
+    palette: Vec<Sample>
+}
+
+@repr(C) @derive(Copy)
+pub struct Nearby {
+    pub sample: Sample
+    pub distance: f32
+}
+
+const NOWHERE: Nearby = Nearby {
+    sample: Sample { x: 0, y: 0, rgb: [0.0, 0.0, 0.0] },
+    distance: std.f32.INFINITY,
+}
+
+/// A search's more nodes than its allowance.
+@derive(Copy)
+pub struct Exhausted { visits: u64 }
+
+/// Room for what `nearby` finds.
+pub fn candidates() -> Vec<Nearby> { Vec.filled(CANDIDATES, NOWHERE) }
+
+pub fn SampleIndex.new(move points: Vec<Sample>, job: doctored.job.JobContext) -> SampleIndex
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    // Eight farthest-point selections are a fixed cost, not a sample-count
+    // dependent k-means convergence loop. Stable row order breaks ties.
+    let palette: Vec<Sample> = Vec.with_capacity(GLOBAL_SAMPLES)
+    if !points.is_empty() { palette.push(points[0]) }
+    for _ in 1..GLOBAL_SAMPLES {
+        let farthest: Option<Sample> = .None
+        let greatest: f32 = 0.0
+        for i in 0..points.len() {
+            job.every(i)?
+            let nearest = std.f32.INFINITY
+            for p in palette {
+                nearest = doctored.float.min32(
+                    nearest,
+                    color_distance_squared(points[i].rgb, p.rgb),
+                )
+            }
+            if nearest > greatest {
+                greatest = nearest
+                farthest = .Some(points[i])
+            }
+        }
+        let .Some(point) = farthest else { break }
+        palette.push(point)
+    }
+    build_tree(mut points, 0, job)?
+    SampleIndex { points, palette }
+}
+
+/// The nearest eight samples to a place, nearest first, then the palette's that are not among them, in
+/// `output`; answers how many. Research callers bound cumulative spatial-tree visits separately
+/// from Gaussian objectives with `remaining_visits`.
+pub fn SampleIndex.nearby_bounded(
+    index: SampleIndex,
+    x: u32,
+    y: u32,
+    mut output: [Nearby],
+    job: doctored.job.JobContext,
+    mut remaining_visits: u64,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled, Exhausted } {
+    for k in 0..CANDIDATES { output[k] = NOWHERE }
+    let search = Search { x, y, limit: remaining_visits, count: 0, visited: 0 }
+    query_tree(index.points, 0, mut search, mut output, job)?
+    remaining_visits -= search.visited
+    let count = search.count
+    for k in 0..count { output[k].distance = output[k].distance.sqrt() }
+    for sample in index.palette {
+        let found = for k in 0..count {
+            if output[k].sample.x == sample.x && output[k].sample.y == sample.y { break true }
+        } else {
+            false
+        }
+        if found { continue }
+        output[count] = Nearby { sample, distance: sample.distance_squared(x, y).sqrt() }
+        count += 1
+    }
+    count
+}
+
+pub fn color_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let sum: f32 = -0.0
+    for c in 0..3 { sum += (a[c] - b[c]) * (a[c] - b[c]) }
+    sum
+}
+
+fn build_tree(mut points: [Sample], depth: u64, job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    if points.is_empty() { return }
+    job.check()?
+    let n = points.len()
+    let middle = n / 2
+    split_at(mut points, middle, depth & 1 == 0)
+    build_tree(mut points[0..middle], depth + 1, job)?
+    build_tree(mut points[middle + 1..n], depth + 1, job)?
+}
+
+/// A sample's place in the order a level splits by: x then y, or y then x.
+fn order(point: Sample, by_x: bool) -> u64 {
+    let x = point.x.to_u64()
+    let y = point.y.to_u64()
+    if by_x { x << 32 | y } else { y << 32 | x }
+}
+
+/// Puts the sample of rank `n` at place `n`, the smaller before it and the larger after, by Hoare's
+/// selection, as `sampling_rank`'s.
+fn split_at(mut points: [Sample], n: u64, by_x: bool) {
+    let place = n.to_i64()
+    let low: i64 = 0
+    let high = points.len().to_i64() - 1
+    while low < high {
+        let pivot = order(points[((low + high) / 2).to_u64()], by_x)
+        let i = low
+        let j = high
+        while i <= j {
+            while order(points[i.to_u64()], by_x) < pivot { i += 1 }
+            while order(points[j.to_u64()], by_x) > pivot { j -= 1 }
+            if i <= j {
+                let held = points[i.to_u64()]
+                points[i.to_u64()] = points[j.to_u64()]
+                points[j.to_u64()] = held
+                i += 1
+                j -= 1
+            }
+        }
+        if place <= j {
+            high = j
+        } else if place >= i {
+            low = i
+        } else {
+            return
+        }
+    }
+}
+
+/// Where a search looks from, and how far it has come.
+@derive(Copy)
+struct Search {
+    x: u32
+    y: u32
+    /// The most nodes it may visit: recursion carries a separately declared work bound alongside its
+    /// traversal count.
+    limit: u64
+    count: u64
+    visited: u64
+}
+
+fn query_tree(
+    points: [Sample],
+    depth: u64,
+    mut search: Search,
+    mut nearest: [Nearby],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, Exhausted } {
+    if points.is_empty() { return }
+    // Collinear boundaries can explore both branches repeatedly; the later
+    // color-pair cap does not bound this search's node visits.
+    job.every(search.visited)?
+    if search.visited >= search.limit { fail Exhausted { visits: search.visited } }
+    search.visited += 1
+    let middle = points.len() / 2
+    let point = points[middle]
+    let distance = point.distance_squared(search.x, search.y)
+    let position: u64 = 0
+    while position < search.count && nearest[position].distance <= distance { position += 1 }
+    if position < LOCAL_SAMPLES {
+        let new_count = std.num.min(search.count + 1, LOCAL_SAMPLES)
+        let at = new_count - 1
+        while at > position {
+            nearest[at] = nearest[at - 1]
+            at -= 1
+        }
+        nearest[position] = Nearby { sample: point, distance }
+        search.count = new_count
+    }
+    let delta = if depth & 1 == 0 {
+        search.x.to_f64() - point.x.to_f64()
+    } else {
+        search.y.to_f64() - point.y.to_f64()
+    }
+    let left = points[0..middle]
+    let right = points[middle + 1..points.len()]
+    query_tree(if delta < 0.0 { left } else { right }, depth + 1, mut search, mut nearest, job)?
+    if search.count < LOCAL_SAMPLES
+        || delta * delta <= nearest[search.count - 1].distance.to_f64()
+    {
+        query_tree(if delta < 0.0 { right } else { left }, depth + 1, mut search, mut nearest, job)?
+    }
+}

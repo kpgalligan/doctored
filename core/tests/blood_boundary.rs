@@ -9,6 +9,7 @@
 mod brush_overlay_oracle;
 
 use std::panic::catch_unwind;
+use std::sync::{Mutex, PoisonError};
 
 use doctored_core::blood::probe;
 use doctored_core::job_control::DrJobControl;
@@ -25,6 +26,9 @@ struct MallocStatistics {
 extern "C" {
     fn malloc_zone_statistics(zone: *mut std::ffi::c_void, stats: *mut MallocStatistics);
 }
+
+/// Held by each test that measures the heap: what the other frees meanwhile would count.
+static HEAP: Mutex<()> = Mutex::new(());
 
 /// Bytes in use across every malloc zone of the process.
 fn heap_bytes() -> usize {
@@ -66,6 +70,7 @@ fn a_null_with_a_length_is_refused() {
 #[test]
 fn canary_a_trap_keeps_what_the_call_owned() {
     const HELD: usize = 4 << 20;
+    let _alone = HEAP.lock().unwrap_or_else(PoisonError::into_inner);
     let before = heap_bytes();
     for _ in 0..32 {
         trap_message(|| {
@@ -83,6 +88,7 @@ fn canary_a_trap_keeps_what_the_call_owned() {
 #[test]
 fn a_trap_keeps_nothing_of_a_kernel_that_borrows() {
     const SAMPLES: usize = 1 << 20;
+    let _alone = HEAP.lock().unwrap_or_else(PoisonError::into_inner);
     let coverage = vec![u16::MAX; SAMPLES];
     let mut out = vec![0u8; SAMPLES * 4 - 4];
     let before = heap_bytes();
@@ -93,7 +99,6 @@ fn a_trap_keeps_nothing_of_a_kernel_that_borrows() {
         }));
         assert!(message.starts_with("blood trap "), "{message}");
     }
-    // The other tests of this binary hold up to the canary's 128 MiB beside this one.
     let grown = heap_bytes().saturating_sub(before);
     assert!(grown < 400 << 20, "the heap grew by {grown} bytes");
 }

@@ -1,0 +1,298 @@
+// Foreground/background sampling over a trimap, ported from `core/src/sampled_matting.rs`, whose module doc has the
+// papers, the domain and what a trimap cannot recover. The refusals of a request, its caps and its reservation are
+// there; the samples' index is `matting_samples`'.
+namespace doctored.sampled_matting
+
+/// Distances use normalized RGB.
+@repr(C) @derive(Copy)
+pub struct MattingParams {
+    minimum_separation: f32
+    maximum_residual: f32
+    spatial_weight: f32
+}
+
+@derive(Copy)
+enum BadInput {
+    Color
+    Label
+}
+
+/// How many pixels are unknown, and how many are background and foreground samples.
+fn survey(colors: [[f32; 3]], w: u64, h: u64, trimap: [u8], job: doctored.job.JobContext) -> [u64; 3]
+    needs { doctored.job.Host } fails { doctored.job.Cancelled, BadInput }
+{
+    let counts: [u64; 3] = [0, 0, 0]
+    for i in 0..colors.len() {
+        job.every(i)?
+        if !doctored.closed_form_matting.normalized(colors[i]) { fail BadInput.Color }
+        let label = trimap[i]
+        if label == 128 {
+            counts[0] += 1
+        } else if label == 0 || label == 255 {
+            if boundary(trimap, w, h, i) { counts[if label == 255 { 2 } else { 1 }] += 1 }
+        } else {
+            fail BadInput.Label
+        }
+    }
+    counts
+}
+
+fn boundary(trimap: [u8], w: u64, h: u64, i: u64) -> bool {
+    let x = i % w
+    let y = i / w
+    (x > 0 && trimap[i - 1] == 128)
+        || (x + 1 < w && trimap[i + 1] == 128)
+        || (y > 0 && trimap[i - w] == 128)
+        || (y + 1 < h && trimap[i + w] == 128)
+}
+
+/// The matte in `alpha`, its `confidence`, and the colors of each side, all of them zeros before; `samples` are
+/// the background's and the foreground's counts. Answers the unknown pixels no pair of samples fits, which keep
+/// `prior`.
+fn solve(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    prior: [u8],
+    params: MattingParams,
+    samples: [u64],
+    mut alpha: [u8],
+    mut confidence: [u8],
+    mut foreground: [[f32; 3]],
+    mut background: [[f32; 3]],
+    job: doctored.job.JobContext,
+) -> u64 needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.matting_samples.Exhausted }
+{
+    let n = colors.len()
+    let background_samples: Vec<doctored.matting_samples.Sample> = Vec.with_capacity(samples[0])
+    let foreground_samples: Vec<doctored.matting_samples.Sample> = Vec.with_capacity(samples[1])
+    for i in 0..n {
+        job.every(i)?
+        if trimap[i] != 128 && boundary(trimap, w, h, i) {
+            let sample = doctored.matting_samples.Sample {
+                x: (i % w).to_u32(),
+                y: (i / w).to_u32(),
+                rgb: colors[i],
+            }
+            if trimap[i] == 255 {
+                foreground_samples.push(sample)
+            } else {
+                background_samples.push(sample)
+            }
+        }
+    }
+    let foreground_index = doctored.matting_samples.SampleIndex.new(move foreground_samples, job)?
+    let background_index = doctored.matting_samples.SampleIndex.new(move background_samples, job)?
+    job.report(0.15, 6)?
+    let unresolved: u64 = 0
+    let nearby_f = doctored.matting_samples.candidates()
+    let nearby_b = doctored.matting_samples.candidates()
+    for i in 0..n {
+        // A pixel tests at most256 sample pairs. Poll every64 targets rather
+        // than the dense-cell interval to keep cancellation bounded.
+        if i & 63 == 0 { job.check()? }
+        if trimap[i] == 255 {
+            alpha[i] = 255
+            foreground[i] = colors[i]
+            confidence[i] = 255
+        } else if trimap[i] == 0 {
+            background[i] = colors[i]
+            confidence[i] = 255
+        } else {
+            alpha[i] = prior[i]
+            let x = (i % w).to_u32()
+            let y = (i / w).to_u32()
+            let unbounded = std.u64.MAX
+            let f_count
+                = foreground_index.nearby_bounded(x, y, mut nearby_f, job, mut unbounded)?
+            unbounded = std.u64.MAX
+            let b_count
+                = background_index.nearby_bounded(x, y, mut nearby_b, job, mut unbounded)?
+            if choose_pair(colors[i], nearby_f[0..f_count], nearby_b[0..b_count], params) is .Some(fit)
+            {
+                alpha[i] = (fit.alpha * 255.0).round().to_u8()
+                foreground[i] = fit.foreground
+                background[i] = fit.background
+                confidence[i]
+                    = doctored.float.max32((fit.confidence * 255.0).round(), 1.0).to_u8()
+            } else {
+                unresolved += 1
+            }
+        }
+        if i % w == w - 1 {
+            job.report(0.15 + 0.85 * (i + 1).to_f64() / n.to_f64(), 6)?
+        }
+    }
+    unresolved
+}
+
+@repr(C) @derive(Copy)
+pub struct Fit {
+    alpha: f32
+    foreground: [f32; 3]
+    background: [f32; 3]
+    confidence: f32
+}
+
+fn choose_pair(
+    color: [f32; 3],
+    f: [doctored.matting_samples.Nearby],
+    b: [doctored.matting_samples.Nearby],
+    params: MattingParams,
+) -> Option<Fit> {
+    if f.is_empty() || b.is_empty() { return .None }
+    let nearest_f = doctored.float.max32(f[0].distance, 1.0)
+    let nearest_b = doctored.float.max32(b[0].distance, 1.0)
+    let best_cost = std.f32.INFINITY
+    let best: Option<Fit> = .None
+    for foreground in f {
+        for background in b {
+            let fc = foreground.sample.rgb
+            let bc = background.sample.rgb
+            let numerator: f32 = 0.0
+            let denominator: f32 = 0.0
+            for channel in 0..3 {
+                let difference = fc[channel] - bc[channel]
+                numerator += (color[channel] - bc[channel]) * difference
+                denominator += difference * difference
+            }
+            let separation = denominator.sqrt()
+            if separation <= params.minimum_separation { continue }
+            let alpha = std.f32.clamp(numerator / denominator, 0.0, 1.0)
+            let squares: f32 = -0.0
+            for c in 0..3 {
+                let off = color[c] - (alpha * fc[c] + (1.0 - alpha) * bc[c])
+                squares += off * off
+            }
+            let residual = squares.sqrt()
+            if residual >= params.maximum_residual { continue }
+            let spatial = foreground.distance / nearest_f + background.distance / nearest_b
+            let cost = residual + params.spatial_weight * spatial
+            if cost < best_cost {
+                best_cost = cost
+                let separation_confidence = doctored.float.min32(
+                    (separation - params.minimum_separation) / params.minimum_separation,
+                    1.0,
+                )
+                best = .Some(Fit {
+                    alpha,
+                    foreground: fc,
+                    background: bc,
+                    confidence: separation_confidence
+                        * (1.0 - residual / params.maximum_residual),
+                })
+            }
+        }
+    }
+    best
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/sampled_matting.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// 3 for a color that is not normalized, 4 for a label that is none of the three.
+@export("drb_sampled_survey")
+pub fn export_survey(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    mut out: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        let counts = survey(colors, w, h, trimap, doctored.job.JobContext { host: job })?
+        for k in 0..3 { out[k] = counts[k] }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        BadInput.Color => 3,
+        BadInput.Label => 4,
+    }
+}
+
+@export("drb_sampled_solve")
+pub fn export_solve(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    prior: [u8],
+    params: [MattingParams],
+    samples: [u64],
+    mut alpha: [u8],
+    mut confidence: [u8],
+    mut foreground: [[f32; 3]],
+    mut background: [[f32; 3]],
+    mut unresolved: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        unresolved = solve(
+            colors,
+            w,
+            h,
+            trimap,
+            prior,
+            params[0],
+            samples,
+            mut alpha,
+            mut confidence,
+            mut foreground,
+            mut background,
+            doctored.job.JobContext { host: job },
+        )?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.matting_samples.Exhausted { .. } => 3,
+    }
+}
+
+/// What the index finds from each place of `at` within `allowance` visits in all, for the port's test: 16
+/// candidates a place in `out`, and how many of them are filled. 3 for a search past its allowance.
+@export("drb_sampled_nearby")
+pub fn export_nearby(
+    points: [doctored.matting_samples.Sample],
+    at: [[u32; 2]],
+    mut allowance: u64,
+    mut out: [doctored.matting_samples.Nearby],
+    mut counts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        let index = doctored.matting_samples.SampleIndex.new(points.to_vec(), host)?
+        for k in 0..at.len() {
+            counts[k] = index.nearby_bounded(
+                at[k][0],
+                at[k][1],
+                mut out[k * 16..k * 16 + 16],
+                host,
+                mut allowance,
+            )?
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.matting_samples.Exhausted { .. } => 3,
+    }
+}
+
+/// `choose_pair`, for the port's test; `found` says whether `fit` is one.
+@export("drb_sampled_pair")
+pub fn export_pair(
+    color: [f32],
+    f: [doctored.matting_samples.Nearby],
+    b: [doctored.matting_samples.Nearby],
+    params: [MattingParams],
+    mut fit: Fit,
+    mut found: bool,
+) -> i32 {
+    let made = choose_pair([color[0], color[1], color[2]], f, b, params[0])
+    found = made.is_some()
+    if made is .Some(best) { fit = best }
+    1
+}

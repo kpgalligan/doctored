@@ -22,39 +22,27 @@
 //! TIFFs with partial transparency measured its stored colour to match
 //! `c · a / max` and not straight or white-matted colour, at 8 and 16 bits
 //! (`core/tests/fixtures/psd_photoshop/tiff_associated_alpha/README`).
+//!
+//! The division is Blood's (`blood/unpremultiply.blood`).
+
+use crate::blood;
 
 /// One premultiplied colour sample divided by its alpha (module doc): 0 where
 /// `alpha` is 0, else `round(value · maximum / alpha)` capped at `maximum`.
-pub(crate) fn straight(value: u32, alpha: u32, maximum: u32) -> u32 {
-    if alpha == 0 {
-        0
-    } else {
-        ((u64::from(value) * u64::from(maximum) + u64::from(alpha) / 2) / u64::from(alpha))
-            .min(u64::from(maximum)) as u32
-    }
+pub fn straight(value: u32, alpha: u32, maximum: u32) -> u32 {
+    let mut out = 0;
+    blood::straight(value, alpha, maximum, &mut out);
+    out
 }
 
 /// One interleaved 16-bit pixel whose LAST sample is its alpha, made
 /// straight in place: every other sample through [`straight`] at 65535. The
 /// slice is a decode's own buffer, never a published image.
 pub(crate) fn straighten_u16(pixel: &mut [u16]) {
-    let Some((alpha, colour)) = pixel.split_last_mut() else {
-        return;
-    };
-    let alpha = u32::from(*alpha);
-    for sample in colour {
-        // At most 65535: `straight` caps at the maximum it is given.
-        *sample = straight(u32::from(*sample), alpha, 65535) as u16;
-    }
+    blood::straighten_u16(pixel);
 }
 
 /// [`straighten_u16`] for an 8-bit pixel, at 255.
 pub(crate) fn straighten_u8(pixel: &mut [u8]) {
-    let Some((alpha, colour)) = pixel.split_last_mut() else {
-        return;
-    };
-    let alpha = u32::from(*alpha);
-    for sample in colour {
-        *sample = straight(u32::from(*sample), alpha, 255) as u8;
-    }
+    blood::straighten_u8(pixel);
 }

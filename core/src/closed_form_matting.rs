@@ -11,12 +11,16 @@
 //! and preconditioned conjugate gradients. The original entry point retains hard categorical labels
 //! and initializer-only prior semantics; nonconvergence and absent constraint classes refuse.
 //! Neither numerical convergence nor a soft prior is physical confidence.
+//!
+//! The checks of every pixel, the window count, the system and the solve are Blood's
+//! (`blood/closed_form_matting.blood`, `blood/matting_laplacian.blood`); the refusals, the budgets and the
+//! reservations are here.
 
 use crate::{
+    blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
     matting_input::{ConstraintInput, SoftPriorInput},
-    matting_laplacian::Laplacian,
 };
 use image::GrayImage;
 
@@ -69,6 +73,27 @@ pub struct ClosedFormMatte {
     pub residual_rms: f64,
     pub relative_residual: f64,
     pub clipped_pixels: usize,
+}
+
+/// What the solve is told, as `blood/closed_form_matting.blood` takes it: a prior of no weight
+/// initializes only.
+#[repr(C)]
+pub(crate) struct Terms {
+    pub(crate) epsilon: f64,
+    pub(crate) residual_rms_tolerance: f64,
+    pub(crate) prior_weight: f64,
+    pub(crate) max_iterations: usize,
+    pub(crate) unknown: usize,
+}
+
+/// How the solve ended, converged or not.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Outcome {
+    iterations: usize,
+    clipped: usize,
+    residual_rms: f64,
+    relative_residual: f64,
 }
 
 /// Conservative scratch including output, excluding borrowed colors/trimap/prior.
@@ -187,20 +212,10 @@ pub(crate) fn estimate_input_job(
     };
     params.validate()?;
     let mut counts = [0_usize; 3];
-    for (i, (&label, color)) in trimap.iter().zip(colors).enumerate() {
-        job.every(i)?;
-        if color
-            .iter()
-            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-        {
-            return Err("closed-form colors must be finite normalized RGB".into());
-        }
-        counts[match label {
-            0 => 0,
-            128 => 1,
-            255 => 2,
-            _ => return Err("closed-form trimap labels must be exactly0,128 or255".into()),
-        }] += 1;
+    match blood::matting_labels(colors, trimap, &mut counts, blood::host(&job)) {
+        3 => return Err("closed-form colors must be finite normalized RGB".into()),
+        4 => return Err("closed-form trimap labels must be exactly0,128 or255".into()),
+        answer => blood::finished(answer)?,
     }
     let unknown = counts[1];
     if unknown > MAX_UNKNOWN_PIXELS {
@@ -222,20 +237,12 @@ pub(crate) fn estimate_input_job(
         );
     }
     let (w, h) = (width as usize, height as usize);
-    let (ww, wh) = (w.min(3), h.min(3));
     let mut windows = 0;
     if unknown > 0 {
-        for y in 0..=h - wh {
-            job.check()?;
-            for x in 0..=w - ww {
-                job.every(x)?;
-                if (0..wh).any(|dy| (0..ww).any(|dx| trimap[(y + dy) * w + x + dx] == 128)) {
-                    windows += 1;
-                    if windows > MAX_ACTIVE_WINDOWS {
-                        return Err("closed-form matting exceeds the bounded window budget; narrow the unknown band or refine a smaller area".into());
-                    }
-                }
-            }
+        let most = MAX_ACTIVE_WINDOWS;
+        match blood::matting_windows(w, h, trimap, most, &mut windows, blood::host(&job)) {
+            3 => return Err("closed-form matting exceeds the bounded window budget; narrow the unknown band or refine a smaller area".into()),
+            answer => blood::finished(answer)?,
         }
     }
     job.reserve(
@@ -244,7 +251,9 @@ pub(crate) fn estimate_input_job(
             .ok_or("closed-form scratch overflow")?,
     )?;
     if unknown == 0 {
-        let output = copy_coverage(trimap, job)?;
+        let mut output = vec![0; trimap.len()];
+        let copied = blood::matting_coverage(trimap, &mut output, blood::host(&job));
+        blood::finished(copied)?;
         job.report(1.0, 5)?;
         return Ok(ClosedFormMatte {
             alpha: GrayImage::from_raw(width, height, output)
@@ -257,31 +266,41 @@ pub(crate) fn estimate_input_job(
             clipped_pixels: 0,
         });
     }
-    let system = Laplacian::build(
-        colors,
-        (width, height),
-        trimap,
+    let terms = Terms {
+        epsilon: params.epsilon,
+        residual_rms_tolerance: params.residual_rms_tolerance,
+        prior_weight,
+        max_iterations: params.max_iterations,
         unknown,
-        params.epsilon,
-        (prior_weight > 0.0).then_some((prior, prior_weight)),
-        job,
-    )?;
-    job.report(0.2, 6)?;
-    let mut initial = Vec::with_capacity(unknown);
-    for (k, &i) in system.pixels.iter().enumerate() {
-        job.every(k)?;
-        initial.push(f64::from(prior[i as usize]) / 255.0);
+    };
+    let mut output = vec![0; trimap.len()];
+    let mut outcome = Outcome::default();
+    let answer = blood::closed_form_solve(
+        colors,
+        w,
+        h,
+        trimap,
+        prior,
+        &[terms],
+        &mut output,
+        &mut outcome,
+        blood::host(&job),
+    );
+    let Outcome {
+        iterations,
+        clipped,
+        residual_rms,
+        relative_residual,
+    } = outcome;
+    match answer {
+        3 => return Err("closed-form covariance is not positive definite".into()),
+        4 => {
+            return Err("closed-form matting produced an invalid positive-definite system".into())
+        }
+        5 => return Err("closed-form matting solve lost positive definiteness".into()),
+        6 => return Err(format!("closed-form matting did not converge after {iterations} iterations (RMS residual {residual_rms:.6e}, relative {relative_residual:.6e}); add constraints or reduce the unknown region")),
+        answer => blood::finished(answer)?,
     }
-    let (values, iterations, residual_rms, relative_residual) =
-        solve(&system, initial, params, job.range(0.2, 0.98))?;
-    let mut output = copy_coverage(trimap, job)?;
-    let mut clipped = 0;
-    for (k, (&pixel, &value)) in system.pixels.iter().zip(&values).enumerate() {
-        job.every(k)?;
-        clipped += usize::from(!(0.0..=1.0).contains(&value));
-        output[pixel as usize] = (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    }
-    job.report(1.0, 5)?;
     Ok(ClosedFormMatte {
         alpha: GrayImage::from_raw(width, height, output).ok_or("invalid closed-form output")?,
         unknown_pixels: unknown,
@@ -291,98 +310,4 @@ pub(crate) fn estimate_input_job(
         relative_residual,
         clipped_pixels: clipped,
     })
-}
-
-fn copy_coverage(source: &[u8], job: JobContext<'_>) -> Result<Vec<u8>, String> {
-    let mut output = Vec::with_capacity(source.len());
-    for chunk in source.chunks(4096) {
-        job.check()?;
-        output.extend_from_slice(chunk);
-    }
-    job.check()?;
-    Ok(output)
-}
-
-fn norm_squared(values: &[f64], job: JobContext<'_>) -> Result<f64, String> {
-    dot(values, values, job)
-}
-fn dot(a: &[f64], b: &[f64], job: JobContext<'_>) -> Result<f64, String> {
-    let mut sum = 0.0;
-    for (i, (&x, &y)) in a.iter().zip(b).enumerate() {
-        job.every(i)?;
-        sum += x * y;
-    }
-    Ok(sum)
-}
-
-fn solve(
-    system: &Laplacian,
-    mut x: Vec<f64>,
-    params: &ClosedFormParams,
-    job: JobContext<'_>,
-) -> Result<(Vec<f64>, usize, f64, f64), String> {
-    let n = x.len();
-    let mut ax = vec![0.0; n];
-    system.apply(&x, &mut ax, job)?;
-    let mut r = Vec::with_capacity(n);
-    for (i, (&b, &v)) in system.rhs.iter().zip(&ax).enumerate() {
-        job.every(i)?;
-        r.push(b - v);
-    }
-    let mut z = vec![0.0; n];
-    system.precondition(&r, &mut z, job)?;
-    let mut p = z.clone();
-    let rhs_norm = norm_squared(&system.rhs, job)?.sqrt();
-    let mut rz = dot(&r, &z, job)?;
-    let threshold = params.residual_rms_tolerance * (n as f64).sqrt();
-    for iteration in 0..=params.max_iterations {
-        let mut residual = norm_squared(&r, job)?.sqrt();
-        // Recurrence residual can drift on ill-conditioned systems. Confirm
-        // with b-Ax before declaring success. A false recurrence convergence
-        // restarts from that measured residual, never accepts an optimistic one.
-        let recompute = residual <= threshold || iteration == params.max_iterations;
-        if recompute {
-            system.apply(&x, &mut ax, job)?;
-            for i in 0..n {
-                job.every(i)?;
-                r[i] = system.rhs[i] - ax[i];
-            }
-            residual = norm_squared(&r, job)?.sqrt();
-            if residual <= threshold {
-                return Ok((
-                    x,
-                    iteration,
-                    residual / (n as f64).sqrt(),
-                    residual / rhs_norm.max(f64::EPSILON),
-                ));
-            }
-            system.precondition(&r, &mut z, job)?;
-            p.copy_from_slice(&z);
-            rz = dot(&r, &z, job)?;
-        }
-        if iteration == params.max_iterations {
-            return Err(format!("closed-form matting did not converge after {iteration} iterations (RMS residual {:.6e}, relative {:.6e}); add constraints or reduce the unknown region",residual/(n as f64).sqrt(),residual/rhs_norm.max(f64::EPSILON)));
-        }
-        system.apply(&p, &mut ax, job)?;
-        let denominator = dot(&p, &ax, job)?;
-        if !denominator.is_finite() || denominator <= 0.0 || !rz.is_finite() || rz <= 0.0 {
-            return Err("closed-form matting solve lost positive definiteness".into());
-        }
-        let step = rz / denominator;
-        for i in 0..n {
-            job.every(i)?;
-            x[i] += step * p[i];
-            r[i] -= step * ax[i];
-        }
-        system.precondition(&r, &mut z, job)?;
-        let next = dot(&r, &z, job)?;
-        let beta = next / rz;
-        for i in 0..n {
-            job.every(i)?;
-            p[i] = z[i] + beta * p[i];
-        }
-        rz = next;
-        job.report((iteration + 1) as f64 / params.max_iterations as f64, 6)?;
-    }
-    unreachable!("iteration limit returns above")
 }

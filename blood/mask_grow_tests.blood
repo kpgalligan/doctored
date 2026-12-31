@@ -1,0 +1,20 @@
+namespace doctored.mask_grow
+
+test "a plane and a span join, and an empty one does not" {
+    let plane = PlaneRect { w: 2, h: 2, x: 3, y: -1 }
+    let span = CanvasSpan { left: 0, top: 0, right: 4, bottom: 5 }
+    assert union_with(plane, span) == .Some(PlaneRect { w: 5, h: 6, x: 0, y: -1 })
+    assert union_with(PlaneRect { w: 0, ..plane }, span).is_none()
+    assert union_with(plane, CanvasSpan { right: 0, ..span }).is_none()
+}
+
+test "an edited plane keeps its stored rect and what differs outside it" {
+    let from = PlaneRect { w: 4, h: 2, x: 0, y: 0 }
+    let stored = PlaneRect { w: 1, h: 1, x: 1, y: 0 }
+    let samples: [u8; 8] = [0, 9, 0, 0, 0, 0, 7, 0]
+    let to = PlaneRect { w: 2, h: 2, x: 1, y: 0 }
+    assert settled_rect(samples, from, stored, 0) == .Some(to)
+    let out: [u8; 4] = [1, 1, 1, 1]
+    assert cut(samples, from, to, mut out) == .Some(4)
+    assert out[0] == 9 && out[1] == 0 && out[2] == 0 && out[3] == 7
+}

@@ -1,28 +1,21 @@
-//! Local RGB color-line matting Laplacian, stored as a bounded 5x5 stencil.
-//!
-//! Eliminating the affine color coefficients in a window gives
-//! Lw = I - 11'/m - X (X'X + epsilon I)^-1 X', where X contains centered RGB.
-//! Only windows touching unknown pixels contribute to the reduced system.
-//! Dirichlet constraints move directly into the right-hand side. No sparse
-//! library, image-sized dense matrix, or repeated per-iteration window fitting.
+//! The Rust kernel `blood/matting_laplacian.blood` replaced, kept as its oracle: the core's own
+//! code as it stood.
 
-use crate::job_control::JobContext;
+use crate::job_oracle::JobContext;
 
-pub(crate) const STENCIL: usize = 25;
-pub(crate) const KNOWN: u32 = u32::MAX;
+pub const STENCIL: usize = 25;
+pub const KNOWN: u32 = u32::MAX;
 
-pub(crate) struct Laplacian {
-    pub(crate) rows: Vec<[f64; STENCIL]>,
-    pub(crate) rhs: Vec<f64>,
-    pub(crate) pixels: Vec<u32>,
-    mapping: Vec<u32>,
+pub struct Laplacian {
+    pub rows: Vec<[f64; STENCIL]>,
+    pub rhs: Vec<f64>,
+    pub pixels: Vec<u32>,
+    pub mapping: Vec<u32>,
     offsets: [i64; STENCIL],
 }
 
 impl Laplacian {
-    /// Adds the declared quadratic automatic-prior energy after elimination of
-    /// explicit hard constraints. Shared by all soft-prior candidate policies.
-    pub(crate) fn add_soft_prior(
+    pub fn add_soft_prior(
         &mut self,
         prior: &[u8],
         weight: f64,
@@ -36,7 +29,7 @@ impl Laplacian {
         Ok(())
     }
 
-    pub(crate) fn build(
+    pub fn build(
         colors: &[[f32; 3]],
         size: (u32, u32),
         trimap: &[u8],
@@ -156,12 +149,7 @@ impl Laplacian {
         self.mapping[pixel as usize] as usize
     }
 
-    pub(crate) fn apply(
-        &self,
-        input: &[f64],
-        out: &mut [f64],
-        job: JobContext<'_>,
-    ) -> Result<(), String> {
+    pub fn apply(&self, input: &[f64], out: &mut [f64], job: JobContext<'_>) -> Result<(), String> {
         for (i, (row, output)) in self.rows.iter().zip(out).enumerate() {
             job.every(i)?;
             *output = 0.0;
@@ -174,10 +162,7 @@ impl Laplacian {
         Ok(())
     }
 
-    /// Symmetric Gauss-Seidel: M=(D+L)D^-1(D+L)'. Because D is positive,
-    /// M is SPD even when the matting Laplacian has positive off-diagonals.
-    /// This changes convergence speed, never the original objective/constraints.
-    pub(crate) fn precondition(
+    pub fn precondition(
         &self,
         input: &[f64],
         out: &mut [f64],
@@ -209,10 +194,7 @@ impl Laplacian {
     }
 }
 
-/// Specialized Cholesky factorization for regularized covariance matrices.
-/// The ICC matrix inverse's determinant threshold is intentionally unsuitable
-/// for these nearly rank-one color covariances; no generic inverse is copied.
-pub(crate) fn factor_spd(a: [[f64; 3]; 3]) -> Result<[[f64; 3]; 3], String> {
+pub fn factor_spd(a: [[f64; 3]; 3]) -> Result<[[f64; 3]; 3], String> {
     let mut l = [[0.0; 3]; 3];
     for i in 0..3 {
         for j in 0..=i {
@@ -230,7 +212,7 @@ pub(crate) fn factor_spd(a: [[f64; 3]; 3]) -> Result<[[f64; 3]; 3], String> {
     Ok(l)
 }
 
-pub(crate) fn solve_spd(l: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
+pub fn solve_spd(l: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
     let mut x = [0.0; 3];
     for i in 0..3 {
         x[i] = (b[i] - (0..i).map(|j| l[i][j] * x[j]).sum::<f64>()) / l[i][i];

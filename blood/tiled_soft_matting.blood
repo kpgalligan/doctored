@@ -1,0 +1,156 @@
+// The tiles of the full-resolution soft-prior matte, ported from `core/src/tiled_soft_matting.rs`, whose module doc
+// says what a tile's convergence does not show. The loop over the tiles is there, since each solve
+// (`closed_form_matting`) reserves for itself.
+namespace doctored.tiled_soft_matting
+
+const TILE: u32 = 256
+const HALO: u32 = 16
+
+/// A tile's own pixels, and those its solve reads: left, top, right and bottom.
+@repr(C) @derive(Copy)
+pub struct Tile {
+    output: [u32; 4]
+    sample: [u32; 4]
+}
+
+fn across(side: u32) -> u64 { ((side + TILE - 1) / TILE).to_u64() }
+
+/// Tile `number` in row-major order.
+fn tile_at(width: u32, height: u32, number: u64) -> Tile {
+    let x = (number % across(width)).to_u32() * TILE
+    let y = (number / across(width)).to_u32() * TILE
+    let right = std.num.min(x + TILE, width)
+    let bottom = std.num.min(y + TILE, height)
+    Tile {
+        output: [x, y, right, bottom],
+        sample: [
+            std.u32.saturating_sub(x, HALO),
+            std.u32.saturating_sub(y, HALO),
+            std.num.min(right + HALO, width),
+            std.num.min(bottom + HALO, height),
+        ],
+    }
+}
+
+/// The tiles' count, the pixels all their solves read, and the most one reads.
+@repr(C) @derive(Copy)
+pub struct Survey {
+    count: u64
+    processed: u64
+    largest: u64
+}
+
+fn survey(width: u32, height: u32, job: doctored.job.JobContext) -> Survey
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let of = Survey { count: 0, processed: 0, largest: 0 }
+    for number in 0..across(width) * across(height) {
+        job.check()?
+        let s = tile_at(width, height, number).sample
+        let area = (s[2] - s[0]).to_u64() * (s[3] - s[1]).to_u64()
+        of.largest = std.num.max(of.largest, area)
+        of.processed += area
+        of.count += 1
+    }
+    of
+}
+
+/// The fields of the pixels a tile's solve reads. With no `labels` every pixel is unknown.
+fn gather(
+    colors: [[f32; 3]],
+    prior: [u8],
+    labels: [u8],
+    width: u64,
+    tile: Tile,
+    mut tile_colors: [[f32; 3]],
+    mut tile_prior: [u8],
+    mut tile_labels: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let x = tile.sample[0].to_u64()
+    let w = tile.sample[2].to_u64() - x
+    let to: u64 = 0
+    for row in tile.sample[1].to_u64()..tile.sample[3].to_u64() {
+        job.check()?
+        let from = row * width + x
+        for i in 0..w {
+            tile_colors[to + i] = colors[from + i]
+            tile_prior[to + i] = prior[from + i]
+            tile_labels[to + i] = if labels.is_empty() { 128 } else { labels[from + i] }
+        }
+        to += w
+    }
+}
+
+/// Copies a tile's own pixels from its solve's `alpha`.
+fn put(alpha: [u8], width: u64, tile: Tile, mut output: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let left = tile.output[0].to_u64()
+    let count = tile.output[2].to_u64() - left
+    let w = (tile.sample[2] - tile.sample[0]).to_u64()
+    for row in tile.output[1].to_u64()..tile.output[3].to_u64() {
+        job.check()?
+        let dst = row * width + left
+        let src = (row - tile.sample[1].to_u64()) * w + left - tile.sample[0].to_u64()
+        for i in 0..count { output[dst + i] = alpha[src + i] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiled_soft_matting.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+@export("drb_matting_tiles")
+pub fn export_tiles(width: u32, height: u32, mut out: Survey, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        out = survey(width, height, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_matting_tile")
+pub fn export_tile(width: u32, height: u32, number: u64, mut out: Tile) -> i32 {
+    out = tile_at(width, height, number)
+    1
+}
+
+/// `labels` is empty for none.
+@export("drb_matting_tile_gather")
+pub fn export_gather(
+    colors: [[f32; 3]],
+    prior: [u8],
+    labels: [u8],
+    width: u64,
+    tile: [Tile],
+    mut tile_colors: [[f32; 3]],
+    mut tile_prior: [u8],
+    mut tile_labels: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        gather(
+            colors,
+            prior,
+            labels,
+            width,
+            tile[0],
+            mut tile_colors,
+            mut tile_prior,
+            mut tile_labels,
+            doctored.job.JobContext { host: job },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_matting_tile_put")
+pub fn export_put(alpha: [u8], width: u64, tile: [Tile], mut output: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        put(alpha, width, tile[0], mut output, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

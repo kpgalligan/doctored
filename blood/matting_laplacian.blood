@@ -1,0 +1,244 @@
+// Local RGB color-line matting Laplacian, stored as a bounded 5x5 stencil.
+//
+// Eliminating the affine color coefficients in a window gives
+// Lw = I - 11'/m - X (X'X + epsilon I)^-1 X', where X contains centered RGB.
+// Only windows touching unknown pixels contribute to the reduced system.
+// Dirichlet constraints move directly into the right-hand side. No sparse
+// library, image-sized dense matrix, or repeated per-iteration window fitting.
+//
+// Ported from `core/src/matting_laplacian.rs`, which is gone: only Blood calls it (`closed_form_matting`,
+// `bayesian_color`).
+namespace doctored.matting_laplacian
+
+const STENCIL: u64 = 25
+const KNOWN: u32 = 4_294_967_295
+
+/// Why there is no system.
+@derive(Copy)
+pub enum Refused {
+    /// A window's covariance has no Cholesky factor.
+    NotDefinite
+    /// A row of the system is not finite, or its diagonal is not positive.
+    Invalid
+}
+
+pub struct Laplacian {
+    pub rows: Vec<[f64; 25]>
+    pub rhs: Vec<f64>
+    pub pixels: Vec<u32>
+    mapping: Vec<u32>
+    offsets: [i64; 25]
+}
+
+/// Adds the declared quadratic automatic-prior energy after elimination of
+/// explicit hard constraints. Shared by all soft-prior candidate policies.
+fn Laplacian.add_soft_prior(
+    mut system: Laplacian,
+    prior: [u8],
+    weight: f64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for k in 0..system.pixels.len() {
+        job.every(k)?
+        system.rows[k][12] += weight
+        system.rhs[k] += weight * prior[system.pixels[k].to_u64()].to_f64() / 255.0
+    }
+}
+
+/// The reduced system of the `unknown` pixels labelled 128. A `prior_weight` over 0 adds the soft prior.
+pub fn Laplacian.build(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    unknown: u64,
+    epsilon: f64,
+    prior: [u8],
+    prior_weight: f64,
+    job: doctored.job.JobContext,
+) -> Laplacian needs { doctored.job.Host } fails { doctored.job.Cancelled, Refused } {
+    let mapping: Vec<u32> = Vec.filled(colors.len(), KNOWN)
+    let pixels: Vec<u32> = Vec.with_capacity(unknown)
+    for i in 0..trimap.len() {
+        job.every(i)?
+        if trimap[i] == 128 {
+            mapping[i] = pixels.len().to_u32()
+            pixels.push(i.to_u32())
+        }
+    }
+    let offsets = [0i64; 25]
+    for k in 0..STENCIL {
+        offsets[k] = (k.to_i64() / 5 - 2) * w.to_i64() + (k.to_i64() % 5 - 2)
+    }
+    let result = Laplacian {
+        rows: Vec.filled(unknown, [0.0f64; 25]),
+        rhs: Vec.filled(unknown, 0.0),
+        pixels,
+        mapping,
+        offsets,
+    }
+    let ww = std.num.min(w, 3)
+    let wh = std.num.min(h, 3)
+    let count = ww * wh
+    for y in 0..=h - wh {
+        job.check()?
+        for x in 0..=w - ww {
+            if x & 63 == 0 { job.check()? }
+            let indices: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+            let touches = false
+            for i in 0..count {
+                indices[i] = (y + i / ww) * w + x + i % ww
+                if trimap[indices[i]] == 128 { touches = true }
+            }
+            if !touches { continue }
+            let mean: [f64; 3] = [0.0, 0.0, 0.0]
+            for k in 0..count {
+                for c in 0..3 { mean[c] += colors[indices[k]][c].to_f64() / count.to_f64() }
+            }
+            let centered = [[0.0f64; 3]; 9]
+            let covariance = [[0.0f64; 3]; 3]
+            for k in 0..count {
+                for c in 0..3 { centered[k][c] = colors[indices[k]][c].to_f64() - mean[c] }
+                for c in 0..3 {
+                    for d in 0..3 { covariance[c][d] += centered[k][c] * centered[k][d] }
+                }
+            }
+            for i in 0..3 { covariance[i][i] += epsilon }
+            let factor = factor_spd(covariance)?
+            let projected = [[0.0f64; 3]; 9]
+            for i in 0..9 { projected[i] = solve_spd(factor, centered[i]) }
+            // Symmetric insertion uses precisely the same floating-point
+            // value for both rows, including after many overlapping windows.
+            for i in 0..count {
+                for j in 0..=i {
+                    let dot: f64 = -0.0
+                    for c in 0..3 { dot += centered[i][c] * projected[j][c] }
+                    let own: f64 = if i == j { 1.0 } else { 0.0 }
+                    let value = own - 1.0 / count.to_f64() - dot
+                    result.insert(indices[i], indices[j], value, trimap, w)
+                    if i != j { result.insert(indices[j], indices[i], value, trimap, w) }
+                }
+            }
+        }
+    }
+    if prior_weight > 0.0 { result.add_soft_prior(prior, prior_weight, job)? }
+    for i in 0..result.rows.len() {
+        job.every(i)?
+        if !result.rows[i][12].is_finite() || result.rows[i][12] <= 0.0 { fail Refused.Invalid }
+        for slot in 0..STENCIL {
+            if !result.rows[i][slot].is_finite() { fail Refused.Invalid }
+        }
+    }
+    result
+}
+
+fn Laplacian.insert(
+    mut system: Laplacian,
+    i: u64,
+    j: u64,
+    value: f64,
+    trimap: [u8],
+    width: u64,
+) {
+    let row = system.mapping[i]
+    if row == KNOWN { return }
+    if system.mapping[j] == KNOWN {
+        if trimap[j] == 255 { system.rhs[row.to_u64()] -= value }
+    } else {
+        let dx = (j % width).to_i64() - (i % width).to_i64()
+        let dy = (j / width).to_i64() - (i / width).to_i64()
+        system.rows[row.to_u64()][((dy + 2) * 5 + dx + 2).to_u64()] += value
+    }
+}
+
+fn Laplacian.neighbor(system: Laplacian, row: u64, slot: u64) -> u64 {
+    // Only a nonzero coefficient inserted from a validated local window
+    // reaches this function, so its pixel and unknown index are valid.
+    let pixel = system.pixels[row].to_i64() + system.offsets[slot]
+    system.mapping[pixel.to_u64()].to_u64()
+}
+
+pub fn Laplacian.apply(
+    system: Laplacian,
+    input: [f64],
+    mut out: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..system.rows.len() {
+        job.every(i)?
+        let output: f64 = 0.0
+        for slot in 0..STENCIL {
+            let value = system.rows[i][slot]
+            if value != 0.0 { output += value * input[system.neighbor(i, slot)] }
+        }
+        out[i] = output
+    }
+}
+
+/// Symmetric Gauss-Seidel: M=(D+L)D^-1(D+L)'. Because D is positive,
+/// M is SPD even when the matting Laplacian has positive off-diagonals.
+/// This changes convergence speed, never the original objective/constraints.
+pub fn Laplacian.precondition(
+    system: Laplacian,
+    input: [f64],
+    mut out: [f64],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let n = system.rows.len()
+    for i in 0..n {
+        job.every(i)?
+        let value = input[i]
+        for slot in 0..12 {
+            let coefficient = system.rows[i][slot]
+            if coefficient != 0.0 { value -= coefficient * out[system.neighbor(i, slot)] }
+        }
+        out[i] = value / system.rows[i][12]
+    }
+    for back in 0..n {
+        let i = n - 1 - back
+        job.every(i)?
+        let value = out[i] * system.rows[i][12]
+        for slot in 13..STENCIL {
+            let coefficient = system.rows[i][slot]
+            if coefficient != 0.0 { value -= coefficient * out[system.neighbor(i, slot)] }
+        }
+        out[i] = value / system.rows[i][12]
+    }
+}
+
+/// Specialized Cholesky factorization for regularized covariance matrices.
+/// The ICC matrix inverse's determinant threshold is intentionally unsuitable
+/// for these nearly rank-one color covariances; no generic inverse is copied.
+pub fn factor_spd(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] fails { Refused } {
+    let l = [[0.0f64; 3]; 3]
+    for i in 0..3 {
+        for j in 0..=i {
+            let known: f64 = -0.0
+            for k in 0..j { known += l[i][k] * l[j][k] }
+            let value = a[i][j] - known
+            if i == j {
+                if !value.is_finite() || value <= 0.0 { fail Refused.NotDefinite }
+                l[i][j] = value.sqrt()
+            } else {
+                l[i][j] = value / l[j][j]
+            }
+        }
+    }
+    l
+}
+
+pub fn solve_spd(l: [[f64; 3]; 3], b: [f64; 3]) -> [f64; 3] {
+    let x: [f64; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 {
+        let known: f64 = -0.0
+        for j in 0..i { known += l[i][j] * x[j] }
+        x[i] = (b[i] - known) / l[i][i]
+    }
+    for back in 0..3 {
+        let i: u64 = 2 - back
+        let known: f64 = -0.0
+        for j in i + 1..3 { known += l[j][i] * x[j] }
+        x[i] = (x[i] - known) / l[i][i]
+    }
+    x
+}

@@ -1,0 +1,138 @@
+// A segmentation model's output plane turned into canvas coverage, ported from `core/src/model_mask.rs`, whose module
+// doc has the plane, the frame, the values and why each threshold is where it is. The request, the refusals and the
+// caps are there.
+namespace doctored.model_mask
+
+/// Coverage below one step of the 8-bit display (1/256) is 0. A probability
+/// never reaches exactly 0 on its own — a softmax share is positive in every
+/// cell — so without a floor a pixel far
+/// from the object keeps a few u16 codes of coverage, and the selection's
+/// bounds become the whole frame: Crop to Selection, Copy and reported bounds
+/// then act on the whole canvas, and 16/32-bit edits leak faintly outside
+/// the object. A value under one display step is invisible in the marquee
+/// and in any 8-bit result, so dropping it changes nothing a user sees.
+const COVERAGE_FLOOR: f64 = 1.0 / 256.0
+
+/// A selected sample that is not finite.
+@derive(Copy)
+struct NotFinite { at: u64 }
+
+/// The sum of the plane's `channels`, one value a cell, in `summed`, zeros before.
+fn sum_channels(
+    plane: [f32],
+    channels: [u64],
+    mut summed: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled, NotFinite } {
+    let cell = summed.len()
+    for c in channels {
+        job.check()?
+        for i in 0..cell { summed[i] += plane[c * cell + i] }
+    }
+    for i in 0..cell {
+        if !summed[i].is_finite() { fail NotFinite { at: i } }
+    }
+}
+
+/// Canvas-sized u16 coverage of the `summed` plane of `cells`, laid over `frame` (x, y, width, height), in
+/// `output`, zeros before, times the canvas-sized `clip` where that is not empty. Answers the count of samples at
+/// or above half coverage (32768).
+fn coverage(
+    summed: [f32],
+    cells: [u32; 2],
+    frame: [u32; 4],
+    logit: bool,
+    clip: [u8],
+    width: u64,
+    mut output: [u16],
+    job: doctored.job.JobContext,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let pw = cells[0].to_u64()
+    let ph = cells[1].to_u64()
+    let sx = cells[0].to_f64() / frame[2].to_f64()
+    let sy = cells[1].to_f64() / frame[3].to_f64()
+    let covered: u64 = 0
+    for down in 0..frame[3] {
+        job.report(down.to_f64() / frame[3].to_f64(), 0)?
+        let v = (down.to_f64() + 0.5) * sy
+        let row = (frame[1] + down).to_u64() * width
+        for right in 0..frame[2] {
+            let u = (right.to_f64() + 0.5) * sx
+            let s = sample(summed, pw, ph, u, v)
+            let value: f64 = if logit {
+                if s > 0.0 { 1.0 } else { 0.0 }
+            } else {
+                std.f64.clamp(s, 0.0, 1.0)
+            }
+            if value < COVERAGE_FLOOR { value = 0.0 }
+            let index = row + (frame[0] + right).to_u64()
+            let keep: f64 = if clip.is_empty() { 1.0 } else { clip[index].to_f64() / 255.0 }
+            let code = (value * keep * 65535.0).round().to_u16()
+            if code >= 32768 { covered += 1 }
+            output[index] = code
+        }
+    }
+    job.check()?
+    covered
+}
+
+/// The summed plane at a continuous position. The value rides in the red channel of an opaque sample, so
+/// `mixed_exact`'s premultiplication (by alpha 1) leaves it unchanged.
+fn sample(summed: [f32], w: u64, h: u64, u: f64, v: f64) -> f64 {
+    let four = doctored.sampling_radial.corners_exact(w, h, u, v)
+    let p = [[0.0f32; 4]; 4]
+    for k in 0..4 { p[k] = [summed[four.at[k]], 0.0, 0.0, 1.0] }
+    doctored.sampling_radial.mixed_exact(p, four.weight)[0]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/model_mask.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// 3 for a selected sample that is not finite.
+@export("drb_model_sum")
+pub fn export_sum(plane: [f32], channels: [u64], mut summed: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        sum_channels(plane, channels, mut summed, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        NotFinite { .. } => 3,
+    }
+}
+
+/// `cells` is the plane's width and height; `clip` is empty for none.
+@export("drb_model_coverage")
+pub fn export_coverage(
+    summed: [f32],
+    cells: [u32],
+    frame: [u32],
+    logit: bool,
+    clip: [u8],
+    width: u64,
+    mut output: [u16],
+    mut covered: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    try {
+        covered = coverage(
+            summed,
+            [cells[0], cells[1]],
+            [frame[0], frame[1], frame[2], frame[3]],
+            logit,
+            clip,
+            width,
+            mut output,
+            doctored.job.JobContext { host: job },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// The plane at a position before its threshold, for the port's test.
+@export("drb_model_sample")
+pub fn export_sample(summed: [f32], w: u64, h: u64, u: f64, v: f64, mut out: f64) -> i32 {
+    out = sample(summed, w, h, u, v)
+    1
+}

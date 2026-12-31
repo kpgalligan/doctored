@@ -1,0 +1,250 @@
+// Rect arithmetic for a layer mask whose stored plane must grow, ported from `core/src/mask_grow.rs`, whose module
+// doc says why it grows and what stays the same.
+namespace doctored.mask_grow
+
+/// A stored plane's size and its canvas offset.
+@repr(C) @derive(Copy, Eq)
+pub struct PlaneRect {
+    w: u32
+    h: u32
+    x: i32
+    y: i32
+}
+
+/// A canvas rect, exclusive ends.
+@repr(C) @derive(Copy)
+pub struct CanvasSpan {
+    left: i64
+    top: i64
+    right: i64
+    bottom: i64
+}
+
+/// The smallest rect that holds both `plane` and `span`. `None` when either
+/// is empty or the union's origin or size leaves the `i32` / `u32` range a
+/// plane offset and size are stored in.
+fn union_with(plane: PlaneRect, span: CanvasSpan) -> Option<PlaneRect> {
+    if plane.w == 0 || plane.h == 0 || span.left >= span.right || span.top >= span.bottom {
+        return .None
+    }
+    let left = std.num.min(plane.x.to_i64(), span.left)
+    let top = std.num.min(plane.y.to_i64(), span.top)
+    let right = std.num.max(plane.x.to_i64() + plane.w.to_i64(), span.right)
+    let bottom = std.num.max(plane.y.to_i64() + plane.h.to_i64(), span.bottom)
+    if !is_size(right - left) || !is_size(bottom - top) || !is_offset(left) || !is_offset(top) {
+        return .None
+    }
+    .Some(PlaneRect {
+        w: (right - left).to_u32(),
+        h: (bottom - top).to_u32(),
+        x: left.to_i32(),
+        y: top.to_i32(),
+    })
+}
+
+fn is_size(v: i64) -> bool { v >= 0 && v <= 4_294_967_295 }
+
+fn is_offset(v: i64) -> bool { v >= -2_147_483_648 && v <= 2_147_483_647 }
+
+/// Whether canvas sample `(x, y)` is one of `plane`'s stored samples.
+fn holds(plane: PlaneRect, x: i64, y: i64) -> bool {
+    let dx = x - plane.x.to_i64()
+    let dy = y - plane.y.to_i64()
+    dx >= 0 && dy >= 0 && dx < plane.w.to_i64() && dy < plane.h.to_i64()
+}
+
+/// `span` widened to hold canvas sample `(x, y)`.
+fn widened(span: Option<CanvasSpan>, x: i64, y: i64) -> CanvasSpan {
+    let .Some(s) = span else {
+        return CanvasSpan { left: x, top: y, right: x + 1, bottom: y + 1 }
+    }
+    CanvasSpan {
+        left: std.num.min(s.left, x),
+        top: std.num.min(s.top, y),
+        right: std.num.max(s.right, x + 1),
+        bottom: std.num.max(s.bottom, y + 1),
+    }
+}
+
+/// The rect an edited plane is cut back to: the smallest
+/// that holds `stored`, the rect the mask had, and every sample that differs
+/// from `outside`. `samples` is row-major over `from`, which holds `stored`. `None` when `samples` is not
+/// `from`'s size.
+fn settled_rect<T: Copy + std.Eq>(
+    samples: [T],
+    from: PlaneRect,
+    stored: PlaneRect,
+    outside: T,
+) -> Option<PlaneRect> {
+    let fw = from.w.to_u64()
+    if fw == 0 || samples.len() != fw * from.h.to_u64() { return .None }
+    let span: Option<CanvasSpan> = .None
+    for row in 0..from.h.to_u64() {
+        let first: u64 = 0
+        while first < fw && samples[row * fw + first] == outside { first += 1 }
+        if first == fw { continue }
+        let last = fw - 1
+        while samples[row * fw + last] == outside { last -= 1 }
+        let y = from.y.to_i64() + row.to_i64()
+        span = .Some(widened(span, from.x.to_i64() + first.to_i64(), y))
+        span = .Some(widened(span, from.x.to_i64() + last.to_i64(), y))
+    }
+    if span is .Some(s) { union_with(stored, s) } else { .Some(stored) }
+}
+
+/// The samples of `from` that `to` holds, in `out`; answers how many. `None` when a row of `to` is not
+/// within `from`'s.
+fn cut<T: Copy>(samples: [T], from: PlaneRect, to: PlaneRect, mut out: [T]) -> Option<u64> {
+    let dx = to.x.to_i64() - from.x.to_i64()
+    let dy = to.y.to_i64() - from.y.to_i64()
+    if dx < 0 || dy < 0 { return .None }
+    let fw = from.w.to_u64()
+    let tw = to.w.to_u64()
+    let count: u64 = 0
+    let first = dy.to_u64()
+    for row in first..std.num.min(first + to.h.to_u64(), from.h.to_u64()) {
+        if dx.to_u64() + tw > fw { return .None }
+        for x in 0..tw { out[count + x] = samples[row * fw + dx.to_u64() + x] }
+        count += tw
+    }
+    .Some(count)
+}
+
+/// Where `from`'s first sample falls in `to`; `None` when `from` is not `count` samples or not inside `to`.
+fn grown_at(count: u64, from: PlaneRect, to: PlaneRect) -> Option<[u64; 2]> {
+    if count != from.w.to_u64() * from.h.to_u64() { return .None }
+    let dx = from.x.to_i64() - to.x.to_i64()
+    let dy = from.y.to_i64() - to.y.to_i64()
+    if dx < 0 || dy < 0 { return .None }
+    if dx.to_u64() + from.w.to_u64() > to.w.to_u64() { return .None }
+    if dy.to_u64() + from.h.to_u64() > to.h.to_u64() { return .None }
+    .Some([dx.to_u64(), dy.to_u64()])
+}
+
+/// `samples` (`fw` a row) re-laid at `at` into `out` (`tw` a row), which holds the outside coverage.
+fn grown<T: Copy>(samples: [T], fw: u64, tw: u64, at: [u64], mut out: [T]) {
+    if fw == 0 { return }
+    for row in 0..samples.len() / fw {
+        let to = (at[1] + row) * tw + at[0]
+        for x in 0..fw { out[to + x] = samples[row * fw + x] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/mask_grow.rs`. Each answers 1; a trap answers 0. A rect is a slice of one; `found` says whether there
+// is an answer.
+
+@export("drb_mask_union")
+pub fn export_union(
+    plane: [PlaneRect],
+    span: [CanvasSpan],
+    mut out: PlaneRect,
+    mut found: bool,
+) -> i32 {
+    let made = union_with(plane[0], span[0])
+    found = made.is_some()
+    if made is .Some(rect) { out = rect }
+    1
+}
+
+@export("drb_mask_holds")
+pub fn export_holds(plane: [PlaneRect], x: i64, y: i64, mut out: bool) -> i32 {
+    out = holds(plane[0], x, y)
+    1
+}
+
+/// `span` is one when `given`, before.
+@export("drb_mask_widened")
+pub fn export_widened(mut span: CanvasSpan, given: bool, x: i64, y: i64) -> i32 {
+    span = widened(if given { .Some(span) } else { .None }, x, y)
+    1
+}
+
+@export("drb_mask_settled_rect_u8")
+pub fn export_settled_rect_u8(
+    samples: [u8],
+    from: [PlaneRect],
+    stored: [PlaneRect],
+    outside: u8,
+    mut out: PlaneRect,
+    mut found: bool,
+) -> i32 {
+    let made = settled_rect(samples, from[0], stored[0], outside)
+    found = made.is_some()
+    if made is .Some(rect) { out = rect }
+    1
+}
+
+@export("drb_mask_settled_rect_u16")
+pub fn export_settled_rect_u16(
+    samples: [u16],
+    from: [PlaneRect],
+    stored: [PlaneRect],
+    outside: u16,
+    mut out: PlaneRect,
+    mut found: bool,
+) -> i32 {
+    let made = settled_rect(samples, from[0], stored[0], outside)
+    found = made.is_some()
+    if made is .Some(rect) { out = rect }
+    1
+}
+
+@export("drb_mask_cut_u8")
+pub fn export_cut_u8(
+    samples: [u8],
+    from: [PlaneRect],
+    to: [PlaneRect],
+    mut out: [u8],
+    mut count: u64,
+    mut found: bool,
+) -> i32 {
+    let made = cut(samples, from[0], to[0], mut out)
+    found = made.is_some()
+    count = made ?? 0
+    1
+}
+
+@export("drb_mask_cut_u16")
+pub fn export_cut_u16(
+    samples: [u16],
+    from: [PlaneRect],
+    to: [PlaneRect],
+    mut out: [u16],
+    mut count: u64,
+    mut found: bool,
+) -> i32 {
+    let made = cut(samples, from[0], to[0], mut out)
+    found = made.is_some()
+    count = made ?? 0
+    1
+}
+
+@export("drb_mask_grown_at")
+pub fn export_grown_at(
+    count: u64,
+    from: [PlaneRect],
+    to: [PlaneRect],
+    mut at: [u64],
+    mut found: bool,
+) -> i32 {
+    let made = grown_at(count, from[0], to[0])
+    found = made.is_some()
+    if made is .Some(place) {
+        at[0] = place[0]
+        at[1] = place[1]
+    }
+    1
+}
+
+@export("drb_mask_grown_u8")
+pub fn export_grown_u8(samples: [u8], fw: u64, tw: u64, at: [u64], mut out: [u8]) -> i32 {
+    grown(samples, fw, tw, at, mut out)
+    1
+}
+
+@export("drb_mask_grown_u16")
+pub fn export_grown_u16(samples: [u16], fw: u64, tw: u64, at: [u64], mut out: [u16]) -> i32 {
+    grown(samples, fw, tw, at, mut out)
+    1
+}

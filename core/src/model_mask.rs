@@ -26,7 +26,7 @@
 //! Interpolating BEFORE the threshold keeps a logit's zero crossing — the
 //! model's own 50 % contour — where the bilinear surface crosses zero, rather
 //! than stair-stepping the low-resolution cells; the host's edge stage then
-//! supplies the soft edge. A value below [`COVERAGE_FLOOR`] (1/256) becomes 0.
+//! supplies the soft edge. A value below `COVERAGE_FLOOR` (1/256) becomes 0.
 //! The value is then
 //! multiplied by the optional canvas-sized `clip` (`clip / 255`, the person
 //! a part belongs to) and rounded to u16.
@@ -35,12 +35,14 @@
 //! count that is not `w·h·c`, a plane over [`MAX_PLANE_SIDE`] or
 //! [`MAX_CHANNELS`], a frame outside the canvas, a channel the plane lacks, a
 //! malformed request.
+//!
+//! The sum and the coverage are Blood's (`blood/model_mask.blood`); the request and the refusals are here.
 
 use serde_json::Value;
 
+use crate::blood;
 use crate::job_control::JobContext;
-use crate::precision_image::{pixel_count, reserved_vec};
-use crate::sampling_radial::sample_exact;
+use crate::precision_image::{filled, pixel_count};
 
 /// The longest side a model output plane may have. Segmentation decoders
 /// answer 256–1024 px (SAM's low-res masks are 256², MediaPipe's 256², the
@@ -51,19 +53,9 @@ pub(crate) const MAX_PLANE_SIDE: u32 = 4096;
 /// has six classes and SAM's decoder three masks; 16 leaves room for a
 /// larger label map without letting a malformed shape claim gigabytes.
 pub(crate) const MAX_CHANNELS: u32 = 16;
-/// Coverage below one step of the 8-bit display (1/256) is 0. A probability
-/// never reaches exactly 0 on its own — a softmax share is positive in every
-/// cell — so without a floor a pixel far
-/// from the object keeps a few u16 codes of coverage, and the selection's
-/// bounds become the whole frame: Crop to Selection, Copy and reported bounds
-/// then act on the whole canvas, and 16/32-bit edits leak faintly outside
-/// the object. A value under one display step is invisible in the marquee
-/// and in any 8-bit result, so dropping it changes nothing a user sees.
-pub(crate) const COVERAGE_FLOOR: f64 = 1.0 / 256.0;
-
 /// How the sampled value becomes coverage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Values {
+pub enum Values {
     /// 1 where the sample is > 0, else 0: SAM's own post-processing
     /// (`SAM2ImagePredictor` upsamples `low_res_masks` bilinearly to the image
     /// and thresholds at `mask_threshold = 0.0`). The logistic of the logit is
@@ -81,7 +73,7 @@ pub(crate) enum Values {
 /// One parsed request: where the plane lies on the canvas, how its values
 /// read, and which channels are summed.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ModelMaskRequest {
+pub struct ModelMaskRequest {
     pub frame: [u32; 4],
     pub values: Values,
     pub channels: Vec<usize>,
@@ -238,52 +230,24 @@ pub(crate) fn model_mask_coverage(
     {
         return Err("the model mask frame lies outside the canvas".into());
     }
-    let mut summed: Vec<f32> = reserved_vec(cell)?;
-    summed.resize(cell, 0.0);
-    for &c in &request.channels {
-        job.check()?;
-        for (sum, &s) in summed.iter_mut().zip(&plane[c * cell..(c + 1) * cell]) {
-            *sum += s;
-        }
+
+    let mut summed = filled(cell, 0.0f32)?;
+    match blood::model_sum(plane, &request.channels, &mut summed, blood::host(&job)) {
+        3 => return Err("model output is not finite".into()),
+        answer => blood::finished(answer)?,
     }
-    if summed.iter().any(|s| !s.is_finite()) {
-        return Err("model output is not finite".into());
-    }
-    let mut output: Vec<u16> = reserved_vec(n)?;
-    output.resize(n, 0);
-    // The summed value rides in the red channel of an opaque sample, so
-    // `sample_exact`'s premultiplication (by alpha 1) leaves it unchanged.
-    let read = |i: usize| [summed[i], 0.0, 0.0, 1.0];
-    let (sx, sy) = (f64::from(pw) / f64::from(fw), f64::from(ph) / f64::from(fh));
-    let width = canvas.0 as usize;
+    let mut output = filled(n, 0u16)?;
     let mut covered = 0u64;
-    for y in fy..fy + fh {
-        job.report(f64::from(y - fy) / f64::from(fh), 0)?;
-        let v = (f64::from(y - fy) + 0.5) * sy;
-        let row = y as usize * width;
-        for x in fx..fx + fw {
-            let u = (f64::from(x - fx) + 0.5) * sx;
-            let s = sample_exact(&read, (pw as usize, ph as usize), (u, v), true)[0];
-            let value = match request.values {
-                Values::Logit => {
-                    if s > 0.0 {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }
-                Values::Probability => s.clamp(0.0, 1.0),
-            };
-            let value = if value < COVERAGE_FLOOR { 0.0 } else { value };
-            let index = row + x as usize;
-            let keep = clip.map_or(1.0, |c| f64::from(c[index]) / 255.0);
-            let sample = (value * keep * 65535.0).round() as u16;
-            if sample >= 32768 {
-                covered += 1;
-            }
-            output[index] = sample;
-        }
-    }
-    job.check()?;
+    blood::finished(blood::model_coverage(
+        &summed,
+        &[pw, ph],
+        &request.frame,
+        request.values == Values::Logit,
+        clip.unwrap_or_default(),
+        canvas.0 as usize,
+        &mut output,
+        &mut covered,
+        blood::host(&job),
+    ))?;
     Ok((output, covered))
 }

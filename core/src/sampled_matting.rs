@@ -21,19 +21,27 @@
 //! explicit unresolved confidence. Known labels are hard constraints; absent sample classes refuse.
 //! Spatial tree searches also poll cancellation. Keep the original 24-case gate and separate alpha,
 //! reference-alpha color and combined alpha/color results.
+//!
+//! The passes over the picture are Blood's (`blood/sampled_matting.blood`, `blood/matting_samples.blood`); the
+//! refusals, the caps and the reservation are here.
 
 use crate::{
+    blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
-    matting_samples::{Nearby, Sample, SampleIndex, CANDIDATES},
 };
 use image::GrayImage;
 
 /// Work limits are refusals, never silent downsampling of unknown coverage.
 pub const MAX_UNKNOWN_PIXELS: usize = 1_000_000;
 pub const MAX_BOUNDARY_SAMPLES: usize = 250_000;
+/// A sample of the boundary index: its place and its RGB.
+const SAMPLE_BYTES: usize = 20;
+/// The refusal of a spatial search past its node visits (`blood/matting_samples.blood`).
+pub(crate) const VISITS_EXCEEDED: &str = "matting spatial sample search exceeds its declared node-visit budget; narrow the unknown band or refine a smaller area";
 
 /// Fixed defaults precede quality measurement. Distances use normalized RGB.
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MattingParams {
     pub minimum_separation: f32,
@@ -98,7 +106,7 @@ pub fn scratch_estimate(width: u32, height: u32) -> Option<u64> {
     let pixels = u64::from(width).checked_mul(u64::from(height))?;
     pixels
         .checked_mul(26)?
-        .checked_add((MAX_BOUNDARY_SAMPLES * std::mem::size_of::<Sample>()) as u64)?
+        .checked_add((MAX_BOUNDARY_SAMPLES * SAMPLE_BYTES) as u64)?
         .checked_add(64 * 1024)
 }
 
@@ -131,26 +139,14 @@ fn estimate_inner(
         return Err("matting sample parameters must be finite and positive".into());
     }
     let (w, h) = (width as usize, height as usize);
-    let mut unknown = 0;
-    let mut samples = [0_usize; 2];
-    for i in 0..colors.len() {
-        job.every(i)?;
-        if colors[i]
-            .iter()
-            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-        {
-            return Err("matting colors must be finite normalized RGB".into());
-        }
-        match trimap[i] {
-            128 => unknown += 1,
-            label @ (0 | 255) => {
-                if boundary(trimap, w, h, i) {
-                    samples[usize::from(label == 255)] += 1;
-                }
-            }
-            _ => return Err("matting trimap labels must be exactly 0, 128 or 255".into()),
-        }
+    // The unknown pixels, then the background and foreground samples.
+    let mut counts = [0_usize; 3];
+    match blood::sampled_survey(colors, w, h, trimap, &mut counts, blood::host(&job)) {
+        3 => return Err("matting colors must be finite normalized RGB".into()),
+        4 => return Err("matting trimap labels must be exactly 0, 128 or 255".into()),
+        answer => blood::finished(answer)?,
     }
+    let [unknown, samples @ ..] = counts;
     if unknown > MAX_UNKNOWN_PIXELS {
         return Err(format!(
             "matting has {unknown} unknown pixels; limit is {MAX_UNKNOWN_PIXELS}; narrow the unknown band or refine a smaller area"
@@ -166,74 +162,28 @@ fn estimate_inner(
     }
     let scratch = scratch_estimate(width, height).ok_or("matting scratch size overflow")?;
     job.reserve(scratch)?;
-    let mut foreground_samples = Vec::with_capacity(samples[1]);
-    let mut background_samples = Vec::with_capacity(samples[0]);
-    for i in 0..colors.len() {
-        job.every(i)?;
-        if trimap[i] != 128 && boundary(trimap, w, h, i) {
-            let sample = Sample {
-                x: (i % w) as u32,
-                y: (i / w) as u32,
-                rgb: colors[i],
-            };
-            if trimap[i] == 255 {
-                foreground_samples.push(sample);
-            } else {
-                background_samples.push(sample);
-            }
-        }
-    }
-    let foreground_index = SampleIndex::new(foreground_samples, job)?;
-    let background_index = SampleIndex::new(background_samples, job)?;
-    job.report(0.15, 6)?;
     let mut alpha = vec![0; colors.len()];
     let mut confidence = vec![0; colors.len()];
     let mut foreground = vec![[0.0; 3]; colors.len()];
     let mut background = vec![[0.0; 3]; colors.len()];
     let mut unresolved = 0;
-    let mut nearby_f = [Nearby::default(); CANDIDATES];
-    let mut nearby_b = [Nearby::default(); CANDIDATES];
-    for i in 0..colors.len() {
-        // A pixel tests at most256 sample pairs. Poll every64 targets rather
-        // than the dense-cell interval to keep cancellation bounded.
-        if i & 63 == 0 {
-            job.check()?;
-        }
-        match trimap[i] {
-            255 => {
-                alpha[i] = 255;
-                foreground[i] = colors[i];
-                confidence[i] = 255;
-            }
-            0 => {
-                background[i] = colors[i];
-                confidence[i] = 255;
-            }
-            _ => {
-                alpha[i] = prior[i];
-                let x = (i % w) as u32;
-                let y = (i / w) as u32;
-                let f_count = foreground_index.nearby(x, y, &mut nearby_f, job)?;
-                let b_count = background_index.nearby(x, y, &mut nearby_b, job)?;
-                let found = choose_pair(
-                    colors[i],
-                    &nearby_f[..f_count],
-                    &nearby_b[..b_count],
-                    params,
-                );
-                if let Some(fit) = found {
-                    alpha[i] = (fit.alpha * 255.0).round() as u8;
-                    foreground[i] = fit.foreground;
-                    background[i] = fit.background;
-                    confidence[i] = (fit.confidence * 255.0).round().max(1.0) as u8;
-                } else {
-                    unresolved += 1;
-                }
-            }
-        }
-        if i % w == w - 1 {
-            job.report(0.15 + 0.85 * (i + 1) as f64 / colors.len() as f64, 6)?;
-        }
+    match blood::sampled_solve(
+        colors,
+        w,
+        h,
+        trimap,
+        prior,
+        std::slice::from_ref(params),
+        &samples,
+        &mut alpha,
+        &mut confidence,
+        &mut foreground,
+        &mut background,
+        &mut unresolved,
+        blood::host(&job),
+    ) {
+        3 => return Err(VISITS_EXCEEDED.into()),
+        answer => blood::finished(answer)?,
     }
     Ok(SampledMatte {
         alpha: GrayImage::from_raw(width, height, alpha).ok_or("invalid matting output")?,
@@ -246,65 +196,4 @@ fn estimate_inner(
         foreground_samples: samples[1],
         background_samples: samples[0],
     })
-}
-
-fn boundary(trimap: &[u8], w: usize, h: usize, i: usize) -> bool {
-    let (x, y) = (i % w, i / w);
-    (x > 0 && trimap[i - 1] == 128)
-        || (x + 1 < w && trimap[i + 1] == 128)
-        || (y > 0 && trimap[i - w] == 128)
-        || (y + 1 < h && trimap[i + w] == 128)
-}
-
-struct Fit {
-    alpha: f32,
-    foreground: [f32; 3],
-    background: [f32; 3],
-    confidence: f32,
-}
-
-fn choose_pair(color: [f32; 3], f: &[Nearby], b: &[Nearby], params: &MattingParams) -> Option<Fit> {
-    let nearest_f = f.first()?.distance.max(1.0);
-    let nearest_b = b.first()?.distance.max(1.0);
-    let mut best_cost = f32::INFINITY;
-    let mut best = None;
-    for foreground in f {
-        for background in b {
-            let fc = foreground.sample.rgb;
-            let bc = background.sample.rgb;
-            let mut numerator = 0.0;
-            let mut denominator = 0.0;
-            for channel in 0..3 {
-                let difference = fc[channel] - bc[channel];
-                numerator += (color[channel] - bc[channel]) * difference;
-                denominator += difference * difference;
-            }
-            let separation = denominator.sqrt();
-            if separation <= params.minimum_separation {
-                continue;
-            }
-            let alpha = (numerator / denominator).clamp(0.0, 1.0);
-            let residual = (0..3)
-                .map(|c| (color[c] - (alpha * fc[c] + (1.0 - alpha) * bc[c])).powi(2))
-                .sum::<f32>()
-                .sqrt();
-            if residual >= params.maximum_residual {
-                continue;
-            }
-            let spatial = foreground.distance / nearest_f + background.distance / nearest_b;
-            let cost = residual + params.spatial_weight * spatial;
-            if cost < best_cost {
-                best_cost = cost;
-                let separation_confidence =
-                    ((separation - params.minimum_separation) / params.minimum_separation).min(1.0);
-                best = Some(Fit {
-                    alpha,
-                    foreground: fc,
-                    background: bc,
-                    confidence: separation_confidence * (1.0 - residual / params.maximum_residual),
-                });
-            }
-        }
-    }
-    best
 }

@@ -43,14 +43,16 @@ def main():
     output.mkdir(exist_ok=False)
     version = "v4" if args.stable_prior else "v3" if args.protect else "v2" if args.tiled else "v1"
     declaration = ROOT / ("designs/phase-9i-bayesian-v5.json" if args.bayesian else f"designs/phase-9i-soft-prior-{version}.json")
-    sources = [ROOT / "core/src/closed_form_matting.rs", ROOT / "core/src/matting_laplacian.rs",
-               ROOT / "core/src/matting_input.rs", ROOT / "core/src/tiled_soft_matting.rs", ROOT / "core/src/foreground_protection.rs", ROOT / "core/examples/phase9i_soft_prior_quality.rs",
+    sources = [ROOT / "core/src/closed_form_matting.rs", ROOT / "blood/closed_form_matting.blood", ROOT / "blood/matting_laplacian.blood",
+               ROOT / "core/src/matting_input.rs", ROOT / "core/src/tiled_soft_matting.rs", ROOT / "blood/tiled_soft_matting.blood",
+               ROOT / "core/src/foreground_protection.rs", ROOT / "blood/foreground_protection.blood", ROOT / "core/examples/phase9i_soft_prior_quality.rs",
                ROOT / "core/examples/phase6_matting_quality.rs", ROOT / "core/examples/phase6_full_image_quality.rs",
                ROOT / "core/tests/common/selection_quality.rs", ROOT / "core/tests/common/matting_quality.rs",
                ROOT / "scripts/phase9i_gate_v2_rescore.py"]
     if args.bayesian:
         sources += [ROOT / "core/src/bayesian_matting.rs", ROOT / "core/src/bayesian_color.rs",
-                    ROOT / "core/src/matting_samples.rs", ROOT / "core/src/doc_select.rs",
+                    ROOT / "blood/bayesian_matting.blood", ROOT / "blood/bayesian_color.blood",
+                    ROOT / "blood/matting_samples.blood", ROOT / "core/src/doc_select.rs", ROOT / "blood/doc_select.blood",
                     ROOT / "core/examples/phase9i_bayesian_quality.rs"]
     predeclared = {"frozen_before_scoring_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                    "candidate": json.loads(declaration.read_text()), "declaration_sha256": sha(declaration),

@@ -57,7 +57,7 @@ struct Rect {
 }
 enum Shape {
     Rect(Rect),
-    Brush(Segment),
+    Brush(Segment, bool),
 }
 impl SourceMask {
     fn plan(&self, width: u32, height: u32) -> Result<Vec<Shape>, String> {
@@ -73,7 +73,7 @@ impl SourceMask {
                 Shape::Rect(r) => {
                     ((r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1])) as u64
                 }
-                Shape::Brush(s) => s.visits(),
+                Shape::Brush(s, _) => s.visits(),
             };
             visits = visits.saturating_add(n);
             if visits > MAX_VISITS {
@@ -124,14 +124,15 @@ impl SourceMask {
                         return Err("source_mask brushes require radius 0.5–4096, nonempty finite points within ±1000000 and at most 4096 total points".into());
                     }
                     for i in 0..points.len().saturating_sub(1).max(1) {
-                        push(Shape::Brush(Segment::new(
+                        let segment = Segment::new(
                             points[i],
                             points[(i + 1).min(points.len() - 1)],
                             *radius,
-                            u8::from(matches!(op, Operation::IncludeBrush { .. })),
                             width,
                             height,
-                        )))?;
+                        );
+                        let include = matches!(op, Operation::IncludeBrush { .. });
+                        push(Shape::Brush(segment, include))?;
                     }
                 }
             }
@@ -160,20 +161,18 @@ impl SourceMask {
             );
         }
         for shape in plan {
-            let (bounds, include) = match &shape {
-                Shape::Rect(r) => (r.bounds, r.include),
-                Shape::Brush(s) => (s.bounds, s.label != 0),
+            let Rect { bounds, include } = match shape {
+                Shape::Rect(rect) => rect,
+                Shape::Brush(segment, include) => {
+                    segment.stamp(width, include, &mut output, job)?;
+                    continue;
+                }
             };
             for y in bounds[1]..bounds[3] {
                 job.check()?;
                 for x in bounds[0]..bounds[2] {
                     job.every(x - bounds[0])?;
-                    if match &shape {
-                        Shape::Rect(_) => true,
-                        Shape::Brush(s) => s.contains(x as f64 + 0.5, y as f64 + 0.5),
-                    } {
-                        output[y * width as usize + x] = include;
-                    }
+                    output[y * width as usize + x] = include;
                 }
             }
         }

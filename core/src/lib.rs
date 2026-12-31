@@ -511,8 +511,6 @@ mod look_native;
 mod mask_grow;
 mod mask_outside_native;
 pub mod matting_input;
-mod matting_laplacian;
-mod matting_samples;
 pub mod mcp_versions;
 #[doc(hidden)]
 pub mod md5;

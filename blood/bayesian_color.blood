@@ -1,0 +1,253 @@
+// The joint alpha/foreground/background estimate of one pixel, ported from `core/src/bayesian_color.rs`, whose
+// module doc has the model and what the search does not show. The 3x3 factor is `matting_laplacian`'s.
+namespace doctored.bayesian_color
+
+/// Variance of one uniform encoded-byte quantization error, not camera-noise
+/// calibration. Caller-supplied color covariances include this same floor.
+pub const OBSERVATION_VARIANCE: f64 = 1.0 / (12.0 * 255.0 * 255.0)
+const ALPHA_VARIANCE: f64 = 0.5 * 0.5
+
+@repr(C)
+pub struct Gaussian {
+    pub mean: [f64; 3]
+    /// Finite, exactly symmetric positive-definite covariance.
+    pub covariance: [[f64; 3]; 3]
+}
+
+@repr(C)
+pub struct Estimate {
+    pub alpha: f64
+    pub foreground: [f64; 3]
+    pub background: [f64; 3]
+    /// Full joint objective of the returned, gamut-clipped colors. Includes
+    /// color covariance log determinants; omits shared Gaussian constants.
+    pub objective: f64
+    pub evaluations: u64
+}
+
+/// Why a pixel is refused; the exports answer it past 2, in this order.
+@derive(Copy)
+pub enum Refused {
+    Input
+    Gaussian
+    GaussianNotDefinite
+    NotDefinite
+    Arithmetic
+    Objective
+}
+
+pub fn Refused.status(why: Refused) -> i32 {
+    match why {
+        .Input => 3,
+        .Gaussian => 4,
+        .GaussianNotDefinite => 5,
+        .NotDefinite => 6,
+        .Arithmetic => 7,
+        .Objective => 8,
+    }
+}
+
+struct Model {
+    color: [f64; 3]
+    prior: f64
+    foreground: view Gaussian
+    background: view Gaussian
+    foreground_factor: [[f64; 3]; 3]
+    background_factor: [[f64; 3]; 3]
+    log_normalization: f64
+}
+
+/// Return an immutable bounded approximation. Automatic prior endpoints are
+/// uncertain; `fixed_alpha` alone restricts alpha exactly. At a fixed endpoint
+/// the observed corresponding F/B color is retained exactly. Malformed input,
+/// non-SPD covariance, or nonfinite intermediate arithmetic refuses.
+pub fn estimate(
+    color: [f64; 3],
+    prior: f64,
+    foreground: Gaussian,
+    background: Gaussian,
+    fixed_alpha: Option<f64>,
+) -> Estimate needs { doctored.libm.Libm } fails { Refused } {
+    if !units(color) || !unit(prior) { fail Refused.Input }
+    if fixed_alpha is .Some(a) {
+        if !unit(a) { fail Refused.Input }
+    }
+    let foreground_factor = validate(foreground)?
+    let background_factor = validate(background)?
+    let log_normalization: f64 = -0.0
+    for c in 0..3 {
+        log_normalization += doctored.libm.Libm.log(foreground_factor[c][c])
+            + doctored.libm.Libm.log(background_factor[c][c])
+    }
+    let model = Model {
+        color,
+        prior,
+        foreground,
+        background,
+        foreground_factor,
+        background_factor,
+        log_normalization,
+    }
+    if fixed_alpha is .Some(alpha) { return model.evaluate(alpha, true)? }
+    let best = model.evaluate(0.0, false)?
+    let evaluations: u64 = 1
+    let best_grid: u64 = 0
+    for grid in 1..=8 {
+        let candidate = model.evaluate(grid.to_f64() / 8.0, false)?
+        evaluations += 1
+        if candidate.objective < best.objective {
+            best_grid = grid
+            best = candidate
+        }
+    }
+    let difference = subtract(foreground.mean, background.mean)
+    let separation = dot(difference, difference)
+    let projection = if separation > 0.0 {
+        std.f64.clamp(
+            dot(subtract(color, background.mean), difference) / separation,
+            0.0,
+            1.0,
+        )
+    } else {
+        prior
+    }
+    choose(mut best, model.evaluate(prior, false)?)
+    choose(mut best, model.evaluate(projection, false)?)
+    evaluations += 2
+    // Refine the best *grid* basin; the independently evaluated prior and
+    // projection remain eligible even if they lie outside this interval.
+    let left = std.u64.saturating_sub(best_grid, 1).to_f64() / 8.0
+    let right = std.num.min(best_grid + 1, 8).to_f64() / 8.0
+    let five: f64 = 5.0
+    let ratio = (five.sqrt() - 1.0) / 2.0
+    let lower = model.evaluate(right - ratio * (right - left), false)?
+    let upper = model.evaluate(left + ratio * (right - left), false)?
+    choose(mut best, lower)
+    choose(mut best, upper)
+    evaluations += 2
+    for _ in 0..8 {
+        if lower.objective <= upper.objective {
+            right = upper.alpha
+            upper = lower
+            lower = model.evaluate(right - ratio * (right - left), false)?
+            choose(mut best, lower)
+        } else {
+            left = lower.alpha
+            lower = upper
+            upper = model.evaluate(left + ratio * (right - left), false)?
+            choose(mut best, upper)
+        }
+        evaluations += 1
+    }
+    best.evaluations = evaluations
+    best
+}
+
+fn Model.evaluate(model: Model, alpha: f64, fixed: bool) -> Estimate fails { Refused } {
+    let beta = 1.0 - alpha
+    let covariance = [[0.0f64; 3]; 3]
+    for row in 0..3 {
+        for column in 0..3 {
+            covariance[row][column] = alpha * alpha * model.foreground.covariance[row][column]
+                + beta * beta * model.background.covariance[row][column]
+                + (if row == column { OBSERVATION_VARIANCE } else { 0.0 })
+        }
+    }
+    let residual: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 {
+        residual[c]
+            = model.color[c] - alpha * model.foreground.mean[c] - beta * model.background.mean[c]
+    }
+    let factor = factored(covariance, Refused.NotDefinite)?
+    let correction = doctored.matting_laplacian.solve_spd(factor, residual)
+    let foreground: [f64; 3] = [0.0, 0.0, 0.0]
+    let background: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 {
+        foreground[c] = model.foreground.mean[c]
+            + alpha * dot(model.foreground.covariance[c], correction)
+        background[c] = model.background.mean[c]
+            + beta * dot(model.background.covariance[c], correction)
+    }
+    for c in 0..3 {
+        if !foreground[c].is_finite() || !background[c].is_finite() { fail Refused.Arithmetic }
+    }
+    for c in 0..3 {
+        foreground[c] = std.f64.clamp(foreground[c], 0.0, 1.0)
+        background[c] = std.f64.clamp(background[c], 0.0, 1.0)
+    }
+    if fixed && alpha == 1.0 {
+        foreground = model.color
+    } else if fixed && alpha == 0.0 {
+        background = model.color
+    }
+    // Clipping changes the unconstrained conditional minimum. Evaluate the
+    // original joint energy again; do not use an eliminated or unclipped
+    // score, and do not add logdet(S), which would marginalize F/B instead.
+    for c in 0..3 {
+        residual[c] = model.color[c] - alpha * foreground[c] - beta * background[c]
+    }
+    let f_delta = subtract(foreground, model.foreground.mean)
+    let b_delta = subtract(background, model.background.mean)
+    let from_prior = alpha - model.prior
+    let objective = 0.5
+        * (dot(residual, residual) / OBSERVATION_VARIANCE
+            + dot(f_delta, doctored.matting_laplacian.solve_spd(model.foreground_factor, f_delta))
+            + dot(b_delta, doctored.matting_laplacian.solve_spd(model.background_factor, b_delta))
+            + from_prior * from_prior / ALPHA_VARIANCE)
+        + model.log_normalization
+    if !objective.is_finite() { fail Refused.Objective }
+    Estimate { alpha, foreground, background, objective, evaluations: 1 }
+}
+
+/// The Cholesky factor of `covariance`, or the refusal `why`.
+fn factored(covariance: [[f64; 3]; 3], why: Refused) -> [[f64; 3]; 3] fails { Refused } {
+    doctored.matting_laplacian.factor_spd(covariance) catch { _ => fail why }
+}
+
+fn validate(gaussian: Gaussian) -> [[f64; 3]; 3] fails { Refused } {
+    if !units(gaussian.mean) { fail Refused.Gaussian }
+    for row in 0..3 {
+        for column in 0..3 {
+            if !gaussian.covariance[row][column].is_finite() { fail Refused.Gaussian }
+            if gaussian.covariance[row][column] != gaussian.covariance[column][row] {
+                fail Refused.Gaussian
+            }
+        }
+    }
+    factored(gaussian.covariance, Refused.GaussianNotDefinite)?
+}
+
+fn unit(value: f64) -> bool { value >= 0.0 && value <= 1.0 }
+
+fn units(value: [f64; 3]) -> bool { unit(value[0]) && unit(value[1]) && unit(value[2]) }
+
+fn dot(left: [f64; 3], right: [f64; 3]) -> f64 {
+    let sum: f64 = -0.0
+    for c in 0..3 { sum += left[c] * right[c] }
+    sum
+}
+
+fn subtract(left: [f64; 3], right: [f64; 3]) -> [f64; 3] {
+    [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
+}
+
+fn choose(mut best: Estimate, candidate: Estimate) {
+    if candidate.objective < best.objective { best = candidate.clone() }
+}
+
+/// For `core/src/bayesian_color.rs`. `gaussians` are the foreground's and the background's; `fixed_alpha` is empty
+/// for none. Answers 1, or `Refused` past 2; a trap answers 0.
+@export("drb_bayesian_color")
+pub fn export_estimate(
+    color: [f64],
+    prior: f64,
+    gaussians: [Gaussian],
+    fixed_alpha: [f64],
+    mut out: Estimate,
+) -> i32 needs { doctored.libm.Libm } {
+    let fixed: Option<f64> = if fixed_alpha.is_empty() { .None } else { .Some(fixed_alpha[0]) }
+    try {
+        out = estimate([color[0], color[1], color[2]], prior, gaussians[0], gaussians[1], fixed)?
+        1
+    } catch { why => why.status() }
+}

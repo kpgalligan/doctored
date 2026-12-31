@@ -12,17 +12,17 @@
 //! convergence/opacity claim. Whole-call objective-evaluation and measured spatial-node caps are
 //! separate. Exact known labels, source endpoints, input purity and cancellation are independently
 //! tested.
+//!
+//! The passes over the picture are Blood's (`blood/bayesian_matting.blood`, `blood/matting_samples.blood`); the
+//! refusals, the caps and the reservation are here.
 use crate::{
-    bayesian_color::{self, Gaussian},
+    bayesian_color, blood,
     doc::MAX_PIXELS,
-    doc_select::signed_distance_from_membership,
     job_control::{DrJobControl, JobContext},
-    matting_samples::{Nearby, Sample, SampleIndex, CANDIDATES},
-    sampled_matting::MAX_BOUNDARY_SAMPLES,
+    sampled_matting::{MAX_BOUNDARY_SAMPLES, VISITS_EXCEEDED},
 };
 use image::GrayImage;
 
-pub const SUPPORT_DISTANCE: f32 = 8.0;
 /// Objective evaluations only; spatial lookup has its own measured cap.
 pub const MAX_JOINT_EVALUATIONS: u64 = 200_000_000;
 pub const MAX_SPATIAL_VISITS: u64 = 2_000_000_000;
@@ -40,6 +40,20 @@ pub struct BayesianMatte {
     pub alpha_changed_pixels: usize,
     pub high_prior_alpha_changed_pixels: usize,
     pub foreground_changed_pixels: usize,
+}
+
+/// What an estimate counts, as `blood/bayesian_matting.blood` keeps it. A pair is the background's,
+/// then the foreground's.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Counts {
+    samples: [usize; 2],
+    automatic_support: [usize; 2],
+    evaluations: u64,
+    visits_left: u64,
+    alpha_changed: usize,
+    high_prior_alpha_changed: usize,
+    foreground_changed: usize,
 }
 
 /// All RGB is finite normalized encoded RGB from an opaque observed composite.
@@ -68,18 +82,13 @@ pub fn estimate(
         return Err("bayesian matting dimensions or buffers are invalid".into());
     }
     let mut unknown = 0_u64;
-    for (i, (color, &label)) in colors.iter().zip(user).enumerate() {
-        job.every(i)?;
-        if color
-            .iter()
-            .any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
-            || ![0, 128, 255].contains(&label)
-        {
+    match blood::bayesian_unknown(colors, user, &mut unknown, blood::host(&job)) {
+        3 => {
             return Err(
                 "bayesian matting requires normalized RGB and categorical user labels".into(),
-            );
+            )
         }
-        unknown += u64::from(label == 128);
+        answer => blood::finished(answer)?,
     }
     let forecast = unknown
         .checked_mul(bayesian_color::MAX_EVALUATIONS as u64)
@@ -97,198 +106,61 @@ pub fn estimate(
         return Err("bayesian matting exceeds its complete working-memory allowance".into());
     }
     job.reserve(scratch)?;
+    let mut counts = Counts {
+        visits_left: MAX_SPATIAL_VISITS,
+        ..Counts::default()
+    };
+    let mut alpha = vec![0; n as usize];
+    let mut foreground = vec![[0.0; 3]; n as usize];
     if unknown == 0 {
-        let mut alpha = Vec::with_capacity(n as usize);
-        let mut foreground = Vec::with_capacity(n as usize);
-        let (mut changed, mut high_changed) = (0, 0);
-        for (i, (&label, &color)) in user.iter().zip(colors).enumerate() {
-            job.every(i)?;
-            alpha.push(label);
-            foreground.push(color);
-            changed += usize::from(label != prior[i]);
-            high_changed += usize::from(label != prior[i] && prior[i] >= 247);
-        }
-        job.report(1.0, 5)?;
-        return Ok(BayesianMatte {
-            alpha: GrayImage::from_raw(size.0, size.1, alpha).ok_or("invalid hard matte")?,
-            foreground,
-            foreground_samples: 0,
-            background_samples: 0,
-            automatic_foreground_support: 0,
-            automatic_background_support: 0,
-            joint_evaluations: 0,
-            spatial_node_visits: 0,
-            alpha_changed_pixels: changed,
-            high_prior_alpha_changed_pixels: high_changed,
-            foreground_changed_pixels: 0,
-        });
-    }
-    let mut support = vec![128_u8; n as usize];
-    let mut populations = [0; 2];
-    for (class, label) in [0, 255].into_iter().enumerate() {
-        let distance = signed_distance_from_membership(
+        blood::finished(blood::bayesian_hard(
+            colors,
+            prior,
+            user,
+            &mut alpha,
+            &mut foreground,
+            &mut counts,
+            blood::host(&job),
+        ))?;
+    } else {
+        let answer = blood::bayesian_estimate(
+            colors,
             w,
             h,
-            |i| {
-                user[i] == label
-                    || (user[i] == 128
-                        && if label == 0 {
-                            prior[i] <= 8
-                        } else {
-                            prior[i] >= 247
-                        })
-            },
-            job.range(0.0, 0.1),
-        )?;
-        for (i, &d) in distance.iter().enumerate() {
-            job.every(i)?;
-            if user[i] == label || (user[i] == 128 && d >= SUPPORT_DISTANCE) {
-                support[i] = label;
-                populations[class] += usize::from(user[i] == 128);
-            }
-        }
-    }
-    let mut counts = [0; 2];
-    for (i, &label) in support.iter().enumerate() {
-        job.every(i)?;
-        if label != 128 && boundary(&support, w, h, i) {
-            counts[usize::from(label == 255)] += 1;
-        }
-    }
-    if counts.contains(&0) {
-        return Err(format!("bayesian matting lacks source-derived color support: foreground {}, background {}; automatic support is not observed opaque truth", counts[1], counts[0]));
-    }
-    if counts.iter().sum::<usize>() > MAX_BOUNDARY_SAMPLES {
-        return Err(
-            "bayesian matting exceeds the unchanged boundary-sample cap; narrow the unknown band or refine a smaller area"
-                .into(),
+            prior,
+            user,
+            MAX_BOUNDARY_SAMPLES,
+            &mut alpha,
+            &mut foreground,
+            &mut counts,
+            blood::host(&job),
         );
-    }
-    let mut points = [Vec::with_capacity(counts[0]), Vec::with_capacity(counts[1])];
-    for (i, &label) in support.iter().enumerate() {
-        job.every(i)?;
-        if label != 128 && boundary(&support, w, h, i) {
-            points[usize::from(label == 255)].push(Sample {
-                x: (i % w) as u32,
-                y: (i / w) as u32,
-                rgb: colors[i],
-            });
+        if let Some(why) = bayesian_color::refused(answer) {
+            return Err(why.into());
+        }
+        match answer {
+            9 => return Err(format!("bayesian matting lacks source-derived color support: foreground {}, background {}; automatic support is not observed opaque truth", counts.samples[1], counts.samples[0])),
+            10 => {
+                return Err(
+                    "bayesian matting exceeds the unchanged boundary-sample cap; narrow the unknown band or refine a smaller area"
+                        .into(),
+                )
+            }
+            11 => return Err(VISITS_EXCEEDED.into()),
+            answer => blood::finished(answer)?,
         }
     }
-    let [background_points, foreground_points] = points;
-    let foreground = SampleIndex::new(foreground_points, job)?;
-    let background = SampleIndex::new(background_points, job)?;
-    let mut alpha = Vec::with_capacity(n as usize);
-    let mut output = Vec::with_capacity(n as usize);
-    let mut near_f = [Nearby::default(); CANDIDATES];
-    let mut near_b = [Nearby::default(); CANDIDATES];
-    let mut evaluations = 0_u64;
-    let mut remaining_visits = MAX_SPATIAL_VISITS;
-    let (mut changed, mut high_changed, mut color_changed) = (0, 0, 0);
-    for i in 0..n as usize {
-        if i & 63 == 0 {
-            job.check()?;
-        }
-        let (a, f) = if user[i] != 128 {
-            (user[i], colors[i])
-        } else {
-            let (x, y) = ((i % w) as u32, (i / w) as u32);
-            let nf = foreground.nearby_bounded(x, y, &mut near_f, job, &mut remaining_visits)?;
-            let nb = background.nearby_bounded(x, y, &mut near_b, job, &mut remaining_visits)?;
-            let f_model = distribution(&near_f[..nf]);
-            let b_model = distribution(&near_b[..nb]);
-            let result = bayesian_color::estimate(
-                colors[i].map(f64::from),
-                f64::from(prior[i]) / 255.0,
-                &f_model,
-                &b_model,
-                None,
-            )?;
-            evaluations += result.evaluations as u64;
-            let a = (result.alpha * 255.0).round() as u8;
-            // Endpoint source RGB is exact. This is a supplied-alpha contract,
-            // not detection of reference opacity; original gates test it anyway.
-            let f = if a == 0 || a == 255 {
-                colors[i]
-            } else {
-                result.foreground.map(|v| v as f32)
-            };
-            (a, f)
-        };
-        changed += usize::from(a != prior[i]);
-        high_changed += usize::from(a != prior[i] && prior[i] >= 247);
-        color_changed +=
-            usize::from((0..3).any(|c| (f[c] * 255.0).round() != (colors[i][c] * 255.0).round()));
-        alpha.push(a);
-        output.push(f);
-        if i % w == w - 1 {
-            job.report(0.1 + 0.9 * (i + 1) as f64 / n as f64, 6)?;
-        }
-    }
-    job.report(1.0, 5)?;
     Ok(BayesianMatte {
         alpha: GrayImage::from_raw(size.0, size.1, alpha).ok_or("invalid bayesian matte")?,
-        foreground: output,
-        foreground_samples: counts[1],
-        background_samples: counts[0],
-        automatic_foreground_support: populations[1],
-        automatic_background_support: populations[0],
-        joint_evaluations: evaluations,
-        spatial_node_visits: MAX_SPATIAL_VISITS - remaining_visits,
-        alpha_changed_pixels: changed,
-        high_prior_alpha_changed_pixels: high_changed,
-        foreground_changed_pixels: color_changed,
+        foreground,
+        foreground_samples: counts.samples[1],
+        background_samples: counts.samples[0],
+        automatic_foreground_support: counts.automatic_support[1],
+        automatic_background_support: counts.automatic_support[0],
+        joint_evaluations: counts.evaluations,
+        spatial_node_visits: MAX_SPATIAL_VISITS - counts.visits_left,
+        alpha_changed_pixels: counts.alpha_changed,
+        high_prior_alpha_changed_pixels: counts.high_prior_alpha_changed,
+        foreground_changed_pixels: counts.foreground_changed,
     })
-}
-
-fn boundary(support: &[u8], w: usize, h: usize, i: usize) -> bool {
-    let (x, y) = (i % w, i / w);
-    x == 0
-        || y == 0
-        || x + 1 == w
-        || y + 1 == h
-        || support[i - 1] != support[i]
-        || support[i + 1] != support[i]
-        || support[i - w] != support[i]
-        || support[i + w] != support[i]
-}
-
-fn distribution(samples: &[Nearby]) -> Gaussian {
-    let nearest = f64::from(samples[0].distance).powi(2);
-    let scale = f64::from(SUPPORT_DISTANCE).powi(2);
-    // Bounded inverse-quadratic spatial weights retain distant color support;
-    // one Gaussian per class is an explicit approximation to Bayesian mixtures.
-    let weight = |s: &Nearby| (nearest + scale) / (f64::from(s.distance).powi(2) + scale);
-    let sum: f64 = samples.iter().map(weight).sum();
-    let mean = std::array::from_fn(|c| {
-        samples
-            .iter()
-            .map(|s| weight(s) * f64::from(s.sample.rgb[c]))
-            .sum::<f64>()
-            / sum
-    });
-    let mut covariance = [[0.0; 3]; 3];
-    for c in 0..3 {
-        for d in 0..=c {
-            let value = samples
-                .iter()
-                .map(|s| {
-                    weight(s)
-                        * (f64::from(s.sample.rgb[c]) - mean[c])
-                        * (f64::from(s.sample.rgb[d]) - mean[d])
-                })
-                .sum::<f64>()
-                / sum
-                + if c == d {
-                    bayesian_color::OBSERVATION_VARIANCE
-                } else {
-                    0.0
-                };
-            // One rounding path preserves exact symmetry for the shared SPD
-            // factor, including correlated observed color populations.
-            covariance[c][d] = value;
-            covariance[d][c] = value;
-        }
-    }
-    Gaussian { mean, covariance }
 }

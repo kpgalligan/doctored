@@ -1,0 +1,168 @@
+// The foreground-colour solver, ported from `core/src/foreground_solve.rs`, whose module doc has the paper, the
+// energy and what the sweeps do not show. Fields are planes of f32, `INPUT` or `ESTIMATE` of them a pixel.
+namespace doctored.foreground_solve
+
+/// RGB in the explicitly selected compositing domain, then alpha coverage.
+const INPUT: u64 = 4
+/// Foreground RGB, then background RGB.
+const ESTIMATE: u64 = 6
+
+/// A coarser level of the pyramid.
+struct Level {
+    size: [u32; 2]
+    input: Vec<f32>
+}
+
+fn area(size: [u32; 2]) -> u64 { size[0].to_u64() * size[1].to_u64() }
+
+fn halved(side: u32) -> u32 { side / 2 + side % 2 }
+
+/// `fields` of `planes` a pixel resized, in working memory of its own.
+fn resized(
+    source: [f32],
+    planes: u64,
+    from: [u32; 2],
+    to: [u32; 2],
+    mut out: [f32],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let between: Vec<f32> = Vec.filled(from[0].to_u64() * to[1].to_u64() * planes, 0.0)
+    doctored.sampling.resize_fields(source, planes, from, to, mut between, mut out, job)?
+}
+
+/// Solves foreground and background colours for `input` — one `[r, g, b,
+/// alpha]` per pixel of a `size` plane, row-major, RGB in the caller's
+/// compositing domain and alpha the matte in 0…1 — and writes one
+/// `[Fr, Fg, Fb, Br, Bg, Bb]` per pixel, each in 0…1, to `out`, zeros before. The input pyramid is at
+/// most 32 bytes a pixel (even for a 1×N plane), the live old and new
+/// estimates and the separable resize intermediate at most 60; the caller
+/// reserves for them. Reports progress from 0.15 (pyramid built) to 0.95.
+/// Fails only for a cancelled job.
+fn solve(input: [f32], size: [u32; 2], mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled }
+{
+    // The levels below `input`, finest first.
+    let levels: Vec<Level> = []
+    let last = size
+    while last[0] != 1 || last[1] != 1 {
+        let next: [u32; 2] = [halved(last[0]), halved(last[1])]
+        let coarse: Vec<f32> = Vec.filled(area(next) * INPUT, 0.0)
+        if levels.is_empty() {
+            resized(input, INPUT, last, next, mut coarse, job)?
+        } else {
+            resized(levels[levels.len() - 1].input, INPUT, last, next, mut coarse, job)?
+        }
+        levels.push(Level { size: next, input: coarse })
+        last = next
+    }
+    job.report(0.15, 6)?
+    let work = Work { done: 0, total: area(size) * sweeps(size) }
+    for level in levels { work.total += area(level.size) * sweeps(level.size) }
+    let estimate: Vec<f32> = Vec.filled(ESTIMATE, 0.0)
+    let old_size: [u32; 2] = [1, 1]
+    while (try levels.pop()).ok() is .Some(level) {
+        if old_size[0] != level.size[0] || old_size[1] != level.size[1] {
+            let finer: Vec<f32> = Vec.filled(area(level.size) * ESTIMATE, 0.0)
+            resized(estimate, ESTIMATE, old_size, level.size, mut finer, job)?
+            estimate = finer
+        }
+        sweep(level.input, level.size, mut estimate, mut work, job)?
+        old_size = level.size
+    }
+    if old_size[0] != size[0] || old_size[1] != size[1] {
+        resized(estimate, ESTIMATE, old_size, size, mut out, job)?
+    }
+    sweep(input, size, mut out, mut work, job)?
+}
+
+/// The pixels relaxed, and those there are to relax.
+@derive(Copy)
+struct Work {
+    done: u64
+    total: u64
+}
+
+fn sweeps(size: [u32; 2]) -> u64 { if std.num.max(size[0], size[1]) <= 32 { 10 } else { 2 } }
+
+fn sweep(
+    input: [f32],
+    size: [u32; 2],
+    mut estimate: [f32],
+    mut work: Work,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for _ in 0..sweeps(size) {
+        relax(input, size[0].to_u64(), size[1].to_u64(), mut estimate, job)?
+        work.done += area(size)
+        job.report(0.15 + 0.8 * work.done.to_f64() / work.total.to_f64(), 6)?
+    }
+}
+
+fn relax(input: [f32], w: u64, h: u64, mut colors: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    for y in 0..h {
+        job.check()?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            let next = relaxed(input, w, h, colors, x, y)
+            for c in 0..ESTIMATE { colors[i * ESTIMATE + c] = next[c].to_f32() }
+        }
+    }
+}
+
+/// The colors of pixel (x, y) that least its energy beside its neighbors' `colors`.
+fn relaxed(input: [f32], w: u64, h: u64, colors: [f32], x: u64, y: u64) -> [f64; 6] {
+    let i = y * w + x
+    let a = input[i * INPUT + 3].to_f64()
+    let b = 1.0 - a
+    let neighbors: [u64; 4] = [
+        y * w + std.u64.saturating_sub(x, 1),
+        y * w + std.num.min(x + 1, w - 1),
+        std.u64.saturating_sub(y, 1) * w + x,
+        std.num.min(y + 1, h - 1) * w + x,
+    ]
+    let weight_sum: f64 = 0.0
+    let rhs: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for c in 0..3 {
+        rhs[c] = a * input[i * INPUT + c].to_f64()
+        rhs[c + 3] = b * input[i * INPUT + c].to_f64()
+    }
+    for j in neighbors {
+        // Paper defaults stabilize flat alpha while propagating colors
+        // more strongly across mixed boundaries. Fixed before testing.
+        let weight = 0.005 + 0.1 * (a - input[j * INPUT + 3].to_f64()).abs()
+        weight_sum += weight
+        for c in 0..ESTIMATE { rhs[c] += weight * colors[j * ESTIMATE + c].to_f64() }
+    }
+    let aa = a * a + weight_sum
+    let bb = b * b + weight_sum
+    let ab = a * b
+    let determinant = aa * bb - ab * ab
+    let out: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for c in 0..3 {
+        out[c] = std.f64.clamp((bb * rhs[c] - ab * rhs[c + 3]) / determinant, 0.0, 1.0)
+        out[c + 3] = std.f64.clamp((aa * rhs[c + 3] - ab * rhs[c]) / determinant, 0.0, 1.0)
+    }
+    out
+}
+
+/// For `core/src/foreground_solve.rs`. Answers 1, or 2 when cancelled; a trap answers 0.
+@export("drb_foreground_solve")
+pub fn export_solve(input: [f32], width: u32, height: u32, mut out: [f32], job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        solve(input, [width, height], mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Each pixel's `relaxed` from `colors` as they stand, for the port's test: the f32 a sweep stores hides its last
+/// bits.
+@export("drb_foreground_relaxed")
+pub fn export_relaxed(input: [f32], w: u64, h: u64, colors: [f32], mut out: [[f64; 6]]) -> i32 {
+    for i in 0..w * h { out[i] = relaxed(input, w, h, colors, i % w, i / w) }
+    1
+}

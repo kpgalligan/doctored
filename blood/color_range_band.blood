@@ -1,0 +1,108 @@
+// Color Range's hue bands, Skin Tones, ramp and cluster weight, ported from `core/src/color_range_band.rs`, whose
+// module doc has each rule and the takes that measured it. The bands' names are there.
+namespace doctored.color_range_band
+
+/// The coverage 0…1 of `band` at one pixel, `rgb` in 0…1 (module doc,
+/// **Bands**). A primary band (even index) reads the primary amount, a
+/// secondary (odd) the secondary amount, each times `2 − max(r, g, b)`.
+fn band_coverage(band: u64, rgb: [f32; 3]) -> f32 {
+    let held: [f32; 3] = [
+        std.f32.clamp(rgb[0], 0.0, 1.0),
+        std.f32.clamp(rgb[1], 0.0, 1.0),
+        std.f32.clamp(rgb[2], 0.0, 1.0),
+    ]
+    let parts = doctored.adjust_math.decompose(held)
+    let amount: f32 = if parts.primary == band {
+        parts.primary_amount
+    } else if parts.secondary == band {
+        parts.secondary_amount
+    } else {
+        0.0
+    }
+    let max = doctored.float.max32(doctored.float.max32(held[0], held[1]), held[2])
+    std.f32.clamp(amount * (2.0 - max), 0.0, 1.0)
+}
+
+/// Skin Tones' centre in the document-profile D50 Lab, take3's fitted `LAB`
+/// member (module doc, **Skin Tones**).
+const SKIN_LAB: [f32; 3] = [70.0, 18.0, 19.0]
+/// `[t1, t0, s1, s0]`: the tolerance `r = t1·F + t0` and shoulder
+/// `j = max(0.01, s1·F + s0)` of the ramp at Fuzziness `F`, take3's fitted
+/// `RAMP` (module doc, **Skin Tones**).
+const SKIN_RAMP: [f32; 4] = [0.0, 18.0, 0.25, 0.0]
+/// The shoulder's floor: a zero shoulder would make the ramp a step that a
+/// pixel exactly at the tolerance could fall either side of.
+const SKIN_MIN_SHOULDER: f32 = 0.01f32
+
+/// Skin Tones coverage 0…1: `lab` the
+/// document-profile D50 Lab, `fuzziness` 0…200. The
+/// distance is ΔE76 from `SKIN_LAB`, ramped by `ramp` (module doc, **Skin
+/// Tones**).
+fn skin_coverage(lab: [f32; 3], fuzziness: f32) -> f32 {
+    let sum: f32 = -0.0
+    for c in 0..3 { sum += (lab[c] - SKIN_LAB[c]) * (lab[c] - SKIN_LAB[c]) }
+    let tolerance = SKIN_RAMP[0] * fuzziness + SKIN_RAMP[1]
+    let shoulder = doctored.float.max32(
+        SKIN_RAMP[2] * fuzziness + SKIN_RAMP[3],
+        SKIN_MIN_SHOULDER,
+    )
+    ramp(sum.sqrt(), tolerance, shoulder)
+}
+
+/// Color Range's one ramp: full coverage within `tolerance`, then a linear
+/// shoulder `softness` wide (a zero shoulder is a hard edge). Sampled
+/// Colors, the tonal presets and Skin Tones all use it.
+pub fn ramp(distance: f32, tolerance: f32, softness: f32) -> f32 {
+    if distance <= tolerance {
+        1.0
+    } else if softness == 0.0 {
+        0.0
+    } else {
+        std.f32.clamp(1.0 - (distance - tolerance) / softness, 0.0, 1.0)
+    }
+}
+
+/// The cluster radius in canvas pixels for a Range of `range_percent`
+/// (0…100) on a `width` × `height` canvas (module doc, **Clusters**).
+fn cluster_radius(range_percent: f32, width: u32, height: u32) -> f32 {
+    range_percent / 100.0 * std.num.max(width, height).to_f32()
+}
+
+/// The weight 0…1 a sample point lends a pixel `distance` pixels from it
+/// (module doc, **Clusters**). A zero radius keeps the point's own pixel.
+fn cluster_weight(distance: f32, radius: f32) -> f32 {
+    if radius <= 0.0 { return if distance <= 0.0 { 1.0 } else { 0.0 } }
+    std.f32.clamp(1.0 - distance / radius, 0.0, 1.0)
+}
+
+// For `core/src/color_range_band.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_band_coverage")
+pub fn export_band_coverage(band: u64, rgb: [f32], mut out: f32) -> i32 {
+    out = band_coverage(band, [rgb[0], rgb[1], rgb[2]])
+    1
+}
+
+@export("drb_skin_coverage")
+pub fn export_skin_coverage(lab: [f32], fuzziness: f32, mut out: f32) -> i32 {
+    out = skin_coverage([lab[0], lab[1], lab[2]], fuzziness)
+    1
+}
+
+@export("drb_range_ramp")
+pub fn export_ramp(distance: f32, tolerance: f32, softness: f32, mut out: f32) -> i32 {
+    out = ramp(distance, tolerance, softness)
+    1
+}
+
+@export("drb_cluster_radius")
+pub fn export_cluster_radius(range_percent: f32, width: u32, height: u32, mut out: f32) -> i32 {
+    out = cluster_radius(range_percent, width, height)
+    1
+}
+
+@export("drb_cluster_weight")
+pub fn export_cluster_weight(distance: f32, radius: f32, mut out: f32) -> i32 {
+    out = cluster_weight(distance, radius)
+    1
+}

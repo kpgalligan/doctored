@@ -1,41 +1,36 @@
-//! Bounded spatial/color sample index for experimental alpha matting.
-//!
-//! A median-split 2D tree supplies exact nearest boundary samples. A separate
-//! farthest-color palette adds at most eight globally distributed colors, so
-//! local sampling is not the only source of evidence. This is deliberately not
-//! a second PatchMatch implementation: no correspondence propagation/random
-//! search is performed. The inpainter's PatchMatch remains its sole master.
+//! The Rust kernel `blood/matting_samples.blood` replaced, kept as its oracle: the core's own
+//! code as it stood.
 
-use crate::job_control::JobContext;
+use crate::job_oracle::JobContext;
 
-pub(crate) const LOCAL_SAMPLES: usize = 8;
+pub const LOCAL_SAMPLES: usize = 8;
 const GLOBAL_SAMPLES: usize = 8;
-pub(crate) const CANDIDATES: usize = LOCAL_SAMPLES + GLOBAL_SAMPLES;
+pub const CANDIDATES: usize = LOCAL_SAMPLES + GLOBAL_SAMPLES;
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Sample {
-    pub(crate) x: u32,
-    pub(crate) y: u32,
-    pub(crate) rgb: [f32; 3],
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Sample {
+    pub x: u32,
+    pub y: u32,
+    pub rgb: [f32; 3],
 }
 
 impl Sample {
-    pub(crate) fn distance_squared(self, x: u32, y: u32) -> f32 {
+    pub fn distance_squared(self, x: u32, y: u32) -> f32 {
         let dx = f64::from(self.x) - f64::from(x);
         let dy = f64::from(self.y) - f64::from(y);
         (dx * dx + dy * dy) as f32
     }
 }
 
-pub(crate) struct SampleIndex {
-    points: Vec<Sample>,
-    palette: Vec<Sample>,
+pub struct SampleIndex {
+    pub points: Vec<Sample>,
+    pub palette: Vec<Sample>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Nearby {
-    pub(crate) sample: Sample,
-    pub(crate) distance: f32,
+pub struct Nearby {
+    pub sample: Sample,
+    pub distance: f32,
 }
 
 impl Default for Nearby {
@@ -48,7 +43,7 @@ impl Default for Nearby {
 }
 
 impl SampleIndex {
-    pub(crate) fn new(mut points: Vec<Sample>, job: JobContext<'_>) -> Result<Self, String> {
+    pub fn new(mut points: Vec<Sample>, job: JobContext<'_>) -> Result<Self, String> {
         // Eight farthest-point selections are a fixed cost, not a sample-count
         // dependent k-means convergence loop. Stable row order breaks ties.
         let mut palette = Vec::with_capacity(GLOBAL_SAMPLES);
@@ -78,7 +73,7 @@ impl SampleIndex {
         Ok(Self { points, palette })
     }
 
-    pub(crate) fn nearby(
+    pub fn nearby(
         &self,
         x: u32,
         y: u32,
@@ -89,9 +84,7 @@ impl SampleIndex {
         self.nearby_bounded(x, y, output, job, &mut remaining)
     }
 
-    /// Research callers can bound cumulative spatial-tree visits separately
-    /// from Gaussian objectives. The existing candidate remains unrestricted.
-    pub(crate) fn nearby_bounded(
+    pub fn nearby_bounded(
         &self,
         x: u32,
         y: u32,
@@ -133,7 +126,7 @@ impl SampleIndex {
     }
 }
 
-pub(crate) fn color_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub fn color_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     a.into_iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum()
 }
 

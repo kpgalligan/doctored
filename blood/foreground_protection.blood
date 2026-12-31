@@ -1,0 +1,171 @@
+// The restriction of foreground color correction, ported from `core/src/foreground_protection.rs`, whose module doc
+// says what it protects and that it failed as a hypothesis. The refusals of a request, its cap and its
+// reservation are there.
+namespace doctored.foreground_protection
+
+const RADIUS: u64 = 16
+const MATCH_CODES: u8 = 8
+
+/// A pixel that is not opaque, or a label that is none of the three.
+@derive(Copy)
+struct BadInput { at: u64 }
+
+/// Whether the estimate may correct pixel `i`.
+fn eligible(alpha: [u8], prior: [u8], user_constraints: [u8], i: u64) -> bool {
+    alpha[i] > 0 && alpha[i] < 128 && prior[i] < 128 && user_constraints[i] == 128
+}
+
+fn same(p: [u8], q: [u8], i: u64) -> bool {
+    p[i * 4] == q[i * 4]
+        && p[i * 4 + 1] == q[i * 4 + 1]
+        && p[i * 4 + 2] == q[i * 4 + 2]
+        && p[i * 4 + 3] == q[i * 4 + 3]
+}
+
+/// How many eligible pixels the estimate changes.
+fn count_eligible(
+    source: [u8],
+    estimated: [u8],
+    alpha: [u8],
+    prior: [u8],
+    user_constraints: [u8],
+    job: doctored.job.JobContext,
+) -> u64 needs { doctored.job.Host } fails { doctored.job.Cancelled, BadInput } {
+    let count: u64 = 0
+    for i in 0..alpha.len() {
+        job.every(i)?
+        let label = user_constraints[i]
+        if source[i * 4 + 3] != 255 || estimated[i * 4 + 3] != 255 { fail BadInput { at: i } }
+        if label != 0 && label != 128 && label != 255 { fail BadInput { at: i } }
+        if eligible(alpha, prior, user_constraints, i) && !same(source, estimated, i) { count += 1 }
+    }
+    count
+}
+
+/// The source in `output` with the estimate where nothing observed nearby supports the source's own color.
+/// Answers the pixels protected and the pixels corrected.
+fn protect(
+    source: [u8],
+    estimated: [u8],
+    w: u64,
+    h: u64,
+    alpha: [u8],
+    prior: [u8],
+    user_constraints: [u8],
+    mut output: [u8],
+    job: doctored.job.JobContext,
+) -> [u64; 2] needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    for i in 0..source.len() {
+        if i % 16384 == 0 { job.check()? }
+        output[i] = source[i]
+    }
+    let protected: u64 = 0
+    let corrected: u64 = 0
+    for y in 0..h {
+        job.report(y.to_f64() / h.to_f64(), 4)?
+        for x in 0..w {
+            let i = y * w + x
+            job.every(i)?
+            if !eligible(alpha, prior, user_constraints, i) || same(source, estimated, i) { continue }
+            if supported(source, w, h, prior, user_constraints, x, y, job)? {
+                protected += 1
+            } else {
+                for c in 0..4 { output[i * 4 + c] = estimated[i * 4 + c] }
+                corrected += 1
+            }
+        }
+    }
+    job.report(1.0, 5)?
+    [protected, corrected]
+}
+
+/// Whether a foreground pixel within `RADIUS` has the color of pixel (x, y).
+fn supported(
+    source: [u8],
+    w: u64,
+    h: u64,
+    prior: [u8],
+    user_constraints: [u8],
+    x: u64,
+    y: u64,
+    job: doctored.job.JobContext,
+) -> bool needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let i = y * w + x
+    let top = std.u64.saturating_sub(y, RADIUS)
+    let left = std.u64.saturating_sub(x, RADIUS)
+    for sy in top..=std.num.min(y + RADIUS, h - 1) {
+        job.check()?
+        for sx in left..=std.num.min(x + RADIUS, w - 1) {
+            let j = sy * w + sx
+            // A user's explicit foreground can provide observed color
+            // support even when the uncertain automatic prior disagrees.
+            if user_constraints[j] == 0 || (user_constraints[j] != 255 && prior[j] < 247) { continue }
+            if near(source[j * 4], source[i * 4])
+                && near(source[j * 4 + 1], source[i * 4 + 1])
+                && near(source[j * 4 + 2], source[i * 4 + 2])
+            {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn near(a: u8, b: u8) -> bool { (if a > b { a - b } else { b - a }) <= MATCH_CODES }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/foreground_protection.rs`. Each answers 1, or 2 when cancelled; a trap answers 0. Pictures are
+// RGBA8.
+
+/// 3 for a pixel that is not opaque or a label that is none of the three.
+@export("drb_protection_eligible")
+pub fn export_eligible(
+    source: [u8],
+    estimated: [u8],
+    alpha: [u8],
+    prior: [u8],
+    user_constraints: [u8],
+    mut out: u64,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        out = count_eligible(source, estimated, alpha, prior, user_constraints, host)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        BadInput { .. } => 3,
+    }
+}
+
+@export("drb_protection_protect")
+pub fn export_protect(
+    source: [u8],
+    estimated: [u8],
+    w: u64,
+    h: u64,
+    alpha: [u8],
+    prior: [u8],
+    user_constraints: [u8],
+    mut output: [u8],
+    mut counts: [u64],
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        let made = protect(
+            source,
+            estimated,
+            w,
+            h,
+            alpha,
+            prior,
+            user_constraints,
+            mut output,
+            host,
+        )?
+        counts[0] = made[0]
+        counts[1] = made[1]
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -201,7 +201,7 @@ Detail belongs in the source file's own header comment.
 - `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
 - `selection_region.rs` / `selection_similar.rs` — `flood` behind the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar; the key form (`halved_keys`, Lab's too) and per-key trim (`TRIM_DIVISOR`).
 - `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage.
-- `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Localized Color Clusters' weight.
+- `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Color Clusters' weight (`blood/`).
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
 - `blood.rs` / `blood_host.rs` — the boundary to the Blood half (`../blood`, built by `build.rs`): the `exports!` table, the trap rule, the job and the readers a kernel calls back, the test probes.
@@ -212,20 +212,20 @@ Detail belongs in the source file's own header comment.
 - `brush_dynamics.rs` / `ffi_brush_dynamics.rs` — brush dynamics: one stamp resolved into its dabs (pressure/tilt curves, jitter, scatter, tip angle/roundness), seeded positionally.
 - `brush_texture.rs` / `ffi_brush_texture.rs` — kernel: brush texture, a canvas-anchored pattern tile thinning each dab's coverage by Depth; its handle and the textured u16 and overlay exports.
 - `foreground_estimate.rs` / `ffi_foreground.rs` — foreground RGB estimation from an opaque captured composite and a supplied matte (Decontaminate Colors); byte adapter and both depths' FFI.
-- `foreground_solve.rs` — kernel of the foreground estimate: the multi-level pyramid, sweeps and the two-variable relaxation, shared by both depths.
+- `foreground_solve.rs` — kernel of the foreground estimate: the multi-level pyramid, sweeps and the two-variable relaxation (`blood/`), shared by both depths.
 - `precision_foreground.rs` — 16-bit `foreground_estimate_plan` / `estimate_foreground` over `foreground_solve`, encoded domain only; float refuses by name.
 - `doc_cutout.rs` / `ffi_cutout.rs` — Select and Mask's New Layer output: the foreground's bytes (own alpha kept) plus a separate editable mask on a new top-level layer.
 - `precision_cutout.rs` / `ffi_precision_cutout.rs` — the same New Layer output at 16/32 bits: the RGBA16 or float foreground kept whole, a separate editable u16 matte, `doc_cutout`'s root rules.
-- `sampled_matting.rs` / `matting_samples.rs` — experimental categorical-trimap alpha estimation with bounded foreground/background sampling. Safe Rust qualification API only; no editor/MCP exposure.
-- `closed_form_matting.rs` / `matting_laplacian.rs` — experimental spatial color-line alpha solver. All variants remain research APIs without FFI/UI exposure until the alpha/color gates qualify.
-- `tiled_soft_matting.rs` — KERNEL: experimental full-resolution local soft-prior matting in 256 px tiles with a 16 px halo; a declared local approximation.
+- `sampled_matting.rs` — experimental categorical-trimap alpha from bounded foreground/background samples (`blood/`, index `matting_samples.blood`). Qualification API only; no editor/MCP exposure.
+- `closed_form_matting.rs` — experimental color-line alpha solver (`blood/`, stencil `matting_laplacian.blood`). Research APIs without FFI/UI exposure until the alpha/color gates qualify.
+- `tiled_soft_matting.rs` — KERNEL: experimental full-resolution local soft-prior matting in 256 px tiles with a 16 px halo (`blood/`); a declared local approximation.
 - `matting_input.rs` — versioned experimental matting evidence: an uncertain automatic prior and explicit categorical constraints, independent of solver and UI.
-- `foreground_protection.rs` — failed source-only color-protection hypothesis over the foreground estimate, kept as a research API; not called by Select and Mask.
-- `bayesian_matting.rs` / `bayesian_color.rs` — experimental source-only joint alpha/F/B estimation (finite automatic prior, separate user constraints); quality gates and disabled controls stay.
-- `trimap_strokes.rs` / `ffi_trimap.rs` — categorical 0/128/255 brush replay, with round-cap pixel-center labeling and last-stroke overwrite; enables none of the unqualified matting controls.
+- `foreground_protection.rs` — failed source-only color-protection hypothesis over the foreground estimate, kept as a research API (`blood/`); not called by Select and Mask.
+- `bayesian_matting.rs` / `bayesian_color.rs` — experimental source-only joint alpha/F/B estimation (automatic prior, user constraints; `blood/`); quality gates and disabled controls stay.
+- `trimap_strokes.rs` / `ffi_trimap.rs` — categorical 0/128/255 brush replay, round-cap pixel-center labels, last stroke wins (`blood/`); enables none of the unqualified matting controls.
 - `assisted_replay.rs` / `ffi_assisted.rs` — the Phase 9I assisted annotation replay: one per-case session document, its module doc **is** the schema table.
 - `doc_mask.rs` / `doc_mask_set.rs` / `ffi_mask.rs` / `mask_outside_native.rs` — independent raw masks: placement, content links, mask-only affine transforms, density/feather; the byte Set Mask.
-- `mask_grow.rs` — kernel: a mask's stored rect joined with a canvas rect, a plane re-laid into it, and cut back to what it must store.
+- `mask_grow.rs` — kernel: a mask's stored rect joined with a canvas rect, a plane re-laid into it, and cut back to what it must store (`blood/`).
 - `doc_mask_grow.rs` — byte mask growth for paint, fill and Invert past the stored rect; `layer_mask_canvas_image` (FFI in `ffi_scope.rs`).
 - `doc_mask_invert.rs` — byte whole-canvas mask Invert, `dr_doc_invert_mask` (in `ffi_mask.rs`): flips outside coverage, or grows the plane under a selection.
 - `doc_gradient.rs` / `ffi_gradient.rs` — the byte stops gradient, `dr_doc_gradient_stops`: 2..32 stops, five shapes; `dr_gradient_midpoint_fraction`, the editor's remap.
@@ -617,7 +617,7 @@ Detail belongs in the source file's own header comment.
 - `raw_float_develop.rs` — the f32 arm of the RAW local develop: blend, tone (rule L), linear-gain vignette and range sample over a scene-linear base, unclamped; `float_document`.
 - `raw_source_geometry.rs` / `raw_local_remap.rs` / `ffi_raw_geometry.rs` — strict inverse EXIF/affine/lens maps, exact permutation copies, f64 u16 image/mask sampling, plans; normalised mask resize.
 - `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, packed 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF permutation.
-- `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF opens of ExtraSamples 1.
+- `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF of ExtraSamples 1 (`blood/`).
 - `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from an ISO-BMFF/HEIF file's own boxes, no decode.
 - `develop_inspect.rs` / `ffi_develop_inspect.rs` — read-only inspection of retained u16/f32 masters; the f32 rule-X preview at Fit/100 %, float clipping, HDR marker; the Fit pick.
 - `clip_display.rs` / `ffi_clip_display.rs` — the ⌥-drag Levels/Curves clipping display: a transient threshold image of an edited composite; u16 0/65535, f32 >= 1.0 / <= 0.0; the > 1.0 HDR predicate.
@@ -659,7 +659,7 @@ Detail belongs in the source file's own header comment.
 - `ffi_vector_mask.rs` — the vector-mask exports at both depths: `dr_doc_vector_mask_json`, set, remove, properties, and their `dr_precision_doc_*` twins.
 - `landmark_region.rs` — Face Parts KERNEL: landmark point loops to closed centripetal Catmull–Rom subpaths, include × clip × (1 − exclude) u16 coverage via `PathShape::coverage`.
 - `ffi_landmark.rs` — `dr_landmark_coverage`: landmark regions JSON to a canvas u16 coverage plane, admitted and cancellable like `dr_path_coverage`.
-- `model_mask.rs` — KERNEL: a model's channel-major output plane to canvas u16 coverage (`sample_exact` bilinear, logit or probability, × clip).
+- `model_mask.rs` — KERNEL: a model's channel-major output plane to canvas u16 coverage (`blood/`: bilinear, logit or probability, × clip).
 - `ffi_model_mask.rs` — `dr_model_mask_coverage`: model plane + frame JSON to canvas u16 coverage and a covered count, admitted like landmarks.
 - `ffi_lens_profile.rs` — v1-lensfun's `dr_lens_exif_identity` (EXIF to lens identity JSON) and `dr_lens_match` (the database's match and profile).
 - `stack_stat.rs` / `doc_stack_mode.rs` / `precision_stack_mode.rs` / `ffi_stack.rs` — Stack Modes (12): request, extent, plan KERNEL, statistic in `blood/`; the adapters, byte exports.

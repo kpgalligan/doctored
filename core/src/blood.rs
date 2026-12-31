@@ -22,10 +22,13 @@ use crate::align_distortion::{self, Match};
 use crate::align_distortion_match::{Candidate, Tap};
 use crate::align_projection::LayerProjection;
 use crate::align_vignette::{Frame, PairGrid, Radial, Sample};
+use crate::bayesian_color;
+use crate::bayesian_matting;
 use crate::brush_colour::ColourDynamics;
 use crate::brush_coverage::BrushRequest;
 use crate::brush_dynamics::Settings;
 use crate::brush_texture::Texture;
+use crate::closed_form_matting;
 use crate::depth_blur;
 use crate::doc_transform::SourceMap;
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
@@ -40,6 +43,7 @@ use crate::lens_interp::Between;
 use crate::lens_model::ProfileRecord;
 use crate::liquify;
 use crate::local_detail;
+use crate::mask_grow::{RectRecord, SpanRecord};
 use crate::merge_hdr::{Counts, FrameSample, Ghost};
 use crate::ops_spatial;
 use crate::panorama_seam::{Bounds, Grid as SeamGrid};
@@ -47,12 +51,15 @@ use crate::pattern_tile::Placed;
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 use crate::raw_local_range::{ColorRecord, LuminanceRecord};
 use crate::raw_local_tone::{self, LocalTone};
+use crate::sampled_matting::MattingParams;
 use crate::sampling::ColorRange;
 use crate::sampling_box::Rows;
 use crate::sampling_develop_filter::{self, Stages};
 use crate::sampling_lens::{Facts, LensRecord};
 use crate::sampling_presence::Presence;
 use crate::sampling_smart_sharpen::SharpenRecord;
+use crate::tiled_soft_matting;
+use crate::trimap_strokes::Segment;
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -1114,6 +1121,136 @@ exports! {
         slice scene: depth_blur::Scene, slice nearness: f32, slice subject: f32, val x: usize,
         val y: usize, edit out: f64, out found: bool);
 
+    // `blood/closed_form_matting.blood` (3 and 4 of the labels are a color and a label; 3 of the windows is
+    // more than `most`; the solve's past 2 are `closed_form_matting::estimate_input_job`'s) and
+    // `blood/tiled_soft_matting.blood`.
+    fn matting_labels = drb_matting_labels(
+        slice colors: [f32; 3], slice trimap: u8, edit out: usize, val job: u64);
+    fn matting_windows = drb_matting_windows(
+        val w: usize, val h: usize, slice trimap: u8, val most: usize, out out: usize, val job: u64);
+    fn matting_coverage = drb_matting_coverage(slice source: u8, edit out: u8, val job: u64);
+    fn closed_form_solve = drb_closed_form_solve(
+        slice colors: [f32; 3], val w: usize, val h: usize, slice trimap: u8, slice prior: u8,
+        slice terms: closed_form_matting::Terms, edit output: u8,
+        out outcome: closed_form_matting::Outcome, val job: u64);
+    fn closed_form_values = drb_closed_form_values(
+        slice colors: [f32; 3], val w: usize, val h: usize, slice trimap: u8, slice prior: u8,
+        slice terms: closed_form_matting::Terms, edit rows: [f64; 25], edit rhs: f64,
+        edit values: f64);
+    fn matting_tiles = drb_matting_tiles(
+        val width: u32, val height: u32, out out: tiled_soft_matting::Survey, val job: u64);
+    fn matting_tile = drb_matting_tile(
+        val width: u32, val height: u32, val number: usize, out out: tiled_soft_matting::Tile);
+    fn matting_tile_gather = drb_matting_tile_gather(
+        slice colors: [f32; 3], slice prior: u8, slice labels: u8, val width: usize,
+        slice tile: tiled_soft_matting::Tile, edit tile_colors: [f32; 3], edit tile_prior: u8,
+        edit tile_labels: u8, val job: u64);
+    fn matting_tile_put = drb_matting_tile_put(
+        slice alpha: u8, val width: usize, slice tile: tiled_soft_matting::Tile, edit output: u8,
+        val job: u64);
+
+    // `blood/sampled_matting.blood` (3 and 4 of the survey as the labels'; 3 of a search is past its visits),
+    // `blood/bayesian_color.blood` (past 2 `bayesian_color::refused`'s) and `blood/bayesian_matting.blood`
+    // (the same, and 9 to 11 `bayesian_matting::estimate`'s).
+    fn sampled_survey = drb_sampled_survey(
+        slice colors: [f32; 3], val w: usize, val h: usize, slice trimap: u8, edit out: usize,
+        val job: u64);
+    fn sampled_solve = drb_sampled_solve(
+        slice colors: [f32; 3], val w: usize, val h: usize, slice trimap: u8, slice prior: u8,
+        slice params: MattingParams, slice samples: usize, edit alpha: u8, edit confidence: u8,
+        edit foreground: [f32; 3], edit background: [f32; 3], out unresolved: usize, val job: u64);
+    fn sampled_nearby = drb_sampled_nearby(
+        slice points: probe_matting::Sample, slice at: [u32; 2], out allowance: u64,
+        edit out: probe_matting::Nearby, edit counts: usize, val job: u64);
+    fn sampled_pair = drb_sampled_pair(
+        slice color: f32, slice f: probe_matting::Nearby, slice b: probe_matting::Nearby,
+        slice params: MattingParams, out fit: probe_matting::Fit, out found: bool);
+    fn bayesian_color = drb_bayesian_color(
+        slice color: f64, val prior: f64, slice gaussians: bayesian_color::Gaussian,
+        slice fixed_alpha: f64, out out: bayesian_color::Estimate);
+    fn bayesian_unknown = drb_bayesian_unknown(
+        slice colors: [f32; 3], slice user: u8, out out: u64, val job: u64);
+    fn bayesian_hard = drb_bayesian_hard(
+        slice colors: [f32; 3], slice prior: u8, slice user: u8, edit alpha: u8,
+        edit foreground: [f32; 3], out counts: bayesian_matting::Counts, val job: u64);
+    fn bayesian_estimate = drb_bayesian_estimate(
+        slice colors: [f32; 3], val w: usize, val h: usize, slice prior: u8, slice user: u8,
+        val most_samples: usize, edit alpha: u8, edit foreground: [f32; 3],
+        out counts: bayesian_matting::Counts, val job: u64);
+    fn bayesian_distribution = drb_bayesian_distribution(
+        slice samples: probe_matting::Nearby, out out: bayesian_color::Gaussian);
+
+    // `blood/trimap_strokes.blood` (3 is a label that is none of the three, or more than `most` visits),
+    // `blood/foreground_protection.blood` (3 is a pixel or label it refuses) and
+    // `blood/foreground_solve.blood`.
+    fn trimap_check = drb_trimap_check(slice input: u8, val job: u64);
+    fn trimap_segment = drb_trimap_segment(
+        slice a: f64, slice b: f64, val radius: f64, val width: u32, val height: u32,
+        edit out: Segment);
+    fn trimap_plan = drb_trimap_plan(
+        slice points: [f64; 2], val radius: f64, val width: u32, val height: u32, val most: u64,
+        out visits: u64, edit out: Segment, out count: usize, val job: u64);
+    fn trimap_paint = drb_trimap_paint(
+        slice input: u8, val width: usize, slice segments: Segment, slice labels: u8,
+        val visits: u64, edit output: u8, val job: u64);
+    fn segment_stamp = drb_segment_stamp(
+        slice segment: Segment, val width: usize, val value: bool, edit mask: bool, val job: u64);
+    fn segment_distances = drb_segment_distances(
+        slice segment: Segment, slice at: [f64; 2], edit out: f64);
+    fn protection_eligible = drb_protection_eligible(
+        slice source: u8, slice estimated: u8, slice alpha: u8, slice prior: u8,
+        slice user_constraints: u8, out out: usize, val job: u64);
+    fn protection_protect = drb_protection_protect(
+        slice source: u8, slice estimated: u8, val w: usize, val h: usize, slice alpha: u8,
+        slice prior: u8, slice user_constraints: u8, edit output: u8, edit counts: usize,
+        val job: u64);
+    fn foreground_solve = drb_foreground_solve(
+        slice input: f32, val width: u32, val height: u32, edit out: f32, val job: u64);
+    fn foreground_relaxed = drb_foreground_relaxed(
+        slice input: f32, val w: usize, val h: usize, slice colors: f32, edit out: [f64; 6]);
+
+    // `blood/unpremultiply.blood`, `blood/mask_grow.blood` (`found` says whether there is an answer),
+    // `blood/model_mask.blood` (3 is a sample that is not finite) and `blood/color_range_band.blood`.
+    fn straight = drb_straight(val value: u32, val alpha: u32, val maximum: u32, out out: u32);
+    fn straighten_u16 = drb_straighten_u16(edit pixel: u16);
+    fn straighten_u8 = drb_straighten_u8(edit pixel: u8);
+    fn mask_union = drb_mask_union(
+        slice plane: RectRecord, slice span: SpanRecord, out out: RectRecord, out found: bool);
+    fn mask_holds = drb_mask_holds(slice plane: RectRecord, val x: i64, val y: i64, out out: bool);
+    fn mask_widened = drb_mask_widened(out span: SpanRecord, val given: bool, val x: i64, val y: i64);
+    fn mask_settled_rect_u8 = drb_mask_settled_rect_u8(
+        slice samples: u8, slice from: RectRecord, slice stored: RectRecord, val outside: u8,
+        out out: RectRecord, out found: bool);
+    fn mask_settled_rect_u16 = drb_mask_settled_rect_u16(
+        slice samples: u16, slice from: RectRecord, slice stored: RectRecord, val outside: u16,
+        out out: RectRecord, out found: bool);
+    fn mask_cut_u8 = drb_mask_cut_u8(
+        slice samples: u8, slice from: RectRecord, slice to: RectRecord, edit out: u8,
+        out count: usize, out found: bool);
+    fn mask_cut_u16 = drb_mask_cut_u16(
+        slice samples: u16, slice from: RectRecord, slice to: RectRecord, edit out: u16,
+        out count: usize, out found: bool);
+    fn mask_grown_at = drb_mask_grown_at(
+        val count: usize, slice from: RectRecord, slice to: RectRecord, edit at: usize,
+        out found: bool);
+    fn mask_grown_u8 = drb_mask_grown_u8(
+        slice samples: u8, val fw: usize, val tw: usize, slice at: usize, edit out: u8);
+    fn mask_grown_u16 = drb_mask_grown_u16(
+        slice samples: u16, val fw: usize, val tw: usize, slice at: usize, edit out: u16);
+    fn model_sum = drb_model_sum(slice plane: f32, slice channels: usize, edit summed: f32, val job: u64);
+    fn model_coverage = drb_model_coverage(
+        slice summed: f32, slice cells: u32, slice frame: u32, val logit: bool, slice clip: u8,
+        val width: usize, edit output: u16, out covered: u64, val job: u64);
+    fn model_sample = drb_model_sample(
+        slice summed: f32, val w: usize, val h: usize, val u: f64, val v: f64, out out: f64);
+    fn band_coverage = drb_band_coverage(val band: usize, slice rgb: f32, out out: f32);
+    fn skin_coverage = drb_skin_coverage(slice lab: f32, val fuzziness: f32, out out: f32);
+    fn range_ramp = drb_range_ramp(
+        val distance: f32, val tolerance: f32, val softness: f32, out out: f32);
+    fn cluster_radius = drb_cluster_radius(
+        val range_percent: f32, val width: u32, val height: u32, out out: f32);
+    fn cluster_weight = drb_cluster_weight(val distance: f32, val radius: f32, out out: f32);
+
     // `blood/boundary.blood`, for `probe`.
     fn probe_allocate = drb_probe_allocate(val bytes: u64, val trap: bool);
     fn probe_sum = drb_probe_sum(
@@ -1214,6 +1351,10 @@ pub mod probe_ops;
 #[doc(hidden)]
 #[path = "blood_probe_stacks.rs"]
 pub mod probe_stacks;
+
+#[doc(hidden)]
+#[path = "blood_probe_matting.rs"]
+pub mod probe_matting;
 
 /// The probes `core/tests/blood_boundary.rs` drives (`blood/boundary.blood`); no kernel or FFI
 /// export reaches them.
@@ -1663,6 +1804,7 @@ pub mod probe {
     }
 
     pub use super::probe_detail as detail;
+    pub use super::probe_matting as matting;
     pub use super::probe_ops as ops;
     pub use super::probe_sampling as sampling;
     pub use super::probe_stacks as stacks;

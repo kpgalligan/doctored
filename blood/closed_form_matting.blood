@@ -1,0 +1,377 @@
+// The spatial color-line alpha solve, ported from `core/src/closed_form_matting.rs`, whose module doc has the
+// paper, what the prior means and what convergence does not show. The refusals of a request, its caps and
+// its reservations are there; the stencil is `matting_laplacian`'s.
+namespace doctored.closed_form_matting
+
+/// The labels and colors of a request, checked.
+@derive(Copy)
+enum BadInput {
+    Color
+    Label
+}
+
+/// How many pixels are labelled 0, 128 and 255.
+fn count_labels(colors: [[f32; 3]], trimap: [u8], job: doctored.job.JobContext) -> [u64; 3]
+    needs { doctored.job.Host } fails { doctored.job.Cancelled, BadInput }
+{
+    let counts: [u64; 3] = [0, 0, 0]
+    for i in 0..trimap.len() {
+        job.every(i)?
+        if !normalized(colors[i]) { fail BadInput.Color }
+        counts[match trimap[i] {
+            0 => 0,
+            128 => 1,
+            255 => 2,
+            _ => fail BadInput.Label,
+        }] += 1
+    }
+    counts
+}
+
+/// Finite RGB in 0…1.
+pub fn normalized(color: [f32; 3]) -> bool {
+    for c in 0..3 {
+        if !(color[c] >= 0.0 && color[c] <= 1.0) { return false }
+    }
+    true
+}
+
+/// More windows than the budget.
+@derive(Copy)
+struct TooMany { windows: u64 }
+
+/// The windows that touch an unknown pixel, at most `most`.
+fn active_windows(w: u64, h: u64, trimap: [u8], most: u64, job: doctored.job.JobContext) -> u64
+    needs { doctored.job.Host } fails { doctored.job.Cancelled, TooMany }
+{
+    let ww = std.num.min(w, 3)
+    let wh = std.num.min(h, 3)
+    let windows: u64 = 0
+    for y in 0..=h - wh {
+        job.check()?
+        for x in 0..=w - ww {
+            job.every(x)?
+            let touches = false
+            for dy in 0..wh {
+                for dx in 0..ww {
+                    if trimap[(y + dy) * w + x + dx] == 128 { touches = true }
+                }
+            }
+            if touches {
+                windows += 1
+                if windows > most { fail TooMany { windows } }
+            }
+        }
+    }
+    windows
+}
+
+/// What a solve is told: the parameters, the prior's weight (0 for one that initializes only), and the
+/// count of unknown pixels.
+@repr(C) @derive(Copy)
+pub struct Terms {
+    epsilon: f64
+    residual_rms_tolerance: f64
+    prior_weight: f64
+    max_iterations: u64
+    unknown: u64
+}
+
+/// How a solve ended, converged or not. The residuals are the true reduced system's, before final 0..1
+/// clipping/byte encoding.
+@repr(C) @derive(Copy)
+pub struct Outcome {
+    iterations: u64
+    clipped: u64
+    residual_rms: f64
+    relative_residual: f64
+}
+
+@derive(Copy)
+struct NotConverged { outcome: Outcome }
+
+/// The search met a direction the system does not curve up along.
+@derive(Copy)
+struct LostDefiniteness { iteration: u64 }
+
+struct Solution {
+    values: Vec<f64>
+    outcome: Outcome
+}
+
+/// Writes the matte: the labels, and the solution at the unknown pixels.
+fn solve_alpha(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    prior: [u8],
+    terms: Terms,
+    mut output: [u8],
+    job: doctored.job.JobContext,
+) -> Outcome needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, doctored.matting_laplacian.Refused, NotConverged, LostDefiniteness }
+{
+    let system = doctored.matting_laplacian.Laplacian.build(
+        colors,
+        w,
+        h,
+        trimap,
+        terms.unknown,
+        terms.epsilon,
+        prior,
+        terms.prior_weight,
+        job,
+    )?
+    job.report(0.2, 6)?
+    let initial = initial_alpha(system.pixels, prior, job)?
+    let solution = solve(system, move initial, terms, job.range(0.2, 0.98))?
+    copy_coverage(trimap, mut output, job)?
+    let outcome = solution.outcome
+    for k in 0..solution.values.len() {
+        job.every(k)?
+        let value = solution.values[k]
+        if !(value >= 0.0 && value <= 1.0) { outcome.clipped += 1 }
+        output[system.pixels[k].to_u64()]
+            = (std.f64.clamp(value, 0.0, 1.0) * 255.0).round().to_u8()
+    }
+    job.report(1.0, 5)?
+    outcome
+}
+
+fn initial_alpha(pixels: [u32], prior: [u8], job: doctored.job.JobContext) -> Vec<f64>
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let initial: Vec<f64> = Vec.with_capacity(pixels.len())
+    for k in 0..pixels.len() {
+        job.every(k)?
+        initial.push(prior[pixels[k].to_u64()].to_f64() / 255.0)
+    }
+    initial
+}
+
+fn copy_coverage(source: [u8], mut output: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    for i in 0..source.len() {
+        if i % 4096 == 0 { job.check()? }
+        output[i] = source[i]
+    }
+    job.check()?
+}
+
+fn norm_squared(values: [f64], job: doctored.job.JobContext) -> f64 needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    dot(values, values, job)?
+}
+
+fn dot(a: [f64], b: [f64], job: doctored.job.JobContext) -> f64 needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let sum: f64 = 0.0
+    for i in 0..a.len() {
+        job.every(i)?
+        sum += a[i] * b[i]
+    }
+    sum
+}
+
+/// Preconditioned conjugate gradients from `x`.
+fn solve(
+    system: doctored.matting_laplacian.Laplacian,
+    move x: Vec<f64>,
+    terms: Terms,
+    job: doctored.job.JobContext,
+) -> Solution needs { doctored.job.Host }
+    fails { doctored.job.Cancelled, NotConverged, LostDefiniteness }
+{
+    let n = x.len()
+    let root = n.to_f64().sqrt()
+    let ax: Vec<f64> = Vec.filled(n, 0.0)
+    system.apply(x, mut ax, job)?
+    let r: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        job.every(i)?
+        r.push(system.rhs[i] - ax[i])
+    }
+    let z: Vec<f64> = Vec.filled(n, 0.0)
+    system.precondition(r, mut z, job)?
+    let p: Vec<f64> = z.clone()
+    let rhs_norm = norm_squared(system.rhs, job)?.sqrt()
+    let rz = dot(r, z, job)?
+    let threshold = terms.residual_rms_tolerance * root
+    let iteration: u64 = 0
+    loop {
+        let residual = norm_squared(r, job)?.sqrt()
+        // Recurrence residual can drift on ill-conditioned systems. Confirm
+        // with b-Ax before declaring success. A false recurrence convergence
+        // restarts from that measured residual, never accepts an optimistic one.
+        let recompute = residual <= threshold || iteration == terms.max_iterations
+        if recompute {
+            system.apply(x, mut ax, job)?
+            for i in 0..n {
+                job.every(i)?
+                r[i] = system.rhs[i] - ax[i]
+            }
+            residual = norm_squared(r, job)?.sqrt()
+            if residual <= threshold {
+                return Solution { values: x, outcome: ended(iteration, residual, root, rhs_norm) }
+            }
+            system.precondition(r, mut z, job)?
+            for i in 0..n { p[i] = z[i] }
+            rz = dot(r, z, job)?
+        }
+        if iteration == terms.max_iterations {
+            fail NotConverged { outcome: ended(iteration, residual, root, rhs_norm) }
+        }
+        system.apply(p, mut ax, job)?
+        let denominator = dot(p, ax, job)?
+        if !denominator.is_finite() || denominator <= 0.0 || !rz.is_finite() || rz <= 0.0 {
+            fail LostDefiniteness { iteration }
+        }
+        let step = rz / denominator
+        for i in 0..n {
+            job.every(i)?
+            x[i] += step * p[i]
+            r[i] -= step * ax[i]
+        }
+        system.precondition(r, mut z, job)?
+        let next = dot(r, z, job)?
+        let beta = next / rz
+        for i in 0..n {
+            job.every(i)?
+            p[i] = z[i] + beta * p[i]
+        }
+        rz = next
+        job.report((iteration + 1).to_f64() / terms.max_iterations.to_f64(), 6)?
+        iteration += 1
+    }
+}
+
+fn ended(iterations: u64, residual: f64, root: f64, rhs_norm: f64) -> Outcome {
+    Outcome {
+        iterations,
+        clipped: 0,
+        residual_rms: residual / root,
+        relative_residual: residual / doctored.float.max64(rhs_norm, std.f64.EPSILON),
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/closed_form_matting.rs`. Each answers 1, or 2 when cancelled; a trap answers 0.
+
+/// 3 for a color that is not normalized, 4 for a label that is none of the three.
+@export("drb_matting_labels")
+pub fn export_labels(colors: [[f32; 3]], trimap: [u8], mut out: [u64], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        let counts = count_labels(colors, trimap, doctored.job.JobContext { host: job })?
+        for k in 0..3 { out[k] = counts[k] }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        BadInput.Color => 3,
+        BadInput.Label => 4,
+    }
+}
+
+/// 3 for more than `most`.
+@export("drb_matting_windows")
+pub fn export_windows(w: u64, h: u64, trimap: [u8], most: u64, mut out: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        out = active_windows(w, h, trimap, most, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        TooMany { .. } => 3,
+    }
+}
+
+@export("drb_matting_coverage")
+pub fn export_coverage(source: [u8], mut out: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        copy_coverage(source, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// 3 for a covariance with no factor, 4 for an invalid system, 5 for one that lost its definiteness, and 6 for
+/// no convergence, with `outcome` as it stood.
+@export("drb_closed_form_solve")
+pub fn export_solve(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    prior: [u8],
+    terms: [Terms],
+    mut output: [u8],
+    mut outcome: Outcome,
+    job: u64,
+) -> i32 needs { doctored.job.Host } {
+    let host = doctored.job.JobContext { host: job }
+    try {
+        outcome = solve_alpha(colors, w, h, trimap, prior, terms[0], mut output, host)?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.matting_laplacian.Refused.NotDefinite => 3,
+        doctored.matting_laplacian.Refused.Invalid => 4,
+        LostDefiniteness { .. } => 5,
+        NotConverged { outcome: reached } => {
+            outcome = reached
+            6
+        },
+    }
+}
+
+/// What the matte hides, for the port's test: the system, and the solution before it is a byte. Answers as
+/// `drb_closed_form_solve`.
+@export("drb_closed_form_values")
+pub fn export_values(
+    colors: [[f32; 3]],
+    w: u64,
+    h: u64,
+    trimap: [u8],
+    prior: [u8],
+    terms: [Terms],
+    mut rows: [[f64; 25]],
+    mut rhs: [f64],
+    mut values: [f64],
+) -> i32 needs { doctored.job.Host } {
+    let job = doctored.job.NONE
+    let t = terms[0]
+    try {
+        let system = doctored.matting_laplacian.Laplacian.build(
+            colors,
+            w,
+            h,
+            trimap,
+            t.unknown,
+            t.epsilon,
+            prior,
+            t.prior_weight,
+            job,
+        )?
+        for k in 0..t.unknown {
+            rows[k] = system.rows[k]
+            rhs[k] = system.rhs[k]
+        }
+        let initial = initial_alpha(system.pixels, prior, job)?
+        let solution = solve(system, move initial, t, job)?
+        for k in 0..t.unknown { values[k] = solution.values[k] }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.matting_laplacian.Refused.NotDefinite => 3,
+        doctored.matting_laplacian.Refused.Invalid => 4,
+        LostDefiniteness { .. } => 5,
+        NotConverged { .. } => 6,
+    }
+}

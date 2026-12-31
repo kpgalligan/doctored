@@ -120,8 +120,6 @@ KERNEL_MODULES: tuple[str, ...] = (
     "liquify.rs",
     "local_detail.rs",
     "mask_grow.rs",
-    "matting_laplacian.rs",
-    "matting_samples.rs",
     "merge_hdr.rs",
     "model_mask.rs",
     "neural_colorize.rs",

@@ -1,0 +1,17 @@
+namespace doctored.matting_laplacian
+
+test "a factor times its transpose is the matrix, and a solve undoes it" {
+    let a: [[f64; 3]; 3] = [[4.0, 2.0, 0.0], [2.0, 5.0, 2.0], [0.0, 2.0, 5.0]]
+    let l = factor_spd(a)?
+    assert l[0][0] == 2.0 && l[1][0] == 1.0 && l[1][1] == 2.0
+    assert l[2][0] == 0.0 && l[2][1] == 1.0 && l[2][2] == 2.0
+    // `a` times (1, 2, 3).
+    let x = solve_spd(l, [8.0, 18.0, 19.0])
+    assert x[0] == 1.0 && x[1] == 2.0 && x[2] == 3.0
+}
+
+test "a matrix that is not positive definite has no factor" {
+    let flat: [[f64; 3]; 3] = [[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    let refused = try { factor_spd(flat)?; false } catch { Refused.NotDefinite => true, Refused.Invalid => false }
+    assert refused
+}

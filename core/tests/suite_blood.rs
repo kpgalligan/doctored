@@ -30,11 +30,23 @@ mod adjust_tone_oracle;
 #[path = "common/adjust_white_balance_oracle.rs"]
 mod adjust_white_balance_oracle;
 #[allow(dead_code)]
+#[path = "common/bayesian_color_oracle.rs"]
+mod bayesian_color_oracle;
+#[allow(dead_code)]
+#[path = "common/bayesian_matting_oracle.rs"]
+mod bayesian_matting_oracle;
+#[allow(dead_code)]
 #[path = "common/blend_float_oracle.rs"]
 mod blend_float_oracle;
 #[allow(dead_code)]
 #[path = "common/blend_oracle.rs"]
 mod blend_oracle;
+#[allow(dead_code)]
+#[path = "common/closed_form_matting_oracle.rs"]
+mod closed_form_matting_oracle;
+#[allow(dead_code)]
+#[path = "common/color_range_band_oracle.rs"]
+mod color_range_band_oracle;
 #[allow(dead_code)]
 #[path = "common/depth_blur_oracle.rs"]
 mod depth_blur_oracle;
@@ -59,6 +71,12 @@ mod focus_area_oracle;
 #[allow(dead_code)]
 #[path = "common/focus_stack_oracle.rs"]
 mod focus_stack_oracle;
+#[allow(dead_code)]
+#[path = "common/foreground_protection_oracle.rs"]
+mod foreground_protection_oracle;
+#[allow(dead_code)]
+#[path = "common/foreground_solve_oracle.rs"]
+mod foreground_solve_oracle;
 #[allow(dead_code)]
 #[path = "common/gaussian_blur_filter_oracle.rs"]
 mod gaussian_blur_filter_oracle;
@@ -105,8 +123,20 @@ mod liquify_oracle;
 #[path = "common/local_detail_oracle.rs"]
 mod local_detail_oracle;
 #[allow(dead_code)]
+#[path = "common/mask_grow_oracle.rs"]
+mod mask_grow_oracle;
+#[allow(dead_code)]
+#[path = "common/matting_laplacian_oracle.rs"]
+mod matting_laplacian_oracle;
+#[allow(dead_code)]
+#[path = "common/matting_samples_oracle.rs"]
+mod matting_samples_oracle;
+#[allow(dead_code)]
 #[path = "common/merge_hdr_oracle.rs"]
 mod merge_hdr_oracle;
+#[allow(dead_code)]
+#[path = "common/model_mask_oracle.rs"]
+mod model_mask_oracle;
 #[allow(dead_code)]
 #[path = "common/ops_filters_oracle.rs"]
 mod ops_filters_oracle;
@@ -152,6 +182,9 @@ mod render_clouds_oracle;
 #[allow(dead_code)]
 #[path = "common/rng_oracle.rs"]
 mod rng_oracle;
+#[allow(dead_code)]
+#[path = "common/sampled_matting_oracle.rs"]
+mod sampled_matting_oracle;
 #[allow(dead_code)]
 #[path = "common/sampling_box_oracle.rs"]
 mod sampling_box_oracle;
@@ -228,6 +261,15 @@ mod style_stroke_distance_oracle;
 #[path = "common/thumbnail_reduce_oracle.rs"]
 mod thumbnail_reduce_oracle;
 #[allow(dead_code)]
+#[path = "common/tiled_soft_matting_oracle.rs"]
+mod tiled_soft_matting_oracle;
+#[allow(dead_code)]
+#[path = "common/trimap_strokes_oracle.rs"]
+mod trimap_strokes_oracle;
+#[allow(dead_code)]
+#[path = "common/unpremultiply_oracle.rs"]
+mod unpremultiply_oracle;
+#[allow(dead_code)]
 #[path = "common/vibrance_law_oracle.rs"]
 mod vibrance_law_oracle;
 
@@ -241,6 +283,10 @@ mod blood_field;
 mod blood_gaussian;
 #[path = "blood_liquify.rs"]
 mod blood_liquify;
+#[path = "blood_masks.rs"]
+mod blood_masks;
+#[path = "blood_matting.rs"]
+mod blood_matting;
 #[path = "blood_ops.rs"]
 mod blood_ops;
 #[path = "blood_panorama.rs"]

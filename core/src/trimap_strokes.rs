@@ -11,8 +11,11 @@
 //! Explicit base labels only; no alpha initializer is inferred. Typed strict JSON, point/stroke
 //! caps, aggregate segment-box work admission and cooperative cancellation precede atomic
 //! caller-buffer publication.
+//!
+//! The segments and the painting are Blood's (`blood/trimap_strokes.blood`); the strokes' JSON and its
+//! checks are here.
 
-use crate::{doc::MAX_PIXELS, job_control::JobContext};
+use crate::{blood, doc::MAX_PIXELS, job_control::JobContext};
 use serde::Deserialize;
 
 pub(crate) const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
@@ -70,58 +73,45 @@ pub(crate) fn scratch_bytes(n: usize, json_bytes: usize) -> u64 {
     n as u64 + json_bytes as u64 * 8 + 16 * 1024 * 1024
 }
 
-pub(crate) struct Segment {
-    origin: [f64; 2],
-    vector: [f64; 2],
-    inverse_length_squared: f64,
-    radius_squared: f64,
-    pub(crate) bounds: [usize; 4],
-    pub(crate) label: u8,
+/// A stroke's segment as Blood keeps it: its round-capped line and its box on the canvas.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Segment {
+    pub origin: [f64; 2],
+    pub vector: [f64; 2],
+    pub inverse_length_squared: f64,
+    pub radius_squared: f64,
+    /// Left, top, right and bottom.
+    pub bounds: [usize; 4],
 }
 impl Segment {
-    pub(crate) fn new(
-        a: [f64; 2],
-        b: [f64; 2],
-        radius: f64,
-        label: u8,
-        width: u32,
-        height: u32,
-    ) -> Self {
-        let vector = [b[0] - a[0], b[1] - a[1]];
-        let length_squared = vector[0] * vector[0] + vector[1] * vector[1];
-        let lower = |value: f64, limit: u32| value.floor().clamp(0.0, f64::from(limit)) as usize;
-        let upper = |value: f64, limit: u32| value.ceil().clamp(0.0, f64::from(limit)) as usize;
-        Self {
-            origin: a,
-            vector,
-            inverse_length_squared: if length_squared == 0.0 {
-                0.0
-            } else {
-                1.0 / length_squared
-            },
-            radius_squared: radius * radius,
-            bounds: [
-                lower(a[0].min(b[0]) - radius, width),
-                lower(a[1].min(b[1]) - radius, height),
-                upper(a[0].max(b[0]) + radius, width),
-                upper(a[1].max(b[1]) + radius, height),
-            ],
-            label,
-        }
+    pub(crate) fn new(a: [f64; 2], b: [f64; 2], radius: f64, width: u32, height: u32) -> Self {
+        let mut out = [Self::default()];
+        blood::trimap_segment(&a, &b, radius, width, height, &mut out);
+        out[0]
     }
 
     pub(crate) fn visits(&self) -> u64 {
         ((self.bounds[2] - self.bounds[0]) * (self.bounds[3] - self.bounds[1])) as u64
     }
 
-    pub(crate) fn contains(&self, x: f64, y: f64) -> bool {
-        let delta = [x - self.origin[0], y - self.origin[1]];
-        let t = ((delta[0] * self.vector[0] + delta[1] * self.vector[1])
-            * self.inverse_length_squared)
-            .clamp(0.0, 1.0);
-        let dx = delta[0] - t * self.vector[0];
-        let dy = delta[1] - t * self.vector[1];
-        dx * dx + dy * dy <= self.radius_squared
+    /// Gives the segment's pixels `value` in a mask of `width`, polling at each row and in it.
+    pub(crate) fn stamp(
+        &self,
+        width: u32,
+        value: bool,
+        mask: &mut [bool],
+        job: JobContext<'_>,
+    ) -> Result<(), String> {
+        let segment = std::slice::from_ref(self);
+        let host = blood::host(&job);
+        blood::finished(blood::segment_stamp(
+            segment,
+            width as usize,
+            value,
+            mask,
+            host,
+        ))
     }
 }
 
@@ -137,11 +127,9 @@ pub(crate) fn apply_strokes(
         return Err("trimap input length or 4 MiB stroke payload limit exceeded".into());
     }
     job.reserve(scratch_bytes(n, json.len()))?;
-    for (i, byte) in input.iter().enumerate() {
-        job.every(i)?;
-        if !matches!(byte, 0 | 128 | 255) {
-            return Err("trimap contains a noncategorical label; use only 0, 128 or 255".into());
-        }
+    match blood::trimap_check(input, blood::host(&job)) {
+        3 => return Err("trimap contains a noncategorical label; use only 0, 128 or 255".into()),
+        answer => blood::finished(answer)?,
     }
     job.report(0.1, 2)?;
     let payload: Payload =
@@ -155,6 +143,7 @@ pub(crate) fn apply_strokes(
     let mut points = 0usize;
     let mut visits = 0u64;
     let mut plan = Vec::new();
+    let mut labels = Vec::new();
     for stroke in &payload.strokes {
         job.check()?;
         points += stroke.points.len();
@@ -178,45 +167,36 @@ pub(crate) fn apply_strokes(
                 "trimap radius must be 0.5–512 and finite coordinates within ±100000".into(),
             );
         }
-        for index in 0..stroke.points.len().saturating_sub(1).max(1) {
-            job.every(index)?;
-            let a = stroke.points[index];
-            let b = stroke.points[(index + 1).min(stroke.points.len() - 1)];
-            let segment = Segment::new(a, b, stroke.radius, stroke.label.byte(), width, height);
-            visits = visits
-                .checked_add(segment.visits())
-                .ok_or("trimap work estimate overflow")?;
-            if visits > MAX_VISITS {
-                return Err("trimap strokes exceed 64 million segment-box pixel visits; shorten strokes or reduce the radius".into());
-            }
-            if segment.visits() > 0 {
-                plan.push(segment);
-            }
+        let start = plan.len();
+        plan.resize(start + stroke.points.len(), Segment::default());
+        let mut count = 0;
+        match blood::trimap_plan(
+            &stroke.points,
+            stroke.radius,
+            width,
+            height,
+            MAX_VISITS,
+            &mut visits,
+            &mut plan[start..],
+            &mut count,
+            blood::host(&job),
+        ) {
+            3 => return Err("trimap strokes exceed 64 million segment-box pixel visits; shorten strokes or reduce the radius".into()),
+            answer => blood::finished(answer)?,
         }
+        plan.truncate(start + count);
+        labels.resize(plan.len(), stroke.label.byte());
     }
     job.report(0.2, 2)?;
-    let mut output = Vec::with_capacity(n);
-    for chunk in input.chunks(65_536) {
-        job.check()?;
-        output.extend_from_slice(chunk);
-    }
-    let mut completed = 0usize;
-    for segment in plan {
-        let [left, top, right, bottom] = segment.bounds;
-        for y in top..bottom {
-            job.check()?;
-            for x in left..right {
-                job.every(completed)?;
-                if segment.contains(x as f64 + 0.5, y as f64 + 0.5) {
-                    output[y * width as usize + x] = segment.label;
-                }
-                completed += 1;
-                if completed & 65535 == 0 {
-                    job.report(0.2 + 0.8 * completed as f64 / visits.max(1) as f64, 6)?;
-                }
-            }
-        }
-    }
-    job.check()?;
+    let mut output = vec![0; n];
+    blood::finished(blood::trimap_paint(
+        input,
+        width as usize,
+        &plan,
+        &labels,
+        visits,
+        &mut output,
+        blood::host(&job),
+    ))?;
     Ok(output)
 }

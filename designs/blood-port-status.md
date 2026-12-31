@@ -70,9 +70,9 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 ## Phase 3
 
 By family, each batch gated, committed and pushed on its own: 222 kernel modules
-(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 94 are ported (six
-of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze` and
-`stack_moments`, are Blood alone).
+(`KERNEL_MODULES` in `scripts/check_layers.py` at the start), of which 108 are ported (eight
+of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`, `sampling_dehaze`,
+`stack_moments`, `matting_laplacian` and `matting_samples`, are Blood alone).
 
 - 3a, compositing: `blend_float`, `lab_blend`, `blend_fill`, `fade`, `opacity_byte`, `clip_unit`,
   `cmyk_composite`, `spot_overprint`. No Blood kernel calls Rust back for a blend function now.
@@ -209,9 +209,30 @@ of them, `adjust_bw8`, `vibrance_law`, `feature_points`, `align_distortion_pair`
   Exposure and Gamma 1.15, a stack's kurtosis 1.2, Equalize Histogram 1.3, the chamfer 1.35, Focus Area 1.5,
   the exposure estimate 1.75. One crossing a pixel: a stop's colour 20 ns against 6, a map's ramp 35 against
   5, a PQ sample 48 against 12, a band's alpha 5 against under 1.
+- 3i, matting: `matting_laplacian`, `matting_samples`, `bayesian_color`, `bayesian_matting`, `closed_form_matting`,
+  `sampled_matting`, `tiled_soft_matting`, `trimap_strokes`, `foreground_protection`, `foreground_solve`,
+  `unpremultiply`, `mask_grow`, `model_mask`, `color_range_band`.
+  Still Rust in them: requests, JSON, refusals, budgets and reservations; the loop over the tiles, since each solve
+  reserves for itself; the bands' names; and Content-Aware Fill's source rectangles (its brushes are
+  `trimap_strokes`' segments, stamped whole in Blood).
+  None of them ran on more than one thread. No difference from Rust is excused in these.
+  For later batches: `closed_form_matting.normalized` checks a color, `matting_samples` indexes any samples no two
+  of which share a place, `color_range_band.ramp` is ready for `selection_quick` and the Lab selections, and
+  `mask_grow`'s kernels are generic over the sample.
+  Tested: `core/tests/blood_{matting,masks}.rs` in `suite_blood` (the system's rows, the solution before it is a byte,
+  a pixel's relaxation and every estimate in binary64), `make gate`, and on
+  the Release app the Color Range, Crop fill, content-aware workflow and lifecycle, typed refinement, basic refinement,
+  native scalar, mask foundation, masks and fills, Content-Aware retouch, retouch geometry, blur and wand, TIFF pages,
+  CMYK select and retouch, Bitmap, Indexed, Grayscale and Lab drives (Lab without its fixture checks). Duotone, 11D and
+  v1 formats each fail at a check the all-Rust app fails too. The model selection, sky, v1 selection, CMYK files and
+  assisted annotation drives did not run (their fixtures were absent), and no drive reaches the experimental solvers, so
+  the parity tests and the Rust suite cover those and a model's mask.
+  Time against Rust, best of 5: the Bayesian matte 0.5, the sampled one 0.75, strokes 0.8, the protection 1.0, the
+  closed form 1.15, the foreground's colors 1.6, a model's mask 2.9. One crossing a pixel: an unpremultiplied
+  pixel 6 ns against 1.5, a band's coverage 16 against 12, a ramp or a mask's `holds` 5 to 6 against 1.
 - The loops that call these for each pixel are mostly in document modules (`doc.rs`,
   `precision_render.rs`, `style_composite.rs`), so they keep the cost of the crossing until Phase 5.
-- Next: matting, warps, style and the rest.
+- Next: selections, warps, style and the rest.
 
 ## Open, upstream
 

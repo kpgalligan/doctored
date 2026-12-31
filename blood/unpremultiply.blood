@@ -1,0 +1,40 @@
+// The integer unpremultiply, ported from `core/src/unpremultiply.rs`, whose module doc has the rule, why it is exact
+// and who reads through it.
+namespace doctored.unpremultiply
+
+/// One premultiplied colour sample divided by its alpha: 0 where
+/// `alpha` is 0, else `round(value · maximum / alpha)` capped at `maximum`.
+pub fn straight(value: u32, alpha: u32, maximum: u32) -> u32 {
+    if alpha == 0 { return 0 }
+    let whole = (value.to_u64() * maximum.to_u64() + alpha.to_u64() / 2) / alpha.to_u64()
+    std.num.min(whole, maximum.to_u64()).to_u32()
+}
+
+@export("drb_straight")
+pub fn export_straight(value: u32, alpha: u32, maximum: u32, mut out: u32) -> i32 {
+    out = straight(value, alpha, maximum)
+    1
+}
+
+/// One interleaved 16-bit pixel whose LAST sample is its alpha, made
+/// straight in place: every other sample through `straight` at 65535. The
+/// slice is a decode's own buffer, never a published image.
+@export("drb_straighten_u16")
+pub fn export_straighten_u16(mut pixel: [u16]) -> i32 {
+    if pixel.is_empty() { return 1 }
+    let last = pixel.len() - 1
+    let alpha = pixel[last].to_u32()
+    // At most 65535: `straight` caps at the maximum it is given.
+    for c in 0..last { pixel[c] = straight(pixel[c].to_u32(), alpha, 65535).to_u16() }
+    1
+}
+
+/// `drb_straighten_u16` for an 8-bit pixel, at 255.
+@export("drb_straighten_u8")
+pub fn export_straighten_u8(mut pixel: [u8]) -> i32 {
+    if pixel.is_empty() { return 1 }
+    let last = pixel.len() - 1
+    let alpha = pixel[last].to_u32()
+    for c in 0..last { pixel[c] = straight(pixel[c].to_u32(), alpha, 255).to_u8() }
+    1
+}

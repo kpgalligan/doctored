@@ -9,7 +9,11 @@
 //!
 //! `tiled_soft_matting.rs` adds bounded native-resolution local solves with a halo and aggregate
 //! work admission; local convergence is not global convergence.
+//!
+//! The tiles' places and their copies in and out are Blood's (`blood/tiled_soft_matting.blood`). The loop over
+//! them is here, since each solve reserves for itself.
 use crate::{
+    blood,
     closed_form_matting::{
         estimate_input_job, scratch_estimate, ClosedFormParams, MAX_STENCIL_TERMS,
     },
@@ -18,9 +22,6 @@ use crate::{
     matting_input::{ConstraintInput, SoftPriorInput},
 };
 use image::GrayImage;
-
-const TILE: u32 = 256;
-const HALO: u32 = 16;
 
 pub struct TiledSoftMatte {
     pub alpha: GrayImage,
@@ -32,28 +33,21 @@ pub struct TiledSoftMatte {
     pub estimated_stencil_terms: u64,
 }
 
-#[derive(Clone, Copy)]
-struct Tile {
+/// A tile's own pixels, and those its solve reads: left, top, right and bottom.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Tile {
     output: [u32; 4],
     sample: [u32; 4],
 }
 
-fn tiles(width: u32, height: u32) -> impl Iterator<Item = Tile> {
-    (0..height).step_by(TILE as usize).flat_map(move |y| {
-        (0..width).step_by(TILE as usize).map(move |x| {
-            let right = (x + TILE).min(width);
-            let bottom = (y + TILE).min(height);
-            Tile {
-                output: [x, y, right, bottom],
-                sample: [
-                    x.saturating_sub(HALO),
-                    y.saturating_sub(HALO),
-                    (right + HALO).min(width),
-                    (bottom + HALO).min(height),
-                ],
-            }
-        })
-    })
+/// The tiles' count, the pixels all their solves read, and the most one reads.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Survey {
+    count: usize,
+    processed: u64,
+    largest: u64,
 }
 
 /// Pure full-resolution experimental API. Only explicit user constraints are
@@ -82,17 +76,14 @@ pub fn estimate(
     {
         return Err("tiled matting dimensions or buffer lengths are invalid".into());
     }
-    let mut tile_count = 0;
-    let mut processed = 0_u64;
-    let mut largest = 0_u64;
-    for tile in tiles(width, height) {
-        job.check()?;
-        let [x, y, right, bottom] = tile.sample;
-        let area = u64::from(right - x) * u64::from(bottom - y);
-        largest = largest.max(area);
-        processed += area;
-        tile_count += 1;
-    }
+    let mut survey = Survey::default();
+    let answer = blood::matting_tiles(width, height, &mut survey, blood::host(&job));
+    blood::finished(answer)?;
+    let Survey {
+        count: tile_count,
+        processed,
+        largest,
+    } = survey;
     let iteration_limit = ((MAX_STENCIL_TERMS / (25 * processed)).saturating_sub(3) / 5)
         .min(params.max_iterations as u64) as usize;
     if iteration_limit == 0 {
@@ -117,25 +108,27 @@ pub fn estimate(
         max_iterations: iteration_limit,
         ..*params
     };
-    for (number, tile) in tiles(width, height).enumerate() {
-        let [x, y, right, bottom] = tile.sample;
+    let columns = width as usize;
+    for number in 0..tile_count {
+        let mut tile = [Tile::default()];
+        blood::matting_tile(width, height, number, &mut tile[0]);
+        let [x, y, right, bottom] = tile[0].sample;
         let (w, h) = (right - x, bottom - y);
         let area = w as usize * h as usize;
-        let mut tile_colors = Vec::with_capacity(area);
-        let mut tile_prior = Vec::with_capacity(area);
-        let mut tile_labels = Vec::with_capacity(area);
-        for row in y..bottom {
-            job.check()?;
-            let start = row as usize * width as usize + x as usize;
-            let range = start..start + w as usize;
-            tile_colors.extend_from_slice(&colors[range.clone()]);
-            tile_prior.extend_from_slice(&prior[range.clone()]);
-            if let Some(labels) = input.user_constraints {
-                tile_labels.extend_from_slice(&labels[range]);
-            } else {
-                tile_labels.resize(tile_labels.len() + w as usize, 128);
-            }
-        }
+        let mut tile_colors = vec![[0.0; 3]; area];
+        let mut tile_prior = vec![0; area];
+        let mut tile_labels = vec![0; area];
+        blood::finished(blood::matting_tile_gather(
+            colors,
+            prior,
+            input.user_constraints.unwrap_or_default(),
+            columns,
+            &tile,
+            &mut tile_colors,
+            &mut tile_prior,
+            &mut tile_labels,
+            blood::host(&job),
+        ))?;
         let local_input = SoftPriorInput {
             user_constraints: Some(&tile_labels),
             ..input
@@ -154,14 +147,9 @@ pub fn estimate(
         .map_err(|error| format!("tiled matting tile {number} at {x},{y} refused: {error}"))?;
         iterations_total += result.iterations;
         max_residual = max_residual.max(result.residual_rms);
-        let [out_x, out_y, out_right, out_bottom] = tile.output;
-        for row in out_y..out_bottom {
-            job.check()?;
-            let dst = row as usize * width as usize + out_x as usize;
-            let src = (row - y) as usize * w as usize + (out_x - x) as usize;
-            let count = (out_right - out_x) as usize;
-            output[dst..dst + count].copy_from_slice(&result.alpha.as_raw()[src..src + count]);
-        }
+        let alpha = result.alpha.as_raw();
+        let answer = blood::matting_tile_put(alpha, columns, &tile, &mut output, blood::host(&job));
+        blood::finished(answer)?;
     }
     job.report(1.0, 5)?;
     Ok(TiledSoftMatte {
