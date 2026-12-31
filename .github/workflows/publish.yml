@@ -16,6 +16,14 @@
 # (v0.4.4). If a later Slaude outgrows it, the levers are
 # DR_AGENT_BUILD_CONFIG=debug and a larger runner.
 #
+# Two caches save about 11 of the archive's 28 minutes when nothing they hold changed: the
+# assistant's helper, and core/'s own compile (rust-cache keeps only its dependencies). What they
+# hold ships in the signed app, so each is restored on an exact match of a digest of its inputs
+# and never by prefix, and the archive still runs both build phases, which rebuild whatever they
+# find stale. Only a run on `publish` or on the default branch can write a cache this job reads,
+# and this is the repository's one workflow. GitHub deletes a cache unused for 7 days; the next
+# run is then a full build.
+#
 # Version: "<VERSION file>.<run number>", build number = run number. The run
 # counter belongs to this file — renaming or recreating it restarts numbering,
 # so leave the name alone: the build number is what installed copies compare,
@@ -108,6 +116,52 @@ jobs:
         with:
           workspaces: core
 
+      # The keys (the header above). The helper's is the digest its build script compares; it is
+      # taken with the DEVELOPER_DIR xcodebuild gives the script phase, a resolved path. The
+      # core's covers every tracked file cargo could read to build the library, project.yml (its
+      # deployment target reaches rustc), the compiler and the Xcode.
+      - name: Compute cache keys
+        id: keys
+        run: |
+          # A failed command must end the run: a key made of nothing would match the next such key.
+          set -euo pipefail
+          DEVELOPER_DIR="$(cd "$(xcode-select -p)" && pwd -P)"
+          export DEVELOPER_DIR
+          HELPER="$(bash scripts/build_agent_helper.sh --digest)"
+          SOURCES="$(git ls-tree -r HEAD -- core rust-toolchain.toml project.yml \
+            | grep -v -E $'\t''(core/(tests|examples)/|core/.*[.]md$)')"
+          RUSTC="$(rustc -vV)"
+          XCODE="$(xcodebuild -version)"
+          CORE="$(printf '%s\n' "$SOURCES" "$RUSTC" "$XCODE" | shasum -a 256 | cut -d' ' -f1)"
+          [[ "$HELPER" =~ ^[0-9a-f]{64}$ && "$CORE" =~ ^[0-9a-f]{64}$ ]]
+          echo "helper=$HELPER" >> "$GITHUB_OUTPUT"
+          echo "core=$CORE" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the assistant's helper
+        id: helper
+        uses: actions/cache/restore@v5
+        with:
+          key: publish-helper-${{ steps.keys.outputs.helper }}
+          path: |
+            build/agent-swift/doctored-agent-release.stamp
+            build/agent-swift/release
+            build/agent-swift/arm64-apple-macosx/release/doctored-agent
+
+      - name: Restore the core
+        id: core
+        uses: actions/cache/restore@v5
+        with:
+          key: publish-core-${{ steps.keys.outputs.core }}
+          path: |
+            core/target/release/*
+            !core/target/release/incremental
+
+      # Cargo compares dates, and a checkout dates every source now. The key says the sources
+      # are the ones the restored build was made from, so they are dated before it.
+      - name: Date the core's sources before its restored build
+        if: steps.core.outputs.cache-hit == 'true'
+        run: git ls-files -z core | xargs -0 touch -t 200001010000
+
       - name: Import signing certificate
         env:
           P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
@@ -145,6 +199,28 @@ jobs:
             OTHER_CODE_SIGN_FLAGS=--timestamp \
             MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+
+      # Saved here, not at the job's end, so a failure further down keeps them.
+      - name: Save the assistant's helper
+        if: steps.helper.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          key: publish-helper-${{ steps.keys.outputs.helper }}
+          path: |
+            build/agent-swift/doctored-agent-release.stamp
+            build/agent-swift/release
+            build/agent-swift/arm64-apple-macosx/release/doctored-agent
+
+      - name: Save the core
+        if: steps.core.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          key: publish-core-${{ steps.keys.outputs.core }}
+          path: |
+            core/target/release/*
+            !core/target/release/incremental
 
       - name: Export
         run: |
