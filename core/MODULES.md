@@ -627,7 +627,7 @@ Detail belongs in the source file's own header comment.
 - `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — RGB/RGBA16 PNG/TIFF in and out, native pixel payloads, typed C owners; headers, sizes, sample order in `blood/`.
 - `flat_png.rs` — kernel, 13C-5: the 8-bit flat PNG save and export through `png_rows8`, the chunks around the data taken from `PngEncoder`'s 1×1 encode, found by Blood.
 - `png_rows8.rs` — kernel, 13C-2a: the ONE 8-bit PNG encoder, row by row to a `NativeSink`, `PngEncoder`'s bytes; the adaptive filter and IHDR are Blood's, the compressor fdeflate's.
-- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans (told by Blood) and raw masks into tiles; the band figure.
+- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans and raw masks into tiles; the band figure; short IDAT lengths (told by Blood).
 - `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, in an `iCCP`'s place at every open; the numbers are Blood's.
 - `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, no whole-plane buffer beside them; the samples are Blood's.
 - `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage (scan, pair stage in `blood/`); ink assembly into RGBA16 (f32 at 32 bits); a publication.

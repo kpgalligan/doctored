@@ -673,6 +673,8 @@ mod spot_tiff_layers;
 mod spot_tiff_photoshop;
 #[path = "spot_typed_export.rs"]
 mod spot_typed_export;
+#[path = "stored_png_length.rs"]
+mod stored_png_length;
 #[path = "tiff_associated_alpha.rs"]
 mod tiff_associated_alpha;
 #[path = "tiff_float_tests.rs"]

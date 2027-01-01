@@ -275,6 +275,12 @@ pub(crate) fn native_png_pixels_only(png: &Payload<'_>, job: JobContext<'_>) -> 
     }
 }
 
+/// The exact length of the stored zlib stream of `raw` bytes (`blood/precision_png.blood`), or `None` when it overflows.
+pub(crate) fn stored_zlib_bytes(raw: u64) -> Option<u64> {
+    let mut out = 0;
+    (blood::stored_zlib_bytes(raw, &mut out) == 1).then_some(out)
+}
+
 /// The exact stored length of a native RGBA16 PNG of `dimensions` (derived
 /// in the module doc's `# Encoded bound`).
 pub(crate) fn native_png_encoded_bound((width, height): (u32, u32)) -> Result<u64, String> {

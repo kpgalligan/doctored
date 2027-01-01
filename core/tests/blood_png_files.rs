@@ -186,6 +186,7 @@ fn same_walks(png: &[u8], case: &str) {
         let (got, _) = controlled(0, |control| live::writer_form(png, channels, control));
         let job = crate::job_oracle::Job::default();
         let want = read8::writer_form(png, channels, crate::job_oracle::JobContext::new(&job));
+        let want = want.map(|form| form.map_or(0, |form| form as u32 + 1));
         assert_eq!(got, want, "{case}: the writer's form at {channels}");
     }
 }
@@ -259,7 +260,7 @@ fn the_writers_form_is_told_the_same_at_every_poll() {
                     png[at] = v;
                     same_walks(&png, &format!("byte {at} is {v}"));
                     let (is, _) = controlled(0, |c| live::writer_form(&png, channels, c));
-                    told[usize::from(is.expect("bytes read"))] += 1;
+                    told[is.expect("bytes read") as usize] += 1;
                 }
             }
         }
@@ -276,9 +277,12 @@ fn the_writers_form_is_told_the_same_at_every_poll() {
                 &mut random,
                 &format!("{count} empty chunks"),
                 |control| live::writer_form(&png, channels, control),
-                |job| read8::writer_form(&png, channels, job),
+                |job| {
+                    let form = read8::writer_form(&png, channels, job)?;
+                    Ok(form.map_or(0, |form| form as u32 + 1))
+                },
             );
-            assert_eq!(whole, Some(true));
+            assert_eq!(whole, Some(1));
         }
     }
     assert!(told[0] > 10_000 && told[1] > 10_000, "{told:?}");
@@ -286,7 +290,7 @@ fn the_writers_form_is_told_the_same_at_every_poll() {
     let png = encoded(&[7; 16], (2, 2), 4);
     let refusal = live::writer_form_of(&png[..40], png.len() as u64).expect_err("a short file");
     assert_eq!(refusal, "unexpected end of file");
-    assert_eq!(live::writer_form_of(&png, png.len() as u64), Ok(true));
+    assert_eq!(live::writer_form_of(&png, png.len() as u64), Ok(1));
 }
 
 /// A row like none, some or all of the ones before it, or flat, or a ramp.
