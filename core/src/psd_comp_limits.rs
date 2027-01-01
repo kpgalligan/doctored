@@ -15,7 +15,10 @@
 //! * **The import's weighing.** [`weights`] is what each comp of a file
 //!   weighs against the `LCMP` payload cap, from the records alone, so the
 //!   import report and the open decide alike.
+//!
+//! The weights are added up in Blood (`blood/psd_comp_limits.blood`), which weighs the comps by them (`blood/psd_comps.blood`).
 
+use crate::blood;
 use crate::doc_comps::LayerComp;
 use crate::psd_comps::Owner;
 use crate::psd_group_records::GroupRecords;
@@ -39,28 +42,37 @@ pub(crate) fn parsed(style: Option<&str>) -> Option<LayerStyle> {
     style.and_then(|json| LayerStyle::from_json(json).ok())
 }
 
-/// What one imported entry is weighed as: the `LCMP` payload's braces, its
-/// `id`, `name` and `visible` keys with their values (40 bytes with an id of
-/// six digits) and a layer name of 24 bytes.
-pub(crate) const ENTRY_BYTES: u64 = 64;
-/// What an entry's appearance adds beside its style: the `opacity`, `blend`
-/// and `style` keys and the two numbers (under 50 bytes), with the same
-/// again for a longer name.
-pub(crate) const APPEARANCE_BYTES: u64 = 64;
+/// Of a compID, how many records' settings name it and the bytes of style those settings record, as Blood adds them up.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Weight {
+    id: i64,
+    entries: u64,
+    styles: u64,
+}
 
-/// Per compID, how many records' settings name it and the bytes of style
-/// those settings record, as the `LCMP` payload holds a style (a JSON
-/// string, so each quote and backslash is two bytes): what
+/// The bytes of a style's JSON as the `LCMP` payload holds a style (a JSON
+/// string, so each quote and backslash is two bytes).
+pub(crate) fn style_bytes(json: &str) -> u64 {
+    let mut out = 0;
+    blood::comp_style_bytes(json.as_bytes(), &mut out);
+    out
+}
+
+/// What each comp of a file weighs, known by its compID in `ids` (`psd_comp_limits.weights`): its entries and its bytes of style, one after
+/// the other. It is what
 /// `psd_comps::file_comps` weighs a comp by, from the records alone. A style that does not decode
 /// is weighed as the record's own, which the entry then holds, and a record
 /// whose own style carries a Blend If or knockout adds an allowance for the
 /// copy each entry takes.
-pub(crate) fn weights(records: &GroupRecords<'_>) -> std::collections::HashMap<i32, (u64, u64)> {
+pub(crate) fn weights(ids: &[usize], records: &GroupRecords<'_>) -> Vec<f64> {
     use crate::psd_layer_effects::StyleBody;
-    let in_payload = |json: &str| {
-        (json.len() + json.bytes().filter(|b| matches!(b, b'"' | b'\\')).count()) as u64
+    let weight = |&id: &usize| Weight {
+        id: id as i64,
+        entries: 0,
+        styles: 0,
     };
-    let mut out = std::collections::HashMap::new();
+    let mut out: Vec<Weight> = ids.iter().map(weight).collect();
     let chains = records
         .layer_comps
         .iter()
@@ -77,22 +89,13 @@ pub(crate) fn weights(records: &GroupRecords<'_>) -> std::collections::HashMap<i
         } else {
             1024
         };
-        let mut own_bytes = None;
-        for state in chain {
-            let style = match &state.style {
-                Ok(Some(json)) => in_payload(json),
-                Ok(None) => 0,
-                Err(_) => *own_bytes
-                    .get_or_insert_with(|| own.map_or(0, |style| in_payload(&style.to_json()))),
-            };
-            for id in &state.comps {
-                let weight: &mut (u64, u64) = out.entry(*id).or_default();
-                weight.0 += 1;
-                weight.1 += style + keys;
-            }
-        }
+        // Only a style that does not decode asks for the record's own.
+        let own = own.filter(|_| chain.styles.iter().any(Result::is_err));
+        let own_bytes = own.map_or(0, |style| style_bytes(&style.to_json()));
+        blood::comp_weigh(&chain.records, &chain.ids, own_bytes, keys, &mut out);
     }
-    out
+    let numbers = |w: &Weight| [w.entries as f64, w.styles as f64];
+    out.iter().flat_map(numbers).collect()
 }
 
 /// A comp's recorded style under its layer's own `keys` (module doc).

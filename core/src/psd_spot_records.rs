@@ -35,8 +35,8 @@
 //! `257 v` at 16 (Photoshop's own 8 → 16 conversion). The map is its own
 //! inverse, so ONE function reads and writes it.
 //!
-//! The four bodies are Blood's both ways, and the polarity a run at a time (`blood/psd_spot_records.blood`). A name as text,
-//! the refusals and the resource blocks around the bodies are here.
+//! The four bodies are Blood's both ways, and the polarity a run at a time (`blood/psd_spot_records.blood`). What the channels are
+//! named is cut to fit here, and the resource blocks around the bodies are made.
 
 use crate::blood;
 use crate::psd_export_encode::{resource, truncated_name};
@@ -49,11 +49,6 @@ pub(crate) const UNICODE_NAMES: u16 = 1045;
 pub(crate) const DISPLAY_INFO: u16 = 1077;
 /// Image resource: the saved channels' identifiers.
 pub(crate) const ALPHA_IDENTIFIERS: u16 = 1053;
-/// DisplayInfo's colour space for Lab (take1: every spot ink).
-pub(crate) const LAB_SPACE: u16 = 7;
-/// DisplayInfo's kind for a spot channel (take1: every spot channel).
-pub(crate) const KIND_SPOT: u8 = 2;
-
 /// One DisplayInfo record's bytes, after the version's four.
 const DISPLAY_RECORD: usize = 13;
 /// The merged transparency's entry (module doc).
@@ -75,91 +70,6 @@ pub(crate) struct DisplayInfo {
 pub(crate) struct InkRecord {
     lab: [f64; 3],
     solidity: u64,
-}
-
-/// One saved channel: its name and its DisplayInfo.
-#[derive(Clone, Debug)]
-pub(crate) struct SavedChannel {
-    pub name: String,
-    pub display: DisplayInfo,
-}
-
-/// 1045's names, trailing NUL units stripped.
-fn unicode_names(body: &[u8]) -> Result<Vec<String>, String> {
-    let (mut units, mut ends) = (vec![0; body.len() / 2], vec![0; body.len() / 4]);
-    let mut count = 0;
-    if blood::spot_unicode_names(body, &mut units, &mut ends, &mut count) != blood::DONE {
-        return Err("truncated unicode channel name".into());
-    }
-    let mut from = 0;
-    let name =
-        |&end: &usize| String::from_utf16_lossy(&units[std::mem::replace(&mut from, end)..end]);
-    Ok(ends[..count].iter().map(name).collect())
-}
-
-/// 1006's names, a byte per code point.
-fn pascal_names(body: &[u8]) -> Result<Vec<String>, String> {
-    let (mut ends, mut count) = (vec![0; body.len()], 0);
-    if blood::spot_pascal_names(body, &mut ends, &mut count) != blood::DONE {
-        return Err("truncated channel name".into());
-    }
-    let mut from = 0;
-    let name = |&end: &usize| {
-        let bytes = &body[std::mem::replace(&mut from, end) + 1..end];
-        bytes.iter().map(|&b| char::from(b)).collect()
-    };
-    Ok(ends[..count].iter().map(name).collect())
-}
-
-fn display_records(body: &[u8]) -> Result<Vec<DisplayInfo>, String> {
-    let mut records = vec![DisplayInfo::default(); body.len() / DISPLAY_RECORD];
-    let mut count = 0;
-    match blood::spot_display_records(body, &mut records, &mut count) {
-        blood::DONE => {}
-        3 => return Err("truncated DisplayInfo record".into()),
-        _ => return Err("unknown DisplayInfo version".into()),
-    }
-    records.truncate(count);
-    Ok(records)
-}
-
-/// The file's `count` saved channels, named from 1045 (else 1006) and
-/// described by 1077. With `merged_alpha`, lists carrying `count + 1`
-/// entries lead with the merged transparency's, which is set aside (module
-/// doc). `Err` when 1077 or both name lists are absent, a list is
-/// malformed, or a list does not hold exactly that many entries.
-pub(crate) fn read_saved(
-    pascal: Option<&[u8]>,
-    unicode: Option<&[u8]>,
-    display: Option<&[u8]>,
-    count: usize,
-    merged_alpha: bool,
-) -> Result<Vec<SavedChannel>, String> {
-    let names = match (unicode, pascal) {
-        (Some(body), _) => unicode_names(body)?,
-        (None, Some(body)) => pascal_names(body)?,
-        (None, None) => return Err("no channel names".into()),
-    };
-    let records = display_records(display.ok_or("no DisplayInfo")?)?;
-    let (lists, mut led) = ((names.len(), records.len()), 0);
-    if blood::spot_set_aside(lists.0, lists.1, count, merged_alpha, &mut led) != blood::DONE {
-        return Err("the saved-channel lists differ from the channel count".into());
-    }
-    Ok(names
-        .into_iter()
-        .zip(records)
-        .skip(led)
-        .map(|(name, display)| SavedChannel { name, display })
-        .collect())
-}
-
-/// A spot ink's D50 Lab and Solidity from its record: colour space 7 and an
-/// opacity of at most 100, else `None`. The Lab range is the caller's
-/// (`SpotInk::new`).
-pub(crate) fn spot_lab(display: &DisplayInfo) -> Option<([f64; 3], u8)> {
-    let (mut lab, mut solidity, mut found) = ([0.0; 3], 0, false);
-    blood::spot_lab(&[*display], &mut lab, &mut solidity, &mut found);
-    found.then_some((lab, solidity))
 }
 
 /// Resources 1006, 1045, 1077 and 1053 for `spots` (name, D50 Lab,
@@ -214,11 +124,7 @@ pub(crate) fn encode_resources(spots: &[(&str, [f64; 3], u8)], transparency: boo
 /// THE polarity (module doc) of a run of a plane's samples, turned where they are, both directions: bytes, or big-endian
 /// words when `sixteen`.
 pub(crate) fn stored_run(run: &mut [u8], sixteen: bool) {
-    if sixteen {
-        blood::psd_stored16(run);
-    } else {
-        blood::psd_stored8(run);
-    }
+    blood::psd_stored_samples(run, sixteen);
 }
 
 /// 16-bit coverage as a file stores it, at 8 bits when `eight` (`psd_export_cmyk::Depth`).

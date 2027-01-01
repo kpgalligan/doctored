@@ -56,6 +56,12 @@ fn channel_pixels(count: u64, width: u32, height: u32) -> u64 {
     count.wrapping_mul(width.to_u64()).wrapping_mul(height.to_u64())
 }
 
+/// True when `count` channels on a canvas stay inside BOTH caps, whatever its sides (`doc_channel::channels_fit_at`).
+pub fn channels_fit_at(width: u32, height: u32, count: u64) -> bool {
+    let each = width.to_u64() * height.to_u64()
+    count <= MAX_CHANNELS && (each == 0 || count <= MAX_TOTAL_CHANNEL_PIXELS / each)
+}
+
 pub fn channel_count(count: u64, width: u32, height: u32) fails { doctored.refusal.Refused } {
     if count > MAX_CHANNELS { fail refused("invalid channel count $count: too many channels (max $MAX_CHANNELS)") }
     if channel_pixels(count, width, height) > MAX_TOTAL_CHANNEL_PIXELS {

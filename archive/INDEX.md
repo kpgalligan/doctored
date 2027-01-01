@@ -199,6 +199,7 @@ Links inside these files are historical: sibling links point at other archived o
 ## Blood port — Phase 3's settled record condensed 2026-12-31 (phase open)
 
 - [blood-port-shipped.md](blood-port-shipped.md) — the Blood port's Phase 3 as of 2026-12-31, batches 3a to 3o — each batch's modules, what stayed in Rust and why, its parity tests, its drives with their results and its times against the Rust. ([ADR](../designs/blood-port.md))
+- [2027-01/blood-port-shipped.md](2027-01/blood-port-shipped.md) — the same record as of 2027-01-01, batches 3p to 4.11: 3p and 3q are condensed in the ADR, and the rest goes on in [designs/blood-port-shipped.md](../designs/blood-port-shipped.md). ([ADR](../designs/blood-port.md))
 
 ## Retired assets
 

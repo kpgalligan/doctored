@@ -8,7 +8,7 @@ const SCHEMA: u32 = 2
 /// The largest `LCMP` payload this build writes or reads: 8 MiB of JSON, far
 /// beyond 64 comps over any realistic layer stack, and small enough that a
 /// crafted length can never ask for an allocation worth refusing over.
-const MAX_COMPS_JSON_LEN: u64 = 8 << 20
+pub const MAX_COMPS_JSON_LEN: u64 = 8 << 20
 
 /// The table's own size, or 0 when it is not written: the outermost version
 /// word the writer emits alongside the table, then the tag, the schema word
@@ -31,9 +31,9 @@ fn encode(length: u64) -> doctored.native_stream.Fields fails { doctored.refusal
 // ------------------------------------------------------------- what is read --
 
 /// The most comps a document has, and the longest name and comment of one (`doc_comps`).
-const MAX_LAYER_COMPS: u64 = 64
-const MAX_COMP_NAME_LEN: u64 = 128
-const MAX_COMP_COMMENT_LEN: u64 = 1024
+pub const MAX_LAYER_COMPS: u64 = 64
+pub const MAX_COMP_NAME_LEN: u64 = 128
+pub const MAX_COMP_COMMENT_LEN: u64 = 1024
 
 fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
 

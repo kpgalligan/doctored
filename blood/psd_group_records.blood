@@ -1,0 +1,759 @@
+// Bounded PSD folder-record metadata, ported from `core/src/psd_group_records.rs`, whose module doc has the walk, what it retains and
+// what it refuses. Here each record is framed, its blocks found, its mask classified and the groups paired; what the blocks hold (an
+// adjustment, a fill, a style, a layer's comps) is read of the places this answers, by those modules. Every place is in `info`, the
+// layer-information body.
+namespace doctored.psd_group_records
+
+// A native row can require both a folder and a closing record. Bound parser
+// metadata/work independently of pixel sizes, before invoking the decoder.
+const MAX_RECORDS: u64 = doctored.drdc_capacity.MAX_LAYERS * 2
+const MAX_EXTRA_BYTES: u64 = 64 * 1024 * 1024
+const MAX_BLOCKS: u64 = 65_536
+// Keep the existing explicit >10-level dissolution, but bound the recursive
+// legacy tree emitter's call stack even for adversarial nesting.
+const MAX_RECORD_DEPTH: u64 = 128
+/// The most channels a record has.
+const MAX_CHANNELS: u64 = 56
+
+/// Nowhere: no body lies at the start of `info`, where the records' count is.
+const ABSENT: [u64; 2] = [0, 0]
+
+/// One record as the walk frames it. `core/src/psd_group_records.rs` has the same record. A place is where a body starts and ends,
+/// `ABSENT` for a record without one; of a key's bodies it is the FIRST.
+@repr(C)
+pub struct Record {
+    /// Top, left, exclusive bottom, exclusive right.
+    pub bounds: [i32; 4]
+    /// Where its channel table starts, how many channels that has, and where the first one's data starts.
+    pub table: u64
+    pub channels: u64
+    pub data: u64
+    /// The record's bytes after the channel table.
+    pub metadata: [u64; 2]
+    pub ranges: [u64; 2]
+    /// The first adjustment/fill block's body, its key `adjustment_key`.
+    pub adjustment: [u64; 2]
+    /// The `CgEd`: the descriptor Photoshop writes beside
+    /// a `brit` record (`psd_adjustment_extra`).
+    pub companion: [u64; 2]
+    /// The `lfx2` or `lfxs`.
+    pub effects: [u64; 2]
+    /// The `lmfx`: Photoshop's stacked instances.
+    pub stacked: [u64; 2]
+    /// The `iOpa`.
+    pub fill: [u64; 2]
+    /// The `knko` and the `infx`.
+    pub knockout: [u64; 2]
+    pub interior: [u64; 2]
+    /// The `fxrp`: a linked pattern overlay's reference
+    /// point (`psd_pattern_fill`).
+    pub reference: [u64; 2]
+    /// The `shmd`: its layer comp settings
+    /// (`psd_comps`).
+    pub shmd: [u64; 2]
+    /// The `vmsk` when it is a vector mask Doctored carries
+    /// (`vector_mask_usable`): the layer's vector mask (`psd_paths`).
+    pub vmsk: [u64; 2]
+    /// The `vmsk` when the import bakes it into the layer's
+    /// mask instead (`VectorMaskRole.Baked`).
+    pub bake: [u64; 2]
+    pub mask: doctored.psd_raster_masks.Classified
+    pub features: doctored.psd_feature_markers.FeatureMarkers
+    pub adjustment_key: [u8; 4]
+    pub divider: u32
+    /// Of the flags of `STATE`.
+    pub state: u32
+    pub opacity: f32
+    /// A folder's blend mode, `DrBlendMode`'s value; Normal's for every other record.
+    pub blend: u32
+    /// The record's reference point: its first `fxrp`,
+    /// rounded and clamped to i32, (0, 0) when it carries none.
+    pub reference_point: [i32; 2]
+    /// The id of the folder it is in, from 1 in top-down order, or 0.
+    pub parent: u32
+    /// The record's flags byte, which a fill's form reads (bit 4), and its `lclr`, 0..=7.
+    pub flags: u8
+    pub label: u8
+}
+
+// A record's `state`.
+const VISIBLE: u32 = 1
+const CLIPPED: u32 = 2
+const SCENE: u32 = 4
+/// Its first adjustment key is a Pattern, Solid Color or Gradient Fill's the walk decodes (`fill_candidate`).
+const FILL: u32 = 8
+/// FILE record 0 when that is a true Photoshop Background (`is_background`).
+const BACKGROUND: u32 = 16
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// What the walk is told of the file.
+@derive(Copy)
+struct File {
+    /// 1, 2 or 4.
+    sample_bytes: u64
+    /// A PSB: channel lengths are u64, and a record
+    /// holding a `long_length` block refuses.
+    large: bool
+    /// The container's colour mode: a CMYK file (4) admits channel id 3, its
+    /// black plane; every other mode
+    /// keeps the −3…2 id range, so a stray id 3 on an RGB or gray record
+    /// refuses.
+    color: u32
+    canvas: [u32; 2]
+}
+
+// ------------------------------------------------------------- the cursor --
+
+/// A walk through `info[at..end]`.
+@derive(Copy)
+struct Cursor {
+    at: u64
+    end: u64
+}
+
+fn Cursor.take(mut c: Cursor, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = c.at
+    if count > std.u64.MAX - start { fail refused("PSD record size overflow") }
+    if start + count > c.end { fail refused("truncated PSD layer record") }
+    c.at = start + count
+    start
+}
+
+fn Cursor.byte(mut c: Cursor, info: [u8]) -> u8 fails { doctored.refusal.Refused } { info[c.take(1)?] }
+
+fn Cursor.word(mut c: Cursor, info: [u8]) -> u16 fails { doctored.refusal.Refused } {
+    let at = c.take(2)?
+    doctored.tiff_directory.u16_of(true, info[at..at + 2])
+}
+
+fn Cursor.long(mut c: Cursor, info: [u8]) -> u32 fails { doctored.refusal.Refused } {
+    let at = c.take(4)?
+    doctored.tiff_directory.u32_of(true, info[at..at + 4])
+}
+
+fn Cursor.long_long(mut c: Cursor, info: [u8]) -> u64 fails { doctored.refusal.Refused } {
+    let at = c.take(8)?
+    doctored.tiff_directory.u64_of(true, info[at..at + 8])
+}
+
+fn Cursor.four(mut c: Cursor, info: [u8]) -> [u8; 4] fails { doctored.refusal.Refused } {
+    let at = c.take(4)?
+    [info[at], info[at + 1], info[at + 2], info[at + 3]]
+}
+
+fn Cursor.section(mut c: Cursor, info: [u8]) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let count = c.long(info)?
+    let start = c.take(count.to_u64())?
+    [start, c.at]
+}
+
+fn Cursor.remaining(c: Cursor) -> u64 { c.end - c.at }
+
+// --------------------------------------------------------- a record's parts --
+
+/// A channel's entry in a record's table, which is framed: its id, and its data's length.
+fn channel(info: [u8], r: Record, i: u64, large: bool) -> (i16, u64) {
+    let at = r.table + i * (if large { 10 } else { 6 })
+    let kind = doctored.tiff_directory.u16_of(true, info[at..at + 2]).to_i16()
+    if large { return (kind, doctored.tiff_directory.u64_of(true, info[at + 2..at + 10])) }
+    (kind, doctored.tiff_directory.u32_of(true, info[at + 2..at + 6]).to_u64())
+}
+
+fn has_channel(info: [u8], r: Record, kind: i16, large: bool) -> bool {
+    for i in 0..r.channels {
+        if channel(info, r, i, large).0 == kind { return true }
+    }
+    false
+}
+
+fn empty_record(bounds: [i32; 4]) -> Record {
+    Record {
+        bounds,
+        table: 0,
+        channels: 0,
+        data: 0,
+        metadata: ABSENT,
+        ranges: ABSENT,
+        adjustment: ABSENT,
+        companion: ABSENT,
+        effects: ABSENT,
+        stacked: ABSENT,
+        fill: ABSENT,
+        knockout: ABSENT,
+        interior: ABSENT,
+        reference: ABSENT,
+        shmd: ABSENT,
+        vmsk: ABSENT,
+        bake: ABSENT,
+        mask: doctored.psd_raster_masks.nothing(),
+        features: doctored.psd_feature_markers.none(),
+        adjustment_key: [0, 0, 0, 0],
+        divider: 0,
+        state: 0,
+        opacity: 0.0f32,
+        blend: 0,
+        reference_point: [0, 0],
+        parent: 0,
+        flags: 0,
+        label: 0,
+    }
+}
+
+fn is_there(place: [u64; 2]) -> bool { place[0] != 0 }
+
+/// Keeps the first body of a key.
+fn keep(mut slot: [u64; 2], body: [u64; 2]) {
+    if !is_there(slot) { slot = body }
+}
+
+/// What the blocks of one record say that only its own reading needs.
+@derive(Copy)
+struct Blocks {
+    divider: Option<u32>
+    sub_blend: Option<[u8; 4]>
+    vmsk: [u64; 2]
+    vstk: [u64; 2]
+    advanced_mask: bool
+}
+
+/// The record's tagged blocks, which are what is left of its extra data. `blocks` counts the file's.
+fn read_blocks(info: [u8], mut extra: Cursor, mut r: Record, mut blocks: u64, large: bool) -> Blocks
+    fails { doctored.refusal.Refused }
+{
+    let out = Blocks { divider: .None, sub_blend: .None, vmsk: ABSENT, vstk: ABSENT, advanced_mask: false }
+    while extra.remaining() > 0 {
+        blocks += 1
+        if blocks > MAX_BLOCKS { fail refused("PSD layer metadata exceeds the 65536-block limit") }
+        let signature = extra.four(info)?
+        if signature != b"8BIM" && signature != b"8B64" { fail refused("invalid PSD additional layer signature") }
+        let key = extra.four(info)?
+        if large && doctored.psd_framing.long_length(key) {
+            let named = std.text.from_utf8_lossy(key)
+            fail refused("a PSB layer record holds a 64-bit-length block ($named), which the layer decoder does not read")
+        }
+        let body = extra.section(info)?
+        // `psd_layer_records` consumes the declared length verbatim. Adobe
+        // requires an even byte count; do not let an odd block shift
+        // its next record away from this bounded walk's interpretation.
+        if (body[1] - body[0]) % 2 != 0 { fail refused("unsupported odd PSD additional layer block length") }
+        let first_adjustment = r.features.adjustment_key().is_none()
+        r.features.block(key, info[body[0]..body[1]])
+        if first_adjustment {
+            if r.features.adjustment_key() is .Some(named) {
+                r.adjustment_key = named
+                r.adjustment = body
+            }
+        }
+        if key == b"CgEd" { keep(mut r.companion, body) }
+        // A group's effects are `lfxs` in Photoshop's files, the
+        // `lfx2` body under a section key; the first of either is
+        // the record's.
+        if key == b"lfx2" || key == b"lfxs" { keep(mut r.effects, body) }
+        if key == b"lmfx" { keep(mut r.stacked, body) }
+        if key == b"iOpa" { keep(mut r.fill, body) }
+        if key == b"knko" { keep(mut r.knockout, body) }
+        if key == b"infx" { keep(mut r.interior, body) }
+        if key == b"shmd" { keep(mut r.shmd, body) }
+        if key == b"vmsk" { keep(mut out.vmsk, body) }
+        if key == b"vstk" { keep(mut out.vstk, body) }
+        if key == b"fxrp" { keep(mut r.reference, body) }
+        if key == b"lclr" && r.label == 0 { r.label = label_of(info[body[0]..body[1]]) }
+        // A `vmsk` is weighed once the record is read
+        // (`vector_mask_usable`); the others are never carried.
+        if key == b"vsms" || key == b"lmgm" || key == b"vmgm" { out.advanced_mask = true }
+        if key == b"luni" { check_name(info, body)? }
+        if key == b"lsdk" {
+            fail refused("PSD nested section-divider records are unsupported by the layer decoder")
+        }
+        if key == b"lsct" { read_divider(info, body, mut r, mut out)? }
+    }
+    out
+}
+
+/// A `lclr` body's code.
+fn label_of(body: [u8]) -> u8 {
+    // Photoshop's sheet colour: u16 big-endian code then six
+    // reserved bytes. A body of any other length, or a code
+    // this build cannot name, stays 0 — a swatch is cosmetic,
+    // and losing a whole document over one would be absurd.
+    // `doc_label`'s codes ARE these codes, so nothing maps.
+    if body.len() != 8 || body[0] != 0 || body[1] > MAX_LABEL { 0 } else { body[1] }
+}
+
+/// `doc_label::MAX_LABEL`, the last code it names.
+const MAX_LABEL: u8 = 7
+
+fn check_name(info: [u8], body: [u64; 2]) fails { doctored.refusal.Refused } {
+    // The decoder trusts the internal UTF-16 count, then seeks
+    // back to the block end. Bound that count so a name cannot
+    // borrow samples or metadata from subsequent records.
+    let name = Cursor { at: body[0], end: body[1] }
+    let units = name.long(info)?
+    if units.to_u64() * 2 > name.remaining() { fail refused("PSD Unicode name exceeds its layer block") }
+}
+
+/// A `lsct` body.
+fn read_divider(info: [u8], body: [u64; 2], mut r: Record, mut out: Blocks) fails { doctored.refusal.Refused } {
+    if out.divider.is_some() { fail refused("duplicate PSD section-divider record") }
+    if !((body[1] - body[0]) is 4 | 12 | 16) { fail refused("unsupported PSD section-divider length") }
+    let cursor = Cursor { at: body[0], end: body[1] }
+    let kind = cursor.long(info)?
+    if kind > 3 { fail refused("unknown PSD section-divider type") }
+    out.divider = .Some(kind)
+    if cursor.remaining() >= 8 {
+        if cursor.four(info)? != b"8BIM" { fail refused("invalid PSD section-divider blend signature") }
+        out.sub_blend = .Some(cursor.four(info)?)
+    }
+    if cursor.remaining() == 4 {
+        if cursor.long(info)? != 0 { r.state = r.state | SCENE }
+    }
+}
+
+/// Share the existing layer-mode conversion, whose numbers the key table is in
+/// the order of.
+fn blend(key: [u8; 4]) -> doctored.blend.BlendMode fails { doctored.refusal.Refused } {
+    if key == b"pass" { return .PassThrough }
+    if doctored.psd_layer_records.blend_number(key) is .Some(number) { return doctored.psd_blend_ids.map_psd_blend(number) }
+    fail refused("unsupported PSD group blend key [${hex(key[0])}, ${hex(key[1])}, ${hex(key[2])}, ${hex(key[3])}]")
+}
+
+fn hex(byte: u8) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    std.text.from_utf8_lossy([digits[(byte >> 4).to_u64()], digits[(byte & 15).to_u64()]])
+}
+
+/// The record's `fxrp` body as its reference point:
+/// each coordinate rounded and clamped to i32; (0, 0) when absent, malformed
+/// or not finite.
+fn reference_point(body: [u8]) -> [i32; 2] {
+    let .Some(point) = doctored.psd_pattern_fill.reference_of(body) else { return [0, 0] }
+    if !point.0.is_finite() || !point.1.is_finite() { return [0, 0] }
+    [clamped(point.0), clamped(point.1)]
+}
+
+fn clamped(v: f64) -> i32 { v.round().clamp(std.i32.MIN.to_f64(), std.i32.MAX.to_f64()).to_i32() }
+
+// --------------------------------------------------------- the vector masks --
+
+/// The anchors of a record's `vmsk` when it is a vector mask Doctored
+/// carries (`psd_paths`), before the document's anchor cap is weighed: a
+/// Grayscale (a Duotone file's included), RGB, CMYK or Lab file at any
+/// depth its open reads, a body whose path Doctored holds exactly on the
+/// file's canvas (`psd_paths.vmsk_shape`), mask channels beside it in a
+/// form the import reads (`beside_vector_mask`), no ENABLED vector stroke
+/// (`vstk`), whose
+/// shape layer's pixels show a stroke a fill under the path would not, and
+/// — on a record whose first adjustment key is a fill's — a
+/// fill the file's open imports as a fill layer (`fill_imported`): carried
+/// over any other, the path would leave a shape layer neither its fill nor
+/// the pixels it stores. `None` for every other `vmsk`.
+fn vector_mask_usable(info: [u8], r: Record, blocks: Blocks, mask_body: [u8], file: File) -> Option<u64> {
+    let stroked = is_there(blocks.vstk) && is_stroked(info[blocks.vstk[0]..blocks.vstk[1]])
+    let filled = !is_there(r.adjustment) || !is_fill_key(r.adjustment_key) || fill_imported(file, r.adjustment_key)
+    let usable = file.color is 1 | 3 | 4 | 9 && filled && beside_vector_mask(info, r, mask_body, file.large) && !stroked
+    if !usable { return .None }
+    doctored.psd_paths.vmsk_anchors(info[blocks.vmsk[0]..blocks.vmsk[1]], file.canvas)
+}
+
+/// Whether a `vstk` is an enabled stroke, as one is that does not say.
+fn is_stroked(body: [u8]) -> bool {
+    let .Ok(d) = try doctored.psd_descriptor.read(body) else { return true }
+    !((try d.bool(b"strokeEnabled")) is .Ok(.Some(false)))
+}
+
+/// Whether a record's mask channels sit beside its `vmsk` in a form the
+/// import reads (`VectorMaskRole`): none at all, or
+/// Photoshop's `-2` rendered from the path (a 20-byte body, flag bit 3),
+/// with the user's own `-3` and the 36-byte body when the layer has both.
+fn beside_vector_mask(info: [u8], r: Record, mask_body: [u8], large: bool) -> bool {
+    let real = has_channel(info, r, -3, large)
+    if !has_channel(info, r, -2, large) { return !real && mask_body.is_empty() }
+    // A lone `-2` is the rendering or, unrendered, the user's own mask.
+    if real { rendered_mask(info, r, mask_body, large) && mask_body.len() == 36 } else { mask_body.len() == 20 }
+}
+
+/// Whether a record's `-2` is a mask Photoshop rendered from its vector mask
+/// (mask flag bit 3 on a body of at least 20 bytes).
+fn rendered_mask(info: [u8], r: Record, mask_body: [u8], large: bool) -> bool {
+    has_channel(info, r, -2, large) && mask_body.len() >= 20 && mask_body[17] & 8 != 0
+}
+
+fn is_fill_key(key: [u8; 4]) -> bool { key == b"PtFl" || key == b"SoCo" || key == b"GdFl" }
+
+/// Whether the layered open of a file imports a
+/// fill record keyed `key` as a fill layer: RGB at 8 and 16 bits and CMYK
+/// every kind, 32-bit RGB a Solid Color fill (`psd_import_float`, which
+/// refuses the layered choice over a Gradient or Pattern fill); a Grayscale
+/// or Lab open, at any depth, imports none (`psd_import_gray::dropped`,
+/// `psd_import_lab::dropped`).
+fn fill_imported(file: File, key: [u8; 4]) -> bool {
+    if file.color == 4 { return true }
+    if file.color != 3 { return false }
+    file.sample_bytes is 1 | 2 || key == b"SoCo"
+}
+
+/// A layer record whose first adjustment key is a Pattern Fill, a
+/// Solid Color Fill or a Gradient Fill, RGB or CMYK:
+/// the walk decodes it
+/// in every form (`psd_fill_layer::Form`) and its pixel precheck defers it
+/// to `admit`'s canvas-raster charge. A record with an advanced mask
+/// (`advanced`: a `vmsk` Doctored does not carry, a `vsms`, or
+/// `lmgm`/`vmgm`) is not one: a fill there would cover the canvas, so it
+/// keeps its pixels and marker losses (a pixel-less one is omitted), as
+/// before. Photoshop's SHAPE layer — a fill under a CARRIED `vmsk`
+/// (`vector_mask_usable`) — is one: it imports as the fill layer under its
+/// vector mask (`psd_paths`), or as its pixels when its fill does not decode.
+fn fill_candidate(r: Record, advanced: bool) -> bool {
+    r.divider == 0 && !advanced && is_there(r.adjustment) && is_fill_key(r.adjustment_key)
+}
+
+/// What the record's `vmsk` makes of its mask channels; the record takes its place when it is carried or baked. `anchors` are those of
+/// the vector masks carried so far and of the file's paths, which share the
+/// document's cap (`psd_paths::MaskRoom`).
+fn vector_role(
+    info: [u8],
+    mut r: Record,
+    mut blocks: Blocks,
+    mask_body: [u8],
+    file: File,
+    mut anchors: u64,
+) -> doctored.psd_raster_masks.VectorMaskRole {
+    if !is_there(blocks.vmsk) { return .None }
+    // A vector mask Doctored carries leaves the record's mask to it;
+    // any other `vmsk` drops the mask with its sentence, as before.
+    if vector_mask_usable(info, r, blocks, mask_body, file) is .Some(held) {
+        let total = anchors.saturating_add(held)
+        if total <= doctored.psd_paths.MAX_DOCUMENT_PATH_ANCHORS {
+            anchors = total
+            r.vmsk = blocks.vmsk
+            return .Carried
+        }
+    }
+    // A vector mask the import does not carry leaves, on a raster
+    // record, the mask Photoshop rendered from it; any other drops
+    // the mask with its sentence, as before.
+    if !is_there(r.adjustment) {
+        if rendered_mask(info, r, mask_body, file.large) { return .Rendered }
+        let bare = mask_body.is_empty() && !has_channel(info, r, -2, file.large) && !has_channel(info, r, -3, file.large)
+        if r.divider == 0 && bare
+            && doctored.psd_vector_mask_bake.bakes(info[blocks.vmsk[0]..blocks.vmsk[1]], file.canvas)
+        {
+            r.bake = blocks.vmsk
+            return .Baked
+        }
+    }
+    blocks.advanced_mask = true
+    .None
+}
+
+// --------------------------------------------------------------- the walk --
+
+/// How many records `info` says it has.
+fn record_count(info: [u8]) -> u64 fails { doctored.refusal.Refused } {
+    if info.is_empty() { return 0 }
+    let cursor = Cursor { at: 0, end: info.len() }
+    let count = cursor.word(info)?.to_i16().to_i64().abs().to_u64()
+    if count > MAX_RECORDS { fail refused("PSD has too many layer records (max $MAX_RECORDS)") }
+    count
+}
+
+/// What the walk sums over the records.
+@derive(Copy)
+struct Totals {
+    extra_bytes: u64
+    blocks: u64
+    pixels: u64
+    /// The anchors of the vector masks carried so far, beside the file's paths' (`vector_role`).
+    anchors: u64
+}
+
+/// A record kept for the walk's second half, its channels' data.
+@derive(Copy)
+struct Pending {
+    mask_body: [u64; 2]
+    advanced_mask: bool
+    role: doctored.psd_raster_masks.VectorMaskRole
+}
+
+/// Reads the records of `info` into `records`, one for each `record_count` says there are.
+fn read(info: [u8], file: File, path_anchors: u64, mut records: [Record]) fails { doctored.refusal.Refused } {
+    if info.is_empty() { return }
+    let cursor = Cursor { at: 2, end: info.len() }
+    let totals = Totals { extra_bytes: 0, blocks: 0, pixels: 0, anchors: path_anchors }
+    let pending: Vec<Pending> = Vec.with_capacity(records.len())
+    for i in 0..records.len() {
+        records[i] = empty_record([0, 0, 0, 0])
+        pending.push(read_record(info, mut cursor, file, mut totals, mut records[i])?)
+    }
+    for i in 0..records.len() { read_channels(info, mut cursor, file, pending[i], mut records[i])? }
+    // Layer info permits padding to round its size up. Adobe's table says
+    // "rounded up to an even byte count", but Photoshop 2025 rounds the
+    // 8-bit section to a MULTIPLE OF 4 (its own files carry two trailing
+    // zero bytes here), so admit up to three pad bytes and no more.
+    if cursor.remaining() > 3 { fail refused("PSD layer information has unclaimed record/channel bytes") }
+    if records.len() > 0 && is_background(info, records[0], file.large) {
+        records[0].state = records[0].state | BACKGROUND
+        records[0].features.background()
+    }
+    pair_groups(mut records)?
+}
+
+/// A true Photoshop Background record: an ordinary layer record with a non-empty rectangle and ONLY the colour
+/// channels: no id `-1` at all. Every ordinary bottom layer has one.
+fn is_background(info: [u8], r: Record, large: bool) -> bool {
+    r.divider == 0 && !doctored.psd_layer_pixels.is_empty(r.bounds) && !has_channel(info, r, -1, large)
+}
+
+/// One record's channel table: at most 56 ids the file's mode has, none of them twice, each with a length that holds its
+/// compression word.
+fn read_table(info: [u8], mut cursor: Cursor, file: File, mut r: Record) fails { doctored.refusal.Refused } {
+    let channels = cursor.word(info)?.to_u64()
+    if channels > MAX_CHANNELS { fail refused("PSD layer has too many channels (max 56)") }
+    r.table = cursor.at
+    let top: i16 = if file.color == 4 { 3 } else { 2 }
+    for _ in 0..channels {
+        let kind = cursor.word(info)?.to_i16()
+        if kind < -3 || kind > top || has_channel(info, r, kind, file.large) {
+            fail refused("PSD layer has an unknown or duplicate channel ID")
+        }
+        let length = if file.large { cursor.long_long(info)? } else { cursor.long(info)?.to_u64() }
+        if length < 2 { fail refused("PSD layer channel length omits compression bytes") }
+        r.channels += 1
+    }
+}
+
+fn read_record(info: [u8], mut cursor: Cursor, file: File, mut totals: Totals, mut r: Record) -> Pending
+    fails { doctored.refusal.Refused }
+{
+    for side in 0..4 { r.bounds[side] = cursor.long(info)?.to_i32() }
+    read_table(info, mut cursor, file, mut r)?
+    let metadata_start = cursor.at
+    if cursor.four(info)? != b"8BIM" { fail refused("invalid PSD layer blend signature") }
+    let base_blend = cursor.four(info)?
+    r.opacity = cursor.byte(info)?.to_f32() / 255.0f32
+    if cursor.byte(info)? != 0 { r.state = r.state | CLIPPED }
+    // Retain the established import convention: bit 1 set is hidden.
+    r.flags = cursor.byte(info)?
+    if r.flags & 2 == 0 { r.state = r.state | VISIBLE }
+    let _ = cursor.byte(info)?
+    let extra = cursor.section(info)?
+    totals.extra_bytes += extra[1] - extra[0]
+    if totals.extra_bytes > MAX_EXTRA_BYTES { fail refused("PSD layer metadata exceeds the 64 MiB limit") }
+    let inner = Cursor { at: extra[0], end: extra[1] }
+    let mask = inner.section(info)?
+    r.ranges = inner.section(info)?
+    r.features.ranges(info[r.ranges[0]..r.ranges[1]])
+    let name_len = inner.byte(info)?.to_u64()
+    let _ = inner.take((name_len + 4) / 4 * 4 - 1)?
+    let blocks = read_blocks(info, mut inner, mut r, mut totals.blocks, file.large)?
+    r.divider = blocks.divider ?? 0
+    let mask_body = info[mask[0]..mask[1]]
+    let role = vector_role(info, mut r, mut blocks, mask_body, file, mut totals.anchors)
+    let empty = doctored.psd_layer_pixels.is_empty(r.bounds)
+    // Adobe's bit4 ("pixel data irrelevant") is set on every one of
+    // Photoshop's own adjustment records, which have no pixels at all;
+    // reading it there as a loss would report an alternative
+    // appearance that does not exist. Only a record with a rectangle
+    // can declare its pixels irrelevant.
+    r.features.flags(r.flags, r.divider == 0 && !empty)
+    if r.divider is 1 | 2 {
+        // The optional lsct key overrides the record key. Without it,
+        // use the explicit ordinary record blend, never infer Pass Through.
+        r.blend = doctored.psd_blend_ids.code(blend(blocks.sub_blend ?? base_blend)?).to_u32()
+    }
+    if fill_candidate(r, blocks.advanced_mask) { r.state = r.state | FILL }
+    totals.pixels += charged_pixels(r, file.large)?
+    if totals.pixels > doctored.drdc_capacity.MAX_TOTAL_LAYER_PIXELS {
+        fail refused("PSD aggregate layer pixels exceed the 400 MP native limit")
+    }
+    r.metadata = [metadata_start, cursor.at]
+    r.reference_point = reference_point(info[r.reference[0]..r.reference[1]])
+    Pending { mask_body: mask, advanced_mask: blocks.advanced_mask, role }
+}
+
+fn charged_pixels(r: Record, large: bool) -> u64 fails { doctored.refusal.Refused } {
+    // A pixel-less adjustment/fill or empty record has no
+    // rectangle to charge here; what it becomes (nothing, or one
+    // canvas-sized transparent raster) is charged by `admit`.
+    // Neither has a Pattern or Solid Color Fill with pixels: it
+    // becomes a canvas raster, or a raster of its rectangle when
+    // its `PtFl`/`SoCo` does not decode, and `admit` charges whichever
+    // (`GroupRecords::canvas_raster`).
+    if r.divider != 0 { return if r.divider is 1 | 2 { 1 } else { 0 } }
+    if doctored.psd_layer_pixels.is_empty(r.bounds) || r.state & FILL != 0 { return 0 }
+    let size = doctored.psd_layer_pixels.dimensions(r.bounds, large)?
+    size[0].to_u64() * size[1].to_u64()
+}
+
+/// A record's channels, whose data lies where the cursor is, and its mask, which is one of them.
+fn read_channels(info: [u8], mut cursor: Cursor, file: File, pending: Pending, mut r: Record)
+    fails { doctored.refusal.Refused }
+{
+    r.data = cursor.at
+    let heads: Vec<doctored.psd_raster_masks.ChannelHead> = Vec.with_capacity(r.channels)
+    for i in 0..r.channels {
+        let (kind, length) = channel(info, r, i, file.large)
+        let start = cursor.take(length)?
+        // Raw, RLE, ZIP (2) and ZIP-with-prediction (3), at both
+        // depths.
+        let word = doctored.tiff_directory.u16_of(true, info[start..start + 2])
+        if kind >= -1 && word > 3 {
+            fail refused("PSD layer channel uses unsupported compression; only Raw, RLE and ZIP are supported")
+        }
+        heads.push(doctored.psd_raster_masks.ChannelHead { kind: kind.to_i32(), word: word.to_u32() })
+    }
+    let body = info[pending.mask_body[0]..pending.mask_body[1]]
+    r.mask = doctored.psd_raster_masks.classified(body, heads, pending.advanced_mask, pending.role)
+}
+
+/// Pairs each folder with its closing divider, from the top of the stack down, and gives every record the folder it is in.
+fn pair_groups(mut records: [Record]) fails { doctored.refusal.Refused } {
+    let stack: Vec<u32> = []
+    let groups: u32 = 0
+    let layers: u64 = 0
+    for k in 0..records.len() {
+        let i = records.len() - 1 - k
+        let inside: u32 = if stack.is_empty() { 0 } else { stack[stack.len() - 1] }
+        match records[i].divider {
+            1 | 2 => {
+                if stack.len() >= MAX_RECORD_DEPTH {
+                    fail refused("PSD group nesting exceeds the 128-level parsing limit")
+                }
+                if stack.len() >= doctored.doc_group.MAX_GROUP_DEPTH.to_u64() && records[i].mask.is_present() {
+                    records[i].mask = doctored.psd_raster_masks.dissolved()
+                }
+                records[i].parent = inside
+                groups += 1
+                stack.push(groups)
+            }
+            3 => {
+                if records[i].mask.is_present() {
+                    fail refused("PSD bounding divider has an unsupported mask record/channel")
+                }
+                if (try stack.pop()).is_err() { fail refused("PSD group has an unmatched closing divider") }
+            }
+            _ => {
+                records[i].parent = inside
+                layers += 1
+            }
+        }
+    }
+    if !stack.is_empty() { fail refused("PSD group is missing its closing divider") }
+    if groups.to_u64() + layers > doctored.drdc_capacity.MAX_LAYERS {
+        fail refused("PSD import exceeds the ${doctored.drdc_capacity.MAX_LAYERS}-row native layer limit")
+    }
+}
+
+// ------------------------------------------------------- the metadata view --
+
+/// What is before the records in the view, and after them.
+const VIEW_HEAD: u64 = 42
+const VIEW_TAIL: u64 = 9
+/// A record's rectangle and its channels' count.
+const VIEW_RECORD: u64 = 18
+
+/// The length of the records' section in the view, and the same padded even.
+fn view_lengths(records: u64, metadata_bytes: u64) -> (u64, u64) {
+    let info = 2 + records * VIEW_RECORD + metadata_bytes
+    (info, info + info % 2)
+}
+
+/// Keep the existing decoder's names/properties/tree interpretation while
+/// removing all original channel data. Its signed-bound conversion and u16
+/// row count cannot corrupt raw-channel framing. Each admitted record keeps
+/// its ordinal and exact metadata bytes; channels=0, rectangle=0. The tiny
+/// RGB canvas/composite belong only to this metadata view, never the document.
+///
+/// `out` is as many zeros as the view has bytes.
+fn metadata_psd(info: [u8], metadata: [[u64; 2]], mut out: [u8]) {
+    let bytes: u64 = 0
+    for place in metadata { bytes += place[1] - place[0] }
+    let padded = view_lengths(metadata.len(), bytes).1
+    let head: Vec<u8> = []
+    head.push_bytes(b"8BPS\0\x01\0\0\0\0\0\0")
+    head.push_u16_be(3)
+    head.push_u32_be(1)
+    head.push_u32_be(1)
+    head.push_u16_be(8)
+    head.push_u16_be(3)
+    head.push_bytes([0, 0, 0, 0, 0, 0, 0, 0])
+    head.push_u32_be((padded + 8).to_u32())
+    head.push_u32_be(padded.to_u32())
+    head.push_u16_be(metadata.len().to_u16())
+    put(mut out, 0, head)
+    let at = VIEW_HEAD + 2
+    for place in metadata {
+        at += VIEW_RECORD
+        put(mut out, at, info[place[0]..place[1]])
+        at += place[1] - place[0]
+    }
+    // Then the pad, the global mask length and the raw RGB composite, all zeros.
+}
+
+fn put(mut out: [u8], at: u64, bytes: [u8]) {
+    for i in 0..bytes.len() { out[at + i] = bytes[i] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_group_records.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_group_records_count")
+pub fn export_count(info: [u8], mut count: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        count = record_count(info)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `records` has one for each of `drb_group_records_count`'s. `canvas` is a width and a height, and `path_anchors` are what the file's
+/// kept paths hold.
+@export("drb_group_records_read")
+pub fn export_read(
+    info: [u8],
+    sample_bytes: u64,
+    large: bool,
+    color: u32,
+    canvas: [u32],
+    path_anchors: u64,
+    mut records: [Record],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let file = File { sample_bytes, large, color, canvas: [canvas[0], canvas[1]] }
+    doctored.refusal.checked(try read(info, file, path_anchors, mut records), refusal)
+}
+
+/// One of a record's channels: its id, and where its data starts and ends.
+@repr(C) @derive(Copy)
+pub struct Channel {
+    pub kind: i64
+    pub start: u64
+    pub end: u64
+}
+
+/// The channels of one record the walk has read, which `out` has one for each of.
+@export("drb_group_record_channels")
+pub fn export_channels(info: [u8], record: [Record], large: bool, mut out: [Channel]) -> i32 {
+    let at = record[0].data
+    for i in 0..out.len() {
+        let (kind, length) = channel(info, record[0], i, large)
+        out[i] = Channel { kind: kind.to_i64(), start: at, end: at + length }
+        at += length
+    }
+    1
+}
+
+@export("drb_group_view_length")
+pub fn export_view_length(records: u64, metadata_bytes: u64, mut out: u64) -> i32 {
+    out = VIEW_HEAD + view_lengths(records, metadata_bytes).1 + VIEW_TAIL
+    1
+}
+
+/// `metadata` are the records' places in `info`, and `out` as many zeros as `drb_group_view_length` says.
+@export("drb_group_view")
+pub fn export_view(info: [u8], metadata: [[u64; 2]], mut out: [u8]) -> i32 {
+    metadata_psd(info, metadata, mut out)
+    1
+}

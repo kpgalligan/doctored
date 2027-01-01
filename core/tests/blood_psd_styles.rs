@@ -4,9 +4,13 @@
 //! read back; and every effects body of the fixtures.
 
 use doctored_core::blood::probe_psd as trees;
+use doctored_core::blood::probe_psd_records::{stamped, Layered};
 use doctored_core::blood::probe_psd_styles::{self as live, FxColours, Record, Table};
+use doctored_core::doc_comps::{CompAppearance, CompCaptures, LayerComp, LayerCompEntry};
 use doctored_core::style::{GlobalLight, LayerStyle};
 
+use crate::psd_comp_records_replaced_oracle as comps;
+use crate::psd_comps_oracle::stamp_records;
 use crate::psd_descriptor_oracle::{self, Descriptor, Item};
 use crate::psd_layer_effects_oracle::{self as oracle, RecordStyle, StyleBody};
 use crate::psd_patterns_oracle::{read_table, PatternTable};
@@ -254,16 +258,16 @@ fn spoilt_records_read_the_same() {
 
 // ---------------------------------------------------------------- the comps --
 
-/// An oracle's tree as the core's own.
-fn live_tree(d: &Descriptor) -> trees::Descriptor {
-    trees::descriptor_read(&psd_descriptor_oracle::write(d))
-        .unwrap()
-        .0
-}
-
-/// What the oracle's tree reads back as, so both read one that held what only a writer has.
-fn read_back(d: &Descriptor) -> Descriptor {
-    psd_descriptor_oracle::read(&psd_descriptor_oracle::write(d)).unwrap()
+/// A record's comp settings of one entry, at a fill of so many percent and with the style `effects` when there is one.
+fn settings(fill: f64, effects: Option<&Descriptor>) -> Vec<u8> {
+    let setting = comps::Setting {
+        comps: vec![1],
+        enabled: true,
+        offset: None,
+        blend: Some((100.0, fill, trees::BlendMode::Normal)),
+        effects: effects.map(|d| d.items.clone()),
+    };
+    comps::write_shmd(1, (0.0, 0.0), vec![setting])
 }
 
 #[test]
@@ -288,16 +292,26 @@ fn a_comps_recorded_style_reads_the_same() {
             [0, 90, 12][round % 3],
             inputs::mode_of(round),
         );
-        let d = read_back(&Descriptor {
+        let d = Descriptor {
             class: b"null".to_vec(),
             items: reads.effects(),
-        });
+        };
         let held = random.below(10) != 0;
         let fill = FILLS[random.below(FILLS.len())];
         let colours = spaces.colours(&mut random, inputs::mode_of(round));
-        let tree = live_tree(&d);
-        let got = live::comp_style(held.then_some(&tree), fill, colours, &tables.live);
-        let want = oracle::comp_style(held.then_some(&d), fill, colours, &tables.oracle);
+        let body = settings(fill, held.then_some(&d));
+        let got = live::comp_chain(&body, colours, &tables.live);
+        let want = comps::chain(&body, |lefx, fill| {
+            oracle::comp_style(lefx, fill, colours, &tables.oracle)
+        });
+        if !fill.is_finite() {
+            // No such fill reaches a style.
+            assert_eq!(got.err(), want.err());
+            continue;
+        }
+        let only = "a chain of one state";
+        let got = got.unwrap().expect(only).remove(0).style;
+        let want = want.unwrap().expect(only).remove(0).style;
         met[match &got {
             Ok(None) => 0,
             Ok(Some(_)) => 1,
@@ -318,6 +332,45 @@ fn light(random: &mut Random) -> GlobalLight {
         angle: random.unit() * 360.0 - 180.0,
         altitude: random.unit() * 90.0,
     }
+}
+
+/// The settings a record of a style gets for a comp that recorded it too: its items where a layer comp holds them.
+fn same_setting(style: &LayerStyle, light: GlobalLight, colours: FxColours<'_>, note: &str) {
+    let json = Some(style.to_json());
+    let owner = Layered {
+        id: 1,
+        visible: true,
+        offset: (0, 0),
+        pixel: true,
+        opacity: 1.0,
+        blend: trees::BlendMode::Normal,
+        style: json.clone(),
+        baked: false,
+        stamped: false,
+    };
+    let comp = LayerComp {
+        name: "C".into(),
+        comment: String::new(),
+        captures: CompCaptures::default(),
+        entries: vec![LayerCompEntry {
+            layer_id: 1,
+            layer_name: String::new(),
+            visible: None,
+            offset: None,
+            appearance: Some(CompAppearance {
+                opacity: 0.5,
+                blend: 1,
+                style: json,
+            }),
+        }],
+    };
+    let (owners, comps) = ([Some(owner)], [comp]);
+    let (got, _) = stamped(&owners, &comps, light, colours);
+    let mut want = [Vec::new()];
+    stamp_records(&mut want, &owners, &comps, &|style| {
+        oracle::effect_items(style, Some(light), colours).ok()
+    });
+    assert_eq!(got[..], want, "{note}");
 }
 
 #[test]
@@ -343,24 +396,7 @@ fn styles_are_written_byte_for_byte_and_read_back() {
             live::effect_block_bytes(&style, light, colours),
             oracle::effect_block_bytes(&style, light, colours)
         );
-        let items = live::effect_items(&style, light, colours);
-        let wanted = oracle::effect_items(&style, Some(light), colours);
-        let body = |items| {
-            trees::descriptor_write(
-                &trees::Descriptor {
-                    class: b"null".to_vec(),
-                    items,
-                },
-                &[],
-            )
-        };
-        let wanted = wanted.map(|items| {
-            psd_descriptor_oracle::write(&Descriptor {
-                class: b"null".to_vec(),
-                items,
-            })
-        });
-        assert_eq!(items.map(body), wanted, "{}", note());
+        same_setting(&style, light, colours, &note());
         assert_eq!(
             live::knockout_blocks(&style),
             oracle::knockout_blocks(&style)

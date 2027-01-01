@@ -1,0 +1,86 @@
+// What a PSD's Background record is on the way out, ported from `core/src/psd_background.rs`, whose module doc has the mark, both ways. Which
+// layer is the Background, and what reaches it, are a document's to say, and there.
+namespace doctored.psd_background
+
+/// What the writer does with entry 0 (module doc), at its place in `core/src/psd_background.rs`.
+@derive(Copy)
+enum BottomExport {
+    /// An ordinary record, with nothing to say.
+    Ordinary
+    /// Photoshop's Background record.
+    Background
+    /// An ordinary record that D5 treats as the Background while a written
+    /// knockout reaches it: the preflight says so.
+    Unwritable
+}
+
+/// An entry's mark (`doc_background::BackgroundRole`).
+@derive(Copy, Eq)
+enum Role {
+    None
+    Background
+    Ordinary
+}
+
+/// Entry 0 as its document has it.
+@derive(Copy)
+struct Bottom {
+    /// D5 with the mark.
+    qualifies: bool
+    /// The applicable mark.
+    role: Role
+    /// Whether a WRITTEN knockout reaches it.
+    reached: bool
+    /// Whether it can be a Background record.
+    writable: bool
+}
+
+/// The one decision, at both depths.
+fn decide(of: Bottom) -> BottomExport {
+    if !of.qualifies || of.role == .Ordinary { return .Ordinary }
+    let wanted = of.role == .Background || of.reached
+    if wanted && of.writable { return .Background }
+    if of.reached { .Unwritable } else { .Ordinary }
+}
+
+/// Where in a record's blocks, known by their `keys`, the Background's `lspf` goes: in place of its own, or
+/// else before the `lclr`, Photoshop's order, or last.
+fn lspf_place(keys: [[u8; 4]]) -> (u64, bool) {
+    for i in 0..keys.len() {
+        if keys[i] == b"lspf" { return (i, true) }
+    }
+    for i in 0..keys.len() {
+        if keys[i] == b"lclr" { return (i, false) }
+    }
+    (keys.len(), false)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_background.rs`. A trap answers 0.
+
+/// `form` has a bit for each of: qualifying, a Background's mark, an ordinary entry's mark, reached and writable. `out` is the
+/// `BottomExport`'s place.
+@export("drb_background_decide")
+pub fn export_decide(form: u32, mut out: u32) -> i32 {
+    let made = decide(Bottom {
+        qualifies: form & 1 != 0,
+        role: if form & 2 != 0 { .Background } else if form & 4 != 0 { .Ordinary } else { .None },
+        reached: form & 8 != 0,
+        writable: form & 16 != 0,
+    })
+    out = match made {
+        .Ordinary => 0,
+        .Background => 1,
+        .Unwritable => 2,
+    }
+    1
+}
+
+/// `replaces` is whether the block there is the record's own `lspf`.
+@export("drb_background_lspf")
+pub fn export_lspf(keys: [[u8; 4]], mut place: u64, mut replaces: bool) -> i32 {
+    let made = lspf_place(keys)
+    place = made.0
+    replaces = made.1
+    1
+}

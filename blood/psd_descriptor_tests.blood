@@ -13,7 +13,7 @@ fn nested(levels: u64) -> Descriptor {
     Descriptor { class: id(b"null"), items: [entry(b"Root", held)] }
 }
 
-test "a descriptor is read as it was written, and told whole" {
+test "a descriptor is read as it was written" {
     let tree = Descriptor { class: id(b"null"), items: [
         entry(b"Opct", .Unit(b"#Prc", 12.5)),
         entry(b"comment", .Text("é\0🎨")),
@@ -28,10 +28,7 @@ test "a descriptor is read as it was written, and told whole" {
     let .Some(list) = back.list(b"list")? else { fail refused("no list") }
     assert list.len() == 2
     assert (try back.double(b"Opct")).is_err()
-    let told = Told.new()
-    told.descriptor(tree)
-    let at = start()
-    assert write(hear_descriptor(told.bytes, told.words, mut at)) == body
+    assert write(back) == body
 }
 
 test "nesting is refused past sixteen, and a version that is not" {

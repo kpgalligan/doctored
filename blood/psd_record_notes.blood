@@ -1,0 +1,366 @@
+// The PSD import report's per-record sentences, ported from `core/src/psd_record_notes.rs`, whose module doc has how a record is named and
+// how its sentences become one bullet. Here each sentence is worded, a label numbered, and each line's bullet found; the bullets are put
+// together there, where the names are, and so are the record codes.
+namespace doctored.psd_record_notes
+
+/// The appearance and omission ending shared by every omitted adjustment.
+const OMITTED_ADJUSTMENT: str = "layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance."
+
+/// The sentence opening a vector mask Doctored does not keep as a path.
+const VECTOR_MASK: str = "has a vector mask Doctored does not keep as a path (it starts from all pixels, holds a subpath of one anchor or an operation Doctored does not know, or the document's paths reach their anchor cap)"
+
+/// The form a carried fill's record arrived in (`psd_fill_layer::Form`), and
+/// what layered import does with its stored pixels.
+const FORM_CLAUSES: [str; 3] = [
+    " with no pixels",
+    " with its own pixels marked as a preview, which layered import discards and re-renders across the canvas from the fill's settings",
+    " with its own pixels not marked as a preview, which layered import discards and re-renders across the canvas from the fill's settings",
+]
+
+/// A carried style's effects by their titles, and the rest of what it carries.
+struct StyleNote {
+    titles: Vec<str>
+    /// The fill opacity, in percent.
+    fill: Option<f64>
+    /// The knockout and the interior flag, as `psd_layer_effects::knockout_clause` names them.
+    knockout: Option<str>
+    /// The Blend If channels, as `psd_layer_effects::channel_list` names them.
+    channels: Option<str>
+}
+
+/// What a fill is carried as.
+@derive(Copy, Eq)
+enum Carried {
+    Pattern
+    Gradient
+    Solid
+    /// A CMYK file's solid.
+    Ink
+}
+
+fn Carried.from_code(code: u64) -> Carried {
+    match code {
+        0 => .Pattern,
+        1 => .Gradient,
+        2 => .Solid,
+        _ => .Ink,
+    }
+}
+
+struct FillNote {
+    kind: str
+    form: u64
+    carried: Carried
+    /// Some colour of it is kept as a wide one.
+    wide: bool
+    /// The settings of a gradient the fill cannot hold (`psd_gradient_fill::GradientCarry::losses`).
+    losses: Vec<str>
+}
+
+/// One thing the report says about a record.
+enum Note {
+    /// A carried layer style.
+    Style(StyleNote)
+    /// A declined one.
+    StyleDeclined { reason: str }
+    /// A carried style the document cannot hold (`document` is "a 16-bit
+    /// document" and the like), discarded.
+    StyleRefused { document: str, reason: str }
+    /// A carried adjustment record.
+    Adjustment { kind: str }
+    /// A carried adjustment record the document cannot hold, omitted.
+    AdjustmentRefused { kind: str, document: str, reason: str }
+    /// An adjustment record whose body cannot be carried; `reason` reads after
+    /// "whose".
+    AdjustmentDeclined { kind: str, reason: str }
+    /// A pixel-less adjustment or fill record of a kind no importer carries.
+    UnknownRecord
+    /// A carried fill record.
+    Fill(FillNote)
+    /// A fill record whose body cannot be carried; `reason` reads after
+    /// "whose". A Pattern Fill is declined in any form; the others only
+    /// when pixel-less, since one with pixels imports as a raster.
+    FillDeclined { kind: str, pattern: bool, reason: str }
+    /// A carried fill record a document's layered import omits.
+    FillRefused { kind: str, document: str }
+    /// The record's mask, when the import draws it from a path.
+    MaskFromPath
+    MaskDropped { group: bool, reason: str }
+    /// An ordinary mask: whether the file rendered it from a vector mask, and whether its position is flagged relative.
+    Mask { group: bool, rendered: bool, relative: bool }
+}
+
+fn hear_texts(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Vec<str> {
+    let out: Vec<str> = []
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        out.push(doctored.psd_descriptor.hear_text(bytes, words, mut at))
+    }
+    out
+}
+
+fn hear_maybe(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Option<str> {
+    if !doctored.psd_descriptor.hear_flag(words, mut at) { return .None }
+    .Some(doctored.psd_descriptor.hear_text(bytes, words, mut at))
+}
+
+fn hear_style(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> StyleNote {
+    let titles = hear_texts(bytes, words, mut at)
+    let fill: Option<f64> = .None
+    if doctored.psd_descriptor.hear_flag(words, mut at) { fill = .Some(doctored.psd_descriptor.hear_number(words, mut at)) }
+    let knockout = hear_maybe(bytes, words, mut at)
+    StyleNote { titles, fill, knockout, channels: hear_maybe(bytes, words, mut at) }
+}
+
+fn hear_fill(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> FillNote {
+    let kind = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+    let form = doctored.psd_descriptor.hear_word(words, mut at)
+    let carried = Carried.from_code(doctored.psd_descriptor.hear_word(words, mut at))
+    let wide = doctored.psd_descriptor.hear_flag(words, mut at)
+    FillNote { kind, form, carried, wide, losses: hear_texts(bytes, words, mut at) }
+}
+
+/// The note the host told: which one, at its place here, and its fields in their order.
+fn hear_note(bytes: [u8], words: [u64]) -> Note {
+    let at = doctored.psd_descriptor.start()
+    let which = doctored.psd_descriptor.hear_word(words, mut at)
+    match which {
+        0 => .Style(hear_style(bytes, words, mut at)),
+        6 => .UnknownRecord,
+        7 => .Fill(hear_fill(bytes, words, mut at)),
+        10 => .MaskFromPath,
+        12 => {
+            let group = doctored.psd_descriptor.hear_flag(words, mut at)
+            let rendered = doctored.psd_descriptor.hear_flag(words, mut at)
+            .Mask { group, rendered, relative: doctored.psd_descriptor.hear_flag(words, mut at) }
+        }
+        _ => hear_worded(which, bytes, words, mut at),
+    }
+}
+
+/// A note that begins with a text.
+fn hear_worded(which: u64, bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Note {
+    let first = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+    match which {
+        1 => .StyleDeclined { reason: first },
+        2 => .StyleRefused { document: first, reason: doctored.psd_descriptor.hear_text(bytes, words, mut at) },
+        3 => .Adjustment { kind: first },
+        4 => {
+            let document = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+            .AdjustmentRefused { kind: first, document, reason: doctored.psd_descriptor.hear_text(bytes, words, mut at) }
+        }
+        5 => .AdjustmentDeclined { kind: first, reason: doctored.psd_descriptor.hear_text(bytes, words, mut at) },
+        8 => {
+            let reason = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+            .FillDeclined { kind: first, pattern: doctored.psd_descriptor.hear_flag(words, mut at), reason }
+        }
+        9 => .FillRefused { kind: first, document: doctored.psd_descriptor.hear_text(bytes, words, mut at) },
+        _ => .MaskDropped { group: doctored.psd_descriptor.hear_flag(words, mut at), reason: first },
+    }
+}
+
+/// What moving a record is called.
+fn noun(group: bool) -> str { if group { "group" } else { "layer" } }
+
+/// What a dropped mask is called on a record.
+fn mask_kind(group: bool) -> str { if group { "raster mask record/channel" } else { "raster mask channel" } }
+
+/// Where the sentences go, each as it is made.
+@derive(Copy)
+struct Lines {
+    losses: u64
+    observations: u64
+}
+
+fn Lines.loss(lines: Lines, move predicate: str) needs { doctored.source.Source } { doctored.psd_paths.say(lines.losses, predicate) }
+
+fn Lines.observation(lines: Lines, move predicate: str) needs { doctored.source.Source } {
+    doctored.psd_paths.say(lines.observations, predicate)
+}
+
+/// Words one of a record's notes.
+fn word(note: Note, lines: Lines) needs { doctored.source.Source } {
+    match note {
+        .Style(carried) => style(carried, lines),
+        .StyleDeclined { reason } => {
+            lines.loss("has Photoshop layer effects whose $reason; layered import discards them without applying them.")
+        }
+        .StyleRefused { document, reason } => {
+            lines.loss("has Photoshop layer effects that $document cannot carry ($reason); they are discarded.")
+        }
+        .Adjustment { kind } => {
+            lines.observation("is a Photoshop $kind adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.")
+        }
+        .AdjustmentRefused { kind, document, reason } => {
+            lines.loss("is a Photoshop $kind adjustment layer that $document cannot hold ($reason); $OMITTED_ADJUSTMENT")
+        }
+        .AdjustmentDeclined { kind, reason } => {
+            lines.loss("is a Photoshop $kind adjustment layer with no pixels whose $reason; $OMITTED_ADJUSTMENT")
+        }
+        .UnknownRecord => {
+            lines.loss("is a Photoshop adjustment or fill layer of a kind Doctored does not import, with no pixels; $OMITTED_ADJUSTMENT")
+        }
+        .Fill(fill) => carried_fill(fill, lines),
+        .FillDeclined { kind, pattern, reason } => {
+            let form = if pattern { "" } else { " with no pixels" }
+            lines.loss("is a Photoshop $kind layer$form whose $reason; layered import omits it and its mask. The stored composite keeps the saved appearance.")
+        }
+        .FillRefused { kind, document } => {
+            lines.loss("is a Photoshop $kind layer; $document's layered import omits fill layers and their masks. The stored composite keeps the saved appearance.")
+        }
+        .MaskFromPath => lines.loss("$VECTOR_MASK; it is imported as a raster mask drawn from its path."),
+        .MaskDropped { group, reason } => {
+            lines.loss("has a ${mask_kind(group)} or advanced mask metadata; layered import drops it: $reason.")
+        }
+        .Mask { group, rendered, relative } => {
+            if rendered {
+                lines.loss("$VECTOR_MASK; the mask the file rendered from it is imported as a raster mask.")
+            }
+            let kept = if relative {
+                "keeps its mask at the position the file stores, with its enabled state and the value outside its edges; the file's flag marking that position as relative to the layer is not applied."
+            } else {
+                "keeps its mask, with its position, enabled state and the value outside its edges."
+            }
+            lines.observation("$kept The mask comes in unlinked, so moving the ${noun(group)} does not move it.")
+        }
+    }
+}
+
+/// A carried layer style. The marker sentences are unchanged and
+/// still carry whatever this style did not (`FeatureMarkers.carry_style`).
+fn style(carried: StyleNote, lines: Lines) needs { doctored.source.Source } {
+    let what = std.text.join(carried.titles, ", ")
+    if carried.fill is .Some(percent) {
+        if !what.is_empty() { what.push(", ") }
+        what.push("fill opacity ${std.text.fmt_f64_fixed_ties_even(percent, 0)} %")
+    }
+    // The two blending-options keys, named in the same clause list
+    // and before Blend If, which stays the sentence's last clause.
+    if carried.knockout is .Some(clause) {
+        if !what.is_empty() { what.push(", ") }
+        what.push(clause)
+    }
+    if carried.channels is .Some(channels) {
+        if !what.is_empty() { what.push(" and ") }
+        what.push("Blend If ranges on $channels")
+    }
+    lines.observation("has Photoshop layer effects ($what); layered import carries them as a Doctored layer style. Effect parameters are mapped onto Doctored's own renderer and settings it does not model (the glows' technique) are ignored, so its appearance can differ from Photoshop's.")
+}
+
+/// A carried Pattern, Solid Color or Gradient Fill: its observation, and one
+/// loss per gradient setting the fill cannot hold.
+fn carried_fill(fill: FillNote, lines: Lines) needs { doctored.source.Source } {
+    let kind = fill.kind.clone()
+    let form = FORM_CLAUSES[fill.form]
+    let head = "is a Photoshop $kind layer$form; layered import carries it as a Doctored"
+    match fill.carried {
+        .Pattern => {
+            lines.observation("$head pattern fill layer with its tile, Scale, Angle, Link with layer, phase, mask, opacity, blend mode and clipping.")
+        }
+        .Gradient => {
+            let wide = if fill.wide { " Its stop colours are kept as wide colours." } else { "" }
+            lines.observation("$head gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping.$wide")
+        }
+        .Solid | .Ink => {
+            let wide = if fill.wide { " Its colour lies outside sRGB and is kept as a wide colour." } else { "" }
+            lines.observation("$head solid color fill layer with its colour, mask, opacity, blend mode and clipping.$wide")
+        }
+    }
+    for fragment in fill.losses {
+        lines.loss("is a Photoshop $kind layer whose $fragment; layered import carries the fill without it, so its appearance can differ from Photoshop's.")
+    }
+}
+
+// -------------------------------------------------------- labels and bullets --
+
+/// A name's place among those of its records' kind that share it, counted from 1 from the top, and how many do.
+@repr(C) @derive(Copy)
+pub struct Shared {
+    pub place: u64
+    pub total: u64
+}
+
+fn name_at(names: [u8], ends: [u64], i: u64) -> [u8] from { names } { names[(if i == 0 { 0 } else { ends[i - 1] })..ends[i]] }
+
+/// For each of the names (one kind of record, top-first), which end in `names` where `ends` says, how it shares it.
+fn numbered(names: [u8], ends: [u64], mut out: [Shared]) {
+    // In the order of the names' bytes, equal ones from the top: a file's names key no `Map` (`xmp_rdf.Names`).
+    let order: Vec<u32> = Vec.with_capacity(ends.len())
+    for i in 0..ends.len() { order.push(i.to_u32()) }
+    order.sort_by({ a, b => std.slice.cmp(name_at(names, ends, a.to_u64()), name_at(names, ends, b.to_u64())) })
+    let from: u64 = 0
+    while from < order.len() {
+        let to = from + 1
+        let name = name_at(names, ends, order[from].to_u64())
+        while to < order.len() && doctored.tiff_layers.same(name, name_at(names, ends, order[to].to_u64())) { to += 1 }
+        for k in from..to { out[order[k].to_u64()] = Shared { place: k - from + 1, total: to - from } }
+        from = to
+    }
+}
+
+/// A record's label: its name quoted, and, when another record of the
+/// kind shares it, followed by `(n of m from the top)`.
+fn label(name: str, group: bool, shared: Shared) -> str {
+    let quoted = if group { "The group “$name”" } else { "“$name”" }
+    if shared.total < 2 { return quoted }
+    "$quoted (${shared.place} of ${shared.total} from the top)"
+}
+
+/// The line of a file's own sentence, which is a bullet by itself.
+const FILE: u64 = 0
+
+/// Which bullet each line goes to, counted from 0: a record's lines all to one, at the place of its first. A
+/// record is known by its number, which is not `FILE`.
+fn bullets(records: [u64], mut out: [u64]) {
+    // In the records' order, each one's lines in theirs: the first of them makes the bullet.
+    let order: Vec<u32> = Vec.with_capacity(records.len())
+    for i in 0..records.len() { order.push(i.to_u32()) }
+    order.sort_by({ a, b => records[a.to_u64()].cmp(records[b.to_u64()]) })
+    // First, for each line, the line that makes its bullet.
+    for k in 0..order.len() {
+        let line = order[k].to_u64()
+        let joins = k > 0 && records[line] != FILE && records[order[k - 1].to_u64()] == records[line]
+        out[line] = if joins { out[order[k - 1].to_u64()] } else { line }
+    }
+    // Then that line's place among those that make one, which comes before every line that joins it.
+    let made: u64 = 0
+    for line in 0..out.len() {
+        if out[line] == line {
+            out[line] = made
+            made += 1
+        } else {
+            out[line] = out[out[line]]
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_record_notes.rs`. A trap answers 0.
+
+/// One note of a record, told as `hear_note` hears it. Each list takes a text at a time.
+@export("drb_record_note")
+pub fn export_note(bytes: [u8], words: [u64], losses: u64, observations: u64) -> i32
+    needs { doctored.source.Source }
+{
+    word(hear_note(bytes, words), Lines { losses, observations })
+    1
+}
+
+/// `out` has one for each name.
+@export("drb_record_names")
+pub fn export_names(names: [u8], ends: [u64], mut out: [Shared]) -> i32 {
+    numbered(names, ends, mut out)
+    1
+}
+
+/// `shared` is one.
+@export("drb_record_label")
+pub fn export_label(name: [u8], group: bool, shared: [Shared], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, label(std.text.from_utf8_lossy(name), group, shared[0]))
+}
+
+/// `out` has one for each line.
+@export("drb_record_bullets")
+pub fn export_bullets(records: [u64], mut out: [u64]) -> i32 {
+    bullets(records, mut out)
+    1
+}

@@ -325,20 +325,19 @@ fn decode(
     }
     told.words.push(knockout)
     told.flag(interior)
-    effects_told(mut told, effects, mode, pattern)?
+    told.flag(effects.is_some())
+    if effects is .Some(d) { effects_told(mut told, d, mode, pattern)? }
     told
 }
 
-/// An effects descriptor told, freed: whether there is one, its effects, and its scale: none, one, or why it does not read, which
+/// An effects descriptor told: its effects, and its scale: none, one, or why it does not read, which
 /// waits until the effects have parsed.
 fn effects_told(
     mut told: doctored.psd_descriptor.Told,
-    move effects: Option<doctored.psd_descriptor.Descriptor>,
+    d: doctored.psd_descriptor.Descriptor,
     mode: doctored.psd_layer_effects_fx.ColourMode,
     pattern: doctored.psd_pattern_fill.PatternContext,
 ) fails { doctored.refusal.Refused } {
-    told.flag(effects.is_some())
-    let .Some(d) = effects else { return }
     if d.bool(b"masterFXSwitch")? == .Some(false) { fail refused(SWITCHED_OFF) }
     let none: Vec<Dropped> = []
     doctored.psd_style_settings.tell_value(mut told, .List(read_effect_list(d, mode, pattern, false, mut none)?))
@@ -355,23 +354,23 @@ fn effects_told(
     }
 }
 
-/// A layer comp's recorded style (`psd_comp_records.chain`): its `Lefx`, if it has one, through the same codec as a record's own, told
-/// as `effects_told` tells one. A `Lefx` whose `masterFXSwitch` is off is no style (the
+/// A layer comp's recorded style (`psd_comp_records.chain`): its `Lefx` through the same codec as a record's own, told
+/// as `effects_told` tells one after whether it is one. A `Lefx` whose `masterFXSwitch` is off is no style (the
 /// comp writer's form for one).
-fn comp_style(
-    move effects: Option<doctored.psd_descriptor.Descriptor>,
+pub fn comp_style(
+    effects: doctored.psd_descriptor.Descriptor,
     mode: doctored.psd_layer_effects_fx.ColourMode,
     pattern: doctored.psd_pattern_fill.PatternContext,
 ) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
     let told = doctored.psd_descriptor.Told.new()
-    let off = false
-    if effects is .Some(d) { off = (try d.bool(b"masterFXSwitch")) is .Ok(.Some(false)) }
-    effects_told(mut told, if off { .None } else { effects }, mode, pattern)?
+    let off = (try effects.bool(b"masterFXSwitch")) is .Ok(.Some(false))
+    told.flag(!off)
+    if !off { effects_told(mut told, effects, mode, pattern)? }
     told
 }
 
 /// A recorded fill percent as a fill opacity, or `None` for the 100 % default.
-fn comp_fill(percent: f64) -> Option<f32> {
+pub fn comp_fill(percent: f64) -> Option<f32> {
     let fill = (percent / 100.0).to_f32()
     if (fill - 1.0f32).abs() > std.f32.EPSILON { .Some(fill) } else { .None }
 }
@@ -574,36 +573,6 @@ fn record_style(
     RecordStyle { effects, stacked, fill, knockout, interior, ranges }
 }
 
-/// A comp's style, its `Lefx` told after whether it has one, at a recorded fill: `opacity` is its fill opacity when `filled`.
-@export("drb_style_comp")
-pub fn export_comp(
-    bytes: [u8],
-    words: [u64],
-    fill_percent: f64,
-    mode: u32,
-    table: [u8],
-    places: [u64],
-    mut opacity: f32,
-    mut filled: bool,
-    context: u64,
-    refusal: u64,
-) -> i32 needs { doctored.source.Source } {
-    let fill = comp_fill(fill_percent)
-    filled = fill.is_some()
-    opacity = fill ?? 1.0
-    let at = doctored.psd_descriptor.start()
-    let effects: Option<doctored.psd_descriptor.Descriptor> = .None
-    if doctored.psd_descriptor.hear_flag(words, mut at) {
-        effects = .Some(doctored.psd_descriptor.hear_descriptor(bytes, words, mut at))
-    }
-    let pattern = doctored.psd_pattern_fill.context(table, places, .None, 0, 0)
-    try {
-        comp_style(effects, doctored.psd_layer_effects_fx.ColourMode.from_code(mode), pattern)?.handed(context)
-    } catch {
-        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
-    }
-}
-
 /// Whether each of a style's enabled effects, by its kind and its size, can be written: a refusal says why the first that cannot is not.
 @export("drb_effects_bake")
 pub fn export_bake(kinds: [u32], sizes: [f32], refusal: u64) -> i32 needs { doctored.source.Source } {
@@ -624,22 +593,6 @@ pub fn export_block(bytes: [u8], words: [u64], mut stacked: bool, context: u64, 
     stacked = is_stacked(effects)
     try {
         doctored.refusal.bytes_handed(context, framed_body(effect_items(effects)?))
-    } catch {
-        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
-    }
-}
-
-/// `effect_items` as items, for the layer comps' writer, whose records are Rust's until they are ported (`psd_comps`).
-@export("drb_effect_items")
-pub fn export_items(bytes: [u8], words: [u64], context: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
-{
-    let at = doctored.psd_descriptor.start()
-    let effects = doctored.psd_style_records.hear_effects(bytes, words, mut at)
-    try {
-        let told = doctored.psd_descriptor.Told.new()
-        told.entries(effect_items(effects)?)
-        told.handed(context)
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }

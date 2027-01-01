@@ -65,7 +65,7 @@ pub struct ChannelHead {
 }
 
 /// Why a mask is not kept, as the report says it. A dropped mask is known by its place here.
-const LOSSES: [str; 9] = [
+const LOSSES: [str; 10] = [
     "a real user mask (-3) without its extended mask metadata is unsupported",
     "mask metadata and ordinary -2 channel are not both present",
     "vector, real-user (-3), or advanced mask behavior is unsupported",
@@ -75,6 +75,7 @@ const LOSSES: [str; 9] = [
     "mask outside default is not 0 or 255",
     "empty mask rectangle with outside default 0 would hide the whole layer",
     "mask compression is unsupported; only Raw, RLE and ZIP are imported",
+    "the masked folder is dissolved beyond the 10-level nesting limit",
 ]
 const NO_REAL_BODY: u64 = 0
 const NOT_BOTH: u64 = 1
@@ -85,6 +86,7 @@ const FLAGS: u64 = 5
 const OUTSIDE: u64 = 6
 const HIDES_ALL: u64 = 7
 const COMPRESSION: u64 = 8
+const DISSOLVED: u64 = 9
 
 /// The place of the first channel of `kind`.
 fn first(channels: [ChannelHead], kind: i32) -> Option<u64> {
@@ -257,16 +259,25 @@ pub struct Classified {
     pub channel: u64
 }
 
-@export("drb_mask_classify")
-pub fn export_classify(
-    body: [u8],
-    channels: [ChannelHead],
-    advanced: bool,
-    role: u32,
-    mut out: Classified,
-) -> i32 {
-    out = Classified { state: 0, loss: 0, bounds: [0, 0, 0, 0], outside: 0, flags: 0, channel: 0 }
-    match classify(body, channels, advanced, VectorMaskRole.from_code(role)) {
+/// What a record without a mask has.
+pub fn nothing() -> Classified {
+    Classified { state: 0, loss: 0, bounds: [0, 0, 0, 0], outside: 0, flags: 0, channel: 0 }
+}
+
+/// A folder's mask that goes with its row, nested too deep for a group of its own (`psd_group_records`).
+pub fn dissolved() -> Classified {
+    let out = nothing()
+    out.state = 1
+    out.loss = DISSOLVED.to_u32()
+    out
+}
+
+pub fn Classified.is_present(c: Classified) -> bool { c.state != 0 }
+
+/// `classify`'s answer as one record.
+pub fn classified(body: [u8], channels: [ChannelHead], advanced: bool, role: VectorMaskRole) -> Classified {
+    let out = nothing()
+    match classify(body, channels, advanced, role) {
         .Absent => {}
         .Dropped(loss) => {
             out.state = 1
@@ -283,6 +294,18 @@ pub fn export_classify(
         }
         .FromPath => { out.state = 3 }
     }
+    out
+}
+
+@export("drb_mask_classify")
+pub fn export_classify(
+    body: [u8],
+    channels: [ChannelHead],
+    advanced: bool,
+    role: u32,
+    mut out: Classified,
+) -> i32 {
+    out = classified(body, channels, advanced, VectorMaskRole.from_code(role))
     1
 }
 

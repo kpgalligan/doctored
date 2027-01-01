@@ -28,7 +28,10 @@
 //! cannot be a Background record (a transparent pixel, a mask, a
 //! description) is written as an ordinary layer with the preflight's
 //! sentence, because Photoshop then punches through to transparency.
+//!
+//! The decision, and where in a record the Background's locks go, are `blood/psd_background.blood`'s.
 
+use crate::blood;
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_background::BackgroundRole;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
@@ -71,20 +74,23 @@ pub(crate) enum BottomExport {
 /// The one decision, at both depths. `qualifies` is D5 with the mark,
 /// `role` the applicable mark, `reached` whether a WRITTEN knockout reaches
 /// the bottom and `writable` whether entry 0 can be a Background record.
-fn decide(
+pub(crate) fn decide(
     qualifies: bool,
     role: Option<BackgroundRole>,
     reached: bool,
     writable: bool,
 ) -> BottomExport {
-    if !qualifies || role == Some(BackgroundRole::Ordinary) {
-        return BottomExport::Ordinary;
-    }
-    let wanted = role == Some(BackgroundRole::Background) || reached;
-    match (wanted && writable, reached) {
-        (true, _) => BottomExport::Background,
-        (false, true) => BottomExport::Unwritable,
-        (false, false) => BottomExport::Ordinary,
+    let form = u32::from(qualifies)
+        | u32::from(role == Some(BackgroundRole::Background)) << 1
+        | u32::from(role == Some(BackgroundRole::Ordinary)) << 2
+        | u32::from(reached) << 3
+        | u32::from(writable) << 4;
+    let mut made = 0;
+    blood::background_decide(form, &mut made);
+    match made {
+        1 => BottomExport::Background,
+        2 => BottomExport::Unwritable,
+        _ => BottomExport::Ordinary,
     }
 }
 
@@ -94,17 +100,13 @@ pub(crate) fn shape_record(record: &mut Record, locks: u32) {
     record.channels.retain(|(id, _)| *id != -1);
     record.flags |= 0x01;
     let lspf = (*b"lspf", crate::psd_locks::background_body(locks).to_vec());
-    match record.blocks.iter().position(|(key, _)| key == b"lspf") {
-        Some(at) => record.blocks[at] = lspf,
-        None => {
-            // Photoshop's order: `lspf` immediately before `lclr`.
-            let at = record
-                .blocks
-                .iter()
-                .position(|(key, _)| key == b"lclr")
-                .unwrap_or(record.blocks.len());
-            record.blocks.insert(at, lspf);
-        }
+    let keys: Vec<[u8; 4]> = record.blocks.iter().map(|(key, _)| *key).collect();
+    let (mut at, mut replaces) = (0, false);
+    blood::background_lspf(&keys, &mut at, &mut replaces);
+    if replaces {
+        record.blocks[at] = lspf;
+    } else {
+        record.blocks.insert(at, lspf);
     }
     // Photoshop's name source, right after `luni`.
     record.blocks.insert(0, (*b"lnsr", b"bgnd".to_vec()));

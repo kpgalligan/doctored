@@ -26,13 +26,17 @@
 //! [`MERGED_TRANSPARENCY`] is the RGB, Gray and Lab reports' saved-composite
 //! note, worded here once; each report adds it only when the decoded merged
 //! alpha holds a sample below full.
-
-use std::collections::HashMap;
+//!
+//! Each sentence, a label's number and each line's bullet are `blood/psd_record_notes.blood`'s. The bullets are put together here, where the
+//! names are, so that no second copy of them is held, and the record codes are `serde_json`'s.
 
 use serde_json::{json, Map, Value};
 
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::psd_adjustment::{AdjustmentBody, Carried};
-use crate::psd_fill_layer::{kind_of, CarriedFill, FillKind, Form};
+use crate::psd_descriptor::Told;
+use crate::psd_fill_layer::{kind_of, CarriedFill, FillKind};
 use crate::psd_group_records::GroupRecords;
 use crate::psd_layer_effects::{channel_list, effect_title, knockout_clause, StyleBody};
 use crate::psd_layer_records::Psd;
@@ -52,20 +56,16 @@ pub(crate) enum Record {
 }
 
 impl Record {
-    /// What moving the record is called.
-    fn noun(self) -> &'static str {
+    /// Its number among the lines' (`psd_record_notes.bullets`), which is not 0: that is a file's own sentence.
+    fn number(self) -> u64 {
         match self {
-            Record::Layer(_) => "layer",
-            Record::Group(_) => "group",
+            Record::Layer(index) => 2 * index as u64 + 2,
+            Record::Group(id) => 2 * u64::from(id) + 1,
         }
     }
 
-    /// What a dropped mask is called on this record.
-    fn mask_kind(self) -> &'static str {
-        match self {
-            Record::Layer(_) => "raster mask channel",
-            Record::Group(_) => "raster mask record/channel",
-        }
+    fn is_group(self) -> bool {
+        matches!(self, Record::Group(_))
     }
 }
 
@@ -130,13 +130,8 @@ impl Labels {
         ids.sort_unstable();
         let groups: Vec<&str> = ids.iter().map(|id| psd.groups()[id].name()).collect();
         Self {
-            layers: numbered(&layers, |name| format!("\u{201c}{name}\u{201d}")),
-            groups: ids
-                .into_iter()
-                .zip(numbered(&groups, |name| {
-                    format!("The group \u{201c}{name}\u{201d}")
-                }))
-                .collect(),
+            layers: numbered(&layers, false),
+            groups: ids.into_iter().zip(numbered(&groups, true)).collect(),
         }
     }
 
@@ -153,49 +148,57 @@ impl Labels {
     }
 
     fn join(&self, lines: Vec<Line>) -> Vec<String> {
-        let mut out = Vec::with_capacity(lines.len());
-        let mut at: HashMap<Record, usize> = HashMap::new();
-        for line in lines {
+        let number = |line: &Line| match line {
+            Line::File(_) => 0,
+            Line::Record(record, _) => record.number(),
+        };
+        let records: Vec<u64> = lines.iter().map(number).collect();
+        let mut places = vec![0; lines.len()];
+        blood::record_bullets(&records, &mut places);
+        let mut out: Vec<String> = Vec::with_capacity(lines.len());
+        for (line, place) in lines.into_iter().zip(places) {
             match line {
                 Line::File(sentence) => out.push(sentence),
-                Line::Record(record, predicate) => match at.get(&record) {
-                    Some(&index) => {
-                        let bullet: &mut String = &mut out[index];
-                        bullet.push_str(" It ");
-                        bullet.push_str(&predicate);
-                    }
-                    None => {
-                        at.insert(record, out.len());
-                        out.push(format!("{} {predicate}", self.get(record)));
-                    }
-                },
+                Line::Record(_, predicate) if place < out.len() => {
+                    let bullet = &mut out[place];
+                    bullet.push_str(" It ");
+                    bullet.push_str(&predicate);
+                }
+                Line::Record(record, predicate) => {
+                    out.push(format!("{} {predicate}", self.get(record)));
+                }
             }
         }
         out
     }
 }
 
-/// `names` (one kind of record, top-first) quoted by `quote`, a name that
+/// How a name is shared by records of its kind, as Blood counts them (`psd_record_notes.Shared`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Shared {
+    place: u64,
+    total: u64,
+}
+
+/// The labels of `names` (one kind of record, top-first), a name that
 /// another record of the kind shares followed by `(n of m from the top)`.
-fn numbered(names: &[&str], quote: impl Fn(&str) -> String) -> Vec<String> {
-    let mut totals: HashMap<&str, usize> = HashMap::new();
-    for name in names {
-        *totals.entry(name).or_default() += 1;
+fn numbered(names: &[&str], group: bool) -> Vec<String> {
+    let mut shared = vec![Shared::default(); names.len()];
+    {
+        let bytes = names.concat();
+        let end = |end: &mut usize, name: &&str| {
+            *end += name.len();
+            Some(*end)
+        };
+        let ends: Vec<usize> = names.iter().scan(0, end).collect();
+        blood::record_names(bytes.as_bytes(), &ends, &mut shared);
     }
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    names
-        .iter()
-        .map(|name| {
-            let label = quote(name);
-            let total = totals[name];
-            if total < 2 {
-                return label;
-            }
-            let n = seen.entry(name).or_default();
-            *n += 1;
-            format!("{label} ({n} of {total} from the top)")
-        })
-        .collect()
+    let label = |(name, shared): (&&str, &Shared)| {
+        let shared = std::slice::from_ref(shared);
+        Lists::text(|context| blood::record_label(name.as_bytes(), group, shared, context))
+    };
+    names.iter().zip(&shared).map(label).collect()
 }
 
 /// The name `record` is given in the report (module doc), for a sentence
@@ -236,220 +239,114 @@ pub(crate) enum Note<'a> {
     Mask(MaskRecord<'a>),
 }
 
-/// The appearance and omission ending shared by every omitted adjustment.
-const OMITTED_ADJUSTMENT: &str = "layered import omits it and its mask, so the layers beneath it appear without that adjustment. The stored composite keeps the saved appearance.";
-
-/// The sentence opening a vector mask Doctored does not keep as a path.
-const VECTOR_MASK: &str = "has a vector mask Doctored does not keep as a path (it starts from all pixels, holds a subpath of one anchor or an operation Doctored does not know, or the document's paths reach their anchor cap)";
-
 /// Words ONE record's notes, in order, into the report's two lists.
 pub(crate) fn word(record: Record, notes: &[Note<'_>], lines: &mut ReportLines) {
+    let (mut losses, mut observations) = (Vec::new(), Vec::new());
     for note in notes {
-        match note {
-            Note::Style(body) => style(record, body, lines),
-            Note::StyleRefused { document, reason } => lines.loss(
-                record,
-                format!(
-                    "has Photoshop layer effects that {document} cannot carry ({reason}); they are discarded."
-                ),
-            ),
-            Note::Adjustment(carried) => lines.observation(
-                record,
-                format!(
-                    "is a Photoshop {} adjustment layer; layered import carries it as a Doctored adjustment layer with its mask, opacity, blend mode and clipping. Its parameters are mapped onto Doctored's own arithmetic, so its appearance can differ from Photoshop's.",
-                    carried.kind
-                ),
-            ),
-            Note::AdjustmentRefused {
-                kind,
-                document,
-                reason,
-            } => lines.loss(
-                record,
-                format!(
-                    "is a Photoshop {kind} adjustment layer that {document} cannot hold ({reason}); {OMITTED_ADJUSTMENT}"
-                ),
-            ),
-            Note::AdjustmentDeclined { kind, reason } => lines.loss(
-                record,
-                format!(
-                    "is a Photoshop {kind} adjustment layer with no pixels whose {reason}; {OMITTED_ADJUSTMENT}"
-                ),
-            ),
-            Note::UnknownRecord => lines.loss(
-                record,
-                format!(
-                    "is a Photoshop adjustment or fill layer of a kind Doctored does not import, with no pixels; {OMITTED_ADJUSTMENT}"
-                ),
-            ),
-            Note::Fill(fill) => carried_fill(record, fill, lines),
-            Note::FillDeclined { key, reason } => {
-                // A Pattern Fill is declined in any form; the others only
-                // when pixel-less, since one with pixels imports as a raster.
-                let form = if *key == crate::psd_fill_layer::KEY {
-                    ""
-                } else {
-                    " with no pixels"
-                };
-                lines.loss(
-                    record,
-                    format!(
-                        "is a Photoshop {} layer{form} whose {reason}; layered import omits it and its mask. The stored composite keeps the saved appearance.",
-                        kind_of(*key)
-                    ),
-                );
-            }
-            Note::FillRefused { kind, document } => lines.loss(
-                record,
-                format!(
-                    "is a Photoshop {kind} layer; {document}'s layered import omits fill layers and their masks. The stored composite keeps the saved appearance."
-                ),
-            ),
-            Note::Mask(mask) => self::mask(record, *mask, lines),
-        }
+        let Some(told) = told(record, note) else {
+            continue;
+        };
+        Lists::each_text(&mut losses, |losses| {
+            Lists::each_text(&mut observations, |observations| {
+                blood::record_note(&told.bytes, &told.words, losses, observations)
+            })
+        });
+    }
+    for predicate in losses {
+        lines.loss(record, predicate);
+    }
+    for predicate in observations {
+        lines.observation(record, predicate);
     }
 }
 
-/// A carried or declined layer style. The marker sentences are unchanged and
-/// still carry whatever this style did not (`FeatureMarkers::carry_style`).
-fn style(record: Record, body: &StyleBody, lines: &mut ReportLines) {
-    match body {
-        StyleBody::Absent => {}
-        StyleBody::Carried(carried) => {
-            let mut what = carried
-                .effects
-                .iter()
-                .map(|name| effect_title(name))
-                .collect::<Vec<_>>()
-                .join(", ");
+/// A note of `record`'s as `psd_record_notes.hear_note` hears it, or `None` for one with nothing to say.
+fn told(record: Record, note: &Note<'_>) -> Option<Told> {
+    let mut told = Told::default();
+    let texts = |which: u64, texts: &[&str]| {
+        let mut told = Told::default();
+        told.words.push(which);
+        for text in texts {
+            told.piece(text.as_bytes());
+        }
+        told
+    };
+    Some(match note {
+        Note::Style(StyleBody::Absent) | Note::Mask(MaskRecord::Absent) => return None,
+        Note::Style(StyleBody::Carried(carried)) => {
+            told.words.extend([0, carried.effects.len() as u64]);
+            for name in &carried.effects {
+                told.piece(effect_title(name).as_bytes());
+            }
+            told.flag(carried.fill);
             if carried.fill {
-                if !what.is_empty() {
-                    what.push_str(", ");
-                }
-                what.push_str(&format!(
-                    "fill opacity {:.0} %",
-                    carried.style.fill_opacity * 100.0
-                ));
+                told.number(f64::from(carried.style.fill_opacity * 100.0));
             }
-            // The two blending-options keys, named in the same clause list
-            // and before Blend If, which stays the sentence's last clause.
-            if let Some(clause) = knockout_clause(
-                if carried.knockout {
-                    carried.style.knockout
-                } else {
-                    crate::style::Knockout::None
-                },
-                carried.interior,
-            ) {
-                if !what.is_empty() {
-                    what.push_str(", ");
-                }
-                what.push_str(&clause);
-            }
-            if let Some(blend_if) = carried.style.blend_if.filter(|_| carried.ranges) {
-                if !what.is_empty() {
-                    what.push_str(" and ");
-                }
-                let channels: Vec<_> = blend_if.ranges().map(|r| r.channel).collect();
-                what.push_str(&format!("Blend If ranges on {}", channel_list(&channels)));
-            }
-            lines.observation(record, format!("has Photoshop layer effects ({what}); layered import carries them as a Doctored layer style. Effect parameters are mapped onto Doctored's own renderer and settings it does not model (the glows' technique) are ignored, so its appearance can differ from Photoshop's."));
-        }
-        StyleBody::Declined { reason } => lines.loss(
-            record,
-            format!(
-                "has Photoshop layer effects whose {reason}; layered import discards them without applying them."
-            ),
-        ),
-    }
-}
-
-/// The form a carried fill's record arrived in (`psd_fill_layer::Form`), and
-/// what layered import does with its stored pixels.
-fn form_clause(form: Form) -> &'static str {
-    match form {
-        Form::PixelLess => " with no pixels",
-        Form::Irrelevant => " with its own pixels marked as a preview, which layered import discards and re-renders across the canvas from the fill's settings",
-        Form::Unflagged => " with its own pixels not marked as a preview, which layered import discards and re-renders across the canvas from the fill's settings",
-    }
-}
-
-/// A carried Pattern, Solid Color or Gradient Fill: its observation, and one
-/// loss per gradient setting the fill cannot hold
-/// (`psd_gradient_fill::GradientCarry::losses`).
-fn carried_fill(record: Record, fill: &CarriedFill, lines: &mut ReportLines) {
-    let kind = fill.kind_name();
-    let form = form_clause(fill.form);
-    lines.observation(record, match &fill.kind {
-        FillKind::Pattern { .. } => format!(
-            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored pattern fill layer with its tile, Scale, Angle, Link with layer, phase, mask, opacity, blend mode and clipping."
-        ),
-        FillKind::Gradient(carry) => format!(
-            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored gradient fill layer with its stops, style, angle, scale, reverse, mask, opacity, blend mode and clipping.{}",
-            if carry.linear.is_some() {
-                " Its stop colours are kept as wide colours."
+            let knockout = if carried.knockout {
+                carried.style.knockout
             } else {
-                ""
-            }
-        ),
-        FillKind::Solid { linear, .. } => format!(
-            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping.{}",
-            if linear.is_some() {
-                " Its colour lies outside sRGB and is kept as a wide colour."
-            } else {
-                ""
-            }
-        ),
-        FillKind::SolidInk { .. } => format!(
-            "is a Photoshop {kind} layer{form}; layered import carries it as a Doctored solid color fill layer with its colour, mask, opacity, blend mode and clipping."
-        ),
-    });
-    if let FillKind::Gradient(carry) = &fill.kind {
-        for fragment in &carry.losses {
-            lines.loss(record, format!("is a Photoshop {kind} layer whose {fragment}; layered import carries the fill without it, so its appearance can differ from Photoshop's."));
-        }
-    }
-}
-
-/// The record's mask: nothing when it has none, a loss when it is dropped or
-/// drawn from a path, else what an ordinary mask keeps.
-fn mask(record: Record, body: MaskRecord<'_>, lines: &mut ReportLines) {
-    match body {
-        MaskRecord::Absent => {}
-        MaskRecord::FromPath => lines.loss(
-            record,
-            format!("{VECTOR_MASK}; it is imported as a raster mask drawn from its path."),
-        ),
-        MaskRecord::Dropped(reason) => lines.loss(
-            record,
-            format!(
-                "has a {} or advanced mask metadata; layered import drops it: {reason}.",
-                record.mask_kind()
-            ),
-        ),
-        MaskRecord::Ordinary(mask) => {
-            if mask.rendered() {
-                lines.loss(
-                    record,
-                    format!(
-                        "{VECTOR_MASK}; the mask the file rendered from it is imported as a raster mask."
-                    ),
-                );
-            }
-            let kept = if mask.position_relative() {
-                "keeps its mask at the position the file stores, with its enabled state and the value outside its edges; the file's flag marking that position as relative to the layer is not applied."
-            } else {
-                "keeps its mask, with its position, enabled state and the value outside its edges."
+                crate::style::Knockout::None
             };
-            lines.observation(
-                record,
-                format!(
-                    "{kept} The mask comes in unlinked, so moving the {} does not move it.",
-                    record.noun()
-                ),
-            );
+            let blend_if = carried.style.blend_if.filter(|_| carried.ranges);
+            let channels = blend_if.map(|blend_if| {
+                channel_list(&blend_if.ranges().map(|r| r.channel).collect::<Vec<_>>())
+            });
+            for clause in [knockout_clause(knockout, carried.interior), channels] {
+                told.flag(clause.is_some());
+                if let Some(clause) = clause {
+                    told.piece(clause.as_bytes());
+                }
+            }
+            told
         }
-    }
+        Note::Style(StyleBody::Declined { reason }) => texts(1, &[reason]),
+        Note::StyleRefused { document, reason } => texts(2, &[document, reason]),
+        Note::Adjustment(carried) => texts(3, &[carried.kind]),
+        Note::AdjustmentRefused {
+            kind,
+            document,
+            reason,
+        } => texts(4, &[kind, document, reason]),
+        Note::AdjustmentDeclined { kind, reason } => texts(5, &[kind, reason]),
+        Note::UnknownRecord => texts(6, &[]),
+        Note::Fill(fill) => {
+            told.words.push(7);
+            told.piece(fill.kind_name().as_bytes());
+            told.words.push(fill.form as u64);
+            let (carried, wide, losses): (u64, bool, &[String]) = match &fill.kind {
+                FillKind::Pattern { .. } => (0, false, &[]),
+                FillKind::Gradient(carry) => (1, carry.linear.is_some(), &carry.losses),
+                FillKind::Solid { linear, .. } => (2, linear.is_some(), &[]),
+                FillKind::SolidInk { .. } => (3, false, &[]),
+            };
+            told.words.push(carried);
+            told.flag(wide);
+            told.words.push(losses.len() as u64);
+            for fragment in losses {
+                told.piece(fragment.as_bytes());
+            }
+            told
+        }
+        Note::FillDeclined { key, reason } => {
+            let mut told = texts(8, &[kind_of(*key), reason]);
+            told.flag(*key == crate::psd_fill_layer::KEY);
+            told
+        }
+        Note::FillRefused { kind, document } => texts(9, &[kind, document]),
+        Note::Mask(MaskRecord::FromPath) => texts(10, &[]),
+        Note::Mask(MaskRecord::Dropped(reason)) => {
+            let mut told = texts(11, &[reason]);
+            told.flag(record.is_group());
+            told
+        }
+        Note::Mask(MaskRecord::Ordinary(mask)) => {
+            told.words.push(12);
+            told.flag(record.is_group());
+            told.flag(mask.rendered());
+            told.flag(mask.position_relative());
+            told
+        }
+    })
 }
 
 /// The report's `record_codes`: one object per record that has a code, layers

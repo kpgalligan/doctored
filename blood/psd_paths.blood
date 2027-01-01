@@ -1,0 +1,367 @@
+// The PSD side of a document's paths and vector masks, ported from `core/src/psd_paths.rs`, whose module doc has the resources, what
+// each import keeps and drops, and the one rule of a `vmsk` both directions call. The records are `psd_path_records`'. The list a
+// document keeps, the shapes in it and the layers a mask goes on are there.
+namespace doctored.psd_paths
+
+/// The work path's resource.
+const WORK_PATH_RESOURCE: u16 = 1025
+/// The first and last saved-path resources.
+const FIRST_SAVED: u16 = 2000
+const LAST_SAVED: u16 = 2997
+/// The clipping path's resource: the name of the saved path it designates.
+const CLIPPING_PATH_RESOURCE: u16 = 2999
+
+// What a document's list may hold (`core/src/doc_path.rs`, whose own copies its edits read).
+const MAX_PATHS: u64 = 256
+const WORK_PATH_NAME: str = "Work Path"
+const MAX_PATH_NAME_BYTES: u64 = 255
+pub const MAX_DOCUMENT_PATH_ANCHORS: u64 = 65_536
+const MAX_CLIPPING_TAIL_BYTES: u64 = 64
+
+/// Hands the host one of the report's sentences, as it is found: a crafted file may have millions.
+pub fn say(losses: u64, move text: str) needs { doctored.source.Source } {
+    // The host only keeps it, so there is no answer to look at but its panic, which it keeps too.
+    let _ = doctored.refusal.bytes_handed(losses, std.text.into_bytes(text))
+}
+
+// ------------------------------------------------------------- the paths --
+
+/// A path that is kept: its kind, its name, and where in the run its records are, and, for the clipping path, the tail it keeps.
+struct Entry {
+    work: bool
+    name: str
+    body: [u64; 2]
+    clipping: Option<[u64; 2]>
+}
+
+/// The names of the saved paths met so far, in the order of their bytes (`xmp_rdf.Names` says why it is no `Map`), a shelf of them after
+/// another: a crafted file has a million, and one list would move half of itself for each.
+struct Seen { shelves: Vec<Vec<str>> }
+
+const SHELF: u64 = 512
+
+/// The place in `names` where `wanted` is, or goes, and whether it is there.
+fn place_of(names: [str], wanted: str) -> (u64, bool) {
+    let low: u64 = 0
+    let high = names.len()
+    while low < high {
+        let middle = (low + high) / 2
+        match std.text.cmp(names[middle], wanted) {
+            .Less => { low = middle + 1 }
+            .Equal => return (middle, true),
+            .Greater => { high = middle }
+        }
+    }
+    (low, false)
+}
+
+/// The shelf a name is on, or goes on: the last that starts no later.
+fn Seen.shelf_of(seen: Seen, wanted: str) -> u64 {
+    let low: u64 = 0
+    let high = seen.shelves.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if std.text.cmp(seen.shelves[middle][0], wanted) is .Greater { high = middle } else { low = middle }
+    }
+    low
+}
+
+/// Keeps `name`; whether it was not among them.
+fn Seen.insert(mut seen: Seen, name: str) -> bool {
+    if seen.shelves.is_empty() {
+        seen.shelves.push([name.clone()])
+        return true
+    }
+    let shelf = seen.shelf_of(name)
+    let (at, found) = place_of(seen.shelves[shelf], name)
+    if found { return false }
+    // `at` is at most the shelf's length, which is all this asks, and the same of the shelves.
+    seen.shelves[shelf].insert(at, name.clone()) catch { std.NotFound { .. } => return false }
+    if seen.shelves[shelf].len() > SHELF {
+        let rest = seen.shelves[shelf].slice(SHELF / 2, SHELF + 1)
+        // A buffer of its own length: one cut would keep the room of the whole.
+        seen.shelves[shelf] = seen.shelves[shelf].slice(0, SHELF / 2)
+        seen.shelves.insert(shelf + 1, rest) catch { std.NotFound { .. } => return false }
+    }
+    true
+}
+
+fn is_path(id: u16) -> bool { id == WORK_PATH_RESOURCE || (id >= FIRST_SAVED && id <= LAST_SAVED) }
+
+/// The paths' resources of `found`, the work path first, then the saved paths in id order.
+fn sorted(move found: Vec<doctored.psd_container.ResourceEntry>) -> Vec<doctored.psd_container.ResourceEntry> {
+    let kept: u64 = 0
+    for i in 0..found.len() {
+        let entry = found[i]
+        if !is_path(entry.id) { continue }
+        found[kept] = entry
+        kept += 1
+    }
+    found.truncate(kept)
+    // The work path's id is under every saved path's, and equal ids stay in the file's order.
+    found.sort_by({ a, b => a.id.cmp(b.id) })
+    found
+}
+
+/// A name as a resource holds it: text in UTF-8, as much of it as is, without the white space around it.
+fn named(run: [u8], place: [u64; 2]) -> str {
+    doctored.refusal.trimmed(std.text.from_utf8_lossy(run[place[0]..place[1]]))
+}
+
+/// The paths of an 8BIM `run` (a PSD's resource section, a TIFF's tag
+/// 34377) whose records are fractions of `canvas`, and the import report's
+/// sentences about them (module doc), each handed to `losses`.
+fn run_paths(run: [u8], canvas: [u32; 2], losses: u64) -> Vec<Entry> needs { doctored.source.Source } {
+    let .Ok(resources) = try doctored.psd_container.resource_entries(run) else { return [] }
+    let clipping: Option<[u64; 2]> = .None
+    for entry in resources {
+        if entry.id == CLIPPING_PATH_RESOURCE {
+            clipping = .Some(entry.body)
+            break
+        }
+    }
+    let entries: Vec<Entry> = []
+    let seen = Seen { shelves: [] }
+    let anchors: u64 = 0
+    for found in sorted(resources) {
+        let work = found.id == WORK_PATH_RESOURCE
+        let name = if work { WORK_PATH_NAME.clone() } else { named(run, found.name) }
+        let label = labelled(work, name)
+        let path = try doctored.psd_path_records.read(run[found.body[0]..found.body[1]], canvas)
+        if path is .Err(reason) {
+            say(losses, "$label could not be read (${reason.why}); it is not imported.")
+            continue
+        }
+        let .Ok(decoded) = path else { continue }
+        if decoded.read.inverted != 0 {
+            say(losses, "$label starts from all pixels; Doctored keeps its outline, which fills the inside instead.")
+        }
+        if decoded.read.reading == doctored.psd_path_records.UNHELD {
+            say(losses, "$label names a subpath operation Doctored does not know; Doctored keeps its outline under one fill rule (nonzero).")
+        }
+        // The shape first, so a path dropped for its shape claims no name.
+        let refused = shape_refusal(decoded)
+        if refused != 1 {
+            let reason = doctored.path_geometry.refusal_words(refused)
+            say(losses, "$label is not imported: $reason.")
+            continue
+        }
+        let refusal = entry_refusal(work, name, mut seen, entries.len())
+        if refusal is .Some(reason) {
+            say(losses, "$label is not imported: $reason.")
+            continue
+        }
+        let held = anchors + decoded.anchors.len()
+        if held > MAX_DOCUMENT_PATH_ANCHORS {
+            say(losses, "$label is not imported: too many path anchors in the document (max $MAX_DOCUMENT_PATH_ANCHORS).")
+            continue
+        }
+        anchors = held
+        entries.push(Entry { work, name, body: found.body, clipping: .None })
+    }
+    if clipping is .Some(body) {
+        if move mark_clipping(run, body, mut entries) is .Some(loss) { say(losses, loss) }
+    }
+    entries
+}
+
+fn labelled(work: bool, name: str) -> str { if work { "The work path" } else { "Path “$name”" } }
+
+/// `path_geometry.refusal` of a shape decoded.
+fn shape_refusal(path: doctored.psd_path_records.Path) -> i32 {
+    let held = path.read.reading == doctored.psd_path_records.HELD
+    doctored.path_geometry.refusal(path.anchors, path.subpaths, if held { path.ops.len().to_i64() } else { -1 })
+}
+
+/// Why a path whose shape is kept is not, for its name or for the `count` before it.
+fn entry_refusal(work: bool, name: str, mut seen: Seen, count: u64) -> Option<str> {
+    if !work {
+        if name.is_empty() { return .Some("it has no name") }
+        if name == WORK_PATH_NAME { return .Some("its name is “$WORK_PATH_NAME”, the work path's") }
+        if name.len() > MAX_PATH_NAME_BYTES { return .Some("its name is longer than $MAX_PATH_NAME_BYTES bytes") }
+        if !seen.insert(name) { return .Some("another path has its name") }
+    }
+    if count >= MAX_PATHS { return .Some("a document holds at most $MAX_PATHS paths") }
+    .None
+}
+
+/// Marks the saved path resource 2999's body names as the clipping path,
+/// its tail kept; the report's sentence when it
+/// cannot.
+fn mark_clipping(run: [u8], body: [u64; 2], mut entries: Vec<Entry>) -> Option<str> {
+    let .Some(end) = doctored.psd_path_records.decode_clipping(run[body[0]..body[1]]) else {
+        return .Some("The clipping path resource could not be read; no clipping path is set.")
+    }
+    // Decoded as a saved path's name is (above).
+    let from = body[0] + end
+    let name = named(run, [body[0] + 1, from])
+    let tail = run[from..body[1]]
+    if tail.len() > MAX_CLIPPING_TAIL_BYTES {
+        return .Some("The clipping path “$name” carries more than $MAX_CLIPPING_TAIL_BYTES bytes after its name; no clipping path is set.")
+    }
+    for i in 0..entries.len() {
+        if entries[i].work || entries[i].name != name { continue }
+        entries[i].clipping = .Some([from, from + doctored.psd_path_records.kept_clipping_tail(tail)])
+        return .None
+    }
+    .Some("The clipping path names “$name”, which is not one of the file's imported paths; no clipping path is set.")
+}
+
+/// A path to write, as its report asks of it.
+struct Written {
+    work: bool
+    name: str
+    /// It holds per-subpath operations, which are `ops`, and its fill rule is even-odd.
+    held: bool
+    even_odd: bool
+    /// It is the clipping path.
+    clipping: bool
+    /// Its records are written (`psd_path_records.encode`).
+    encodes: bool
+}
+
+/// The export report's sentences for a path: one the writer
+/// does not write, and the clipping path that goes with it, or one
+/// it writes as a fill rule in place of its operations (module doc). A name
+/// always fits its Pascal string (module doc).
+fn export_losses(path: Written, ops: [u8], losses: u64) needs { doctored.source.Source } {
+    let label = labelled(path.work, path.name)
+    if path.held && path.even_odd {
+        say(losses, "$label holds per-subpath operations under the even-odd rule, which a PSD path cannot hold; it is not written.")
+    } else if !path.encodes {
+        say(losses, "$label reaches past the range a PSD path can hold (128 times the canvas); it is not written.")
+    } else {
+        // Written: one operation on every subpath reopens as its rule.
+        if !path.held { return }
+        let .Some(op) = doctored.psd_path_records.uniform_ops(ops) else { return }
+        let unites = op == doctored.artwork_ops_coverage.UNITE
+        let named = if unites { "unite" } else { "exclude" }
+        let rule = if unites { "nonzero" } else { "even-odd" }
+        say(losses, "$label holds $named on every subpath, which a PSD path holds as its $rule fill rule; it is written, and reopens under that rule without its operations.")
+        return
+    }
+    if path.clipping { say(losses, "$label is the clipping path; the file names no clipping path.") }
+}
+
+// -------------------------------------------------------- the vector masks --
+
+/// What a shape's `form` says of it.
+const HOLDS_OPS: u32 = 1
+const IS_EVEN_ODD: u32 = 2
+
+/// Whether a `vmsk` holds a shape so that Doctored reads the same mask back:
+/// a shape without `ops`; or one with `ops` under the nonzero rule (the
+/// only rule a PSD path's words hold them under, `psd_path_records`), not
+/// one operation on every subpath (`uniform_ops`, which reads back as a
+/// fill rule) and with every subpath of two or more anchors (the bake skips
+/// a subpath of one, `psd_vector_mask_bake`, which the fold would not). THE
+/// rule both directions call: `vmsk_shape` carries only such a mask and
+/// `vmsk_written` writes only such a mask.
+fn vmsk_holds(form: u32, ops: [u8], subpaths: [doctored.path_geometry.Subpath]) -> bool {
+    if form & HOLDS_OPS == 0 { return true }
+    if form & IS_EVEN_ODD != 0 || doctored.psd_path_records.uniform_ops(ops).is_some() { return false }
+    std.slice.all(subpaths, { subpath => subpath.count >= 2 })
+}
+
+/// A `vmsk` body's shape, as the model stores it, and its flags when Doctored holds its path exactly as a
+/// vector mask: it decodes, names only known operations
+/// (`UNHELD`), the model admits the shape, a `vmsk` holds it
+/// (`vmsk_holds`), and the path does not start from all pixels (flag bit
+/// 0, or an initial fill record of 1). `None` for every other body.
+fn vmsk_shape(body: [u8], canvas: [u32; 2]) -> Option<(doctored.psd_path_records.Path, u32)> {
+    let .Some(flags) = doctored.psd_path_records.vmsk_flags(body) else { return .None }
+    let .Ok(path) = try doctored.psd_path_records.read(body[8..body.len()], canvas) else { return .None }
+    let reading = path.read.reading
+    if flags & 1 != 0 || path.read.inverted != 0 || reading == doctored.psd_path_records.UNHELD { return .None }
+    if shape_refusal(path) != 1 { return .None }
+    // A file's words are operations under the nonzero rule alone.
+    let form = if reading == doctored.psd_path_records.HELD { HOLDS_OPS } else { 0 }
+    if !vmsk_holds(form, path.ops, path.subpaths) { return .None }
+    doctored.path_geometry.store(mut path.anchors)
+    .Some((path, flags))
+}
+
+/// The anchors of the vector mask of a `vmsk` body Doctored carries.
+pub fn vmsk_anchors(body: [u8], canvas: [u32; 2]) -> Option<u64> {
+    let .Some(mask) = vmsk_shape(body, canvas) else { return .None }
+    .Some(mask.0.anchors.len())
+}
+
+const ENABLED: u32 = 1
+const LINKED: u32 = 2
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_paths.rs`. A trap answers 0. `canvas` is a width and a height, and `losses` takes a text at a time.
+
+/// Each path kept is told (`psd_descriptor.Told`): whether it is the work path, its name, its body's place in `run`, and whether it is
+/// the clipping path with its tail's place.
+@export("drb_run_paths")
+pub fn export_run_paths(run: [u8], canvas: [u32], context: u64, losses: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let told = doctored.psd_descriptor.Told.new()
+    for entry in run_paths(run, [canvas[0], canvas[1]], losses) {
+        told.flag(entry.work)
+        told.text(entry.name)
+        for end in entry.body { told.words.push(end) }
+        told.flag(entry.clipping.is_some())
+        for end in entry.clipping ?? [0, 0] { told.words.push(end) }
+    }
+    told.handed(context)
+}
+
+/// One path's sentences. `form` has a bit for each of: the work path, holding operations, even-odd, the clipping path and encoding.
+@export("drb_path_export_losses")
+pub fn export_export_losses(name: [u8], ops: [u8], form: u32, losses: u64) -> i32 needs { doctored.source.Source } {
+    let path = Written {
+        work: form & 1 != 0,
+        name: std.text.from_utf8_lossy(name),
+        held: form & 2 != 0,
+        even_odd: form & 4 != 0,
+        clipping: form & 8 != 0,
+        encodes: form & 16 != 0,
+    }
+    export_losses(path, ops, losses)
+    1
+}
+
+/// The mask of a `vmsk` body, when it is `found`: the lists hold one for each of its records, and `out` counts them. `state` is 1 for an
+/// enabled mask and 2 more for a linked one.
+@export("drb_vmsk_shape")
+pub fn export_vmsk_shape(
+    body: [u8],
+    canvas: [u32],
+    mut anchors: [doctored.path_geometry.Anchor],
+    mut subpaths: [doctored.path_geometry.Subpath],
+    mut ops: [u8],
+    mut out: doctored.psd_path_records.Decoded,
+    mut state: u32,
+    mut found: bool,
+) -> i32 {
+    let made = vmsk_shape(body, [canvas[0], canvas[1]])
+    found = made.is_some()
+    let .Some(mask) = made else { return 1 }
+    let path = mask.0
+    for i in 0..path.anchors.len() { anchors[i] = path.anchors[i] }
+    for i in 0..path.subpaths.len() { subpaths[i] = path.subpaths[i] }
+    for i in 0..path.ops.len() { ops[i] = path.ops[i] }
+    out = path.read
+    state = (if mask.1 & 4 == 0 { ENABLED } else { 0 }) | (if mask.1 & 2 == 0 { LINKED } else { 0 })
+    1
+}
+
+/// Whether a `vmsk` holds a shape, which `form` says has operations (1) and is even-odd (2), and the flags of one whose `state` is
+/// as `drb_vmsk_shape` answers it.
+@export("drb_vmsk_written")
+pub fn export_vmsk_written(
+    subpaths: [doctored.path_geometry.Subpath],
+    ops: [u8],
+    form: u32,
+    state: u32,
+    mut flags: u32,
+    mut found: bool,
+) -> i32 {
+    found = vmsk_holds(form, ops, subpaths)
+    flags = (if state & LINKED == 0 { 2 } else { 0 }) | (if state & ENABLED == 0 { 4 } else { 0 })
+    1
+}

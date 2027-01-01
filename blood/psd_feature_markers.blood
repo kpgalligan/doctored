@@ -42,6 +42,17 @@ pub struct FeatureMarkers {
     has: u32
 }
 
+/// What a record without blocks discloses.
+pub fn none() -> FeatureMarkers {
+    FeatureMarkers { losses: 0, observations: 0, adjustment: [0, 0, 0, 0], lspf: 0, has: 0 }
+}
+
+/// The record's first adjustment/fill key, or `None` when it carries no
+/// ADJUSTMENT-category block at all.
+pub fn FeatureMarkers.adjustment_key(m: FeatureMarkers) -> Option<[u8; 4]> {
+    if m.holds(HAS_ADJUSTMENT) { .Some(m.adjustment) } else { .None }
+}
+
 fn FeatureMarkers.holds(m: FeatureMarkers, bit: u32) -> bool { m.has & bit != 0 }
 
 /// The markers without `gone`.

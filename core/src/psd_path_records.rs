@@ -61,10 +61,11 @@
 //! doubles (HS-1), so the callers (`psd_paths`) treat it as not held exactly.
 //!
 //! The records, the clipping path's body and the `vmsk` header are Blood's both ways (`blood/psd_path_records.blood`); the
-//! shape is built from its records, and the refusals are worded, here.
+//! shape is built from its records here.
 
 use crate::artwork_ops_coverage::codes;
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::path_geometry::{
     Anchor, AnchorRecord, FillRule, PathShape, Records, Subpath, SubpathOp, SubpathRecord,
 };
@@ -85,6 +86,61 @@ pub(crate) struct Decoded {
     pub operations: Vec<i16>,
 }
 
+/// The lists a path's records are read into, one for each record at most, and the shape that is made of them.
+pub(crate) struct Lent {
+    pub anchors: Vec<AnchorRecord>,
+    pub subpaths: Vec<SubpathRecord>,
+    pub ops: Vec<u8>,
+}
+
+impl Lent {
+    /// Room for the records of `bytes`.
+    pub(crate) fn of(bytes: usize) -> Self {
+        let records = bytes / RECORD;
+        Self {
+            anchors: vec![AnchorRecord::default(); records],
+            subpaths: vec![SubpathRecord::default(); records],
+            ops: vec![0; records],
+        }
+    }
+
+    /// The first `anchors` and `subpaths` as a shape, with their operations when it `holds` any.
+    pub(crate) fn shape(
+        &self,
+        (anchors, subpaths): (usize, usize),
+        fill_rule: FillRule,
+        holds: bool,
+    ) -> PathShape {
+        let mut from = self.anchors[..anchors].iter();
+        let subpath = |cut: &SubpathRecord| Subpath {
+            anchors: from
+                .by_ref()
+                .take(cut.count as usize)
+                .map(Anchor::from)
+                .collect(),
+            closed: cut.closed != 0,
+        };
+        let op = |&op: &u8| SubpathOp::from_code(op);
+        PathShape {
+            subpaths: self.subpaths[..subpaths].iter().map(subpath).collect(),
+            fill_rule,
+            ops: holds
+                .then(|| self.ops[..subpaths].iter().map(op).collect())
+                .flatten(),
+        }
+    }
+
+    /// The shape Blood read into them.
+    pub(crate) fn read(&self, read: &DecodedRecord) -> PathShape {
+        // 0 is even-odd, 1 nonzero, 2 known words and 3 an unknown one.
+        let fill_rule = match read.reading {
+            0 => FillRule::EvenOdd,
+            _ => FillRule::NonZero,
+        };
+        self.shape((read.anchors, read.subpaths), fill_rule, read.reading == 2)
+    }
+}
+
 /// What `psd_path_records.blood` says of a path beside its lists, which it counts.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -95,67 +151,27 @@ pub(crate) struct DecodedRecord {
     reading: u32,
 }
 
-/// A refusal of `psd_path_records.blood` in words.
-fn refused(answer: i32) -> Result<(), String> {
-    Err(match answer {
-        blood::DONE => return Ok(()),
-        3 => "a path subpath has fewer knots than its length record",
-        4 => "a path knot has no subpath length record",
-        5 => "a path knot does not match its subpath's kind",
-        6 => "a path record has an unknown selector",
-        7 => "a PSD path holds per-subpath operations only under the nonzero rule",
-        8 => "a path subpath has too many anchors for a PSD path",
-        _ => "a path coordinate lies outside the range a PSD path can hold",
-    }
-    .into())
-}
-
 /// The records of `bytes` (a whole number of 26-byte records; a trailing
 /// part record, Photoshop's padding, is ignored) as a shape on a `canvas`.
 pub(crate) fn decode(bytes: &[u8], canvas: (u32, u32)) -> Result<Decoded, String> {
-    let records = bytes.len() / RECORD;
-    let mut anchors = vec![AnchorRecord::default(); records];
-    let mut cuts = vec![SubpathRecord::default(); records];
-    let (mut operations, mut ops) = (vec![0_i16; records], vec![0_u8; records]);
+    let mut lent = Lent::of(bytes.len());
+    let mut operations = vec![0_i16; lent.ops.len()];
     let mut read = DecodedRecord::default();
-    refused(blood::path_records_decode(
-        bytes,
-        &[canvas.0, canvas.1],
-        &mut anchors,
-        &mut cuts,
-        &mut operations,
-        &mut ops,
-        &mut read,
-    ))?;
+    refusable(|refusal| {
+        blood::path_records_decode(
+            bytes,
+            &[canvas.0, canvas.1],
+            &mut lent.anchors,
+            &mut lent.subpaths,
+            &mut operations,
+            &mut lent.ops,
+            &mut read,
+            refusal,
+        )
+    })?;
     operations.truncate(read.subpaths);
-    let mut from = anchors[..read.anchors].iter();
-    let subpath = |cut: &SubpathRecord| Subpath {
-        anchors: from
-            .by_ref()
-            .take(cut.count as usize)
-            .map(Anchor::from)
-            .collect(),
-        closed: cut.closed != 0,
-    };
-    let subpaths = cuts[..read.subpaths].iter().map(subpath).collect();
-    // 0 is even-odd, 1 nonzero, 2 known words and 3 an unknown one.
-    let ops = match read.reading {
-        2 => ops[..read.subpaths]
-            .iter()
-            .map(|&op| SubpathOp::from_code(op))
-            .collect(),
-        _ => None,
-    };
-    let fill_rule = match read.reading {
-        0 => FillRule::EvenOdd,
-        _ => FillRule::NonZero,
-    };
     Ok(Decoded {
-        shape: PathShape {
-            subpaths,
-            fill_rule,
-            ops,
-        },
+        shape: lent.read(&read),
         inverted: read.inverted != 0,
         unheld: read.reading == 3,
         operations,
@@ -188,14 +204,17 @@ pub(crate) fn encode(
     let mut length = 0;
     blood::path_records_length(records.anchors.len(), records.subpaths.len(), &mut length);
     let mut out = vec![0; length];
-    refused(blood::path_records_encode(
-        &records.anchors,
-        &records.subpaths,
-        &ops.unwrap_or_default(),
-        form,
-        &[canvas.0, canvas.1],
-        &mut out,
-    ))?;
+    refusable(|refusal| {
+        blood::path_records_encode(
+            &records.anchors,
+            &records.subpaths,
+            &ops.unwrap_or_default(),
+            form,
+            &[canvas.0, canvas.1],
+            &mut out,
+            refusal,
+        )
+    })?;
     Ok(out)
 }
 

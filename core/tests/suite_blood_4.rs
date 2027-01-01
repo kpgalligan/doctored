@@ -22,6 +22,9 @@ mod psd_comp_records_oracle;
 #[path = "common/psd_comp_records_replaced_oracle.rs"]
 mod psd_comp_records_replaced_oracle;
 #[allow(dead_code)]
+#[path = "common/psd_comps_oracle.rs"]
+mod psd_comps_oracle;
+#[allow(dead_code)]
 #[path = "common/psd_container_oracle.rs"]
 mod psd_container_oracle;
 #[allow(dead_code)]

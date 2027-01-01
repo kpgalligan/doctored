@@ -7,7 +7,7 @@
 //! from all pixels (flag bit 0 or an initial fill record of 1), one holding
 //! a subpath of a single anchor beside its operations, and one the path
 //! model does not admit or past the document's anchor cap; one naming an
-//! operation word Doctored does not know is not drawn ([`bakes`]).
+//! operation word Doctored does not know is not drawn (`bakes`).
 //!
 //! The draw is `PathShape::coverage` of one shape holding `ops`, HS-2's
 //! routine (`artwork_ops_coverage::rasterize_ops`), which folds the
@@ -15,14 +15,14 @@
 //! anti-aliased edge leave no seam. The mask starts from all pixels for an
 //! initial fill record of 1 or a FIRST subpath that subtracts, while the
 //! routine starts from everything exactly when the shape's first subpath
-//! subtracts, so [`folded`] rewrites the head of the list by identities of
+//! subtracts, so `folded` rewrites the head of the list by identities of
 //! regions until the two agree. A subpath of one anchor is skipped, as the
 //! bake has always skipped it, though it counts toward the caps and, as the
 //! first, starts a subtracting mask from all pixels. Flag bit 0 inverts the
 //! coverage last.
 //!
 //! The import draws only a mask within one shape's subpath and anchor caps
-//! ([`bakes`]); one past them is dropped with the dropped-mask sentence. A
+//! (`bakes`); one past them is dropped with the dropped-mask sentence. A
 //! drawn mask is planned as a canvas plane (`psd_raster_masks::MaskBudget`)
 //! and drawn under the open's job. The whole mask shares the rasterizer's
 //! one work budget (`artwork_coverage::MAX_SCAN_WORK`) and its edge cap, so
@@ -30,9 +30,12 @@
 //! name ([`undrawn`]), never leaving the layer unmasked. The canvas's size
 //! alone never makes it refuse (the assert below); only the outline's row
 //! work or its edges can.
+//!
+//! What a body draws is read, and its head folded, in `blood/psd_vector_mask_bake.blood`.
 
-use crate::path_geometry::{FillRule, PathShape, Subpath, SubpathOp};
-use crate::vector_mask_combine::op_from_word;
+use crate::blood;
+use crate::path_geometry::{FillRule, PathShape};
+use crate::psd_path_records::Lent;
 
 // Why the caps need no window rule: the bake's one window is the canvas,
 // which the container bounds at `doc::MAX_PIXELS` before any record is
@@ -52,48 +55,39 @@ const _: () = assert!(crate::doc::MAX_PIXELS <= crate::artwork_coverage::MAX_SCA
 
 /// A `vmsk` body as the bake draws it: `shape` holds its subpaths of two or
 /// more anchors with their operations (one per subpath, nonzero), its head
-/// rewritten ([`folded`]), or is empty, which is the constant `full`;
+/// rewritten (`folded`), or is empty, which is the constant `full`;
 /// whether the mask starts from all pixels; whether its flags invert it
 /// last.
-struct Bake {
-    shape: PathShape,
-    full: bool,
-    invert: bool,
+pub(crate) struct Bake {
+    pub shape: PathShape,
+    pub full: bool,
+    pub invert: bool,
 }
 
 impl Bake {
     /// `None` for a body that does not decode, names an unknown operation
-    /// or is disabled (flag bit 2: it masks nothing). The counts are the
-    /// file's subpaths and anchors, a skipped subpath among them.
-    fn read(body: &[u8], canvas: (u32, u32)) -> Option<(Self, usize, usize)> {
-        let (decoded, flags) = crate::psd_path_records::decode_vmsk(body, canvas).ok()?;
-        if flags & 4 != 0 {
-            return None;
-        }
-        // The file's words, never `decoded.shape.ops`, which a file whose
-        // every word is 0 or every word is 1 does not hold.
-        let operations: Vec<SubpathOp> = decoded
-            .operations
-            .iter()
-            .map(|&word| op_from_word(word))
-            .collect::<Option<_>>()?;
-        let counts = (decoded.shape.subpaths.len(), decoded.shape.anchor_count());
-        // From all pixels for an initial fill of 1, or a first subpath (of
-        // any anchor count) that subtracts (`vector_mask_combine`).
-        let full = decoded.inverted || operations.first() == Some(&SubpathOp::Subtract);
-        let kept = decoded
-            .shape
-            .subpaths
-            .into_iter()
-            .zip(operations)
-            .filter(|(subpath, _)| subpath.anchors.len() >= 2)
-            .collect();
-        let bake = Self {
-            shape: folded(full, kept),
-            full,
-            invert: flags & 1 != 0,
-        };
-        Some((bake, counts.0, counts.1))
+    /// or is disabled (flag bit 2: it masks nothing).
+    pub(crate) fn read(body: &[u8], canvas: (u32, u32)) -> Option<Self> {
+        let mut lent = Lent::of(body.len());
+        let (mut counts, mut state, mut found) = ([0; 2], 0, false);
+        blood::vmsk_bake(
+            body,
+            &[canvas.0, canvas.1],
+            &mut lent.anchors,
+            &mut lent.subpaths,
+            &mut lent.ops,
+            &mut counts,
+            &mut state,
+            &mut found,
+        );
+        found.then(|| Self {
+            shape: match counts {
+                [_, 0] => PathShape::default(),
+                [anchors, subpaths] => lent.shape((anchors, subpaths), FillRule::NonZero, true),
+            },
+            full: state & 1 != 0,
+            invert: state & 2 != 0,
+        })
     }
 
     /// Its coverage over the whole `canvas` (module doc). The rows and
@@ -114,61 +108,10 @@ impl Bake {
             self.shape.coverage((0, 0), canvas.0, canvas.1, true, job)?
         };
         if self.invert {
-            for c in &mut coverage {
-                *c = u16::MAX - *c;
-            }
+            blood::coverage_invert(&mut coverage);
         }
         Ok(coverage)
     }
-}
-
-/// The fold from `full` (all pixels, or none) over `subpaths` in order, as
-/// one shape whose own start (`artwork_ops_coverage`: everything exactly
-/// when its first subpath subtracts) gives the same region. Only the head is
-/// rewritten, by identities of regions. From all pixels a leading unite is
-/// dropped (all ∪ S is all) and the rule repeats on the next; a subtract
-/// stays; an intersect becomes a unite (all ∩ S is S); an exclude becomes a
-/// subtract (all ⊕ S is all \ S). From none a leading subtract or intersect
-/// is dropped (none \ S and none ∩ S are none) and the rule repeats; a unite
-/// or an exclude stays (none ∪ S and none ⊕ S are S, and the routine starts
-/// from none). Every subpath after the first kept is unchanged. When none is
-/// kept the shape is empty and the mask the constant `full`.
-fn folded(full: bool, subpaths: Vec<(Subpath, SubpathOp)>) -> PathShape {
-    let mut rest = subpaths.into_iter().skip_while(|(_, op)| {
-        if full {
-            *op == SubpathOp::Unite
-        } else {
-            matches!(op, SubpathOp::Subtract | SubpathOp::Intersect)
-        }
-    });
-    let Some((first, op)) = rest.next() else {
-        return PathShape::default();
-    };
-    let head = match (full, op) {
-        (true, SubpathOp::Intersect) => SubpathOp::Unite,
-        (true, SubpathOp::Exclude) => SubpathOp::Subtract,
-        (_, op) => op,
-    };
-    let (subpaths, ops): (Vec<Subpath>, Vec<SubpathOp>) =
-        std::iter::once((first, head)).chain(rest).unzip();
-    PathShape {
-        subpaths,
-        fill_rule: FillRule::NonZero,
-        ops: Some(ops),
-    }
-}
-
-/// Whether a `vmsk` body bakes ([`vmsk_coverage`]): it decodes, is enabled
-/// (flag bit 2 clear), names only known operations and is within one
-/// shape's caps (`path_geometry::MAX_SUBPATHS`, `MAX_PATH_ANCHORS`), counted
-/// over the file's subpaths, a skipped one among them. Nothing else is
-/// checked: the one window is the canvas (the assert above), and the row
-/// work the rasterizer may refuse is known only by drawing it.
-pub(crate) fn bakes(body: &[u8], canvas: (u32, u32)) -> bool {
-    use crate::path_geometry::{MAX_PATH_ANCHORS, MAX_SUBPATHS};
-    Bake::read(body, canvas).is_some_and(|(_, subpaths, anchors)| {
-        subpaths <= MAX_SUBPATHS && anchors <= MAX_PATH_ANCHORS
-    })
 }
 
 /// The refusal of a layered open whose vector mask on layer `name` the
@@ -179,10 +122,13 @@ pub(crate) fn undrawn(name: &str, reason: &str) -> String {
     format!("PSD vector mask on layer “{name}” could not be drawn: {reason}")
 }
 
-/// [`bakes`]: the seam a black-box test reads the drawing caps through.
+/// Whether a `vmsk` body bakes, as the record walk asks (`psd_vector_mask_bake.bakes`): the seam a black-box test reads the drawing caps
+/// through.
 #[doc(hidden)]
 pub fn vmsk_bakes(body: &[u8], canvas: (u32, u32)) -> bool {
-    bakes(body, canvas)
+    let mut out = false;
+    blood::vmsk_bakes(body, &[canvas.0, canvas.1], &mut out);
+    out
 }
 
 /// [`vmsk_coverage`] with no job: the seam a black-box test reads the drawn
@@ -205,7 +151,7 @@ pub(crate) fn vmsk_coverage(
     canvas: (u32, u32),
     job: crate::job_control::JobContext<'_>,
 ) -> Option<Result<Vec<u16>, String>> {
-    let (bake, _, _) = Bake::read(body, canvas)?;
+    let bake = Bake::read(body, canvas)?;
     Some(bake.draw(canvas, job))
 }
 
@@ -233,10 +179,8 @@ impl crate::doc::DrDocument {
             }
         };
         // A u16 sample as a byte, rounded to nearest (`doc_vector_mask`'s).
-        let bytes: Vec<u8> = coverage
-            .iter()
-            .map(|&c| ((u32::from(c) * 255 + 32767) / 65535) as u8)
-            .collect();
+        let mut bytes = vec![0; coverage.len()];
+        blood::coverage_bytes(&coverage, &mut bytes);
         let (Some(plane), Some(layer)) = (
             image::GrayImage::from_raw(w, h, bytes),
             self.layers.get_mut(idx),

@@ -183,6 +183,20 @@ impl Lists {
         Lists::taken(kernel).map_or_else(|_| Vec::new(), |(_, lists)| lists.bytes)
     }
 
+    /// The texts a kernel hands over one at a time, as it finds them (`psd_paths.say`): a list of them in Blood would be held beside
+    /// this one.
+    pub(crate) fn each_text(out: &mut Vec<String>, kernel: impl FnOnce(u64) -> i32) -> i32 {
+        let out = RefCell::new(out);
+        let take = |given: Lists| {
+            out.borrow_mut()
+                .push(String::from_utf8(given.bytes).unwrap_or_default());
+        };
+        let host = Hosted::<TakeLists>::new(&take);
+        let answer = kernel(host.context());
+        // Taking a text refuses nothing.
+        host.settle(answer).unwrap_or(CANCELLED)
+    }
+
     /// The text such a kernel hands over (`blood/refusal.blood`'s `handed`).
     pub(crate) fn text(kernel: impl FnOnce(u64) -> i32) -> String {
         String::from_utf8(Lists::bytes(kernel)).unwrap_or_default()

@@ -6,6 +6,7 @@ use crate::blood_host::Lists;
 use crate::file_info::{self, FileInfo};
 use crate::path_geometry::{PathShape, SubpathOp};
 use crate::psd_comp_records as comps;
+use crate::psd_descriptor::{listed, Hear};
 use crate::psd_framing as framing;
 use crate::psd_path_records as paths;
 use crate::psd_spot_records as spots;
@@ -90,18 +91,39 @@ pub fn read_saved(
     count: usize,
     merged_alpha: bool,
 ) -> Result<Vec<Saved>, String> {
-    let saved = spots::read_saved(pascal, unicode, display, count, merged_alpha)?;
-    let plain = |s: spots::SavedChannel| {
-        let d = s.display;
-        (s.name, d.color_space, d.color, d.opacity, d.kind)
-    };
-    Ok(saved.into_iter().map(plain).collect())
+    let held = u32::from(pascal.is_some())
+        | u32::from(unicode.is_some()) << 1
+        | u32::from(display.is_some()) << 2;
+    let bodies = [pascal, unicode, display].map(Option::unwrap_or_default);
+    let lists = listed(|context, refusal| {
+        let [pascal, unicode, display] = bodies;
+        blood::spot_read_saved(
+            pascal,
+            unicode,
+            display,
+            held,
+            count,
+            merged_alpha,
+            context,
+            refusal,
+        )
+    })?;
+    let mut hear = Hear::new(&lists);
+    let mut out = Vec::new();
+    while !hear.is_done() {
+        let (name, space) = (hear.text(), hear.word() as u16);
+        let color = std::array::from_fn(|_| hear.word() as u16);
+        out.push((name, space, color, hear.word() as u16, hear.word() as u8));
+    }
+    Ok(out)
 }
 
 pub fn spot_lab(color_space: u16, color: [u16; 4], opacity: u16) -> Option<([f64; 3], u8)> {
     let mut display = spots::DisplayInfo::default();
     (display.color_space, display.color, display.opacity) = (color_space, color, opacity);
-    spots::spot_lab(&display)
+    let (mut lab, mut solidity, mut found) = ([0.0; 3], 0, false);
+    blood::spot_lab(&[display], &mut lab, &mut solidity, &mut found);
+    found.then_some((lab, solidity))
 }
 
 pub fn spot_resources(inks: &[(&str, [f64; 3], u8)], transparency: bool) -> Vec<u8> {

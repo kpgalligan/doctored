@@ -38,109 +38,14 @@
 //! length checked before use); it is framing only and its callers — `psd_adjustment` and
 //! `psd_layer_effects`/`psd_layer_effects_fx` — own the meaning of every class and key.
 //!
-//! The reader and the writer are `blood/psd_descriptor.blood`, whose tree of the same shape is what ported code reads. The one here
-//! is for the Rust that is not ported yet, the layer comps (`psd_comps`, `psd_comp_records`) and a shape's `vstk`
-//! (`psd_group_records`): a tree crosses either way flat, as [`Told`].
+//! The reader and the writer are `blood/psd_descriptor.blood`'s, and so is the tree between them. Here is how what a codec read of one, or
+//! writes one of, crosses: as [`Told`], heard by [`Hear`].
 
-use crate::blood;
 use crate::blood_host::{refusable, Lists};
-
-/// One descriptor: its class id and its items in file order.
-#[derive(Debug)]
-pub struct Descriptor {
-    pub class: Vec<u8>,
-    pub items: Vec<(Vec<u8>, Item)>,
-}
-
-/// One item value.
-#[derive(Debug)]
-pub enum Item {
-    Long(i32),
-    Double(f64),
-    Bool(bool),
-    Text(String),
-    Object(Descriptor),
-    Unit([u8; 4], f64),
-    Enum(Vec<u8>, Vec<u8>),
-    /// An `enum` whose enum id is a stringID even at four bytes (`deep`,
-    /// which has no four-char code): written with its length, never as a
-    /// charID. Written only; the reader returns every `enum` as
-    /// [`Item::Enum`].
-    EnumStringId(Vec<u8>, Vec<u8>),
-    List(Vec<Item>),
-    /// A walked-and-skipped value (`tdta`, `alis`, `comp`, `type`, `GlbC`).
-    Other,
-    /// An `obj ` reference, read only by [`read_with_references`] (module
-    /// doc).
-    Reference(Vec<RefItem>),
-}
-
-/// One item of an `obj ` reference (module doc).
-#[derive(Debug)]
-pub enum RefItem {
-    /// `Enmr`: the class id, the enum's type id and its value.
-    Enumerated {
-        class: Vec<u8>,
-        kind: Vec<u8>,
-        value: Vec<u8>,
-    },
-    /// Any other form, walked and skipped.
-    Other,
-}
-
-impl Descriptor {
-    fn find(&self, key: &[u8]) -> Option<&Item> {
-        self.items
-            .iter()
-            .find(|(candidate, _)| candidate == key)
-            .map(|(_, item)| item)
-    }
-
-    fn unexpected(key: &[u8]) -> String {
-        format!(
-            "descriptor key {} has an unexpected type",
-            String::from_utf8_lossy(key).trim_end()
-        )
-    }
-
-    /// `Ok(None)` when absent; the unexpected-type reason when present with
-    /// another type.
-    pub fn long(&self, key: &[u8]) -> Result<Option<i32>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Long(value)) => Ok(Some(*value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    pub fn double(&self, key: &[u8]) -> Result<Option<f64>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Double(value)) => Ok(Some(*value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    pub fn bool(&self, key: &[u8]) -> Result<Option<bool>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Bool(value)) => Ok(Some(*value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    pub fn object(&self, key: &[u8]) -> Result<Option<&Descriptor>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Object(value)) => Ok(Some(value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-}
 
 // ------------------------------------------------------- between languages --
 
-/// Trees flat, for Blood (`psd_descriptor.Told`, which says how they lie): their bytes one after another, and their numbers the
+/// Values for Blood in the order both know (`psd_descriptor.Told`): their bytes one after another, and their numbers the
 /// same way, an f64 as its bits.
 #[derive(Default)]
 pub(crate) struct Told {
@@ -149,6 +54,12 @@ pub(crate) struct Told {
 }
 
 impl Told {
+    /// What `more` tells, after this.
+    pub(crate) fn append(&mut self, more: Self) {
+        self.bytes.extend(more.bytes);
+        self.words.extend(more.words);
+    }
+
     /// Bytes of a length the other side does not know.
     pub(crate) fn piece(&mut self, bytes: &[u8]) {
         self.words.push(bytes.len() as u64);
@@ -166,79 +77,10 @@ impl Told {
     pub(crate) fn long(&mut self, value: i32) {
         self.words.push(u64::from(value as u32));
     }
-
-    pub(crate) fn descriptor(&mut self, descriptor: &Descriptor) {
-        self.piece(&descriptor.class);
-        self.entries(&descriptor.items);
-    }
-
-    pub(crate) fn entries(&mut self, items: &[(Vec<u8>, Item)]) {
-        self.words.push(items.len() as u64);
-        for (key, item) in items {
-            self.piece(key);
-            self.item(item);
-        }
-    }
-
-    /// A value: its kind, which both languages number in the order of [`Item`], and then what it holds.
-    fn item(&mut self, item: &Item) {
-        let mut ids = |kind: u64, type_id: &[u8], enum_id: &[u8]| {
-            self.words.push(kind);
-            self.piece(type_id);
-            self.piece(enum_id);
-        };
-        match item {
-            Item::Long(value) => {
-                self.words.push(0);
-                self.long(*value);
-            }
-            Item::Double(value) => {
-                self.words.push(1);
-                self.number(*value);
-            }
-            Item::Bool(value) => {
-                self.words.push(2);
-                self.flag(*value);
-            }
-            Item::Text(text) => {
-                self.words.push(3);
-                self.piece(text.as_bytes());
-            }
-            Item::Object(descriptor) => {
-                self.words.push(4);
-                self.descriptor(descriptor);
-            }
-            Item::Unit(unit, value) => {
-                self.words.push(5);
-                self.bytes.extend_from_slice(unit);
-                self.number(*value);
-            }
-            Item::Enum(type_id, enum_id) => ids(6, type_id, enum_id),
-            Item::EnumStringId(type_id, enum_id) => ids(7, type_id, enum_id),
-            Item::List(values) => {
-                self.words.extend([8, values.len() as u64]);
-                for value in values {
-                    self.item(value);
-                }
-            }
-            Item::Other => self.words.push(9),
-            Item::Reference(items) => {
-                self.words.extend([10, items.len() as u64]);
-                for item in items {
-                    let named = matches!(item, RefItem::Enumerated { .. });
-                    self.flag(named);
-                    if let RefItem::Enumerated { class, kind, value } = item {
-                        self.piece(class);
-                        self.piece(kind);
-                        self.piece(value);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// What Blood told ([`Told`]), read in its order.
+#[derive(Clone)]
 pub(crate) struct Hear<'a> {
     bytes: &'a [u8],
     words: &'a [usize],
@@ -250,6 +92,11 @@ impl<'a> Hear<'a> {
             bytes: &lists.bytes,
             words: &lists.counts,
         }
+    }
+
+    /// Whether all of it is read.
+    pub(crate) fn is_done(&self) -> bool {
+        self.words.is_empty()
     }
 
     pub(crate) fn word(&mut self) -> usize {
@@ -276,60 +123,15 @@ impl<'a> Hear<'a> {
         self.word() as u32 as i32
     }
 
-    fn piece(&mut self) -> Vec<u8> {
+    pub(crate) fn piece(&mut self) -> Vec<u8> {
         let count = self.word();
         self.cut(count).to_vec()
     }
 
     pub(crate) fn text(&mut self) -> String {
-        String::from_utf8_lossy(&self.piece()).into_owned()
-    }
-
-    pub(crate) fn descriptor(&mut self) -> Descriptor {
-        let class = self.piece();
-        let items = self.entries();
-        Descriptor { class, items }
-    }
-
-    pub(crate) fn entries(&mut self) -> Vec<(Vec<u8>, Item)> {
-        let count = self.word();
-        (0..count).map(|_| (self.piece(), self.item())).collect()
-    }
-
-    fn item(&mut self) -> Item {
-        match self.word() {
-            0 => Item::Long(self.long()),
-            1 => Item::Double(self.number()),
-            2 => Item::Bool(self.flag()),
-            3 => Item::Text(self.text()),
-            4 => Item::Object(self.descriptor()),
-            5 => {
-                let unit = self.cut(4);
-                Item::Unit([unit[0], unit[1], unit[2], unit[3]], self.number())
-            }
-            6 => Item::Enum(self.piece(), self.piece()),
-            7 => Item::EnumStringId(self.piece(), self.piece()),
-            8 => {
-                let count = self.word();
-                Item::List((0..count).map(|_| self.item()).collect())
-            }
-            9 => Item::Other,
-            _ => {
-                let count = self.word();
-                Item::Reference((0..count).map(|_| self.reference_item()).collect())
-            }
-        }
-    }
-
-    fn reference_item(&mut self) -> RefItem {
-        if !self.flag() {
-            return RefItem::Other;
-        }
-        RefItem::Enumerated {
-            class: self.piece(),
-            kind: self.piece(),
-            value: self.piece(),
-        }
+        // A text of Blood's is UTF-8, and is not copied twice.
+        String::from_utf8(self.piece())
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
     }
 }
 
@@ -343,51 +145,4 @@ pub(crate) fn listed(kernel: impl FnOnce(u64, u64) -> i32) -> Result<Lists, Stri
         answer
     })?;
     Ok(given)
-}
-
-// --------------------------------------------------------------- reading --
-
-/// The body's structure, and how many bytes it and the version took.
-fn read_at(body: &[u8], references: bool) -> Result<(Descriptor, usize), String> {
-    let mut used = 0;
-    let lists = listed(|context, refusal| {
-        blood::descriptor_read(body, references, &mut used, context, refusal)
-    })?;
-    Ok((Hear::new(&lists).descriptor(), used))
-}
-
-/// `u32 version` (must be 16) then the structure; any tail is ignored. `Err`
-/// is the decline reason, read after "whose" in the import report.
-pub(crate) fn read(body: &[u8]) -> Result<Descriptor, String> {
-    read_at(body, false).map(|(descriptor, _)| descriptor)
-}
-
-/// [`read`] that also returns how many bytes of `body` the version and the
-/// structure took — for a caller whose descriptors follow one another (an
-/// `.asl` style record's two, `asl`).
-pub(crate) fn read_prefix(body: &[u8]) -> Result<(Descriptor, usize), String> {
-    read_at(body, false)
-}
-
-/// [`read`] that also reads `obj ` references (module doc): an `.asl`
-/// style's `Styl`, whose Blend If entries name their channel by one.
-pub(crate) fn read_with_references(body: &[u8]) -> Result<Descriptor, String> {
-    read_at(body, true).map(|(descriptor, _)| descriptor)
-}
-
-// --------------------------------------------------------------- writing --
-
-/// Version 16 then the structure, name "" on every descriptor. Never fails.
-pub(crate) fn write(descriptor: &Descriptor) -> Vec<u8> {
-    write_with_string_ids(descriptor, &[])
-}
-
-/// [`write`], with each four-byte id in `string_ids` written as a STRING
-/// id (explicit length 4) wherever it appears as a class or key: Photoshop
-/// writes `list` and `Comp` that way in resource 1065 (`psd_comp_records`),
-/// where a char id would be a different id.
-pub(crate) fn write_with_string_ids(descriptor: &Descriptor, string_ids: &[[u8; 4]]) -> Vec<u8> {
-    let mut told = Told::default();
-    told.descriptor(descriptor);
-    Lists::bytes(|context| blood::descriptor_write(&told.bytes, &told.words, string_ids, context))
 }

@@ -235,7 +235,7 @@ fn point_item(point: (f64, f64)) -> doctored.psd_descriptor.Item {
 
 fn percent(value: f64) -> doctored.psd_descriptor.Item { .Unit(b"#Prc", value) }
 
-fn setting_item(move setting: Setting) -> doctored.psd_descriptor.Item {
+pub fn setting_item(move setting: Setting) -> doctored.psd_descriptor.Item {
     let items: Vec<doctored.psd_descriptor.Entry> = [doctored.psd_descriptor.entry(b"enab", .Bool(setting.enabled))]
     if setting.blend is .Some(blend) {
         items.push(doctored.psd_descriptor.entry(b"blendOptions", doctored.psd_descriptor.object(b"null", [
@@ -267,7 +267,7 @@ fn setting_item(move setting: Setting) -> doctored.psd_descriptor.Item {
 
 /// A `shmd` body holding one `cmls` item: record `layer` (its `lyid`),
 /// `origin` its `origFXRefPoint`, and the settings in order (module doc), each already an item.
-fn write_shmd(layer: i32, origin: (f64, f64), move settings: Vec<doctored.psd_descriptor.Item>) -> Vec<u8> {
+pub fn write_shmd(layer: i32, origin: (f64, f64), move settings: Vec<doctored.psd_descriptor.Item>) -> Vec<u8> {
     framed(doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor {
         class: doctored.psd_descriptor.id(b"null"),
         items: [
@@ -348,10 +348,17 @@ pub fn export_cmls(shmd: [u8], mut span: [u64], mut found: bool, refusal: u64) -
     }
 }
 
-/// A chain told: whether there is one, how many states, each of them, and then each style they name, in order, a state naming
-/// the one it holds by its number from 1, or 0 for none.
-fn chain_told(move held: Option<Chain>) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
+/// A record's chain told: whether there is one, how many states, each of them with its opacity as a layer's and its fill opacity after
+/// whether that is not the default, and then each style they name, in order, a state naming
+/// the one it holds by its number from 1, or 0 for none. A style is 0 and what `psd_layer_effects.comp_style` tells, or 1 and why it does
+/// not read.
+fn chain_told(
+    shmd: [u8],
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
     let told = doctored.psd_descriptor.Told.new()
+    let held = chain(shmd)?
     told.flag(held.is_some())
     let .Some(made) = held else { return told }
     told.words.push(made.states.len())
@@ -364,6 +371,10 @@ fn chain_told(move held: Option<Chain>) -> doctored.psd_descriptor.Told fails { 
         told.number(state.offset.1)
         told.number(state.opacity)
         told.number(state.fill)
+        told.number(doctored.psd_comps.applied(state.opacity).to_f64())
+        let filled = doctored.psd_layer_effects.comp_fill(state.fill)
+        told.flag(filled.is_some())
+        told.number((filled ?? 1.0f32).to_f64())
         told.words.push(doctored.psd_blend_ids.code(state.blend))
         if state.effects is .Some(entry) {
             if styles.is_empty() || styles[styles.len() - 1] != entry { styles.push(entry) }
@@ -372,59 +383,61 @@ fn chain_told(move held: Option<Chain>) -> doctored.psd_descriptor.Told fails { 
         told.flag(state.unread)
     }
     for entry in styles {
-        if made.style(entry)? is .Some(style) { told.descriptor(style) }
+        let .Some(style) = made.style(entry)? else { continue }
+        match try doctored.psd_layer_effects.comp_style(style, mode, pattern) {
+            .Ok(read) => {
+                told.flag(false)
+                told.append(read)
+            }
+            .Err(why) => {
+                told.flag(true)
+                told.text(why.why)
+            }
+        }
     }
     told
 }
 
+/// `mode` is the file's colour mode, and `table` and `places` its patterns (`psd_patterns.find`).
 @export("drb_comp_chain")
-pub fn export_chain(shmd: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+pub fn export_chain(shmd: [u8], mode: u32, table: [u8], places: [u64], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let pattern = doctored.psd_pattern_fill.context(table, places, .None, 0, 0)
     try {
-        chain_told(chain(shmd)?)?.handed(context)
+        chain_told(shmd, doctored.psd_layer_effects_fx.ColourMode.from_code(mode), pattern)?.handed(context)
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }
 }
 
-/// The record's `lyid`, its origin and the settings, each its compIDs, whether it is enabled, and then its offset, its blending and its
-/// style, each after whether there is one.
-@export("drb_comp_shmd_write")
-pub fn export_write_shmd(bytes: [u8], words: [u64], context: u64) -> i32 needs { doctored.source.Source } {
-    let at = doctored.psd_descriptor.start()
-    let layer = doctored.psd_descriptor.hear_long(words, mut at)
-    let h = doctored.psd_descriptor.hear_number(words, mut at)
-    let v = doctored.psd_descriptor.hear_number(words, mut at)
-    let settings: Vec<doctored.psd_descriptor.Item> = []
-    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
-        settings.push(setting_item(hear_setting(bytes, words, mut at)))
+/// Whether a record's settings read.
+@export("drb_comp_settings_read")
+pub fn export_settings_read(shmd: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let _ = chain(shmd)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }
-    doctored.refusal.bytes_handed(context, write_shmd(layer, (h, v), settings))
 }
 
-fn hear_setting(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Setting {
-    let comps: Vec<i32> = []
-    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
-        comps.push(doctored.psd_descriptor.hear_long(words, mut at))
+/// The `Lefx` each state of a record's chain holds, as the codec writes it after whether it holds one, for the tests: the import has only the
+/// style made of it.
+@export("drb_comp_chain_styles")
+pub fn export_chain_styles(shmd: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let told = doctored.psd_descriptor.Told.new()
+        if chain(shmd)? is .Some(made) {
+            for state in made.states {
+                let style: Option<view doctored.psd_descriptor.Descriptor>
+                    = if state.effects is .Some(entry) { made.style(entry)? } else { .None }
+                told.flag(style.is_some())
+                if style is .Some(held) { told.piece(doctored.psd_descriptor.write(held)) }
+            }
+        }
+        told.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }
-    let setting = Setting {
-        comps,
-        enabled: doctored.psd_descriptor.hear_flag(words, mut at),
-        offset: .None,
-        blend: .None,
-        effects: .None,
-    }
-    if doctored.psd_descriptor.hear_flag(words, mut at) {
-        let h = doctored.psd_descriptor.hear_number(words, mut at)
-        setting.offset = .Some((h, doctored.psd_descriptor.hear_number(words, mut at)))
-    }
-    if doctored.psd_descriptor.hear_flag(words, mut at) {
-        let opacity = doctored.psd_descriptor.hear_number(words, mut at)
-        let fill = doctored.psd_descriptor.hear_number(words, mut at)
-        let code = doctored.psd_descriptor.hear_word(words, mut at)
-        setting.blend = .Some((opacity, fill, doctored.blend.BlendMode.from_c(code.to_i32()) ?? .Normal))
-    }
-    if doctored.psd_descriptor.hear_flag(words, mut at) {
-        setting.effects = .Some(doctored.psd_descriptor.hear_entries(bytes, words, mut at))
-    }
-    setting
 }

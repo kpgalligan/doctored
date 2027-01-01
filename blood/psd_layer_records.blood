@@ -53,6 +53,14 @@ const BLEND_KEYS: [[u8; 4]; 28] = [
     b"smud", b"fsub", b"fdiv", b"hue ", b"sat ", b"colr", b"lum ",
 ]
 
+/// A folder's or a layer's mode of its key: the number `psd_blend_ids.map_psd_blend` has it at; `None` for `pass` and for no key of a mode.
+pub fn blend_number(key: [u8; 4]) -> Option<u64> {
+    for number in 1..BLEND_KEYS.len() {
+        if BLEND_KEYS[number] == key { return .Some(number) }
+    }
+    .None
+}
+
 /// The refusal wherever the crate panicked, which its caller caught.
 fn malformed() -> doctored.refusal.Refused {
     doctored.refusal.Refused { why: "PSD layer parser refused malformed or unsupported data" }

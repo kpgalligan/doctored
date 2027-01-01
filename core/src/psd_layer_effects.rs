@@ -188,7 +188,7 @@ use serde_json::{json, Map, Value};
 use crate::blend::BlendMode;
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
-use crate::psd_descriptor::{listed, Descriptor, Hear, Item, Told};
+use crate::psd_descriptor::{listed, Hear, Told};
 use crate::psd_layer_effects_fx as fx;
 pub(crate) use crate::psd_layer_effects_fx::FxColours;
 use crate::style::{
@@ -413,38 +413,26 @@ pub(crate) fn decode(record: RecordStyle<'_>, colors: FxColours<'_>) -> StyleBod
 }
 
 /// A layer comp's recorded style (`psd_comp_records::chain`): its `Lefx`
-/// and fill percent through the same codec as a record's own, `Ok(None)`
-/// for no style. A `Lefx` whose `masterFXSwitch` is off is no style (the
+/// and fill opacity through the same codec as a record's own, `Ok(None)`
+/// for no style. `told` is what the chain told of the `Lefx`, and is read past it: one
+/// whose `masterFXSwitch` is off is no style (the
 /// comp writer's form for one). A pattern overlay's pattern is looked up in
 /// `patterns` with no reference point.
 pub(crate) fn comp_style(
-    effects: Option<&Descriptor>,
-    fill_percent: f64,
+    told: Option<&mut Hear>,
+    fill: Option<f32>,
     colors: FxColours<'_>,
     patterns: &crate::psd_patterns::PatternTable,
 ) -> Result<Option<LayerStyle>, String> {
-    let mut told = Told::default();
-    told.flag(effects.is_some());
-    if let Some(effects) = effects {
-        told.descriptor(effects);
-    }
-    let (mut opacity, mut filled) = (0.0, false);
-    let lists = listed(|context, refusal| {
-        blood::style_comp(
-            &told.bytes,
-            &told.words,
-            fill_percent,
-            colors.mode(),
-            &patterns.names.bytes,
-            &patterns.names.words,
-            &mut opacity,
-            &mut filled,
-            context,
-            refusal,
-        )
-    })?;
-    let effects = hear_effects(&mut Hear::new(&lists), colors, patterns);
-    let fill = filled.then_some(opacity);
+    let effects = match told {
+        None => None,
+        Some(told) => {
+            if told.flag() {
+                return Err(told.text());
+            }
+            hear_effects(told, colors, patterns)
+        }
+    };
     Ok(build(effects, fill, None, (None, None))?.map(|carried| carried.style))
 }
 
@@ -487,8 +475,7 @@ pub(crate) fn effect_blocks(
     colors: FxColours<'_>,
     section: bool,
 ) -> Result<Vec<Block>, String> {
-    let mut told = Told::default();
-    fx::tell_effects(&mut told, &style.effects, Some(light), colors);
+    let told = told_effects(style, light, colors);
     let mut stacked = false;
     let lists = listed(|context, refusal| {
         blood::effect_block(&told.bytes, &told.words, &mut stacked, context, refusal)
@@ -503,20 +490,12 @@ pub(crate) fn effect_blocks(
     Ok(vec![(key, lists.bytes)])
 }
 
-/// The items [`effect_blocks`] frames — an unstacked style's `lfx2` items or
-/// a stacked style's `lmfx` ones — or the [`bake_reason`] that refuses the
-/// style: a layer comp's `Lefx` (`psd_comps`). `light` resolves every
-/// `use_global_light` angle.
-pub(crate) fn effect_items(
-    style: &LayerStyle,
-    light: GlobalLight,
-    colors: FxColours<'_>,
-) -> Result<Vec<(Vec<u8>, Item)>, String> {
+/// A style's effects as Blood's writers hear them, [`effect_blocks`] of a record's and `psd_comps` of a layer comp's setting. `light`
+/// resolves every `use_global_light` angle.
+pub(crate) fn told_effects(style: &LayerStyle, light: GlobalLight, colors: FxColours<'_>) -> Told {
     let mut told = Told::default();
     fx::tell_effects(&mut told, &style.effects, Some(light), colors);
-    let lists =
-        listed(|context, refusal| blood::effect_items(&told.bytes, &told.words, context, refusal))?;
-    Ok(Hear::new(&lists).entries())
+    told
 }
 
 /// The bytes [`effect_blocks`] writes for this style, framing included (12

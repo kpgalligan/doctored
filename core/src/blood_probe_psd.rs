@@ -4,9 +4,9 @@
 use std::borrow::Cow;
 
 pub use crate::blend::BlendMode;
-pub use crate::psd_comp_records::{ChainState, FileComp, Setting};
+pub use crate::psd_comp_records::{ChainState, FileComp};
 use crate::psd_container::Container;
-pub use crate::psd_descriptor::{Descriptor, Item, RefItem};
+use crate::psd_descriptor::{listed, Hear};
 pub use crate::psd_feature_markers::FeatureMarkers;
 pub use crate::psd_framing::LayeredContainer;
 use crate::psd_group_records::GroupRecords;
@@ -82,20 +82,22 @@ pub fn psd_view(bytes: &[u8]) -> Result<Vec<u8>, String> {
 
 // --------------------------------------------------------- the descriptors --
 
-pub fn descriptor_read(body: &[u8]) -> Result<(Descriptor, usize), String> {
-    crate::psd_descriptor::read_prefix(body)
-}
+/// A descriptor's body written again with `string_ids`, how many bytes of it were read, and its values' kinds.
+pub type Rewritten = (Vec<u8>, usize, Vec<usize>);
 
-pub fn descriptor_read_whole(body: &[u8]) -> Result<Descriptor, String> {
-    crate::psd_descriptor::read(body)
-}
-
-pub fn descriptor_read_with_references(body: &[u8]) -> Result<Descriptor, String> {
-    crate::psd_descriptor::read_with_references(body)
-}
-
-pub fn descriptor_write(descriptor: &Descriptor, string_ids: &[[u8; 4]]) -> Vec<u8> {
-    crate::psd_descriptor::write_with_string_ids(descriptor, string_ids)
+/// A descriptor's body read, with its `obj ` references or refusing them, and written.
+pub fn descriptor_rewritten(
+    body: &[u8],
+    references: bool,
+    string_ids: &[[u8; 4]],
+) -> Result<Rewritten, String> {
+    let mut used = 0;
+    let lists = listed(|context, refusal| {
+        crate::blood::descriptor_rewritten(
+            body, references, string_ids, &mut used, context, refusal,
+        )
+    })?;
+    Ok((lists.bytes, used, lists.counts))
 }
 
 pub fn comps_read(body: &[u8]) -> Result<Vec<FileComp>, String> {
@@ -106,17 +108,15 @@ pub fn comps_write(comps: &[FileComp]) -> Vec<u8> {
     crate::psd_comp_records::write_comps(comps)
 }
 
-/// A record's chain, each style as the codec writes it and the fill it was read at.
-pub type Chain = Vec<ChainState<(Option<Vec<u8>>, u64)>>;
-
-pub fn comp_chain(shmd: &[u8]) -> Result<Option<Chain>, String> {
-    crate::psd_comp_records::chain(shmd, |style, fill| {
-        (style.map(crate::psd_descriptor::write), fill.to_bits())
-    })
-}
-
-pub fn comp_write_shmd(layer: i32, origin: (f64, f64), settings: Vec<Setting>) -> Vec<u8> {
-    crate::psd_comp_records::write_shmd(layer, origin, settings)
+/// The `Lefx` each state of a record's chain holds, as the codec writes it.
+pub fn comp_chain_styles(shmd: &[u8]) -> Result<Vec<Option<Vec<u8>>>, String> {
+    let lists = listed(|context, refusal| crate::blood::comp_chain_styles(shmd, context, refusal))?;
+    let mut hear = Hear::new(&lists);
+    let mut out = Vec::new();
+    while !hear.is_done() {
+        out.push(hear.flag().then(|| hear.piece()));
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------- the containers and records --

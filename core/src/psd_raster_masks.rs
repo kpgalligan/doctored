@@ -132,7 +132,12 @@ impl<'a> MaskRecord<'a> {
         let heads: Vec<ChannelHead> = channels.iter().map(head).collect();
         let mut made = Classified::default();
         blood::mask_classify(body, &heads, advanced, role as u32, &mut made);
-        Ok(match made.state {
+        Ok(Self::of(made, channels, large))
+    }
+
+    /// A mask as Blood classified it, its plane one of the record's `channels`.
+    pub(crate) fn of(made: Classified, channels: &[Channel<'a>], large: bool) -> Self {
+        match made.state {
             0 => Self::Absent,
             1 => Self::Dropped(loss(made.loss)),
             2 => Self::Ordinary(OrdinaryMask {
@@ -145,7 +150,12 @@ impl<'a> MaskRecord<'a> {
                 rendered: made.flags & 4 != 0,
             }),
             _ => Self::FromPath,
-        })
+        }
+    }
+
+    /// The mask of a raster whose vector mask goes with a fill that does not decode: dropped, for the reason a vector mask is.
+    pub(crate) fn dropped_vector() -> Self {
+        Self::Dropped(loss(2))
     }
 
     pub fn present(self) -> bool {
