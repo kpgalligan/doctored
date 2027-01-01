@@ -384,7 +384,7 @@ pub fn solve_membrane_policy(
     control.check()?
     let n = r#region.w.checked_mul(r#region.h) catch { std.Overflow { .. } => 0 }
     if n == 0 { return 0 }
-    // `.len`, not `.len()`: Blood 0.0.28 refuses the call on a `view` slice field.
+    // `.len`, not `.len()`: Blood 0.0.30 refuses the call on a `view` slice field.
     if r#region.covered.len < n || r#region.usable.len < n || b.len() < n || u.len() < n {
         return 0
     }

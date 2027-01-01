@@ -140,3 +140,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     PSD's report asks once if an adjustment builds). No pixel, file or figure is excused.
   - Tested: `core/tests/blood_{flat_files,local_shapes,kept_room}.rs` in `suite_blood_10`, `blood_float_host.rs`.
   - 27 drives pass. PSD exchange (AUTHORED) and phase 2 fail where the all-Rust app does; two RAW local drives lack their camera files.
+
+- Blood 0.0.30 (from 0.0.28): the pins alone; no source changed. Every fault the port works around is still there (`blood-port-status.md`).
+  - Tested: all 902 parity tests, and against the commit before, nine suites' records one test at a time, whole files, documents in every
+    mode, clipboards and exports; what the port takes from `std` (number parsing and formatting, case, rounding, order, a list's room); the
+    crafted files' peak memory. No difference.
+  - File calls Phase 5's tile pool needs are in `std.os`, tried in both versions: `open_bytes` with flags and a mode, `Fd.pread`, `O_APPEND`,
+    `sync_as(fd, .Ordered)` (the barrier flush), `rename_bytes`.

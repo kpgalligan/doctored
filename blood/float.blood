@@ -1,7 +1,7 @@
 // Float operations as Rust has them, where Blood's `std` differs.
 //
 // The smaller and the larger of two, as Rust's `min` and `max`: a NaN loses to a number.
-// `std`'s are written the same, but Blood 0.0.28's release build answers NaN for a signaling NaN
+// `std`'s are written the same, but Blood 0.0.30's release build answers NaN for a signaling NaN
 // beside a constant (`boundary.blood` has the canary), so the port calls these.
 namespace doctored.float
 

@@ -96,8 +96,8 @@ them:
 - **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
   (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
   `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
-- **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. Blood would need an exclusive create
-  with a mode, a positioned read, an append, the barrier flush and a rename before they can move.
+- **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. What they need, an exclusive create
+  with a mode, a positioned read, an append, the barrier flush and a rename, `std.os` has (tried with 0.0.30).
 - **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each
   one's blocks, flags and rectangle, and the facts its preflight is told (`psd_export_preflight::Entries`).
 - **Phase 5, a layered import's build** (`psd`, `psd_import*`): each layer from its record (an open asks `psd_import_rules`), what the report is
@@ -119,7 +119,7 @@ them:
 
 ## Open, upstream
 
-Each checked again with Blood 0.0.28, and still there.
+Each checked again with Blood 0.0.30, and still there.
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
   Phase 5 needs an answer, since Blood would then own document pixels.
