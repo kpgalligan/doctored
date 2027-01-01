@@ -1,0 +1,24 @@
+namespace doctored.native_stream
+
+test "a record's fields end where the next begins, and its buffers are named in their order" {
+    let f = Fields.new()
+    f.raw(b"RSRC")
+    f.slot(3)
+    f.flag(true)
+    f.u64(258)
+    f.announced()
+    assert f.ends == [4, 8, OWN, 9, 17, ANNOUNCED]
+    assert f.bytes == [82, 83, 82, 67, 3, 0, 0, 0, 1, 2, 1, 0, 0, 0, 0, 0, 0]
+}
+
+test "a field past the input's end leaves the cursor where it was" {
+    let r = Reader { context: 0, length: 10, at: 4, taken: 0 }
+    assert r.span(6)?.at == 4
+    assert r.remaining() == 0
+    let refused = try r.span(1)
+    assert refused.is_err()
+    assert r.at == 10
+    let far = Reader { context: 0, length: 10, at: 4, taken: 0 }
+    assert (try far.span(std.u64.MAX)).is_err()
+    assert far.at == 4
+}

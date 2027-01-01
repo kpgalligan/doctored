@@ -1,0 +1,574 @@
+// The retained sources' tables of a native file, ported from `core/src/native_sources.rs`, whose module doc is the format: `RSRC` with
+// its assets and bindings, and the removed `SOCT` and `SOSM`. What a table names is kept there, and so is what writes the pixels
+// between two of its records.
+namespace doctored.native_sources
+
+pub const BYTE_SOURCE_VERSION: u32 = 14
+pub const PRECISION_SOURCE_VERSION: u32 = 15
+pub const BYTE_LINK_VERSION: u32 = 16
+pub const PRECISION_LINK_VERSION: u32 = 17
+pub const BYTE_RAW_VERSION: u32 = 18
+pub const PRECISION_RAW_VERSION: u32 = 19
+pub const BYTE_RESOURCE_VERSION: u32 = 21
+pub const PRECISION_RESOURCE_VERSION: u32 = 22
+const BYTE_FILTER_VERSION: u32 = 23
+const PRECISION_FILTER_VERSION: u32 = 24
+
+/// Four existing blob slots worth of aggregate ICC bytes bounds profile/TRC
+/// parsing even for 1024 tiny source assets. This is unchanged from v14/v15.
+const MAX_SOURCE_PROFILE_BYTES: u64 = 4 * doctored.metadata.MAX_BLOB
+
+/// What stands in a list of lengths, indices or places for one that is absent.
+pub const NONE: u64 = std.u64.MAX
+
+pub fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Adds a profile of `bytes` to the file's `total`. A total within the cap and a profile within its own cannot overflow.
+pub fn profile_capacity(bytes: u64, mut total: u64) fails { doctored.refusal.Refused } {
+    if bytes > doctored.metadata.MAX_BLOB { fail refused("embedded source profile exceeds its byte limit") }
+    total += bytes
+    if total > MAX_SOURCE_PROFILE_BYTES { fail refused("embedded source profile aggregate exceeds 64 MiB") }
+}
+
+/// An asset's record, and what the RAW or the attachment table says of it.
+pub struct Asset {
+    id: doctored.native_stream.Held
+    revision: doctored.native_stream.Held
+    pub depth: u8
+    profile: doctored.native_stream.Held
+    width: u32
+    height: u32
+    /// The PNG or f32 body.
+    pixels: doctored.native_stream.Span
+    /// The payload its camera original is, and the original's descriptor.
+    pub raw: Option<Reference>
+    pub attachment: Option<Attachment>
+}
+
+@derive(Copy)
+pub struct Reference {
+    pub payload: u64
+    pub descriptor: doctored.native_stream.Held
+}
+
+/// `count` references, which follow those of the asset before in the file's list.
+@derive(Copy)
+pub struct Attachment {
+    pub descriptor: doctored.native_stream.Held
+    pub count: u64
+}
+
+pub struct Binding {
+    layer: u64
+    asset: u64
+    /// Nearest, bilinear, bicubic and Lanczos3, 0 to 3.
+    filter: u8
+    transform: [f64; 6]
+    link: Option<Link>
+    /// It carried removed state (the module doc there), so its layer opens as a plain raster.
+    pub dropped: bool
+}
+
+@derive(Copy)
+struct Link {
+    path: doctored.native_stream.Held
+    sha256: doctored.native_stream.Held
+}
+
+/// A file's sources. `payloads` are the RAW originals of an `RRAW` table, or the pool of an `RBIN` one.
+pub struct Sources {
+    pub assets: Vec<Asset>
+    pub bindings: Vec<Binding>
+    pub references: Vec<u64>
+    pub payloads: Vec<doctored.native_stream.Held>
+}
+
+/// A counted slot of at most `cap` bytes.
+pub fn slot(mut reader: doctored.native_stream.Reader, cap: u64) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let len = reader.u32()?.to_u64()
+    if len > cap { fail refused("embedded source slot exceeds its byte limit") }
+    reader.take(len)?
+}
+
+/// A slot that must be UTF-8, or `why`.
+pub fn text_slot(mut reader: doctored.native_stream.Reader, cap: u64, why: str) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let held = slot(mut reader, cap)?
+    if !std.bytes.is_valid_utf8(reader.bytes(held)?) { fail refused(why) }
+    held
+}
+
+/// An identity or a revision, with its bytes.
+fn identity(mut reader: doctored.native_stream.Reader) -> (doctored.native_stream.Held, Vec<u8>)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let held = slot(mut reader, 128)?
+    let bytes = reader.bytes(held)?
+    if !std.bytes.is_valid_utf8(bytes) { fail refused("embedded source identity is not ASCII") }
+    if !doctored.source_asset.valid_id(bytes) { fail refused("invalid embedded source identity or revision") }
+    (held, bytes)
+}
+
+/// Puts `key` into the sorted `keys`; false when it is there. A list, not a `Map`: a file's own names key it (`xmp_rdf.Names`).
+fn insert(mut keys: Vec<Vec<u8>>, move key: Vec<u8>) -> bool {
+    let at = std.slice.partition_point(keys, { k => std.slice.cmp(k, key) == .Less })
+    if at < keys.len() && doctored.tiff_layers.same(keys[at], key) { return false }
+    // `at` is at most the list's length, which is all an insertion asks.
+    try {
+        keys.insert(at, key)?
+        true
+    } catch { NotFound { .. } => false }
+}
+
+/// Three reserved bytes, taken, are zero.
+fn reserved(mut reader: doctored.native_stream.Reader) -> bool needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    reader.is_next([0, 0, 0])?
+}
+
+/// What a file's words claim of its masters.
+@derive(Copy)
+pub struct Claims {
+    /// Word 67's (typed) or 72's (byte): only then may an asset be depth 32.
+    pub float_masters: bool
+    /// Typed word 78's: only then may a depth-32 asset carry a RAW record (no byte file does).
+    pub float_raw_masters: bool
+}
+
+/// Borrow every pixel/profile/dependency payload before allocating its state.
+pub fn parse(
+    mut reader: doctored.native_stream.Reader,
+    records: u64,
+    version: u32,
+    claims: Claims,
+) -> Sources
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let filtered = version is BYTE_FILTER_VERSION | PRECISION_FILTER_VERSION
+    if !filtered && !(version is BYTE_RESOURCE_VERSION | PRECISION_RESOURCE_VERSION) {
+        return parse_table(mut reader, records, version, claims)?
+    }
+    let base = reader.u32()?
+    let of_byte = version is BYTE_RESOURCE_VERSION | BYTE_FILTER_VERSION
+    if base != (if of_byte { BYTE_LINK_VERSION } else { PRECISION_LINK_VERSION }) {
+        fail refused("invalid binary source base-table version")
+    }
+    let sources = parse_table(mut reader, records, base, claims)?
+    doctored.native_source_resources.parse(mut reader, mut sources, filtered, claims)?
+    sources
+}
+
+/// The `RSRC` table, with the `RRAW` one of the versions that have it.
+fn parse_table(
+    mut reader: doctored.native_stream.Reader,
+    records: u64,
+    version: u32,
+    claims: Claims,
+) -> Sources
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let has_raw = version is BYTE_RAW_VERSION | PRECISION_RAW_VERSION
+    let advanced = has_raw || (version is BYTE_LINK_VERSION | PRECISION_LINK_VERSION)
+    let owner_depth: u8 = match version {
+        BYTE_SOURCE_VERSION | BYTE_LINK_VERSION | BYTE_RAW_VERSION => 8,
+        PRECISION_SOURCE_VERSION | PRECISION_LINK_VERSION | PRECISION_RAW_VERSION => 16,
+        _ => fail refused("unsupported native source-table version"),
+    }
+    if !reader.is_next(b"RSRC")? { fail refused("missing embedded source asset table") }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > doctored.drdc_capacity.MAX_LAYERS {
+        fail refused("invalid embedded source asset count")
+    }
+    let out = Sources { assets: Vec.with_capacity(count), bindings: [], references: [], payloads: [] }
+    let identities: Vec<Vec<u8>> = []
+    let profile_bytes: u64 = 0
+    for _ in 0..count {
+        let (id, key) = identity(mut reader)?
+        // No identity holds a space, so the two names joined by one are the pair.
+        key.push(' ')
+        let revision = id
+        if advanced {
+            let (held, name) = identity(mut reader)?
+            revision = held
+            key.push_bytes(name)
+        }
+        if !insert(mut identities, move key) {
+            fail refused("duplicate embedded source identity and revision")
+        }
+        let depth = owner_depth
+        if advanced {
+            depth = reader.u8()?
+            if !((depth is 8 | 16) || (depth == 32 && claims.float_masters)) || !reserved(mut reader)? {
+                fail refused("unsupported embedded source depth or flags")
+            }
+        }
+        let profile = slot(mut reader, doctored.metadata.MAX_BLOB)?
+        profile_capacity(profile.len, mut profile_bytes)?
+        let width = reader.u32()?
+        let height = reader.u32()?
+        let pixels = doctored.precision_image.pixel_count(width, height)?
+        let len = reader.u64()?
+        if depth == 32 {
+            if len != pixels * 16 { fail refused("float native raster byte length differs from its dimensions") }
+        } else if len > doctored.drdc_capacity.MAX_PNG_LEN {
+            fail refused("embedded source PNG exceeds its byte limit")
+        }
+        let span = reader.span(len)?
+        let raw: Option<Reference> = if has_raw {
+            doctored.native_sources_raw.parse_record(mut reader, depth, claims)?
+        } else {
+            .None
+        }
+        out.assets.push(Asset { id, revision, depth, profile, width, height, pixels: span, raw, attachment: .None })
+    }
+    parse_bindings(mut reader, mut out, records, advanced)?
+    if has_raw { doctored.native_sources_raw.parse_payloads(mut reader, mut out)? }
+    out
+}
+
+fn parse_bindings(
+    mut reader: doctored.native_stream.Reader,
+    mut out: Sources,
+    records: u64,
+    advanced: bool,
+) needs { doctored.source.Source } fails { doctored.refusal.Refused, doctored.job.Cancelled } {
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail refused("invalid embedded source binding count") }
+    let targets: Vec<bool> = Vec.filled(records, false)
+    let used: Vec<bool> = Vec.filled(out.assets.len(), false)
+    for _ in 0..count {
+        let layer = reader.u32()?.to_u64()
+        let asset = reader.u32()?.to_u64()
+        if layer >= records || asset >= used.len() || targets[layer] {
+            fail refused("invalid or duplicate embedded source reference")
+        }
+        targets[layer] = true
+        used[asset] = true
+        let filter = reader.u8()?
+        if filter > 3 { fail refused("unsupported embedded source sampling filter") }
+        if !reserved(mut reader)? { fail refused("unsupported embedded source flags") }
+        let transform: [f64; 6] = [0.0; 6]
+        for i in 0..6 { transform[i] = reader.f64()? }
+        let link: Option<Link> = if advanced { parse_link(mut reader)? } else { .None }
+        out.bindings.push(Binding { layer, asset, filter, transform, link, dropped: false })
+    }
+    if used.contains(false) { fail refused("unreferenced embedded source asset") }
+}
+
+fn parse_link(mut reader: doctored.native_stream.Reader) -> Option<Link>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    match reader.u8()? {
+        0 => .None,
+        1 => {
+            let path = text_slot(
+                mut reader,
+                doctored.source_asset.MAX_PATH_BYTES,
+                "linked source path is not UTF-8",
+            )?
+            let sha256 = reader.take(doctored.source_asset.FINGERPRINT_BYTES)?
+            let digits = reader.bytes(sha256)?
+            if !std.bytes.is_valid_utf8(digits) { fail refused("linked source fingerprint is not ASCII") }
+            doctored.source_asset.validate_link(reader.bytes(path)?, digits)?
+            .Some(Link { path, sha256 })
+        }
+        _ => fail refused("invalid linked source presence flag"),
+    }
+}
+
+/// The kinds of contents only some words allow.
+@derive(Copy)
+struct Kinds {
+    float: bool
+    aliases: bool
+}
+
+/// Skips the `SOCT` table, checking its framing as the writer laid it out:
+/// `SOCT`, u32 schema 1, u32 count (1…`asset_count`), then per entry a u32
+/// asset index (strictly ascending, in range), a u32 kind (1 byte, 2 typed,
+/// 3 float only under `allowed.float`, 4 an alias only under `allowed.aliases`), and
+/// a u64 length with that many bytes starting `DRDC` — or, for an alias, the
+/// asset index of an earlier full entry and no bytes. Nothing is decoded.
+/// Answers each entry's asset index and whether some entry was kind 3.
+fn skip_contents_table(
+    mut reader: doctored.native_stream.Reader,
+    asset_count: u64,
+    allowed: Kinds,
+) -> (Vec<u64>, bool)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"SOCT")? || reader.u32()? != 1 {
+        fail refused("invalid smart object contents table tag or schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > asset_count { fail refused("invalid smart object contents table count") }
+    let assets: Vec<u64> = Vec.with_capacity(count)
+    // The entries that are no alias, by asset.
+    let full: Vec<bool> = Vec.filled(asset_count, false)
+    let float = false
+    for _ in 0..count {
+        let asset = reader.u32()?.to_u64()
+        if asset >= asset_count || (!assets.is_empty() && asset <= assets[assets.len() - 1]) {
+            fail refused("invalid or duplicate smart object contents asset")
+        }
+        let kind = reader.u32()?
+        if allowed.aliases && kind == 4 {
+            let target = reader.u64()?
+            if target >= asset_count || !full[target] { fail refused("invalid smart object contents alias") }
+        } else {
+            if !(kind == 1 || kind == 2 || (allowed.float && kind == 3)) {
+                fail refused("unsupported smart object contents kind")
+            }
+            let length = reader.u64()?
+            if length < 8 || length > reader.remaining() {
+                fail refused("smart object contents length is out of range")
+            }
+            let contents = reader.span(length)?
+            if !doctored.native_magic.is_native(reader.head(contents)?) {
+                fail refused("smart object contents are not a DRDC document")
+            }
+            float = float || kind == 3
+            full[asset] = true
+        }
+        assets.push(asset)
+    }
+    (assets, float)
+}
+
+/// Skips the `SOSM` table: `SOSM`, u32 schema 1, u32 count (1…`records`),
+/// then per entry a u32 record index (strictly ascending, in range) and a
+/// nonzero u32 mode code. Every moded record's asset has a `SOCT` entry, so
+/// its binding is already dropped.
+fn skip_stack_mode_table(mut reader: doctored.native_stream.Reader, records: u64)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"SOSM")? || reader.u32()? != 1 {
+        fail refused("invalid stack mode table tag or schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail refused("invalid stack mode table count") }
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least { fail refused("invalid or duplicate stack mode record") }
+        if reader.u32()? == 0 { fail refused("invalid stack mode code") }
+        least = index + 1
+    }
+}
+
+// ------------------------------------------------------------ what is written --
+
+/// `RSRC` and the count of its assets, after `base`, this table's version, when an attachment table follows.
+fn table_head(assets: u64, base: Option<u32>) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if base is .Some(version) { out.u32(version) }
+    out.raw(b"RSRC")
+    out.count(assets)
+    out
+}
+
+/// An asset's record up to its pixels, `lengths` those of its identity, its revision and its profile, which are the writer's buffers
+/// but for a revision that only an `advanced` table has. `size` is its width and height.
+fn asset_header(lengths: [u64], size: [u32], depth: u32, advanced: bool) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.slot(lengths[0])
+    if advanced {
+        out.slot(lengths[1])
+        out.raw([depth.to_u8(), 0, 0, 0])
+    }
+    out.slot(lengths[2])
+    for v in size { out.u32(v) }
+    out
+}
+
+/// A binding's record; `path` is its link's length, or `NONE`, and the path and the fingerprint are the writer's buffers.
+fn binding(
+    layer: u64,
+    asset: u64,
+    filter: u32,
+    matrix: [f64],
+    path: u64,
+    advanced: bool,
+) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.count(layer)
+    out.count(asset)
+    out.raw([filter.to_u8(), 0, 0, 0])
+    // A projective map has a table of its own (`source_transform_native`), and the identity here.
+    let identity: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    for i in 0..6 { out.f64(if matrix.len() == 6 { matrix[i] } else { identity[i] }) }
+    if advanced {
+        out.flag(path != NONE)
+        if path != NONE {
+            out.slot(path)
+            out.own()
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/native_sources.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `context` and
+// `cursor` are `native_stream.resumed`'s, and what a list holds is said of each.
+
+fn placed(held: Option<doctored.native_stream.Held>) -> u64 {
+    match held {
+        .Some(h) => h.place,
+        .None => NONE,
+    }
+}
+
+/// `form` is 1 for word 67's or 72's claim and 2 more for word 78's. `assets` takes twelve counts an asset: the places of its
+/// identity and its revision, its depth, its profile's place, its width and height, where its pixels are and their length, the payload
+/// of its camera original and its descriptor's place, its attachment's descriptor's place and how many references that has; `NONE` for
+/// what it lacks. `bindings` takes six counts and six numbers a binding: its layer, its asset, its filter, its link's two places and
+/// whether it is dropped; then its transform. `payloads` takes the payloads' places, and `references` the references.
+@export("drb_native_sources_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    records: u64,
+    version: u32,
+    form: u32,
+    assets: u64,
+    bindings: u64,
+    payloads: u64,
+    references: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(
+            mut reader,
+            records,
+            version,
+            Claims { float_masters: form & 1 != 0, float_raw_masters: form & 2 != 0 },
+        )?
+        reader.left(mut cursor)
+        let words: Vec<u64> = Vec.with_capacity(12 * made.assets.len())
+        for a in made.assets {
+            for word in [a.id.place, a.revision.place, a.depth.to_u64(), a.profile.place] { words.push(word) }
+            for word in [a.width.to_u64(), a.height.to_u64(), a.pixels.at, a.pixels.len] { words.push(word) }
+            words.push(match a.raw { .Some(r) => r.payload, .None => NONE })
+            words.push(placed(match a.raw { .Some(r) => .Some(r.descriptor), .None => .None }))
+            words.push(placed(match a.attachment { .Some(r) => .Some(r.descriptor), .None => .None }))
+            words.push(match a.attachment { .Some(r) => r.count, .None => 0 })
+        }
+        let bound: Vec<u64> = Vec.with_capacity(6 * made.bindings.len())
+        let maps: Vec<f64> = Vec.with_capacity(6 * made.bindings.len())
+        for b in made.bindings {
+            for word in [b.layer, b.asset, b.filter.to_u64()] { bound.push(word) }
+            bound.push(placed(match b.link { .Some(l) => .Some(l.path), .None => .None }))
+            bound.push(placed(match b.link { .Some(l) => .Some(l.sha256), .None => .None }))
+            bound.push(if b.dropped { 1 } else { 0 })
+            for v in b.transform { maps.push(v) }
+        }
+        let held: Vec<u64> = Vec.with_capacity(made.payloads.len())
+        for p in made.payloads { held.push(p.place) }
+        doctored.source.lists(assets, [], words, [], [])?
+        doctored.source.lists(bindings, [], bound, maps, [])?
+        doctored.source.lists(payloads, [], held, [], [])?
+        doctored.source.lists(references, [], made.references, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `form` is 1 for float contents and 2 more for aliases; `assets` takes each entry's asset.
+@export("drb_native_contents_skip")
+pub fn export_contents_skip(
+    context: u64,
+    mut cursor: [u64],
+    asset_count: u64,
+    form: u32,
+    assets: u64,
+    mut float: bool,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (entries, found) = skip_contents_table(
+            mut reader,
+            asset_count,
+            Kinds { float: form & 1 != 0, aliases: form & 2 != 0 },
+        )?
+        reader.left(mut cursor)
+        float = found
+        doctored.source.lists(assets, [], entries, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_native_stack_skip")
+pub fn export_stack_skip(context: u64, mut cursor: [u64], records: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        skip_stack_mode_table(mut reader, records)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_native_profile_capacity")
+pub fn export_profile_capacity(bytes: u64, mut total: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try profile_capacity(bytes, mut total), refusal)
+}
+
+/// Hands over `table_head`'s fields. `form` is 1 for a byte document and 2 more for a table an attachment one follows.
+@export("drb_native_sources_head")
+pub fn export_head(assets: u64, form: u32, fields: u64) -> i32 needs { doctored.source.Source } {
+    let base = if form & 1 != 0 { BYTE_LINK_VERSION } else { PRECISION_LINK_VERSION }
+    table_head(assets, if form & 2 != 0 { .Some(base) } else { .None }).handed(fields)
+}
+
+@export("drb_native_asset_header")
+pub fn export_asset_header(lengths: [u64], size: [u32], depth: u32, advanced: bool, fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    asset_header(lengths, size, depth, advanced).handed(fields)
+}
+
+/// The count that stands before the bindings.
+@export("drb_native_count")
+pub fn export_count(count: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    let out = doctored.native_stream.Fields.new()
+    out.count(count)
+    out.handed(fields)
+}
+
+/// `matrix` has six numbers for an affine map, and any other count for a map of another table.
+@export("drb_native_binding")
+pub fn export_binding(
+    layer: u64,
+    asset: u64,
+    filter: u32,
+    matrix: [f64],
+    path: u64,
+    advanced: bool,
+    fields: u64,
+) -> i32 needs { doctored.source.Source } {
+    binding(layer, asset, filter, matrix, path, advanced).handed(fields)
+}

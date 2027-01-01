@@ -26,6 +26,14 @@ pub fn told(refusal: u64, why: str) -> i32 needs { doctored.source.Source } {
     REFUSED
 }
 
+/// The status of an export that is one check: 1, or its refusal told.
+pub fn checked(made: Result<(), Refused>, refusal: u64) -> i32 needs { doctored.source.Source } {
+    match made {
+        .Ok(_) => 1,
+        .Err(refused) => told(refusal, refused.why),
+    }
+}
+
 /// Hands the host a text, as the bytes of its `Lists` (`Lists::text` in `blood_host.rs`). The export answers what this answers.
 pub fn handed(context: u64, text: str) -> i32 needs { doctored.source.Source } {
     bytes_handed(context, std.bytes.of_str(text))

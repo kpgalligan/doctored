@@ -15,7 +15,9 @@
 //! separately from fallback profile. Resource copies stage before caller-buffer publication and
 //! support cancellation. Fresh attachment revisions are exclusive; frame no-ops belong before
 //! replacement.
-use crate::raw_local_limits::{MAX_RAW_LOCALS, MAX_SOURCE_RESOURCE_TOTAL_BYTES};
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::raw_local_limits::MAX_RAW_LOCALS;
 use crate::raw_source::{serialized_length, MAX_RAW_BYTES};
 use crate::resources::Inventory;
 use serde::{Deserialize, Serialize};
@@ -166,19 +168,8 @@ impl ResourceCapacity {
         Ok(())
     }
     pub fn add_length(&mut self, length: u64) -> Result<(), String> {
-        if length == 0 || length > MAX_RAW_BYTES {
-            return Err("source binary resource exceeds its nonempty 256 MiB limit".into());
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(length)
-            .ok_or("source resource byte overflow")?;
-        if self.bytes > MAX_SOURCE_RESOURCE_TOTAL_BYTES {
-            return Err(
-                "retained RAW and source resources exceed the 1 GiB aggregate limit".into(),
-            );
-        }
-        Ok(())
+        refusable(|refusal| blood::native_resource_capacity(length, &mut self.bytes, refusal))
+            .map(|_| ())
     }
     pub(crate) fn asset(&mut self, asset: &crate::source_asset::SourceAsset) -> Result<(), String> {
         if let Some(raw) = &asset.raw {

@@ -1,0 +1,225 @@
+// The native formats' caps and what they say, ported from `core/src/drdc_capacity.rs`, whose module doc has what is counted; the
+// caps' reasons are where `core/src/drdc.rs` states them. The walks over a document are there.
+namespace doctored.drdc_capacity
+
+pub const MAX_LAYERS: u64 = 1024
+pub const MAX_PNG_LEN: u64 = 1024 * 1024 * 1024
+const MAX_GROUP_CANVAS_PIXELS: u64 = 64 * doctored.precision_image.MAX_PIXELS
+const MAX_TOTAL_LAYER_PIXELS: u64 = 4 * doctored.precision_image.MAX_PIXELS
+const MAX_TOTAL_MASK_PIXELS: u64 = MAX_GROUP_CANVAS_PIXELS + MAX_TOTAL_LAYER_PIXELS
+const MAX_TOTAL_CHANNEL_PIXELS: u64 = 9 * doctored.precision_image.MAX_PIXELS
+/// The byte format's cap on decoded bytes.
+pub const MAX_DECODED_BYTES: u64 = MAX_TOTAL_LAYER_PIXELS * 4
+const MAX_CHANNELS: u64 = 256
+
+pub fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Whether a plane has a pixel and no more than an image may. Two u32 multiply within 64 bits.
+fn is_plane(width: u32, height: u32) -> bool {
+    width != 0 && height != 0 && width.to_u64() * height.to_u64() <= doctored.precision_image.MAX_PIXELS
+}
+
+fn canvas_size(width: u32, height: u32) fails { doctored.refusal.Refused } {
+    if !is_plane(width, height) { fail refused("invalid canvas size") }
+}
+
+fn layer_count(count: u64) fails { doctored.refusal.Refused } {
+    if count == 0 || count > MAX_LAYERS { fail refused("invalid layer count $count (max $MAX_LAYERS)") }
+}
+
+fn layer_pixels(pixels: u64) fails { doctored.refusal.Refused } {
+    if pixels > MAX_TOTAL_LAYER_PIXELS {
+        fail refused(
+            "total layer pixels exceed $MAX_TOTAL_LAYER_PIXELS; reduce image size or remove layers, or export a flattened copy",
+        )
+    }
+}
+
+fn mask_dimensions(width: u32, height: u32) fails { doctored.refusal.Refused } {
+    if !is_plane(width, height) { fail refused("invalid independent mask dimensions") }
+}
+
+fn mask_pixels(pixels: u64) fails { doctored.refusal.Refused } {
+    if pixels > MAX_TOTAL_MASK_PIXELS {
+        fail refused("total mask pixels exceed $MAX_TOTAL_MASK_PIXELS; remove masks or reduce their dimensions")
+    }
+}
+
+/// The pixels of `count` planes of a canvas. The canvas has passed `canvas_size` wherever this is asked, so nothing wraps there;
+/// the Rust's would have.
+fn channel_pixels(count: u64, width: u32, height: u32) -> u64 {
+    count.wrapping_mul(width.to_u64()).wrapping_mul(height.to_u64())
+}
+
+fn channel_count(count: u64, width: u32, height: u32) fails { doctored.refusal.Refused } {
+    if count > MAX_CHANNELS { fail refused("invalid channel count $count: too many channels (max $MAX_CHANNELS)") }
+    if channel_pixels(count, width, height) > MAX_TOTAL_CHANNEL_PIXELS {
+        fail refused(
+            "total channel pixels exceed $MAX_TOTAL_CHANNEL_PIXELS; remove saved channels or reduce image size",
+        )
+    }
+}
+
+/// Keep the writer consistent with the image decoder's existing allocation
+/// limit, `decoder`. Older files can contain other PNG color types, so the reader checks
+/// the decoder's actual output bytes rather than assuming RGBA8 there.
+fn decoded_bytes(bytes: u64, decoder: u64) fails { doctored.refusal.Refused } {
+    if bytes > decoder { fail refused("layer PNG exceeds the decoder's memory limit; reduce its dimensions") }
+}
+
+/// WARP retains original planes in addition to every independently decoded
+/// serialized fallback plane. The byte writer and reader both use this
+/// admission, against the byte format's `MAX_DECODED_BYTES`. `parts` are the
+/// originals', the fallbacks', their masks', the channels' and the retained sources' bytes.
+fn warp_decoded(parts: [u64]) fails { doctored.refusal.Refused } {
+    let total: u64 = 0
+    for bytes in parts {
+        if bytes > std.u64.MAX - total { fail refused("WARP decoded capacity overflow") }
+        total += bytes
+    }
+    if total > MAX_DECODED_BYTES { fail refused("WARP originals and fallback exceed native capacity") }
+}
+
+/// Refuses a slot of `length` bytes, or entries, past `cap`; `what` it holds is named.
+fn slot_length(length: u64, cap: u32, what: str) fails { doctored.refusal.Refused } {
+    if length > cap.to_u64() { fail refused("$what too large: length $length out of range (max $cap)") }
+}
+
+/// The pixels of planes `sizes` wide and high.
+fn total_pixels(sizes: [[u32; 2]]) -> u64 {
+    let sum: u64 = 0
+    for size in sizes { sum = sum.saturating_add(size[0].to_u64() * size[1].to_u64()) }
+    sum
+}
+
+fn larger(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+/// What an edit may not outgrow: what the document already had, or the cap. `sources` are the retained masters' pixels, and
+/// `largest` its largest layer's bytes.
+fn layers_fit(
+    before: [[u32; 2]],
+    after: [[u32; 2]],
+    sources: [u64; 2],
+    largest: u64,
+    decoder: u64,
+) -> bool {
+    if after.len() > larger(before.len(), MAX_LAYERS) { return false }
+    for size in after {
+        if size[0] == 0 || size[1] == 0 || size[0].to_u64() * size[1].to_u64() > larger(largest, decoder) / 4 {
+            return false
+        }
+    }
+    total_pixels(after).saturating_add(sources[1])
+        <= larger(total_pixels(before).saturating_add(sources[0]), MAX_TOTAL_LAYER_PIXELS)
+}
+
+/// The same of masks; `parts` are the pixels of live vector masks' raster parts, on both sides.
+fn masks_fit(before: [[u32; 2]], after: [[u32; 2]], parts: u64) -> bool {
+    for size in after { if !is_plane(size[0], size[1]) { return false } }
+    total_pixels(after).saturating_add(parts)
+        <= larger(total_pixels(before).saturating_add(parts), MAX_TOTAL_MASK_PIXELS)
+}
+
+/// The same of a whole edit's masks, groups and channels, each pair a total before and after; `groups` are the pixels
+/// `drdc::isolated_group_pixels` counts, and `channels` three numbers a side: how many, the canvas's width and its height.
+fn edit_fits(masks: [u64], groups: [u64], channels: [u32]) -> bool {
+    masks[1] <= larger(masks[0], MAX_TOTAL_MASK_PIXELS)
+        && groups[1] <= larger(groups[0], MAX_GROUP_CANVAS_PIXELS)
+        && channel_pixels(channels[3].to_u64(), channels[4], channels[5])
+            <= larger(channel_pixels(channels[0].to_u64(), channels[1], channels[2]), MAX_TOTAL_CHANNEL_PIXELS)
+}
+
+fn group_pixels(pixels: u64) fails { doctored.refusal.Refused } {
+    if pixels > MAX_GROUP_CANVAS_PIXELS {
+        fail refused("layer groups would need more memory than this build allows")
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/drdc_capacity.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_native_canvas_size")
+pub fn export_canvas_size(width: u32, height: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try canvas_size(width, height), refusal)
+}
+
+@export("drb_native_layer_count")
+pub fn export_layer_count(count: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try layer_count(count), refusal)
+}
+
+@export("drb_native_layer_pixels")
+pub fn export_layer_pixels(pixels: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try layer_pixels(pixels), refusal)
+}
+
+@export("drb_native_mask_dimensions")
+pub fn export_mask_dimensions(width: u32, height: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try mask_dimensions(width, height), refusal)
+}
+
+@export("drb_native_mask_pixels")
+pub fn export_mask_pixels(pixels: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try mask_pixels(pixels), refusal)
+}
+
+@export("drb_native_group_pixels")
+pub fn export_group_pixels(pixels: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try group_pixels(pixels), refusal)
+}
+
+@export("drb_native_channel_count")
+pub fn export_channel_count(count: u64, width: u32, height: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try channel_count(count, width, height), refusal)
+}
+
+@export("drb_native_decoded_bytes")
+pub fn export_decoded_bytes(bytes: u64, decoder: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try decoded_bytes(bytes, decoder), refusal)
+}
+
+@export("drb_native_warp_decoded")
+pub fn export_warp_decoded(parts: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try warp_decoded(parts), refusal)
+}
+
+@export("drb_native_slot_length")
+pub fn export_slot_length(length: u64, cap: u32, what: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try slot_length(length, cap, std.text.from_utf8_lossy(what)), refusal)
+}
+
+@export("drb_native_total_pixels")
+pub fn export_total_pixels(sizes: [[u32; 2]], mut total: u64) -> i32 {
+    total = total_pixels(sizes)
+    1
+}
+
+/// `sources` are the retained masters' pixels before and after.
+@export("drb_native_layers_fit")
+pub fn export_layers_fit(
+    before: [[u32; 2]],
+    after: [[u32; 2]],
+    sources: [u64],
+    largest: u64,
+    decoder: u64,
+    mut fit: bool,
+) -> i32 {
+    fit = layers_fit(before, after, [sources[0], sources[1]], largest, decoder)
+    1
+}
+
+@export("drb_native_masks_fit")
+pub fn export_masks_fit(before: [[u32; 2]], after: [[u32; 2]], parts: u64, mut fit: bool) -> i32 {
+    fit = masks_fit(before, after, parts)
+    1
+}
+
+@export("drb_native_edit_fits")
+pub fn export_edit_fits(masks: [u64], groups: [u64], channels: [u32], mut fit: bool) -> i32 {
+    fit = edit_fits(masks, groups, channels)
+    1
+}

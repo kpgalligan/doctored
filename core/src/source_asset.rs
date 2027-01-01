@@ -22,6 +22,8 @@
 //! Smart-object contents, Stack Mode and live filters were removed on
 //! 2026-10-10 (`designs/convert-to-smart-object-status.md`): an asset is a
 //! decoded master and nothing more.
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::{BlendMode, DrDocument, LayerKind};
 use crate::icc::IccProfile;
 use crate::layer_raster::LayerRaster;
@@ -142,22 +144,8 @@ pub struct SourceLink {
 }
 impl SourceLink {
     pub fn validate_parts(path: &str, sha256: &str) -> Result<(), String> {
-        if !path.starts_with('/') || path.len() > 16 * 1024 || path.contains('\0') {
-            return Err(
-                "source link requires an absolute path of at most 16 KiB without NUL".into(),
-            );
-        }
-        if sha256.len() != 64
-            || !sha256
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        {
-            return Err(
-                "source fingerprint requires exactly 64 lowercase hexadecimal SHA256 characters"
-                    .into(),
-            );
-        }
-        Ok(())
+        refusable(|refusal| blood::source_link(path.as_bytes(), sha256.as_bytes(), refusal))
+            .map(|_| ())
     }
     pub fn validate(&self) -> Result<(), String> {
         Self::validate_parts(&self.path, &self.sha256)

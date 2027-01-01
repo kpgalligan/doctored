@@ -1,0 +1,13 @@
+namespace doctored.source_asset
+
+test "an identity is bounded ASCII, and a link an absolute path with its fingerprint" {
+    assert valid_id(b"a-Z_9")
+    assert !valid_id(b"")
+    assert !valid_id(b"a b")
+    let digits: Vec<u8> = Vec.filled(64, 'f')
+    validate_link(b"/a", digits)?
+    assert (try validate_link(b"a", digits)).is_err()
+    assert (try validate_link(b"/a", digits[1..])).is_err()
+    digits[3] = 'F'
+    assert (try validate_link(b"/a", digits)).is_err()
+}

@@ -1,0 +1,28 @@
+namespace doctored.native_sources_assets
+
+fn header(form: u32) -> u64 {
+    let names: [[u64; 3]; 1] = [[2, 3, 10]]
+    let links: [u64; 2] = [NONE, 5]
+    let records: [[u64; 3]; 1] = [[100, 40, 2]]
+    let payloads: [u64; 2] = [3, 1000]
+    sizes(form_of(form), names, links, records, payloads)[0]
+}
+
+test "a table's size counts what its version writes" {
+    // 12 bytes of tag and counts, two bindings and an asset.
+    assert header(1) == 12 + 2 * 60 + 24 + 2 + 10
+    assert header(2) == 0
+    let advanced: u64 = 12 + 61 + 61 + 68 + 5 + 24 + 2 + 10 + 8 + 3
+    assert header(4) == advanced
+    assert header(12) == advanced + 1 + 8 + 24 + 1000 + 8 + 100
+    assert header(20) == advanced + 4 + 16 + 1000 + 24 + 2 + 108 + 48 + 8
+}
+
+test "a table's version is the least that holds it" {
+    assert version(form_of(1)) == 14
+    assert version(form_of(2)) == 13
+    assert version(form_of(3)) == 10
+    assert version(form_of(4)) == 17
+    assert version(form_of(13)) == 18
+    assert version(form_of(28)) == 22
+}

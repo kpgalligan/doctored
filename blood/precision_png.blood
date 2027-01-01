@@ -145,7 +145,7 @@ const MAX_RECORD_BYTES: u64 = 1024 * 1024 * 1024
 
 /// The exact stored length of a native RGBA16 PNG of these dimensions (derived
 /// in the module doc's `# Encoded bound`). No sum here wraps: the pixels are at most `pixel_count`'s.
-fn native_encoded_bound(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+pub fn native_encoded_bound(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
     let _ = doctored.precision_image.pixel_count(width, height)?
     // R: per row, filter byte 0 then 8 bytes per RGBA16 pixel.
     let rows = (width.to_u64() * 8 + 1) * height.to_u64()

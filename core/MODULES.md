@@ -81,7 +81,7 @@ Detail belongs in the source file's own header comment.
 - `gradient_smoothness_native.rs` — the GRADIENT SMOOTHNESS word: native word 103 for a Smoothness below 100 % in a style or a Gradient Fill description; no table.
 - `fill_align_native.rs` — the GRADIENT FILL ALIGNMENT word: native word 105 for a Gradient Fill description aligned with the layer, first inside 45; no table.
 - `gradient_map_method_native.rs` — the GRADIENT MAP METHOD word: native word 111 for a Gradient Map with a `method`, first inside 45, ahead of 105; no table.
-- `drdc.rs` / `drdc_capacity.rs` / `drdc_read.rs` / `drdc_save_plan.rs` / `drdc_reopen_plan.rs` — native DRDC (`.doctored`, `.rz` read): streamed writer, caps, preflighted reader, save/reopen plans.
+- `drdc.rs` / `drdc_capacity.rs` / `drdc_read.rs` / `drdc_save_plan.rs` / `drdc_reopen_plan.rs` — native DRDC (`.doctored`, `.rz` read): writer, reader, plans; caps in `blood/drdc_capacity.blood`.
 - `drdc_planes.rs` — 13C-2a: the byte writer's layer, channel and mask fields, offered as tiles or streamed (PNG rows, mask runs); shared with the pool's rebuild.
 - `psd.rs` / `psd_import.rs` / `psd_import16.rs` / `psd_container.rs` — PSD, PSB and layered-TIFF layer import (16-bit typed, 32-bit float), preflight/choice, framing, composites.
 - `ffi_psd.rs` — the layered-file exports: PSD/PSB/layered-TIFF import report, opens (byte, typed, Gray, Lab), export report and save at both depths, `dr_tiff_has_layers`.
@@ -433,8 +433,8 @@ Detail belongs in the source file's own header comment.
 - `precision_document.rs` / `precision_native.rs` / `precision_native_read.rs` — immutable typed documents and their native records (v11+ reads); open and save stream the file (`native_stream`).
 - `precision_native_write.rs` — the typed native writer: admission, then the format in order to a `NativeSink` (the temp file or a Vec); small tables via one scratch Vec.
 - `precision_native_plan.rs` — the ONE metadata-only typed native capacity plan: construction, writing, the banded reopen and hypothetical geometry/mask edits.
-- `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (small takes in an arena, spans read on decode), `NativeSink` (patch, truncate), `FileSink`, the window.
-- `native_magic.rs` — leaf: the native magic, written `DRDC` (`NATIVE_MAGIC`), read `DRDC` or legacy `RZDC` (`is_native_magic`); every writer and reader sniff goes through it.
+- `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (lent to Blood by `lend`), `NativeSink`, `put_fields` for a record Blood laid out, `FileSink`, the window.
+- `native_magic.rs` — leaf: the native magic, written `DRDC` (`NATIVE_MAGIC`), read `DRDC` or legacy `RZDC` (`is_native_magic`, told in `blood/`); every writer and reader sniff uses it.
 - `precision_clip_native.rs` — the typed `clipped` flag's conditional native v32 wrapper: the outermost version word, then the `LCLP` table after MOUT.
 - `precision_blend_if.rs` / `precision_blend_if_native.rs` — typed `Option<BlendIf>` on rasters, RGB adjustments and isolated groups: `validate`, `with_blend_if`, `layer_blend_if`; LBIF 1/2.
 - `precision_style.rs` / `precision_style_render.rs` / `precision_style_native.rs` — typed `Option<Arc<LayerStyle>>` on rasters, adjustments, groups: validate, `LayerStyleEdit`, render, persist (v36).
@@ -582,7 +582,7 @@ Detail belongs in the source file's own header comment.
 - `source_refusal_native.rs` — the conditional byte word 56 / typed word 57, the FIRST word inside identity 45/46, and its `RSPR` table, the last table before `LIDS`.
 - `source_asset.rs` / `retained_source.rs` / `doc_retained_source.rs` / `precision_retained_source.rs` / `retained_source_render.rs` — genuine 8/16/32-bit masters at every depth, stable identity.
 - `ffi_retained_source.rs` — retained-source exports at both depths: source info and presence, the typed same-depth plan/edit, and the mixed-input `mixed_source` plan/edit.
-- `native_sources.rs` / `native_sources_assets.rs` — native immutable source assets and per-layer bindings (`RSRC`, byte v14 / typed v15): identity, exact-depth codecs, sizes.
+- `native_sources.rs` / `native_sources_assets.rs` — native source assets and per-layer bindings (`RSRC`, byte v14 / typed v15) and their codecs; the tables, checks and sizes are in `blood/`.
 - `native_sources_byte.rs` / `native_sources_precision.rs` / `native_sources_raw.rs` — byte and typed fallbacks keeping masters at their own depth; opaque RAW payloads the reader never decodes.
 - `retained_source_float.rs` — a retained source's fallback in a 32-bit float document (RAW layers): convert to linear light, then resample.
 - `raw_source.rs` / `raw_source_edit.rs` / `ffi_raw_source.rs` / `ffi_precision_input.rs` — opaque immutable camera bytes and strict descriptor envelopes attached to retained genuine-u16 masters.
@@ -600,7 +600,7 @@ Detail belongs in the source file's own header comment.
 - `cache_registry.rs` — the process-wide registry of style planes (byte, typed), mask caches, LUT tables and scrub planes: one byte bound, LRU eviction, tickets, its report.
 - `doc_scrub.rs` / `ffi_scrub.rs` — the Layers panel's 8-bit Opacity/Fill scrub cache: the composite below the entry and an adjustment's targets, in the registry; the FFI exports the typed twin too.
 - `precision_scrub.rs` — the typed scrub cache (`PrecisionScrubCache`): `doc_scrub`'s plan, key and planes over the typed scene, its walk split at the entry.
-- `native_source_resources.rs` — byte v21 / typed v22: per-asset ATCH records plus ONE deduplicated RBIN pool for RAW and generic resources. Never create separate RAW and generic pools.
+- `native_source_resources.rs` — byte v21 / typed v22 (`blood/`): per-asset ATCH records plus ONE deduplicated RBIN pool for RAW and generic resources. Never create two pools.
 - `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 source-coordinate RAW local mask blobs, shared with native RBIN resources.
 - `raw_local_range.rs` — kernel: a RAW local's luminance/colour range as coverage of the base's D50 Lab (L* clamped 0…100); requests here, laws in `blood/raw_local_range.blood`.
 - `raw_local_tone.rs` — kernel: a RAW local's tone controls onto adjustment descriptions (JSON here), Presence and `LocalDetail`; ranges, numbers in `blood/raw_local_tone.blood`.

@@ -609,9 +609,7 @@ pub(crate) fn parse_native(file: &NativeFile, job: JobContext<'_>) -> Result<DrD
     if !validate_structure(&layers) {
         return Err("malformed layer group structure".to_string());
     }
-    if isolated_group_pixels(&layers, width, height) > MAX_DRDC_GROUP_CANVAS_PIXELS {
-        return Err("layer groups would need more memory than this build allows".to_string());
-    }
+    capacity::group_pixels(isolated_group_pixels(&layers, width, height))?;
     // D10, both directions and BEFORE the first PNG decode: word 49 is the
     // file's claim that some record's style carries a non-default knockout
     // key, and a claim that does not match the records is a broken RELATION,

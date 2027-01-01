@@ -30,6 +30,37 @@ pub fn determinant(m: [f64; 9]) -> f64 {
         + m[2] * (m[3] * m[7] - m[4] * m[6])
 }
 
+/// Bounds for independent source planes under the already validated forward
+/// homography. A plane extending across the horizon is refused as a whole.
+pub fn transformed_projective_bounds(size: [u32; 2], offset: [i32; 2], forward: [f64; 9])
+    -> Option<doctored.doc_transform.Extent>
+{
+    let .Some(corners) = project_corners(size, offset, forward) else { return .None }
+    doctored.doc_transform.bounds_of_corners(corners)
+}
+
+/// The plane rect's four corners (TL, TR, BL, BR) through the forward
+/// homography. `None` when a corner's homogeneous w falls below
+/// `MIN_CORNER_W`, i.e. the rect reaches the horizon.
+fn project_corners(size: [u32; 2], offset: [i32; 2], forward: [f64; 9]) -> Option<[[f64; 2]; 4]> {
+    let left = offset[0].to_f64()
+    let top = offset[1].to_f64()
+    let w = size[0].to_f64()
+    let h = size[1].to_f64()
+    let corners: [[f64; 2]; 4] = [[left, top], [left + w, top], [left, top + h], [left + w, top + h]]
+    for i in 0..4 {
+        let x = corners[i][0]
+        let y = corners[i][1]
+        let den = forward[6] * x + forward[7] * y + forward[8]
+        if den < MIN_CORNER_W { return .None }
+        corners[i] = [
+            (forward[0] * x + forward[1] * y + forward[2]) / den,
+            (forward[3] * x + forward[4] * y + forward[5]) / den,
+        ]
+    }
+    .Some(corners)
+}
+
 /// Solves the homography mapping the axis-aligned rect `(x0, y0, w, h)` onto
 /// `quad` (TL, TR, BR, BL canvas points), normalized so the rect's top-left
 /// has homogeneous w = 1.
@@ -166,5 +197,22 @@ pub fn export_inverse(m: [f64], mut out: [f64], mut found: bool) -> i32 {
 @export("drb_quad_mean_scale")
 pub fn export_mean_scale(quad: [f64], lw: u32, lh: u32, mut out: f64) -> i32 {
     out = quad_mean_scale(eight(quad), lw, lh)
+    1
+}
+
+/// `out` is the plane's corners through `forward`, `found` whether it stays before the horizon.
+@export("drb_project_corners")
+pub fn export_project_corners(
+    size: [u32],
+    offset: [i32],
+    forward: [f64],
+    mut out: [[f64; 2]],
+    mut found: bool,
+) -> i32 {
+    let map: [f64; 9] = [0.0; 9]
+    for k in 0..9 { map[k] = forward[k] }
+    let made = project_corners([size[0], size[1]], [offset[0], offset[1]], map)
+    found = made.is_some()
+    if made is .Some(corners) { for i in 0..4 { out[i] = corners[i] } }
     1
 }

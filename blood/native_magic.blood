@@ -1,0 +1,22 @@
+// The native document format's four-byte magic, ported from `core/src/native_magic.rs`, whose module doc has why there are two.
+namespace doctored.native_magic
+
+/// The magic every native file this build writes starts with.
+pub const NATIVE_MAGIC: [u8; 4] = b"DRDC"
+
+/// The magic of native files written before the rename; read, never written.
+const LEGACY_NATIVE_MAGIC: [u8; 4] = b"RZDC"
+
+/// True when `head` starts with either native magic.
+pub fn is_native(head: [u8]) -> bool {
+    head.len() >= 4
+        && (doctored.tiff_layers.same(head[0..4], NATIVE_MAGIC)
+            || doctored.tiff_layers.same(head[0..4], LEGACY_NATIVE_MAGIC))
+}
+
+/// For `core/src/native_magic.rs`. Answers 1; a trap answers 0.
+@export("drb_native_magic")
+pub fn export_native_magic(head: [u8], mut native: bool) -> i32 {
+    native = is_native(head)
+    1
+}

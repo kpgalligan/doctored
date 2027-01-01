@@ -9,6 +9,12 @@ mod capture_inputs;
 #[path = "common/codec_inputs.rs"]
 mod codec_inputs;
 #[allow(dead_code)]
+#[path = "common/doc_perspective_oracle.rs"]
+mod doc_perspective_oracle;
+#[allow(dead_code)]
+#[path = "common/drdc_capacity_oracle.rs"]
+mod drdc_capacity_oracle;
+#[allow(dead_code)]
 #[path = "common/file_info_legacy_oracle.rs"]
 mod file_info_legacy_oracle;
 #[allow(dead_code)]
@@ -65,6 +71,15 @@ mod metadata_xmp_replaced_oracle;
 #[path = "common/metadata_xmp_split_oracle.rs"]
 mod metadata_xmp_split_oracle;
 #[allow(dead_code)]
+#[path = "common/native_inputs.rs"]
+mod native_inputs;
+#[allow(dead_code)]
+#[path = "common/native_sources_oracle.rs"]
+mod native_sources_oracle;
+#[allow(dead_code)]
+#[path = "common/native_stream_oracle.rs"]
+mod native_stream_oracle;
+#[allow(dead_code)]
 #[path = "common/pixel_orientation_oracle.rs"]
 mod pixel_orientation_oracle;
 #[allow(dead_code)]
@@ -79,6 +94,9 @@ mod precision_png_oracle;
 #[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
+#[allow(dead_code)]
+#[path = "common/source_transform_oracle.rs"]
+mod source_transform_oracle;
 #[allow(dead_code)]
 #[path = "common/tiff_encode_oracle.rs"]
 mod tiff_encode_oracle;
@@ -117,6 +135,10 @@ mod blood_file_info_write;
 mod blood_gray_files;
 #[path = "blood_metadata_write.rs"]
 mod blood_metadata_write;
+#[path = "blood_native_sizes.rs"]
+mod blood_native_sizes;
+#[path = "blood_native_sources.rs"]
+mod blood_native_sources;
 #[path = "blood_png16.rs"]
 mod blood_png16;
 #[path = "blood_precision_codec.rs"]

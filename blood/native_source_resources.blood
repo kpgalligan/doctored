@@ -1,0 +1,177 @@
+// The attachments of a native file's sources and the pool their resources share with the camera originals, ported from
+// `core/src/native_source_resources.rs`, whose module doc has the tables: `ATCH`, `RBIN` and the removed `LFLT`. What they name is
+// kept there.
+namespace doctored.native_source_resources
+
+/// The bound on one LFLT slot's descriptor (64 KiB) and its mask
+/// references (16), as the v23/v24 writer enforced them.
+const MAX_FILTER_DESCRIPTOR: u64 = 64 * 1024
+const MAX_STORED_FILTERS: u64 = 16
+/// `source_attachment`'s caps.
+const MAX_ATTACHMENT_BYTES: u64 = 64 * 1024
+const MAX_ATTACHMENT_RESOURCES: u64 = 16
+/// RAW originals and attachment resources together (`raw_local_limits`).
+const MAX_POOL_BYTES: u64 = 1 << 30
+/// The reference of an LFLT record that has no mask.
+const UNMASKED: u32 = std.u32.MAX
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.native_sources.refused(why) }
+
+/// Adds a resource of `length` bytes to the pool's `total`. A total within the cap and a resource within its own cannot overflow.
+fn resource_capacity(length: u64, mut total: u64) fails { doctored.refusal.Refused } {
+    if length == 0 || length > doctored.native_sources_raw.MAX_RAW_BYTES {
+        fail refused("source binary resource exceeds its nonempty 256 MiB limit")
+    }
+    total += length
+    if total > MAX_POOL_BYTES {
+        fail refused("retained RAW and source resources exceed the 1 GiB aggregate limit")
+    }
+}
+
+fn descriptor(mut reader: doctored.native_stream.Reader, maximum: u64) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    doctored.native_sources.text_slot(mut reader, maximum, "source descriptor is not UTF-8")?
+}
+
+fn present(mut reader: doctored.native_stream.Reader) -> bool
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    match reader.u8()? {
+        0 => false,
+        1 => true,
+        _ => fail refused("invalid source attachment presence flag"),
+    }
+}
+
+/// The tables, onto the `RSRC` table's `sources`. A binding whose v23/v24 LFLT slot was present is dropped (`has_live` says the file
+/// has that table).
+pub fn parse(
+    mut reader: doctored.native_stream.Reader,
+    mut sources: doctored.native_sources.Sources,
+    has_live: bool,
+    claims: doctored.native_sources.Claims,
+) needs { doctored.source.Source } fails { doctored.refusal.Refused, doctored.job.Cancelled } {
+    if !reader.is_next(b"ATCH")? || reader.u32()?.to_u64() != sources.assets.len() {
+        fail refused("source attachment table must match asset count")
+    }
+    for i in 0..sources.assets.len() {
+        let depth = sources.assets[i].depth
+        if present(mut reader)? {
+            if depth != 16 && !(depth == 32 && claims.float_raw_masters) {
+                fail refused("retained RAW requires genuine u16 master")
+            }
+            let payload = reader.u32()?.to_u64()
+            let text = descriptor(mut reader, doctored.native_sources_raw.MAX_DESCRIPTOR_BYTES)?
+            sources.assets[i].raw = .Some(doctored.native_sources.Reference { payload, descriptor: text })
+        }
+        if present(mut reader)? {
+            let text = descriptor(mut reader, MAX_ATTACHMENT_BYTES)?
+            let count = reader.u32()?.to_u64()
+            if count == 0 || count > MAX_ATTACHMENT_RESOURCES {
+                fail refused("source attachment reference count exceeds one to sixteen")
+            }
+            for _ in 0..count { sources.references.push(reader.u32()?.to_u64()) }
+            sources.assets[i].attachment = .Some(doctored.native_sources.Attachment { descriptor: text, count })
+        }
+    }
+    if !reader.is_next(b"RBIN")? { fail refused("missing source binary resource pool") }
+    let count = reader.u32()?.to_u64()
+    let each = MAX_ATTACHMENT_RESOURCES + 1
+    let live_bound = if has_live { sources.bindings.len() * MAX_STORED_FILTERS } else { 0 }
+    if (!has_live && count == 0)
+        || count > sources.assets.len() * each + live_bound
+        || count > doctored.drdc_capacity.MAX_LAYERS * (each + MAX_STORED_FILTERS)
+    {
+        fail refused("invalid source binary resource count")
+    }
+    let total: u64 = 0
+    for _ in 0..count {
+        let length = reader.u64()?
+        resource_capacity(length, mut total)?
+        sources.payloads.push(reader.take(length)?)
+    }
+    let used: Vec<bool> = Vec.filled(count, false)
+    for asset in sources.assets {
+        if asset.raw is .Some(raw) { refer(raw.payload, mut used)? }
+    }
+    for reference in sources.references { refer(reference, mut used)? }
+    if has_live { parse_filters(mut reader, mut sources, mut used)? }
+    if used.contains(false) { fail refused("unreferenced source binary resource") }
+}
+
+fn refer(reference: u64, mut used: Vec<bool>) fails { doctored.refusal.Refused } {
+    if reference >= used.len() { fail refused("invalid source binary resource reference") }
+    used[reference] = true
+}
+
+fn parse_filters(
+    mut reader: doctored.native_stream.Reader,
+    mut sources: doctored.native_sources.Sources,
+    mut used: Vec<bool>,
+) needs { doctored.source.Source } fails { doctored.refusal.Refused, doctored.job.Cancelled } {
+    if !reader.is_next(b"LFLT")? || reader.u32()?.to_u64() != sources.bindings.len() {
+        fail refused("live filter table must match retained binding count")
+    }
+    let filtered = false
+    for i in 0..sources.bindings.len() {
+        if !present(mut reader)? { continue }
+        let _ = descriptor(mut reader, MAX_FILTER_DESCRIPTOR)?
+        let count = reader.u32()?.to_u64()
+        if count > MAX_STORED_FILTERS { fail refused("live filter mask reference count exceeds its bound") }
+        for _ in 0..count {
+            let reference = reader.u32()?
+            if reference == UNMASKED { continue }
+            if reference.to_u64() >= used.len() { fail refused("invalid live filter mask reference") }
+            used[reference.to_u64()] = true
+        }
+        sources.bindings[i].dropped = true
+        filtered = true
+    }
+    if !filtered { fail refused("live-filter native version requires a live filter record") }
+}
+
+/// An asset's attachment, after its camera original's record: `length` is its descriptor's, the writer's buffer, or `NONE` for an
+/// asset without one.
+fn record(length: u64, references: [u64]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.flag(length != doctored.native_sources.NONE)
+    if length != doctored.native_sources.NONE {
+        out.slot(length)
+        out.count(references.len())
+        for reference in references { out.count(reference) }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/native_source_resources.rs` and `source_attachment.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_native_resource_capacity")
+pub fn export_resource_capacity(length: u64, mut total: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try resource_capacity(length, mut total), refusal)
+}
+
+/// `ATCH` and the count of its records, one for each asset.
+@export("drb_native_attachments_head")
+pub fn export_attachments_head(assets: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"ATCH")
+    out.count(assets)
+    out.handed(fields)
+}
+
+@export("drb_native_attachment_record")
+pub fn export_attachment_record(length: u64, references: [u64], fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    record(length, references).handed(fields)
+}
+
+/// The `RBIN` pool of resources of these lengths.
+@export("drb_native_pool")
+pub fn export_pool(lengths: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
+    doctored.native_sources_raw.payload_table(b"RBIN", lengths, false).handed(fields)
+}

@@ -22,7 +22,7 @@ use image::imageops::FilterType;
 use image::{GrayImage, RgbaImage};
 
 use crate::blood;
-use crate::doc::{DrDocument, Geometry, GrayRaster, Layer, LayerRaster, MAX_PIXELS};
+use crate::doc::{DrDocument, Geometry, GrayRaster, Layer, LayerRaster};
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_lock::EditKind;
 use crate::job_control::JobContext;
@@ -472,36 +472,18 @@ fn transformed_bounds(layer: &Layer, m: &Affine) -> Option<(i32, i32, u32, u32)>
 /// range and size checks; `selected_pixels_transform` clips the box to the
 /// canvas instead, so it needs the unchecked edges.
 pub(crate) fn corner_box(corners: [(f64, f64); 4]) -> Option<(f64, f64, f64, f64)> {
-    let mut min = (f64::INFINITY, f64::INFINITY);
-    let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for (x, y) in corners {
-        if !x.is_finite() || !y.is_finite() {
-            return None;
-        }
-        let (x, y) = (snap_to_integer(x), snap_to_integer(y));
-        min = (min.0.min(x), min.1.min(y));
-        max = (max.0.max(x), max.1.max(y));
-    }
-    Some((min.0.floor(), min.1.floor(), max.0.ceil(), max.1.ceil()))
+    let (mut edges, mut found) = ([0.0; 4], false);
+    blood::corner_box(&corners.map(Into::into), &mut edges, &mut found);
+    found.then_some(edges.into())
 }
 
 /// The extent shared by both transform pipelines: `transformed_bounds` feeds
 /// it the affinely mapped corners, `doc_perspective` the destination quad
 /// itself (which IS the corners' image, so no mapping residue re-enters).
 pub(crate) fn bounds_of_corners(corners: [(f64, f64); 4]) -> Option<(i32, i32, u32, u32)> {
-    let (left, top, right, bottom) = corner_box(corners)?;
-    if left < f64::from(i32::MIN)
-        || top < f64::from(i32::MIN)
-        || right > f64::from(i32::MAX)
-        || bottom > f64::from(i32::MAX)
-    {
-        return None;
-    }
-    let (w, h) = ((right - left) as u64, (bottom - top) as u64);
-    if w == 0 || h == 0 || w.checked_mul(h)? > MAX_PIXELS {
-        return None;
-    }
-    Some((left as i32, top as i32, w as u32, h as u32))
+    let (mut place, mut size, mut found) = ([0; 2], [0; 2], false);
+    blood::corner_bounds(&corners.map(Into::into), &mut place, &mut size, &mut found);
+    found.then_some((place[0], place[1], size[0], size[1]))
 }
 
 impl DrDocument {

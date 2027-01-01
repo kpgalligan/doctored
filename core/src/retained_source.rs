@@ -243,12 +243,9 @@ impl SourceEdit {
     }
 }
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
-    if id.is_empty()
-        || id.len() > 128
-        || !id
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
+    let mut valid = false;
+    crate::blood::source_id(id.as_bytes(), &mut valid);
+    if !valid {
         return Err(
             "source identity must contain 1–128 ASCII letters, digits, hyphens or underscores"
                 .into(),

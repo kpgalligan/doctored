@@ -40,12 +40,18 @@
 //! row encoder (`png_rows8`) needs for a length it knows only after the
 //! stream; the tile pool's skeleton sink cannot, and that encoder measures
 //! first there.
+//!
+//! **Blood's half** (`blood/native_stream.blood`): a table ported to Blood is read there by a `Reader` of its own, which goes on from
+//! this one ([`Reader::lend`]) and asks here for each number, each take and each payload's head, so the file is read as it was. A
+//! record ported to Blood is laid out there as fields, and [`put_fields`] puts them one by one. The cursor and its reads of one
+//! number are in both languages while a parser is Rust.
 
 use std::cell::{Cell, RefCell};
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::FileExt;
 
+use crate::blood_host::{Hosted, Lists};
 use crate::precision_image::{admit, BOOKKEEPING_BYTES};
 
 /// The fixed transient the streamed reader and writer hold beside the
@@ -187,6 +193,39 @@ impl NativeSink for Vec<u8> {
     }
 }
 
+/// The ends in a record's [`Lists`] that are none (`Fields` in `blood/native_stream.blood`): here goes the writer's next buffer,
+/// and the same announced as one payload.
+const OWN: usize = usize::MAX;
+const ANNOUNCED: usize = usize::MAX - 1;
+
+/// Puts the record that `layout` hands over, field by field, through the writer's own `put`; `own` are the writer's buffers the
+/// record names, in its order.
+pub(crate) fn put_fields(
+    out: &mut dyn NativeSink,
+    layout: impl FnOnce(u64) -> i32,
+    own: &[&[u8]],
+    mut put: impl FnMut(&mut dyn NativeSink, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let (_, fields) = Lists::taken(layout)?;
+    let (mut from, mut own) = (0, own.iter());
+    let mut own = || *own.next().expect("a record names buffers it was given");
+    for &end in &fields.counts {
+        match end {
+            OWN => put(out, own())?,
+            ANNOUNCED => {
+                let buffer = own();
+                out.begin_blob(buffer.len() as u64)?;
+                put(out, buffer)?;
+            }
+            _ => {
+                put(out, &fields.bytes[from..end])?;
+                from = end;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The temporary file a typed save streams into.
 pub(crate) struct FileSink {
     out: BufWriter<File>,
@@ -267,6 +306,8 @@ pub(crate) struct NativeFile {
     limit: u64,
     other_retained: u64,
     words: &'static Words,
+    /// The positional reads made, for the tests that count them.
+    reads: Cell<u64>,
 }
 
 impl NativeFile {
@@ -298,6 +339,7 @@ impl NativeFile {
             limit,
             other_retained,
             words: &TYPED,
+            reads: Cell::new(0),
         })
     }
 
@@ -322,7 +364,13 @@ impl NativeFile {
             limit: u64::MAX,
             other_retained: 0,
             words: &BYTE,
+            reads: Cell::new(0),
         })
+    }
+
+    /// The positional reads made so far.
+    pub(crate) fn reads(&self) -> u64 {
+        self.reads.get()
     }
 
     /// The length seen at open.
@@ -334,6 +382,7 @@ impl NativeFile {
     fn read_exact_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), String> {
         let mut done = 0;
         while done < buf.len() {
+            self.reads.set(self.reads.get() + 1);
             match self.file.read_at(&mut buf[done..], offset + done as u64) {
                 Ok(0) => return Err(self.words.shrank.into()),
                 Ok(n) => done += n,
@@ -429,6 +478,60 @@ enum Source<'a> {
     },
 }
 
+impl<'a> Source<'a> {
+    /// The `n` bytes at `at`, which the input holds, lent for as long as it is there.
+    fn take(&mut self, at: u64, n: usize) -> Result<&'a [u8], String> {
+        match self {
+            Source::Slice(bytes) => Ok(&bytes[at as usize..at as usize + n]),
+            Source::File { .. } if n == 0 => Ok(&[]),
+            Source::File { file, ahead } => {
+                let file: &'a NativeFile = file;
+                file.take(at, n, ahead)
+            }
+        }
+    }
+
+    /// A number's bytes at `at`, through the read-ahead.
+    fn number(&mut self, at: u64, out: &mut [u8]) -> Result<(), String> {
+        match self {
+            Source::Slice(bytes) => out.copy_from_slice(&bytes[at as usize..][..out.len()]),
+            Source::File { file, ahead } => {
+                out.copy_from_slice(ahead.bytes(file, at, out.len())?);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a kernel reads of a [`Reader`]'s input (`Source.native_read` and its two fellows in `blood/source.blood`), with its takes.
+pub(crate) struct NativeReads<'r, 'a> {
+    source: RefCell<&'r mut Source<'a>>,
+    takes: RefCell<Vec<&'a [u8]>>,
+}
+
+impl NativeReads<'_, '_> {
+    /// The bytes at `at`: a number's, or a payload's head, which no read-ahead is filled for.
+    pub(crate) fn read(&self, at: u64, ahead: bool, out: &mut [u8]) -> Result<(), String> {
+        let mut source = self.source.borrow_mut();
+        match &**source {
+            Source::File { file, .. } if !ahead => file.read_exact_at(at, out),
+            _ => source.number(at, out),
+        }
+    }
+
+    /// Takes the `n` bytes at `at`, and answers their place among the takes.
+    pub(crate) fn take(&self, at: u64, n: usize) -> Result<usize, String> {
+        let slice = self.source.borrow_mut().take(at, n)?;
+        let mut takes = self.takes.borrow_mut();
+        takes.push(slice);
+        Ok(takes.len() - 1)
+    }
+
+    pub(crate) fn taken(&self, place: usize) -> &[u8] {
+        self.takes.borrow()[place]
+    }
+}
+
 /// Bounds-checked little-endian reader over a typed or byte DRDC body.
 pub(crate) struct Reader<'a> {
     source: Source<'a>,
@@ -463,6 +566,42 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Runs a kernel that reads on from here, and answers the takes it made, by place, and its `N` lists. The kernel is handed the
+    /// context it reads through, its cursor (`resumed` in `blood/native_stream.blood`), the lists' contexts and the refusal's.
+    pub(crate) fn lend<const N: usize>(
+        &mut self,
+        kernel: impl FnOnce(u64, &mut [u64; 3], [u64; N], u64) -> i32,
+    ) -> Result<(Vec<&'a [u8]>, [Lists; N]), String> {
+        let mut cursor = [self.len(), self.pos, self.taken];
+        let reads = NativeReads {
+            source: RefCell::new(&mut self.source),
+            takes: RefCell::default(),
+        };
+        let (host, refusals) = (Hosted::new(&reads), Hosted::new(&()));
+        let (context, refusal) = (host.context(), refusals.context());
+        let made = Lists::taken_by(|lists| kernel(context, &mut cursor, lists, refusal));
+        // The file's own failure, else the table's refusal.
+        if let Some(why) = host.failed().or_else(|| refusals.failed()) {
+            return Err(why);
+        }
+        let (_, lists) = made?;
+        let takes = reads.takes.into_inner();
+        [_, self.pos, self.taken] = cursor;
+        Ok((takes, lists))
+    }
+
+    /// The `len` bytes at `at` as a span, which a kernel has found the input to hold.
+    pub(crate) fn span(&self, at: u64, len: u64) -> Payload<'a> {
+        match &self.source {
+            Source::Slice(bytes) => Payload::Bytes(&bytes[at as usize..(at + len) as usize]),
+            Source::File { file, .. } => Payload::File {
+                file,
+                offset: at,
+                len,
+            },
+        }
+    }
+
     pub(crate) fn remaining(&self) -> usize {
         (self.len() - self.pos) as usize
     }
@@ -477,14 +616,7 @@ impl<'a> Reader<'a> {
 
     pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let end = self.end(n as u64)?;
-        let slice = match &mut self.source {
-            Source::Slice(bytes) => &bytes[self.pos as usize..end as usize],
-            Source::File { .. } if n == 0 => &[],
-            Source::File { file, ahead } => {
-                let file: &'a NativeFile = file;
-                file.take(self.pos, n, ahead)?
-            }
-        };
+        let slice = self.source.take(self.pos, n)?;
         self.pos = end;
         self.taken += n as u64;
         Ok(slice)
@@ -493,14 +625,7 @@ impl<'a> Reader<'a> {
     /// Records the next `n` bytes as a span without reading them.
     pub(crate) fn take_payload(&mut self, n: u64) -> Result<Payload<'a>, String> {
         let end = self.end(n)?;
-        let payload = match &self.source {
-            Source::Slice(bytes) => Payload::Bytes(&bytes[self.pos as usize..end as usize]),
-            Source::File { file, .. } => Payload::File {
-                file,
-                offset: self.pos,
-                len: n,
-            },
-        };
+        let payload = self.span(self.pos, n);
         self.pos = end;
         Ok(payload)
     }
@@ -514,10 +639,7 @@ impl<'a> Reader<'a> {
     fn fixed<const N: usize>(&mut self) -> Result<[u8; N], String> {
         let end = self.end(N as u64)?;
         let mut out = [0_u8; N];
-        match &mut self.source {
-            Source::Slice(bytes) => out.copy_from_slice(&bytes[self.pos as usize..end as usize]),
-            Source::File { file, ahead } => out.copy_from_slice(ahead.bytes(file, self.pos, N)?),
-        }
+        self.source.number(self.pos, &mut out)?;
         self.pos = end;
         Ok(out)
     }

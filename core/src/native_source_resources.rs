@@ -12,28 +12,24 @@
 //! (`native_sources`' module doc), and the blobs only they referenced are never copied. All
 //! refs/descriptors/caps preflight before pixel decode; materialization preserves RAW/resource
 //! aliases. RAW-only18/19, artwork-only20 and earlier compatible writers remain unchanged.
-use super::{append, put_slot, slot, Binding, PendingAsset};
-use crate::drdc::{Reader, MAX_DRDC_LAYERS};
+use super::raw::put_raw_record;
+use super::{put, NONE};
+use crate::blood;
 use crate::job_control::JobContext;
 use crate::native_stream::NativeSink;
-use crate::raw_source::{RawDescriptor, RawSource, MAX_RAW_DESCRIPTOR_BYTES};
+use crate::raw_source::{RawDescriptor, RawSource};
 use crate::source_asset::SourceAsset;
 use crate::source_attachment::{
-    AttachmentDescriptor, ResourceCapacity, SourceAttachment, SourceBlob, ATTACHMENT_EXPANSION,
-    MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_RESOURCES,
+    AttachmentDescriptor, ResourceCapacity, SourceAttachment, SourceBlob,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
-
-/// The bound on one LFLT slot's descriptor (64 KiB) and its mask
-/// references (16), as the v23/v24 writer enforced them.
-const MAX_FILTER_DESCRIPTOR: usize = 64 * 1024;
-const MAX_STORED_FILTERS: usize = 16;
 
 struct Record {
     raw: Option<(Arc<RawSource>, usize)>,
     attachment: Option<(Arc<SourceAttachment>, Vec<usize>)>,
-    descriptor_bytes: u64,
+    /// `lengths`'s of it.
+    lengths: [usize; 3],
 }
 #[derive(Default)]
 pub(super) struct ResourceTable {
@@ -64,10 +60,10 @@ impl ResourceTable {
         {
             return Err("host media cannot reinterpret a RAW source".into());
         }
-        let mut descriptor_bytes = 0;
+        let mut lengths = [NONE, NONE, 0];
         let raw = if let Some(raw) = &asset.raw {
             raw.validate()?;
-            descriptor_bytes += raw.descriptor.encoded_len()? as u64;
+            lengths[0] = raw.descriptor.encoded_len()?;
             Some((raw.clone(), self.resource(&raw.encoded)?))
         } else {
             None
@@ -81,7 +77,8 @@ impl ResourceTable {
                 asset.dimensions(),
             )?;
             self.present = true;
-            descriptor_bytes += attachment.descriptor.encoded_len()? as u64;
+            lengths[1] = attachment.descriptor.encoded_len()?;
+            lengths[2] = attachment.resources.len();
             let references = attachment
                 .resources
                 .iter()
@@ -94,33 +91,20 @@ impl ResourceTable {
         self.records.push(Record {
             raw,
             attachment,
-            descriptor_bytes,
+            lengths,
         });
         Ok(())
     }
     pub fn present(&self) -> bool {
         self.present
     }
-    pub fn header_bytes(&self) -> u64 {
-        16 + self.capacity.bytes
-            + self.resources.len() as u64 * 8
-            + self
-                .records
-                .iter()
-                .map(|r| {
-                    2 + r.descriptor_bytes
-                        + r.raw.as_ref().map_or(0, |_| 8)
-                        + r.attachment
-                            .as_ref()
-                            .map_or(0, |(_, refs)| 8 + 4 * refs.len() as u64)
-                })
-                .sum::<u64>()
+    /// Each record's camera original's descriptor's length, its attachment's and how many references that has.
+    pub fn lengths(&self) -> Vec<[usize; 3]> {
+        self.records.iter().map(|record| record.lengths).collect()
     }
-    pub fn extra_retained_bound(&self) -> u64 {
-        self.records
-            .iter()
-            .map(|r| r.descriptor_bytes * (ATTACHMENT_EXPANSION - 1))
-            .sum::<u64>()
+    /// How many resources the pool has, and their bytes.
+    pub fn pool(&self) -> [u64; 2] {
+        [self.resources.len() as u64, self.capacity.bytes]
     }
     pub fn encode(
         &self,
@@ -128,35 +112,45 @@ impl ResourceTable {
         bound: u64,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        append(out, b"ATCH", bound, job)?;
-        append(out, &(self.records.len() as u32).to_le_bytes(), bound, job)?;
-        for record in &self.records {
-            append(out, &[u8::from(record.raw.is_some())], bound, job)?;
-            if let Some((raw, reference)) = &record.raw {
-                append(out, &(*reference as u32).to_le_bytes(), bound, job)?;
-                put_slot(out, raw.descriptor.to_json()?.as_bytes(), bound, job)?;
-            }
-            append(out, &[u8::from(record.attachment.is_some())], bound, job)?;
-            if let Some((attachment, references)) = &record.attachment {
-                put_slot(out, attachment.descriptor.to_json()?.as_bytes(), bound, job)?;
-                append(out, &(references.len() as u32).to_le_bytes(), bound, job)?;
-                for reference in references {
-                    append(out, &(*reference as u32).to_le_bytes(), bound, job)?;
-                }
-            }
-        }
-        append(out, b"RBIN", bound, job)?;
-        append(
+        let assets = self.records.len();
+        put(
             out,
-            &(self.resources.len() as u32).to_le_bytes(),
+            |fields| blood::native_attachments_head(assets, fields),
+            &[],
             bound,
             job,
         )?;
-        for resource in &self.resources {
-            append(out, &(resource.len() as u64).to_le_bytes(), bound, job)?;
-            append(out, resource, bound, job)?;
+        for record in &self.records {
+            // One descriptor copy at a time.
+            match &record.raw {
+                Some((raw, reference)) => {
+                    let descriptor = raw.descriptor.to_json()?;
+                    put_raw_record(out, Some((*reference, &descriptor)), bound, job)?;
+                }
+                None => put_raw_record(out, None, bound, job)?,
+            }
+            let (descriptor, references) = match &record.attachment {
+                Some((attachment, references)) => {
+                    (attachment.descriptor.to_json()?, references.as_slice())
+                }
+                None => (String::new(), &[][..]),
+            };
+            let length = match record.attachment {
+                Some(_) => descriptor.len(),
+                None => NONE,
+            };
+            let layout = |fields| blood::native_attachment_record(length, references, fields);
+            put(out, layout, &[descriptor.as_bytes()], bound, job)?;
         }
-        Ok(())
+        let lengths: Vec<_> = self.resources.iter().map(|r| r.len()).collect();
+        let own: Vec<_> = self.resources.iter().map(|r| r.as_slice()).collect();
+        put(
+            out,
+            |fields| blood::native_pool(&lengths, fields),
+            &own,
+            bound,
+            job,
+        )
     }
 }
 
@@ -165,7 +159,13 @@ struct PendingRecord<'a> {
     raw: Option<(usize, &'a str)>,
     attachment: Option<(&'a str, Vec<usize>)>,
 }
-type MaterializedAttachments = (Option<Arc<RawSource>>, Option<Arc<SourceAttachment>>);
+/// An asset's dimensions, its camera original's place in the pool with its descriptor, and its attachment's descriptor and references.
+pub(super) type Read<'a> = (
+    (u32, u32),
+    Option<(usize, &'a str)>,
+    Option<(&'a str, Vec<usize>)>,
+);
+pub(crate) type MaterializedAttachments = (Option<Arc<RawSource>>, Option<Arc<SourceAttachment>>);
 #[derive(Default)]
 pub(super) struct PendingResources<'a> {
     records: Vec<PendingRecord<'a>>,
@@ -173,147 +173,23 @@ pub(super) struct PendingResources<'a> {
     /// The pool's byte total, as `ResourceCapacity` summed it.
     pool_bytes: u64,
 }
-fn text_slot<'a>(reader: &mut Reader<'a>, maximum: usize) -> Result<&'a str, String> {
-    std::str::from_utf8(slot(reader, maximum as u32)?)
-        .map_err(|_| "source descriptor is not UTF-8".into())
-}
-fn present(reader: &mut Reader<'_>) -> Result<bool, String> {
-    match reader.u8()? {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err("invalid source attachment presence flag".into()),
-    }
-}
 impl<'a> PendingResources<'a> {
     /// Whether asset `index` carries a RAW record.
     pub fn has_raw(&self, index: usize) -> bool {
         self.records.get(index).is_some_and(|r| r.raw.is_some())
     }
-    /// The tables, and per binding whether its v23/v24 LFLT slot was
-    /// present (all false without `has_live`). `float_raw_masters` is typed
-    /// word 78's claim (`float_native`): only then may a depth-32 asset
-    /// carry a RAW record.
-    pub fn parse(
-        reader: &mut Reader<'a>,
-        assets: &[PendingAsset<'_>],
-        bindings: &[Binding],
-        has_live: bool,
-        float_raw_masters: bool,
-    ) -> Result<(Self, Vec<bool>), String> {
-        if reader.take(4)? != b"ATCH" || reader.u32()? as usize != assets.len() {
-            return Err("source attachment table must match asset count".into());
-        }
-        let mut records = Vec::with_capacity(assets.len());
-        for asset in assets {
-            let raw = if present(reader)? {
-                if asset.depth != 16 && !(asset.depth == 32 && float_raw_masters) {
-                    return Err("retained RAW requires genuine u16 master".into());
-                }
-                Some((
-                    reader.u32()? as usize,
-                    text_slot(reader, MAX_RAW_DESCRIPTOR_BYTES)?,
-                ))
-            } else {
-                None
-            };
-            let attachment = if present(reader)? {
-                let descriptor = text_slot(reader, MAX_ATTACHMENT_BYTES)?;
-                let count = reader.u32()? as usize;
-                if !(1..=MAX_ATTACHMENT_RESOURCES).contains(&count) {
-                    return Err("source attachment reference count exceeds one to sixteen".into());
-                }
-                let mut references = Vec::with_capacity(count);
-                for _ in 0..count {
-                    references.push(reader.u32()? as usize);
-                }
-                Some((descriptor, references))
-            } else {
-                None
-            };
-            records.push(PendingRecord {
-                raw,
-                attachment,
-                dimensions: asset.dimensions,
-            });
-        }
-        if reader.take(4)? != b"RBIN" {
-            return Err("missing source binary resource pool".into());
-        }
-        let count = reader.u32()? as usize;
-        let live_bound = if has_live {
-            bindings.len() * MAX_STORED_FILTERS
-        } else {
-            0
+    /// The tables Blood read: each asset's dimensions, camera original and attachment, and the pool.
+    pub fn of(records: Vec<Read<'a>>, resources: Vec<&'a [u8]>) -> Self {
+        let record = |(dimensions, raw, attachment)| PendingRecord {
+            dimensions,
+            raw,
+            attachment,
         };
-        if (!has_live && count == 0)
-            || count > assets.len() * (MAX_ATTACHMENT_RESOURCES + 1) + live_bound
-            || count
-                > MAX_DRDC_LAYERS as usize * (MAX_ATTACHMENT_RESOURCES + 1 + MAX_STORED_FILTERS)
-        {
-            return Err("invalid source binary resource count".into());
+        Self {
+            records: records.into_iter().map(record).collect(),
+            pool_bytes: resources.iter().map(|r| r.len() as u64).sum(),
+            resources,
         }
-        let mut capacity = ResourceCapacity::default();
-        let mut resources = Vec::with_capacity(count);
-        for _ in 0..count {
-            let length = reader.u64()?;
-            capacity.add_length(length)?;
-            resources.push(reader.take(length as usize)?);
-        }
-        let mut used = HashSet::new();
-        for record in &records {
-            let references = record
-                .raw
-                .iter()
-                .map(|r| r.0)
-                .chain(record.attachment.iter().flat_map(|a| a.1.iter().copied()));
-            for reference in references {
-                if reference >= count {
-                    return Err("invalid source binary resource reference".into());
-                }
-                used.insert(reference);
-            }
-        }
-        let mut filtered = vec![false; bindings.len()];
-        if has_live {
-            if reader.take(4)? != b"LFLT" || reader.u32()? as usize != bindings.len() {
-                return Err("live filter table must match retained binding count".into());
-            }
-            for flag in &mut filtered {
-                if present(reader)? {
-                    text_slot(reader, MAX_FILTER_DESCRIPTOR)?;
-                    let count = reader.u32()? as usize;
-                    if count > MAX_STORED_FILTERS {
-                        return Err("live filter mask reference count exceeds its bound".into());
-                    }
-                    for _ in 0..count {
-                        let reference = reader.u32()?;
-                        if reference != u32::MAX {
-                            let reference = reference as usize;
-                            if reference >= resources.len() {
-                                return Err("invalid live filter mask reference".into());
-                            }
-                            used.insert(reference);
-                        }
-                    }
-                    *flag = true;
-                }
-            }
-            if !filtered.contains(&true) {
-                return Err("live-filter native version requires a live filter record".into());
-            }
-        }
-        if used.len() != count {
-            return Err("unreferenced source binary resource".into());
-        }
-        let pool_bytes = capacity.bytes;
-        Ok((
-            Self {
-                records,
-                resources,
-                pool_bytes,
-            },
-            filtered,
-        ))
     }
     /// What word 79 claims (`raw_locals_native::claim`): the pool's byte
     /// total and the largest attachment's reference count.
@@ -359,17 +235,13 @@ impl<'a> PendingResources<'a> {
         }
         Ok(())
     }
-    pub fn retained_bound(&self) -> u64 {
-        self.resources.iter().map(|r| r.len() as u64).sum::<u64>()
-            + self
-                .records
-                .iter()
-                .map(|r| {
-                    r.raw.as_ref().map_or(0, |(_, s)| s.len() as u64)
-                        + r.attachment.as_ref().map_or(0, |(s, _)| s.len() as u64)
-                })
-                .sum::<u64>()
-                * ATTACHMENT_EXPANSION
+    /// Adds each descriptor's length and each resource's.
+    pub fn lengths(&self, descriptors: &mut Vec<usize>, payloads: &mut Vec<usize>) {
+        for record in &self.records {
+            descriptors.extend(record.raw.iter().map(|(_, text)| text.len()));
+            descriptors.extend(record.attachment.iter().map(|(text, _)| text.len()));
+        }
+        payloads.extend(self.resources.iter().map(|r| r.len()));
     }
     /// Copies each pool entry an ATCH record references, once; an entry
     /// only a skipped LFLT slot referenced is left behind.

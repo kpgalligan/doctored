@@ -1,16 +1,16 @@
 //! Shared immutable asset identity, exact-depth codecs and native size accounting.
 use super::{
-    append, put_asset_header, put_bindings, valid_id, validate_binding, Binding, PendingSources,
-    BYTE_LINK_VERSION, BYTE_RAW_VERSION, BYTE_SOURCE_VERSION, PRECISION_LINK_VERSION,
-    PRECISION_RAW_VERSION, PRECISION_SOURCE_VERSION,
+    put, put_asset_header, put_bindings, valid_id, validate_binding, Binding, PendingSources, NONE,
 };
-use crate::drdc::{MAX_DRDC_DECODED_BYTES, MAX_DRDC_PNG_LEN};
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::drdc::MAX_DRDC_PNG_LEN;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::{NativeSink, Payload, RasterRef};
 use crate::precision_codec::{
     decode_native_png, inspect_native_payload, native_png_band_scratch, native_png_decode_scratch,
-    native_png_encoded_bound, put_native_png, NATIVE_FIXED,
+    put_native_png,
 };
 use crate::precision_image::pixel_count;
 use crate::retained_source::{SourceAsset, SourceLink, SourcePixels};
@@ -19,93 +19,65 @@ use image::ImageDecoder;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+/// A master's width, height and depth, as Blood takes them.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Master {
+    width: u32,
+    height: u32,
+    depth: u32,
+}
+impl Master {
+    pub fn new((width, height): (u32, u32), depth: u32) -> Self {
+        Self {
+            width,
+            height,
+            depth,
+        }
+    }
+    fn of(asset: &SourceAsset) -> Self {
+        Self::new(asset.dimensions(), asset.depth())
+    }
+}
+
+/// The most the `image` crate lets a decoder allocate.
+pub(crate) fn decoder_cap() -> u64 {
+    image::Limits::default().max_alloc.unwrap_or(u64::MAX)
+}
+
+/// The masters' RGBA8-equivalent pixels, and the pixels of the 32-bit float ones.
+pub(super) fn pixels(masters: impl Iterator<Item = Master>) -> [u64; 2] {
+    let mut out = [0; 2];
+    blood::native_sources_pixels(&masters.collect::<Vec<_>>(), &mut out);
+    out
+}
+
 /// Adds one embedded original to `total`, the aggregate decoded bytes of its
-/// file, and refuses past `cap`: the owner format's decoded cap, the byte
-/// format's 1.6 GB (`drdc::MAX_DRDC_DECODED_BYTES`) or the typed format's
-/// 8 GiB (`precision_native::MAX_DECODED_BYTES`). Each plane counts at
-/// its actual sample width. In byte documents an original u16 pixel costs two
-/// RGBA8 pixel units.
-/// A 32-bit float master costs its exact 16 B/px; neither it
-/// nor a 16-bit master (the banded reader) passes through an `image`
-/// decoder, so the `image::Limits` cap applies to 8-bit originals only:
-/// `pixel_count` bounds the others.
+/// file, and refuses past `cap`, the owner format's decoded cap.
 pub(crate) fn source_plane_capacity(
     dimensions: (u32, u32),
     depth: u8,
     total: &mut u64,
     cap: u64,
 ) -> Result<(), String> {
-    if !matches!(depth, 8 | 16 | 32) {
-        return Err("unsupported native source depth".into());
-    }
-    let bytes = pixel_count(dimensions.0, dimensions.1)? as u64 * (u64::from(depth) / 8) * 4;
-    if image::Limits::default()
-        .max_alloc
-        .is_some_and(|cap| depth == 8 && bytes > cap)
-    {
-        return Err(too_large_to_keep(dimensions, depth));
-    }
-    *total = total
-        .checked_add(bytes)
-        .ok_or("native source pixel byte overflow")?;
-    if *total > cap {
-        return Err("embedded sources and layer fallbacks exceed the native pixel limit".into());
-    }
-    Ok(())
-}
-
-/// The one sentence an image too large to keep at `depth` earns: an 8-bit
-/// image past the decoder allocation cap, or any image past the native PNG
-/// record bound. The megapixel figure is the cap that binds at that
-/// depth: the decoder's 512 MiB at 8 bits, the 1 GiB record limit at 16 —
-/// about 134 megapixels either way, past `MAX_PIXELS`, so
-/// `pixel_count` refuses every such extent first.
-fn too_large_to_keep(dimensions: (u32, u32), depth: u8) -> String {
-    let cap = if depth == 8 {
-        image::Limits::default().max_alloc.unwrap_or(u64::MAX)
-    } else {
-        u64::from(MAX_DRDC_PNG_LEN)
-    };
-    format!(
-        "A {} \u{d7} {} image is too large to keep at {depth} bits: one image holds at most about {} megapixels at that depth, so closing other documents will not help. Use a smaller image.",
-        dimensions.0,
-        dimensions.1,
-        cap / (u64::from(depth) / 8 * 4) / 1_000_000
-    )
+    let master = [Master::new(dimensions, depth.into())];
+    refusable(|refusal| blood::native_plane_capacity(&master, total, cap, decoder_cap(), refusal))
+        .map(|_| ())
 }
 
 /// Whether ONE image of `dimensions` at `depth` (8 or 16) fits what a
-/// document keeps of a single image: [`source_plane_capacity`] with nothing
-/// else counted (the pixel limit, and at 8 bits the decoder allocation cap)
-/// and the native PNG record bound (`MAX_DRDC_PNG_LEN`, 1 GiB). The cap it
-/// passes is the byte format's: one plane is at most 1.6 GB, so the typed
-/// cap would answer the same. The only
+/// document keeps of a single image. The only
 /// one-image check: host stills and 16-bit file opens ask it before decoding.
-/// Every extent within `MAX_PIXELS` fits at either depth
-/// (a 100 MP 16-bit record is about 800 MB), so `Err` is `pixel_count`'s
-/// sentence or the unsupported-depth error; the too-large sentence stays for
-/// a cap lowered below the pixel limit.
 pub(crate) fn single_image_capacity(dimensions: (u32, u32), depth: u8) -> Result<(), String> {
-    source_plane_capacity(dimensions, depth, &mut 0, MAX_DRDC_DECODED_BYTES)?;
-    if png_bound(dimensions, depth)? > u64::from(MAX_DRDC_PNG_LEN) {
-        return Err(too_large_to_keep(dimensions, depth));
-    }
-    Ok(())
+    let master = [Master::new(dimensions, depth.into())];
+    refusable(|refusal| blood::native_single_image(&master, decoder_cap(), refusal)).map(|_| ())
 }
 
+/// The most bytes a master's pixels take in the file.
 pub(crate) fn png_bound(dimensions: (u32, u32), depth: u8) -> Result<u64, String> {
-    if depth == 16 {
-        native_png_encoded_bound(dimensions)
-    } else if depth == 8 {
-        // RGBA8 contributes four data bytes plus a conservative byte per pixel
-        // for filters/deflate expansion, with the established 1 MiB fixed margin.
-        Ok(pixel_count(dimensions.0, dimensions.1)? as u64 * 5 + 1024 * 1024)
-    } else if depth == 32 {
-        // A float master's raw payload is exact: 16 bytes per pixel.
-        Ok(pixel_count(dimensions.0, dimensions.1)? as u64 * 16)
-    } else {
-        Err("unsupported native source depth".into())
-    }
+    let (master, mut out) = ([Master::new(dimensions, depth.into())], 0);
+    refusable(|refusal| blood::native_source_bound(&master, &mut out, refusal))?;
+    Ok(out)
 }
 
 /// An embedded 8-bit source's pixel field: the u64 length, then the RGBA8
@@ -134,14 +106,11 @@ pub(crate) fn put_source_png8(
     crate::png_rows8::put_png8_record(out, &record, &png, rows, job).map(|_| ())
 }
 
-/// The typed plan's charge for an 8-bit original's encode beside the file:
-/// the former 48 B/px figure, an over-count since the original streams row by
-/// row ([`put_source_png8`]), kept until a measurement lowers it, and charged
-/// only for 8-bit originals.
-pub(crate) fn byte_source_png_encode_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
-    Ok(pixel_count(dimensions.0, dimensions.1)? as u64 * 48
-        + 16 * u64::from(dimensions.0)
-        + NATIVE_FIXED)
+/// The typed plan's charge for an 8-bit original's encode beside the file.
+pub(crate) fn byte_source_png_encode_scratch((w, h): (u32, u32)) -> Result<u64, String> {
+    let mut out = 0;
+    refusable(|refusal| blood::native_source_scratch(w, h, &mut out, refusal))?;
+    Ok(out)
 }
 
 pub(crate) struct SourceTable {
@@ -221,29 +190,23 @@ impl SourceTable {
                 .any(|a| a.revision_id != a.id || a.depth() as u8 != self.owner_depth)
             || self.bindings.iter().any(|b| b.link.is_some())
     }
+    /// What of the table decides its version and its size (`form_of` in `blood/native_sources_assets.blood`).
+    fn form(&self) -> u32 {
+        [
+            self.owner_depth == 8,
+            self.assets.is_empty(),
+            self.advanced(),
+            self.raw.present(),
+            self.binary.present(),
+        ]
+        .iter()
+        .enumerate()
+        .fold(0, |form, (bit, &on)| form | u32::from(on) << bit)
+    }
     pub fn version(&self) -> u32 {
-        if self.binary.present() {
-            return if self.owner_depth == 8 {
-                super::BYTE_RESOURCE_VERSION
-            } else {
-                super::PRECISION_RESOURCE_VERSION
-            };
-        }
-        if self.raw.present() {
-            return if self.owner_depth == 8 {
-                BYTE_RAW_VERSION
-            } else {
-                PRECISION_RAW_VERSION
-            };
-        }
-        match (self.owner_depth, self.assets.is_empty(), self.advanced()) {
-            (8, true, _) => 10,
-            (16, true, _) => 13,
-            (8, false, false) => BYTE_SOURCE_VERSION,
-            (16, false, false) => PRECISION_SOURCE_VERSION,
-            (8, false, true) => BYTE_LINK_VERSION,
-            _ => PRECISION_LINK_VERSION,
-        }
+        let mut out = 0;
+        blood::native_sources_version(self.form(), &mut out);
+        out
     }
     pub fn validate_fallbacks(
         &self,
@@ -259,87 +222,40 @@ impl SourceTable {
     /// RGBA8-equivalent pixels, preserving the existing byte capacity API while
     /// charging u16 masters for both bytes of each component.
     pub fn pixel_count(&self) -> u64 {
-        self.assets
-            .iter()
-            .map(|a| {
-                let (w, h) = a.dimensions();
-                u64::from(w) * u64::from(h) * u64::from(a.depth() as u8) / 8
-            })
-            .sum()
+        pixels(self.assets.iter().map(|a| Master::of(a)))[0]
     }
     /// The byte writer's check. Refuses past the byte format's decoded cap;
     /// else the decoded bytes of the fallbacks and every asset, the reader's
     /// `preflight_byte` total.
     pub fn preflight(&self, fallback_pixels: u64) -> Result<u64, String> {
-        let mut bytes = fallback_pixels
-            .checked_mul(4)
-            .ok_or("native fallback byte overflow")?;
-        if bytes > MAX_DRDC_DECODED_BYTES {
-            return Err(
-                "embedded sources and layer fallbacks exceed the native pixel limit".into(),
-            );
-        }
-        for asset in &self.assets {
-            source_plane_capacity(
-                asset.dimensions(),
-                asset.depth() as u8,
-                &mut bytes,
-                MAX_DRDC_DECODED_BYTES,
-            )?;
-        }
-        Ok(bytes)
+        let masters: Vec<_> = self.assets.iter().map(|a| Master::of(a)).collect();
+        let mut out = 0;
+        refusable(|refusal| {
+            let decoder = decoder_cap();
+            blood::native_sources_preflight(&masters, fallback_pixels, decoder, &mut out, refusal)
+        })?;
+        Ok(out)
+    }
+    /// The table's bytes in the file but for the masters' pixels, and what it holds past them once reopened.
+    fn sizes(&self) -> [u64; 2] {
+        let names =
+            |a: &Arc<SourceAsset>| [a.id.len(), a.revision_id.len(), a.profile().bytes().len()];
+        let names: Vec<_> = self.assets.iter().map(names).collect();
+        let path = |b: &Binding| b.link.as_ref().map_or(NONE, |link| link.path.len());
+        let links: Vec<_> = self.bindings.iter().map(path).collect();
+        let payloads = match self.binary.present() {
+            true => self.binary.pool(),
+            false => self.raw.payloads(),
+        };
+        let (records, mut out) = (self.binary.lengths(), [0; 2]);
+        blood::native_sources_size(self.form(), &names, &links, &records, &payloads, &mut out);
+        out
     }
     pub fn header_bytes(&self) -> u64 {
-        if self.assets.is_empty() {
-            return 0;
-        }
-        let advanced = self.advanced();
-        12 + if self.binary.present() {
-            4 + self.binary.header_bytes()
-        } else {
-            self.raw.header_bytes()
-        } + self
-            .bindings
-            .iter()
-            .map(|b| {
-                60 + if advanced {
-                    1 + b.link.as_ref().map_or(0, |l| 68 + l.path.len() as u64)
-                } else {
-                    0
-                }
-            })
-            .sum::<u64>()
-            + self
-                .assets
-                .iter()
-                .map(|a| {
-                    24 + a.id.len() as u64
-                        + a.profile().bytes().len() as u64
-                        + if advanced {
-                            8 + a.revision_id.len() as u64
-                        } else {
-                            0
-                        }
-                })
-                .sum::<u64>()
+        self.sizes()[0]
     }
     pub fn extra_nonpixel_retained(&self) -> u64 {
-        (if self.binary.present() {
-            self.binary.extra_retained_bound()
-        } else {
-            self.raw.extra_retained_bound()
-        }) + self
-            .assets
-            .iter()
-            .map(|a| {
-                3 * a.profile().bytes().len() as u64
-                    + if self.advanced() {
-                        0
-                    } else {
-                        a.revision_id.len() as u64
-                    }
-            })
-            .sum::<u64>()
+        self.sizes()[1]
     }
     pub fn encode(
         &self,
@@ -351,21 +267,9 @@ impl SourceTable {
             return Ok(());
         }
         let advanced = self.advanced();
-        if self.binary.present() {
-            append(
-                out,
-                &(if self.owner_depth == 8 {
-                    BYTE_LINK_VERSION
-                } else {
-                    PRECISION_LINK_VERSION
-                })
-                .to_le_bytes(),
-                bound,
-                job,
-            )?;
-        }
-        append(out, b"RSRC", bound, job)?;
-        append(out, &(self.assets.len() as u32).to_le_bytes(), bound, job)?;
+        let form = u32::from(self.owner_depth == 8) | u32::from(self.binary.present()) << 1;
+        let head = |fields| blood::native_sources_head(self.assets.len(), form, fields);
+        put(out, head, &[], bound, job)?;
         for (index, asset) in self.assets.iter().enumerate() {
             job.check()?;
             put_asset_header(out, asset, advanced, bound, job)?;
@@ -461,13 +365,29 @@ impl PendingSources<'_> {
         }
         Ok((banded, whole))
     }
+    /// Each asset's camera original and attachment, copied out of the file.
+    pub fn originals(
+        &self,
+        job: JobContext<'_>,
+    ) -> Result<Vec<super::binary::MaterializedAttachments>, String> {
+        let raw = self.raw.materialize(job)?;
+        let binary = self.binary.materialize(job)?;
+        let of = |index| {
+            let (original, attachment): super::binary::MaterializedAttachments =
+                binary.get(index).cloned().unwrap_or_default();
+            (
+                original.or_else(|| raw.get(index).cloned().flatten()),
+                attachment,
+            )
+        };
+        Ok((0..self.assets.len()).map(of).collect())
+    }
     pub fn decode_assets(
         &self,
         profiles: Vec<Arc<IccProfile>>,
         job: JobContext<'_>,
     ) -> Result<(Vec<Arc<SourceAsset>>, Vec<Binding>), String> {
-        let raw = self.raw.materialize(job)?;
-        let binary = self.binary.materialize(job)?;
+        let originals = self.originals(job)?;
         let assets = self
             .assets
             .iter()
@@ -529,11 +449,8 @@ impl PendingSources<'_> {
                     id: pending.id.into(),
                     revision_id: pending.revision_id.into(),
                     pixels,
-                    raw: binary
-                        .get(index)
-                        .and_then(|r| r.0.clone())
-                        .or_else(|| raw.get(index).cloned().flatten()),
-                    attachment: binary.get(index).and_then(|r| r.1.clone()),
+                    raw: originals[index].0.clone(),
+                    attachment: originals[index].1.clone(),
                     profile_refusal: pending.profile_refusal.map(Into::into),
                 }))
             })

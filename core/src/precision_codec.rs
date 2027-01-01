@@ -45,8 +45,7 @@ use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
 use crate::precision_image::{admit, filled, pixel_count, reserved_vec, PrecisionImage};
 pub(crate) use crate::precision_png::{
-    inspect_native_payload, native_png_decode_scratch, native_png_encode_scratch,
-    native_png_encoded_bound, put_native_png,
+    inspect_native_payload, native_png_decode_scratch, native_png_encode_scratch, put_native_png,
 };
 use crate::precision_png::{png_header, png_profile_contract};
 pub(crate) use crate::precision_png_rows::{decode_native_png, native_png_band_scratch};

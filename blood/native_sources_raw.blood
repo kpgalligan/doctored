@@ -1,0 +1,115 @@
+// The camera originals of a native file's sources, ported from `core/src/native_sources_raw.rs`, whose module doc has what they are:
+// each asset's record and the `RRAW` table. The payloads and their descriptors are kept there.
+namespace doctored.native_sources_raw
+
+/// A camera original's most bytes, and those of a file (`raw_source`).
+pub const MAX_RAW_BYTES: u64 = 256 * 1024 * 1024
+const MAX_RAW_TOTAL_BYTES: u64 = 512 * 1024 * 1024
+pub const MAX_DESCRIPTOR_BYTES: u64 = 64 * 1024
+
+/// Adds a payload of `length` bytes to the file's `total`. A total within the cap and a payload within its own cannot overflow.
+fn payload_capacity(length: u64, mut total: u64) fails { doctored.refusal.Refused } {
+    if length == 0 || length > MAX_RAW_BYTES {
+        fail doctored.native_sources.refused("retained RAW payload exceeds its nonempty 256 MiB limit")
+    }
+    total += length
+    if total > MAX_RAW_TOTAL_BYTES {
+        fail doctored.native_sources.refused("retained RAW payload aggregate exceeds 512 MiB")
+    }
+}
+
+/// The record of an asset of `depth`.
+pub fn parse_record(mut reader: doctored.native_stream.Reader, depth: u8, claims: doctored.native_sources.Claims)
+    -> Option<doctored.native_sources.Reference>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    match reader.u8()? {
+        0 => .None,
+        1 => {
+            if depth != 16 && !(depth == 32 && claims.float_raw_masters) {
+                fail doctored.native_sources.refused(
+                    "retained RAW requires a genuine RGBA16 developed master",
+                )
+            }
+            let payload = reader.u32()?.to_u64()
+            let descriptor = doctored.native_sources.text_slot(
+                mut reader,
+                MAX_DESCRIPTOR_BYTES,
+                "retained RAW descriptor is not UTF-8",
+            )?
+            .Some(doctored.native_sources.Reference { payload, descriptor })
+        }
+        _ => fail doctored.native_sources.refused("invalid retained RAW presence flag"),
+    }
+}
+
+pub fn parse_payloads(mut reader: doctored.native_stream.Reader, mut sources: doctored.native_sources.Sources)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"RRAW")? { fail doctored.native_sources.refused("missing retained RAW payload table") }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > sources.assets.len() || count > doctored.drdc_capacity.MAX_LAYERS {
+        fail doctored.native_sources.refused("invalid retained RAW payload count")
+    }
+    let total: u64 = 0
+    for _ in 0..count {
+        let length = reader.u64()?
+        payload_capacity(length, mut total)?
+        sources.payloads.push(reader.take(length)?)
+    }
+    let used: Vec<bool> = Vec.filled(count, false)
+    for asset in sources.assets {
+        let .Some(raw) = asset.raw else { continue }
+        if raw.payload >= count {
+            fail doctored.native_sources.refused("invalid retained RAW payload reference")
+        }
+        used[raw.payload] = true
+    }
+    if used.contains(false) { fail doctored.native_sources.refused("unreferenced retained RAW payload") }
+}
+
+/// An asset's record: `payload` is `NONE` for an asset with no camera original, whose descriptor of `descriptor` bytes is the
+/// writer's buffer.
+fn record(payload: u64, descriptor: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.flag(payload != doctored.native_sources.NONE)
+    if payload != doctored.native_sources.NONE {
+        out.count(payload)
+        out.slot(descriptor)
+    }
+    out
+}
+
+/// A table of payloads, `tag` and their count first, then each one's length and itself, the writer's buffers. The sink is told of
+/// each when they are `announced`.
+pub fn payload_table(tag: [u8], lengths: [u64], announced: bool) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(tag)
+    out.count(lengths.len())
+    for length in lengths {
+        out.u64(length)
+        if announced { out.announced() } else { out.own() }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/native_sources_raw.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_native_raw_capacity")
+pub fn export_raw_capacity(length: u64, mut total: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try payload_capacity(length, mut total), refusal)
+}
+
+@export("drb_native_raw_record")
+pub fn export_raw_record(payload: u64, descriptor: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    record(payload, descriptor).handed(fields)
+}
+
+/// The `RRAW` table of payloads of these lengths.
+@export("drb_native_raw_payloads")
+pub fn export_raw_payloads(lengths: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
+    payload_table(b"RRAW", lengths, true).handed(fields)
+}

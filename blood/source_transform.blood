@@ -1,0 +1,65 @@
+// Where a retained master lands on the canvas, ported from `bounds` of `core/src/source_transform.rs`, whose module doc has the two
+// kinds of map. Composing them is there.
+namespace doctored.source_transform
+
+/// A master's map onto the canvas: six numbers for an affine one, or a row-major homography.
+@derive(Copy)
+pub enum Transform {
+    Affine { matrix: [f64; 6] }
+    Projective { matrix: [f64; 9] }
+}
+
+const SINGULAR: str = "source transform is nonfinite or singular"
+
+/// The canvas box of a `width` by `height` master: its left, top, width and height.
+pub fn bounds(width: u32, height: u32, transform: Transform) -> doctored.doc_transform.Extent
+    fails { doctored.refusal.Refused }
+{
+    let found = match transform {
+        .Affine { matrix } => {
+            let m = doctored.doc_transform.Affine.from_array(matrix)
+            if !m.is_finite() || m.inverse().is_none() { fail doctored.refusal.Refused { why: SINGULAR.clone() } }
+            doctored.doc_transform.transformed_plane_bounds([width, height], [0, 0], m)
+        }
+        .Projective { matrix } => {
+            invertible(matrix)?
+            doctored.doc_perspective.transformed_projective_bounds([width, height], [0, 0], matrix)
+        }
+    }
+    doctored.refusal.given(found, "source transform crosses the horizon or exceeds supported bounds")?
+}
+
+/// Refuses a homography that has no inverse (`SourceTransform::inverse` there answers it).
+fn invertible(matrix: [f64; 9]) fails { doctored.refusal.Refused } {
+    let determinant = doctored.doc_perspective.determinant(matrix)
+    if doctored.doc_perspective.visible_inverse(matrix).is_none()
+        || !(determinant.abs() >= doctored.doc_transform.MIN_DETERMINANT)
+    {
+        fail doctored.refusal.Refused { why: SINGULAR.clone() }
+    }
+}
+
+/// `matrix` has six numbers for an affine map and nine for a projective one.
+pub fn of(matrix: [f64]) -> Transform {
+    if matrix.len() == 6 { return .Affine { matrix: doctored.doc_transform.six(matrix) } }
+    let nine: [f64; 9] = [0.0; 9]
+    for k in 0..9 { nine[k] = matrix[k] }
+    .Projective { matrix: nine }
+}
+
+/// For `core/src/source_transform.rs`. Answers 1, or 3 for a refusal; a trap answers 0. `place` is the left and the top, `size` the
+/// width and the height.
+@export("drb_source_bounds")
+pub fn export_bounds(
+    width: u32,
+    height: u32,
+    matrix: [f64],
+    mut place: [i32],
+    mut size: [u32],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        bounds(width, height, of(matrix))?.put(mut place, mut size)
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}

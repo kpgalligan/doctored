@@ -5,7 +5,6 @@
 use crate::blend::BlendMode;
 use crate::cancel_io::settle;
 use crate::doc::{sane_opacity, DrDocument, Layer, LayerKind, MAX_PIXELS};
-use crate::doc_channel::MAX_CHANNELS;
 use crate::doc_group::validate_structure;
 use crate::doc_guide::{sane_origin, sane_position, GuideOrientation, MAX_GUIDES};
 use crate::doc_lock::LOCK_ALL;
@@ -15,7 +14,7 @@ use crate::metadata::Resolution;
 use crate::native_stream::{FileSink, NativeSink};
 
 #[path = "drdc_capacity.rs"]
-mod capacity;
+pub(crate) mod capacity;
 #[doc(hidden)]
 pub use capacity::warp_decoded_capacity;
 

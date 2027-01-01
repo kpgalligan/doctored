@@ -10,16 +10,17 @@
 //! "not an RZDC document", which is the refusal the format change needs: the
 //! body version cannot be raised past 89 because words 90 and up are the
 //! conditional words read ahead of the body version (see `DRDC_VERSION`).
+//!
+//! What a magic is, the legacy spelling with it, is Blood's (`blood/native_magic.blood`); the file sniffed is here.
 
 /// The magic every native file this build writes starts with.
 pub(crate) const NATIVE_MAGIC: &[u8; 4] = b"DRDC";
 
-/// The magic of native files written before the rename; read, never written.
-pub(crate) const LEGACY_NATIVE_MAGIC: &[u8; 4] = b"RZDC";
-
 /// True when `head` starts with either native magic.
 pub(crate) fn is_native_magic(head: &[u8]) -> bool {
-    head.starts_with(NATIVE_MAGIC) || head.starts_with(LEGACY_NATIVE_MAGIC)
+    let mut native = false;
+    crate::blood::native_magic(head, &mut native);
+    native
 }
 
 /// True only when `path` is a regular file whose first four bytes pass

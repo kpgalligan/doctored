@@ -1,0 +1,186 @@
+// How a record of a native file is read and how it is laid out, ported from the `Reader` of `core/src/native_stream.rs`, whose module
+// doc has what a small take and a span are. The file, its read-ahead, what a take is copied into and the sinks are there.
+//
+// A table's parser takes a `Reader` and refuses with its own sentence; what the host refuses (a file that shrank, a take past the
+// working limit) stops it, and the host has why. A record's writer fills `Fields`, which the host puts one by one.
+namespace doctored.native_stream
+
+const END: str = "unexpected end of file"
+
+/// Bounds-checked little-endian reader over a typed or byte DRDC body. `context` is a `NativeReads` of `core/src/native_stream.rs`.
+@derive(Copy)
+pub struct Reader {
+    context: u64
+    length: u64
+    at: u64
+    /// The bytes `take` answered, which `Reader::held_bytes` counts there.
+    taken: u64
+}
+
+/// A small take: the host lends it for as long as the file is open, and knows it by its `place` among the takes of one call.
+@derive(Copy)
+pub struct Held {
+    pub place: u64
+    pub len: u64
+}
+
+/// A pixel payload, whose bytes stay where they are until it decodes.
+@derive(Copy)
+pub struct Span {
+    pub at: u64
+    pub len: u64
+}
+
+pub fn Reader.remaining(r: Reader) -> u64 { r.length - r.at }
+
+/// Passes over the next `n` bytes, if the input holds them, and answers where they start.
+fn Reader.step(mut r: Reader, n: u64) -> u64 fails { doctored.refusal.Refused } {
+    if n > r.remaining() { fail doctored.refusal.Refused { why: END.clone() } }
+    let from = r.at
+    r.at = from + n
+    from
+}
+
+/// The next `n` bytes, held by the host. A take that is refused ends the parse, so the cursor may already be past it.
+pub fn Reader.take(mut r: Reader, n: u64) -> Held needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let from = r.step(n)?
+    let place: u64 = 0
+    doctored.source.answered(doctored.source.Source.native_take(r.context, from, n, mut place))?
+    r.taken += n
+    Held { place, len: n }
+}
+
+/// What a take holds.
+pub fn Reader.bytes(r: Reader, held: Held) -> Vec<u8> needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    let out: Vec<u8> = Vec.filled(held.len, 0)
+    doctored.source.answered(doctored.source.Source.native_taken(r.context, held.place, mut out))?
+    out
+}
+
+/// Whether the next bytes, taken, are `tag`.
+pub fn Reader.is_next(mut r: Reader, tag: [u8]) -> bool needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let held = r.take(tag.len())?
+    doctored.tiff_layers.same(r.bytes(held)?, tag)
+}
+
+/// Records the next `n` bytes as a span without reading them.
+pub fn Reader.span(mut r: Reader, n: u64) -> Span fails { doctored.refusal.Refused } {
+    let at = r.step(n)?
+    Span { at, len: n }
+}
+
+/// The first four bytes of a span, which has them.
+pub fn Reader.head(r: Reader, span: Span) -> [u8; 4] needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    let out: [u8; 4] = [0; 4]
+    doctored.source.answered(doctored.source.Source.native_read(r.context, span.at, false, mut out))?
+    out
+}
+
+/// A fixed-width field of `n` bytes, at most 8, the rest of the answer 0. It is not counted as held.
+fn Reader.fixed(mut r: Reader, n: u64) -> [u8; 8] needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let from = r.step(n)?
+    let out: [u8; 8] = [0; 8]
+    doctored.source.answered(doctored.source.Source.native_read(r.context, from, true, mut out[0..n]))?
+    out
+}
+
+pub fn Reader.u8(mut r: Reader) -> u8 needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    r.fixed(1)?[0]
+}
+
+pub fn Reader.u32(mut r: Reader) -> u32 needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let b = r.fixed(4)?
+    doctored.tiff_directory.u32_of(false, b[0..4])
+}
+
+pub fn Reader.u64(mut r: Reader) -> u64 needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let b = r.fixed(8)?
+    doctored.tiff_directory.u64_of(false, b)
+}
+
+pub fn Reader.f64(mut r: Reader) -> f64 needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    std.f64.from_bits(r.u64()?)
+}
+
+// ------------------------------------------------------------ what is written --
+
+/// The ends in `Fields` that are none: here goes the next of the buffers the writer itself holds (a name, a profile, a payload).
+const OWN: u64 = std.u64.MAX
+/// The same of one the sink is told of first (`NativeSink::begin_blob`).
+const ANNOUNCED: u64 = std.u64.MAX - 1
+
+/// A record's fields in the file's order, each of which the host puts by itself (`put_fields` in `core/src/native_stream.rs`), so a
+/// cancel or a full disk leaves what it always left. A text or a payload is never copied here: the record says where it goes.
+pub struct Fields {
+    bytes: Vec<u8>
+    ends: Vec<u64>
+}
+
+pub fn Fields.new() -> Fields { Fields { bytes: [], ends: [] } }
+
+pub fn Fields.raw(mut f: Fields, bytes: [u8]) {
+    f.bytes.push_bytes(bytes)
+    f.ends.push(f.bytes.len())
+}
+
+/// A flag byte.
+pub fn Fields.flag(mut f: Fields, on: bool) { f.raw([if on { 1 } else { 0 }]) }
+
+pub fn Fields.u32(mut f: Fields, value: u32) {
+    f.bytes.push_u32_le(value)
+    f.ends.push(f.bytes.len())
+}
+
+/// A count or an index, which its table's cap keeps in 32 bits.
+pub fn Fields.count(mut f: Fields, value: u64) { f.u32(value.to_u32()) }
+
+pub fn Fields.u64(mut f: Fields, value: u64) {
+    f.bytes.push_u64_le(value)
+    f.ends.push(f.bytes.len())
+}
+
+pub fn Fields.f64(mut f: Fields, value: f64) { f.u64(value.to_bits()) }
+
+/// The writer's next buffer.
+pub fn Fields.own(mut f: Fields) { f.ends.push(OWN) }
+
+/// The writer's next buffer, announced as one payload.
+pub fn Fields.announced(mut f: Fields) { f.ends.push(ANNOUNCED) }
+
+/// A counted slot: its length, which its cap keeps in 32 bits, then the writer's next buffer.
+pub fn Fields.slot(mut f: Fields, length: u64) {
+    f.count(length)
+    f.own()
+}
+
+/// Hands the fields to the host. The export answers what this answers.
+pub fn Fields.handed(f: Fields, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.pieces_handed(context, f.bytes, f.ends)
+}
+
+// ------------------------------------------------------------- the exports --
+
+/// The reader an export of a table goes on with: `cursor` is the input's length, the place in it and the bytes taken so far.
+pub fn resumed(context: u64, cursor: [u64]) -> Reader {
+    Reader { context, length: cursor[0], at: cursor[1], taken: cursor[2] }
+}
+
+/// Leaves the place and the bytes taken in `cursor`.
+pub fn Reader.left(r: Reader, mut cursor: [u64]) {
+    cursor[1] = r.at
+    cursor[2] = r.taken
+}

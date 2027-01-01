@@ -6,9 +6,12 @@
 //! the incremental canvas map once. Whole-document geometry preserves bindings at both depths.
 //! `source_info` returns `transform_kind`, with `transform:null` and `projective_transform` for
 //! projective bindings. Missing linked files are never read during reopen.
+//!
+//! A map's canvas box is Blood's (`blood/source_transform.blood`).
 
-use crate::doc_perspective::{transformed_projective_bounds, Homography};
-use crate::doc_transform::{transformed_plane_bounds, Affine};
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::doc_perspective::Homography;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SourceTransform {
@@ -20,6 +23,14 @@ impl SourceTransform {
     pub(crate) fn matrix(self) -> [f64; 9] {
         match self {
             Self::Affine([a, b, c, d, tx, ty]) => [a, c, tx, b, d, ty, 0., 0., 1.],
+            Self::Projective(matrix) => matrix,
+        }
+    }
+
+    /// The kind's own numbers, whose count Blood tells it by (`source_transform.of`).
+    pub(crate) fn numbers(&self) -> &[f64] {
+        match self {
+            Self::Affine(matrix) => matrix,
             Self::Projective(matrix) => matrix,
         }
     }
@@ -39,20 +50,12 @@ pub(crate) fn bounds(
     dim: (u32, u32),
     transform: SourceTransform,
 ) -> Result<(i32, i32, u32, u32), String> {
-    let result = match transform {
-        SourceTransform::Affine(matrix) => {
-            let matrix = Affine::from_array(matrix);
-            if !matrix.is_finite() || matrix.inverse().is_none() {
-                return Err("source transform is nonfinite or singular".into());
-            }
-            transformed_plane_bounds(dim, (0, 0), &matrix)
-        }
-        SourceTransform::Projective(matrix) => {
-            SourceTransform::Projective(matrix).inverse()?;
-            transformed_projective_bounds(dim, (0, 0), &matrix)
-        }
-    };
-    result.ok_or_else(|| "source transform crosses the horizon or exceeds supported bounds".into())
+    let (mut place, mut size) = ([0; 2], [0; 2]);
+    let ((width, height), matrix) = (dim, transform.numbers());
+    refusable(|refusal| {
+        blood::source_bounds(width, height, matrix, &mut place, &mut size, refusal)
+    })?;
+    Ok((place[0], place[1], size[0], size[1]))
 }
 
 pub(crate) fn compose(

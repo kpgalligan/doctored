@@ -56,6 +56,7 @@ use crate::local_detail;
 use crate::mask_grow::{RectRecord, SpanRecord};
 use crate::merge_hdr::{Counts, FrameSample, Ghost};
 use crate::metadata::Record as PacketRecord;
+use crate::native_sources::Master;
 use crate::neural_colorize::Adjust;
 use crate::neural_tiling::{Tile as TileRecord, TileGrid};
 use crate::ops_spatial;
@@ -2741,6 +2742,85 @@ exports! {
     fn precision_packets = drb_precision_packets(
         slice lengths: usize, slice label: u8, out total: u64, val refusal: u64);
     fn precision_bytes = drb_precision_bytes(slice run: [u16; 4], edit out: u8, val from: usize, val job: u64);
+    /// `doctored.native_magic`.
+    fn native_magic = drb_native_magic(slice head: u8, out native: bool);
+    fn source_id = drb_source_id(slice id: u8, out valid: bool);
+    fn source_link = drb_source_link(slice path: u8, slice sha256: u8, val refusal: u64);
+    fn source_bounds = drb_source_bounds(
+        val width: u32, val height: u32, slice matrix: f64, edit place: i32, edit size: u32, val refusal: u64);
+    fn corner_box = drb_corner_box(slice corners: [f64; 2], edit edges: f64, out found: bool);
+    fn corner_bounds = drb_corner_bounds(
+        slice corners: [f64; 2], edit place: i32, edit size: u32, out found: bool);
+    fn project_corners = drb_project_corners(
+        slice size: u32, slice offset: i32, slice forward: f64, edit out: [f64; 2], out found: bool);
+    /// `doctored.native_sources`: the tables of retained sources, read through a `native_stream::NativeReads`.
+    fn native_sources_parse = drb_native_sources_parse(
+        val context: u64, edit cursor: u64, val records: usize, val version: u32, val form: u32,
+        val assets: u64, val bindings: u64, val payloads: u64, val references: u64, val refusal: u64);
+    fn native_contents_skip = drb_native_contents_skip(
+        val context: u64, edit cursor: u64, val asset_count: usize, val form: u32, val assets: u64,
+        out float: bool, val refusal: u64);
+    fn native_stack_skip = drb_native_stack_skip(
+        val context: u64, edit cursor: u64, val records: usize, val refusal: u64);
+    fn native_profile_capacity = drb_native_profile_capacity(val bytes: usize, out total: u64, val refusal: u64);
+    /// The records of the same tables, laid out: each hands its fields to a `Lists`, for `native_stream::put_fields`.
+    fn native_sources_head = drb_native_sources_head(val assets: usize, val form: u32, val fields: u64);
+    fn native_asset_header = drb_native_asset_header(
+        slice lengths: usize, slice size: u32, val depth: u32, val advanced: bool, val fields: u64);
+    fn native_count = drb_native_count(val count: usize, val fields: u64);
+    fn native_binding = drb_native_binding(
+        val layer: usize, val asset: usize, val filter: u32, slice matrix: f64, val path: usize,
+        val advanced: bool, val fields: u64);
+    fn native_raw_capacity = drb_native_raw_capacity(val length: u64, out total: u64, val refusal: u64);
+    fn native_raw_record = drb_native_raw_record(val payload: usize, val descriptor: usize, val fields: u64);
+    fn native_raw_payloads = drb_native_raw_payloads(slice lengths: usize, val fields: u64);
+    fn native_resource_capacity = drb_native_resource_capacity(
+        val length: u64, out total: u64, val refusal: u64);
+    fn native_attachments_head = drb_native_attachments_head(val assets: usize, val fields: u64);
+    fn native_attachment_record = drb_native_attachment_record(
+        val length: usize, slice references: usize, val fields: u64);
+    fn native_pool = drb_native_pool(slice lengths: usize, val fields: u64);
+    /// `doctored.native_sources_assets`: what the sources are counted as.
+    fn native_plane_capacity = drb_native_plane_capacity(
+        slice master: Master, out total: u64, val cap: u64, val decoder: u64, val refusal: u64);
+    fn native_single_image = drb_native_single_image(slice master: Master, val decoder: u64, val refusal: u64);
+    fn native_source_bound = drb_native_source_bound(slice master: Master, out out: u64, val refusal: u64);
+    fn native_source_scratch = drb_native_source_scratch(
+        val width: u32, val height: u32, out out: u64, val refusal: u64);
+    fn native_sources_version = drb_native_sources_version(val form: u32, out out: u32);
+    fn native_sources_pixels = drb_native_sources_pixels(slice masters: Master, edit out: u64);
+    fn native_sources_preflight = drb_native_sources_preflight(
+        slice masters: Master, val fallback_pixels: u64, val decoder: u64, out out: u64, val refusal: u64);
+    fn native_fallback_bytes = drb_native_fallback_bytes(val pixels: u64, out out: u64, val refusal: u64);
+    fn native_sources_size = drb_native_sources_size(
+        val form: u32, slice names: [usize; 3], slice links: usize, slice records: [usize; 3],
+        slice payloads: u64, edit out: u64);
+    fn native_sources_retained = drb_native_sources_retained(
+        slice names: [usize; 4], slice links: usize, slice descriptors: usize, slice payloads: usize,
+        out out: u64);
+    fn native_binding_check = drb_native_binding_check(
+        slice source: Master, slice matrix: f64, slice place: i32, slice size: u32, val refusal: u64);
+    /// `doctored.drdc_capacity`: the native formats' caps.
+    fn native_canvas_size = drb_native_canvas_size(val width: u32, val height: u32, val refusal: u64);
+    fn native_layer_count = drb_native_layer_count(val count: usize, val refusal: u64);
+    fn native_layer_pixels = drb_native_layer_pixels(val pixels: u64, val refusal: u64);
+    fn native_mask_dimensions = drb_native_mask_dimensions(val width: u32, val height: u32, val refusal: u64);
+    fn native_mask_pixels = drb_native_mask_pixels(val pixels: u64, val refusal: u64);
+    fn native_group_pixels = drb_native_group_pixels(val pixels: u64, val refusal: u64);
+    fn native_channel_count = drb_native_channel_count(
+        val count: usize, val width: u32, val height: u32, val refusal: u64);
+    fn native_decoded_bytes = drb_native_decoded_bytes(val bytes: u64, val decoder: u64, val refusal: u64);
+    fn native_warp_decoded = drb_native_warp_decoded(slice parts: u64, val refusal: u64);
+    fn native_slot_length = drb_native_slot_length(
+        val length: usize, val cap: u32, slice what: u8, val refusal: u64);
+    fn native_total_pixels = drb_native_total_pixels(slice sizes: [u32; 2], out total: u64);
+    fn native_layers_fit = drb_native_layers_fit(
+        slice before: [u32; 2], slice after: [u32; 2], slice sources: u64, val largest: u64,
+        val decoder: u64, out fit: bool);
+    fn native_masks_fit = drb_native_masks_fit(
+        slice before: [u32; 2], slice after: [u32; 2], val parts: u64, out fit: bool);
+    fn native_edit_fits = drb_native_edit_fits(
+        slice masks: u64, slice groups: u64, slice channels: u32, out fit: bool);
     fn gray_count = drb_gray_count(val held: usize, val channels: u8, out count: usize, val refusal: u64);
     fn gray_table = drb_gray_table(
         slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
@@ -2926,6 +3006,11 @@ pub mod probe_records;
 #[doc(hidden)]
 #[path = "blood_probe_codecs.rs"]
 pub mod probe_codecs;
+
+/// The native file's streams, its retained sources' tables and its caps, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_native.rs"]
+pub mod probe_native;
 
 #[doc(hidden)]
 #[path = "blood_probe_metadata.rs"]

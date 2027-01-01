@@ -81,6 +81,12 @@ pub extern service Source {
     /// `take_span`: a kernel allocates for a length the file states only once the file is known to hold it.
     fn find_span(context: u64, offset: u64, length: u64, mut found: bool) -> i32 = "drb_host_find_span";
     fn take_span(context: u64, mut out: [u8]) -> i32 = "drb_host_take_span";
+    /// What a native file's reader asks (`native_stream.blood`), its context a `NativeReads` of `native_stream.rs`: the bytes from
+    /// `at` on, through the numbers' read-ahead or, for a payload's head, not; a take, kept for as long as the file is open and known
+    /// by its `place`; and the bytes of one. The reader has seen that the input holds them.
+    fn native_read(context: u64, at: u64, ahead: bool, mut out: [u8]) -> i32 = "drb_host_native_read";
+    fn native_take(context: u64, at: u64, length: u64, mut place: u64) -> i32 = "drb_host_native_take";
+    fn native_taken(context: u64, place: u64, mut out: [u8]) -> i32 = "drb_host_native_taken";
     /// Rust's own `sort_unstable_by`, which leaves equal keys in an order no other sort does: the edges `order`
     /// names by their top, and a row's extents by their left end (`artwork_coverage`).
     fn sort_tops(edges: [[[f64; 2]; 2]], mut order: [u32]) -> i32 = "drb_host_sort_tops";

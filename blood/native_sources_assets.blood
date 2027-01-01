@@ -1,0 +1,367 @@
+// The sizes of a native file's retained sources, ported from `core/src/native_sources_assets.rs`, whose module doc and comments have
+// what is counted against what: what one master may be, what a table takes in the file, what is held beside it, and which version
+// writes it. The masters, their encoders and their decoders are there.
+namespace doctored.native_sources_assets
+
+/// What `precision_codec::NATIVE_FIXED` is there.
+const NATIVE_FIXED: u64 = 4 * 1024 * 1024
+/// The bytes a descriptor's JSON may take once parsed, for each of its own (`raw_source::RAW_DESCRIPTOR_EXPANSION`).
+const DESCRIPTOR_EXPANSION: u64 = 256
+const NONE: u64 = doctored.native_sources.NONE
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.native_sources.refused(why) }
+
+/// A master's width, height and depth.
+@repr(C) @derive(Copy)
+pub struct Master {
+    pub width: u32
+    pub height: u32
+    pub depth: u32
+}
+
+/// Adds one embedded original to `total`, the aggregate decoded bytes of its
+/// file, and refuses past `cap`: the owner format's decoded cap, the byte
+/// format's 1.6 GB (`drdc_capacity.MAX_DECODED_BYTES`) or the typed format's
+/// 8 GiB (`precision_native::MAX_DECODED_BYTES`). Each plane counts at
+/// its actual sample width. In byte documents an original u16 pixel costs two
+/// RGBA8 pixel units.
+/// A 32-bit float master costs its exact 16 B/px; neither it
+/// nor a 16-bit master (the banded reader) passes through an `image`
+/// decoder, so that crate's own cap, `decoder`, applies to 8-bit originals only:
+/// `pixel_count` bounds the others.
+fn source_plane_capacity(master: Master, mut total: u64, cap: u64, decoder: u64)
+    fails { doctored.refusal.Refused }
+{
+    if !(master.depth is 8 | 16 | 32) { fail refused("unsupported native source depth") }
+    let pixels = doctored.precision_image.pixel_count(master.width, master.height)?
+    let bytes = pixels * (master.depth.to_u64() / 8) * 4
+    if master.depth == 8 && bytes > decoder { fail too_large_to_keep(master, decoder) }
+    if bytes > std.u64.MAX - total { fail refused("native source pixel byte overflow") }
+    total += bytes
+    if total > cap { fail refused("embedded sources and layer fallbacks exceed the native pixel limit") }
+}
+
+/// The one sentence an image too large to keep at its depth earns: an 8-bit
+/// image past the decoder allocation cap, or any image past the native PNG
+/// record bound. The megapixel figure is the cap that binds at that
+/// depth: the decoder's 512 MiB at 8 bits, the 1 GiB record limit at 16 —
+/// about 134 megapixels either way, past `MAX_PIXELS`, so
+/// `pixel_count` refuses every such extent first.
+fn too_large_to_keep(master: Master, decoder: u64) -> doctored.refusal.Refused {
+    let cap = if master.depth == 8 { decoder } else { doctored.drdc_capacity.MAX_PNG_LEN }
+    let most = cap / (master.depth.to_u64() / 8 * 4) / 1_000_000
+    refused(
+        "A ${master.width} × ${master.height} image is too large to keep at ${master.depth} bits: one image holds at most about $most megapixels at that depth, so closing other documents will not help. Use a smaller image.",
+    )
+}
+
+/// Whether ONE image at depth 8 or 16 fits what a
+/// document keeps of a single image: `source_plane_capacity` with nothing
+/// else counted (the pixel limit, and at 8 bits the decoder allocation cap)
+/// and the native PNG record bound (`MAX_PNG_LEN`, 1 GiB). The cap it
+/// passes is the byte format's: one plane is at most 1.6 GB, so the typed
+/// cap would answer the same. The only
+/// one-image check: host stills and 16-bit file opens ask it before decoding.
+/// Every extent within `MAX_PIXELS` fits at either depth
+/// (a 100 MP 16-bit record is about 800 MB), so a refusal is `pixel_count`'s
+/// sentence or the unsupported-depth one; the too-large sentence stays for
+/// a cap lowered below the pixel limit.
+fn single_image_capacity(master: Master, decoder: u64) fails { doctored.refusal.Refused } {
+    let total: u64 = 0
+    source_plane_capacity(master, mut total, doctored.drdc_capacity.MAX_DECODED_BYTES, decoder)?
+    if png_bound(master)? > doctored.drdc_capacity.MAX_PNG_LEN { fail too_large_to_keep(master, decoder) }
+}
+
+/// The most bytes a master's pixels take in the file.
+fn png_bound(master: Master) -> u64 fails { doctored.refusal.Refused } {
+    let width = master.width
+    let height = master.height
+    match master.depth {
+        16 => doctored.precision_png.native_encoded_bound(width, height)?,
+        // RGBA8 contributes four data bytes plus a conservative byte per pixel
+        // for filters/deflate expansion, with the established 1 MiB fixed margin.
+        8 => doctored.precision_image.pixel_count(width, height)? * 5 + 1024 * 1024,
+        // A float master's raw payload is exact: 16 bytes per pixel.
+        32 => doctored.precision_image.pixel_count(width, height)? * 16,
+        _ => fail refused("unsupported native source depth"),
+    }
+}
+
+/// The typed plan's charge for an 8-bit original's encode beside the file:
+/// the former 48 B/px figure, an over-count since the original streams row by
+/// row (`put_source_png8`), kept until a measurement lowers it, and charged
+/// only for 8-bit originals.
+fn byte_source_png_encode_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_image.pixel_count(width, height)? * 48 + 16 * width.to_u64() + NATIVE_FIXED
+}
+
+/// What a table of sources has that says which version writes it.
+@derive(Copy)
+struct Form {
+    of_byte: bool
+    empty: bool
+    /// Some revision, depth or link the first tables have no place for.
+    advanced: bool
+    raw: bool
+    pooled: bool
+}
+
+fn form_of(bits: u32) -> Form {
+    Form {
+        of_byte: bits & 1 != 0,
+        empty: bits & 2 != 0,
+        advanced: bits & 4 != 0,
+        raw: bits & 8 != 0,
+        pooled: bits & 16 != 0,
+    }
+}
+
+fn version(form: Form) -> u32 {
+    let (byte, typed): (u32, u32) = if form.pooled {
+        (doctored.native_sources.BYTE_RESOURCE_VERSION, doctored.native_sources.PRECISION_RESOURCE_VERSION)
+    } else if form.raw {
+        (doctored.native_sources.BYTE_RAW_VERSION, doctored.native_sources.PRECISION_RAW_VERSION)
+    } else if form.empty {
+        (10, 13)
+    } else if form.advanced {
+        (doctored.native_sources.BYTE_LINK_VERSION, doctored.native_sources.PRECISION_LINK_VERSION)
+    } else {
+        (doctored.native_sources.BYTE_SOURCE_VERSION, doctored.native_sources.PRECISION_SOURCE_VERSION)
+    }
+    if form.of_byte { byte } else { typed }
+}
+
+/// RGBA8-equivalent pixels, preserving the existing byte capacity API while
+/// charging u16 masters for both bytes of each component.
+fn pixels_of(masters: [Master]) -> u64 {
+    let sum: u64 = 0
+    for m in masters { sum += m.width.to_u64() * m.height.to_u64() * m.depth.to_u64() / 8 }
+    sum
+}
+
+/// The byte writer's check. Refuses past the byte format's decoded cap;
+/// else the decoded bytes of the fallbacks and every asset, the reader's
+/// `preflight_byte` total.
+fn preflight(masters: [Master], fallback_pixels: u64, decoder: u64) -> u64 fails { doctored.refusal.Refused } {
+    let bytes = fallback_bytes(fallback_pixels)?
+    if bytes > doctored.drdc_capacity.MAX_DECODED_BYTES {
+        fail refused("embedded sources and layer fallbacks exceed the native pixel limit")
+    }
+    for m in masters {
+        source_plane_capacity(m, mut bytes, doctored.drdc_capacity.MAX_DECODED_BYTES, decoder)?
+    }
+    bytes
+}
+
+fn fallback_bytes(pixels: u64) -> u64 fails { doctored.refusal.Refused } {
+    if pixels > std.u64.MAX / 4 { fail refused("native fallback byte overflow") }
+    pixels * 4
+}
+
+/// A table of sources by its lengths. `names` are each asset's identity's, revision's and profile's; `links` each binding's path's, or
+/// `NONE`; `records` each asset's camera original's descriptor's, its attachment's, `NONE` for one it lacks, and how many
+/// references that has. `payloads` is how many payloads the file holds, and `payload_bytes` their bytes.
+@derive(Copy)
+struct Table {
+    names: view [[u64; 3]]
+    links: view [u64]
+    records: view [[u64; 3]]
+    payloads: u64
+    payload_bytes: u64
+}
+
+fn length(slot: u64) -> u64 { if slot == NONE { 0 } else { slot } }
+
+/// The bytes the table takes in the file but for the masters' pixels, the RAW originals' and the resources' included: they are
+/// stored verbatim, never PNG.
+fn header_bytes(table: Table, form: Form) -> u64 {
+    if form.empty { return 0 }
+    let sum: u64 = 12
+    for path in table.links {
+        sum += 60
+        if form.advanced { sum += 1 + (if path == NONE { 0 } else { 68 + path }) }
+    }
+    for name in table.names {
+        sum += 24 + name[0] + name[2]
+        if form.advanced { sum += 8 + name[1] }
+    }
+    if form.pooled { return sum + 4 + pool_bytes(table) }
+    if form.raw { sum += raw_bytes(table) }
+    sum
+}
+
+/// The `RRAW` table's bytes and its assets' records'.
+fn raw_bytes(table: Table) -> u64 {
+    let sum = table.records.len + 8 + 8 * table.payloads + table.payload_bytes
+    for record in table.records { if record[0] != NONE { sum += 8 + record[0] } }
+    sum
+}
+
+/// The `ATCH` and `RBIN` tables' bytes.
+fn pool_bytes(table: Table) -> u64 {
+    let sum = 16 + table.payload_bytes + 8 * table.payloads
+    for record in table.records {
+        sum += 2
+        if record[0] != NONE { sum += 8 + record[0] }
+        if record[1] != NONE { sum += 8 + record[1] + 4 * record[2] }
+    }
+    sum
+}
+
+/// What a reopened table holds past its bytes in the file, which count each descriptor once.
+fn extra_retained(table: Table, form: Form) -> u64 {
+    let sum: u64 = 0
+    for record in table.records {
+        let descriptors = length(record[0]) + (if form.pooled { length(record[1]) } else { 0 })
+        sum += (DESCRIPTOR_EXPANSION - 1) * descriptors
+    }
+    for name in table.names { sum += 3 * name[2] + (if form.advanced { 0 } else { name[1] }) }
+    sum
+}
+
+/// `header_bytes`, then `extra_retained`, of a table's lists; `payloads` are how many and their bytes.
+fn sizes(form: Form, names: [[u64; 3]], links: [u64], records: [[u64; 3]], payloads: [u64]) -> [u64; 2] {
+    let table = Table { names, links, records, payloads: payloads[0], payload_bytes: payloads[1] }
+    [header_bytes(table, form), extra_retained(table, form)]
+}
+
+/// What a parsed table holds beside its pixels: `names` are each asset's profile's bytes, its identity's, its revision's and its
+/// profile refusal's; `links` each path's, `descriptors` each descriptor's and `payloads` each payload's.
+fn retained(names: [[u64; 4]], links: [u64], descriptors: [u64], payloads: [u64]) -> u64 {
+    let sum: u64 = 0
+    for name in names { sum += 4 * name[0] + name[1] + name[2] + name[3] }
+    for path in links { sum += path + doctored.source_asset.FINGERPRINT_BYTES }
+    for bytes in payloads { sum += bytes }
+    for text in descriptors { sum += DESCRIPTOR_EXPANSION * text }
+    sum
+}
+
+/// The pixels of the 32-bit float masters: the reopen charges them as float rasters.
+fn float_pixels(masters: [Master]) -> u64 {
+    let sum: u64 = 0
+    for m in masters { if m.depth == 32 { sum += m.width.to_u64() * m.height.to_u64() } }
+    sum
+}
+
+/// Refuses a binding whose map does not take its `source` master onto its fallback, `extent`.
+fn validate_binding(source: Master, transform: doctored.source_transform.Transform, extent: doctored.doc_transform.Extent)
+    fails { doctored.refusal.Refused }
+{
+    let found = doctored.source_transform.bounds(source.width, source.height, transform)?
+    if found.left != extent.left || found.top != extent.top
+        || found.width != extent.width || found.height != extent.height
+    {
+        fail refused("invalid embedded source transform or fallback extent")
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/native_sources_assets.rs` and `native_sources.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `decoder` is
+// the `image` crate's allocation limit. A `form`'s bits are 1 for a byte document, 2 for a table without an asset, 4 for one that is
+// advanced, 8 for one with camera originals and 16 for one with attachments.
+
+/// `master` is one, as in each of these.
+@export("drb_native_plane_capacity")
+pub fn export_plane_capacity(master: [Master], mut total: u64, cap: u64, decoder: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try source_plane_capacity(master[0], mut total, cap, decoder), refusal)
+}
+
+@export("drb_native_single_image")
+pub fn export_single_image(master: [Master], decoder: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try single_image_capacity(master[0], decoder), refusal)
+}
+
+@export("drb_native_source_bound")
+pub fn export_source_bound(master: [Master], mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = png_bound(master[0])?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_native_source_scratch")
+pub fn export_source_scratch(width: u32, height: u32, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = byte_source_png_encode_scratch(width, height)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_native_sources_version")
+pub fn export_version(form: u32, mut out: u32) -> i32 {
+    out = version(form_of(form))
+    1
+}
+
+/// `out` is the masters' pixels, and those of the float ones alone.
+@export("drb_native_sources_pixels")
+pub fn export_pixels(masters: [Master], mut out: [u64]) -> i32 {
+    out[0] = pixels_of(masters)
+    out[1] = float_pixels(masters)
+    1
+}
+
+@export("drb_native_sources_preflight")
+pub fn export_preflight(masters: [Master], fallback_pixels: u64, decoder: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = preflight(masters, fallback_pixels, decoder)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_native_fallback_bytes")
+pub fn export_fallback_bytes(pixels: u64, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = fallback_bytes(pixels)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// The lists are `Table`'s, and `out` is `sizes`'s.
+@export("drb_native_sources_size")
+pub fn export_size(
+    form: u32,
+    names: [[u64; 3]],
+    links: [u64],
+    records: [[u64; 3]],
+    payloads: [u64],
+    mut out: [u64],
+) -> i32 {
+    let made = sizes(form_of(form), names, links, records, payloads)
+    out[0] = made[0]
+    out[1] = made[1]
+    1
+}
+
+@export("drb_native_sources_retained")
+pub fn export_retained(
+    names: [[u64; 4]],
+    links: [u64],
+    descriptors: [u64],
+    payloads: [u64],
+    mut out: u64,
+) -> i32 {
+    out = retained(names, links, descriptors, payloads)
+    1
+}
+
+/// `source` is one; `matrix` is `source_transform.of`'s, `place` the fallback's left and top and `size` its width and height.
+@export("drb_native_binding_check")
+pub fn export_binding_check(source: [Master], matrix: [f64], place: [i32], size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let extent = doctored.doc_transform.Extent {
+        left: place[0],
+        top: place[1],
+        width: size[0],
+        height: size[1],
+    }
+    let transform = doctored.source_transform.of(matrix)
+    doctored.refusal.checked(try validate_binding(source[0], transform, extent), refusal)
+}

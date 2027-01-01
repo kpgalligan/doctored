@@ -28,7 +28,7 @@ pub fn Affine.from_array(m: [f64; 6]) -> Affine {
     Affine { a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5] }
 }
 
-fn Affine.is_finite(m: Affine) -> bool {
+pub fn Affine.is_finite(m: Affine) -> bool {
     m.a.is_finite()
         && m.b.is_finite()
         && m.c.is_finite()
@@ -58,6 +58,82 @@ pub fn Affine.inverse(m: Affine) -> Option<Affine> {
         ty: (m.b * m.tx - m.a * m.ty) / det,
     }
     if inv.is_finite() { .Some(inv) } else { .None }
+}
+
+/// True when `v` is within `EXACT_EPSILON` of `target`.
+fn near(v: f64, target: f64) -> bool { (v - target).abs() <= EXACT_EPSILON }
+
+/// Snaps a coordinate sitting within `EXACT_EPSILON` of an integer onto that
+/// integer. Applied to the transformed corners BEFORE the outward rounding, so
+/// a composition's floating-point residue cannot inflate the extent.
+fn snap_to_integer(v: f64) -> f64 {
+    let rounded = v.round()
+    if near(v, rounded) { rounded } else { v }
+}
+
+/// The corners' axis-aligned box `(left, top, right, bottom)`, each corner
+/// snapped onto an integer within `EXACT_EPSILON` and the box then rounded
+/// OUTWARD. `None` when a corner is not finite. `bounds_of_corners` adds the
+/// range and size checks; `selected_pixels_transform` clips the box to the
+/// canvas instead, so it needs the unchecked edges.
+fn corner_box(corners: [[f64; 2]; 4]) -> Option<[f64; 4]> {
+    let left = std.f64.INFINITY
+    let top = std.f64.INFINITY
+    let right = -std.f64.INFINITY
+    let bottom = -std.f64.INFINITY
+    for corner in corners {
+        if !corner[0].is_finite() || !corner[1].is_finite() { return .None }
+        let x = snap_to_integer(corner[0])
+        let y = snap_to_integer(corner[1])
+        left = doctored.float.min64(left, x)
+        top = doctored.float.min64(top, y)
+        right = doctored.float.max64(right, x)
+        bottom = doctored.float.max64(bottom, y)
+    }
+    .Some([left.floor(), top.floor(), right.ceil(), bottom.ceil()])
+}
+
+/// A place on the canvas and a size.
+@derive(Copy)
+pub struct Extent {
+    pub left: i32
+    pub top: i32
+    pub width: u32
+    pub height: u32
+}
+
+pub fn Extent.put(e: Extent, mut place: [i32], mut size: [u32]) {
+    place[0] = e.left
+    place[1] = e.top
+    size[0] = e.width
+    size[1] = e.height
+}
+
+/// The extent shared by both transform pipelines: `transformed_bounds` feeds
+/// it the affinely mapped corners, `doc_perspective` the destination quad
+/// itself (which IS the corners' image, so no mapping residue re-enters).
+pub fn bounds_of_corners(corners: [[f64; 2]; 4]) -> Option<Extent> {
+    let .Some(box) = corner_box(corners) else { return .None }
+    let least = std.i32.MIN.to_f64()
+    let most = std.i32.MAX.to_f64()
+    if box[0] < least || box[1] < least || box[2] > most || box[3] > most { return .None }
+    // Each at most 2^32, so their product fits, but for a full 2^32 each way: that one is refused first.
+    let w = (box[2] - box[0]).to_u64()
+    let h = (box[3] - box[1]).to_u64()
+    if w == 0 || h == 0 || w > doctored.precision_image.MAX_PIXELS || h > doctored.precision_image.MAX_PIXELS / w {
+        return .None
+    }
+    .Some(Extent { left: box[0].to_i32(), top: box[1].to_i32(), width: w.to_u32(), height: h.to_u32() })
+}
+
+/// Shared raw-plane extent preflight, before transform buffers are allocated.
+pub fn transformed_plane_bounds(dims: [u32; 2], offset: [i32; 2], m: Affine) -> Option<Extent> {
+    if !m.is_finite() || m.inverse().is_none() { return .None }
+    let x = offset[0].to_f64()
+    let y = offset[1].to_f64()
+    let w = dims[0].to_f64()
+    let h = dims[1].to_f64()
+    bounds_of_corners([m.apply(x, y), m.apply(x + w, y), m.apply(x, y + h), m.apply(x + w, y + h)])
 }
 
 /// `(nu, nv, nw)` in source space for each destination pixel centre, stepped along rows and
@@ -140,5 +216,25 @@ pub fn export_inverse(m: [f64], mut out: [f64], mut found: bool) -> i32 {
 pub fn export_row_start(map: [SourceMap], j: u32, mut out: [f64]) -> i32 {
     let at = map[0].row_start(j)
     for c in 0..3 { out[c] = at[c] }
+    1
+}
+
+/// `box` is the left, the top, the right and the bottom.
+@export("drb_corner_box")
+pub fn export_corner_box(corners: [[f64; 2]], mut box: [f64], mut found: bool) -> i32 {
+    let made = corner_box(four(corners))
+    found = made.is_some()
+    if made is .Some(edges) { for k in 0..4 { box[k] = edges[k] } }
+    1
+}
+
+fn four(corners: [[f64; 2]]) -> [[f64; 2]; 4] { [corners[0], corners[1], corners[2], corners[3]] }
+
+/// `place` is the left and the top, `size` the width and the height.
+@export("drb_corner_bounds")
+pub fn export_corner_bounds(corners: [[f64; 2]], mut place: [i32], mut size: [u32], mut found: bool) -> i32 {
+    let made = bounds_of_corners(four(corners))
+    found = made.is_some()
+    if made is .Some(extent) { extent.put(mut place, mut size) }
     1
 }

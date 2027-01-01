@@ -94,14 +94,18 @@
 //!
 //! `native_sources*.rs` stores deduplicated assets/bindings in byte v16 or typed v17 when needed;
 //! compatible v14/v15 and source-free v10/v13 writers remain.
-use std::collections::HashSet;
+//!
+//! The tables' layout, their checks and refusals and the sizes are Blood's, both ways (`blood/native_sources.blood` with its
+//! `_assets` and `_raw`, `blood/native_source_resources.blood`). Here and in the files beside this one: what a table names (the
+//! file's slices, the masters, the descriptors' JSON), which allocations are one, the decoders and the sink.
 use std::sync::Arc;
 
-use crate::drdc::{Reader, MAX_DRDC_BLOB_LEN, MAX_DRDC_LAYERS, MAX_DRDC_PNG_LEN};
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::drdc::Reader;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
-use crate::native_stream::{NativeSink, Payload};
-use crate::precision_image::pixel_count;
+use crate::native_stream::{put_fields, NativeSink, Payload};
 use crate::precision_sampling::GeometryFilter;
 use crate::retained_source::{SourceAsset, SourceLink};
 
@@ -116,11 +120,12 @@ mod precision;
 #[path = "native_sources_raw.rs"]
 mod raw;
 pub(crate) use assets::{
-    byte_source_png_encode_scratch, png_bound as source_png_encoded_bound, put_source_png8,
-    single_image_capacity, source_plane_capacity, SourceTable,
+    byte_source_png_encode_scratch, decoder_cap, png_bound as source_png_encoded_bound,
+    put_source_png8, single_image_capacity, source_plane_capacity, Master, SourceTable,
 };
 pub(crate) use byte::byte_sources;
 pub(crate) use precision::precision_sources;
+pub(crate) use raw::payload_capacity as raw_capacity;
 
 pub(crate) const BYTE_SOURCE_VERSION: u32 = 14;
 pub(crate) const PRECISION_SOURCE_VERSION: u32 = 15;
@@ -132,21 +137,13 @@ pub(crate) const BYTE_RESOURCE_VERSION: u32 = 21;
 pub(crate) const PRECISION_RESOURCE_VERSION: u32 = 22;
 pub(crate) const BYTE_FILTER_VERSION: u32 = 23;
 pub(crate) const PRECISION_FILTER_VERSION: u32 = 24;
-/// Four existing blob slots worth of aggregate ICC bytes bounds profile/TRC
-/// parsing even for 1024 tiny source assets. This is unchanged from v14/v15.
-const MAX_SOURCE_PROFILE_BYTES: u64 = 4 * MAX_DRDC_BLOB_LEN as u64;
+
+/// What stands in a list handed to Blood, or by it, for a length, an index or a take that is absent (`NONE` in
+/// `blood/native_sources.blood`).
+const NONE: usize = usize::MAX;
 
 pub(crate) fn profile_capacity(bytes: usize, total: &mut u64) -> Result<(), String> {
-    if bytes > MAX_DRDC_BLOB_LEN as usize {
-        return Err("embedded source profile exceeds its byte limit".into());
-    }
-    *total = total
-        .checked_add(bytes as u64)
-        .ok_or("embedded source profile byte overflow")?;
-    if *total > MAX_SOURCE_PROFILE_BYTES {
-        return Err("embedded source profile aggregate exceeds 64 MiB".into());
-    }
-    Ok(())
+    refusable(|refusal| blood::native_profile_capacity(bytes, total, refusal)).map(|_| ())
 }
 
 pub(crate) struct PendingAsset<'a> {
@@ -196,27 +193,11 @@ pub(crate) fn validate_binding(
     fallback: (u32, u32),
     offset: (i32, i32),
 ) -> Result<(), String> {
-    if crate::source_transform::bounds(source, binding.transform)?
-        != (offset.0, offset.1, fallback.0, fallback.1)
-    {
-        return Err("invalid embedded source transform or fallback extent".into());
-    }
-    Ok(())
-}
-fn slot<'a>(reader: &mut Reader<'a>, cap: u32) -> Result<&'a [u8], String> {
-    let len = reader.u32()?;
-    if len > cap {
-        return Err("embedded source slot exceeds its byte limit".into());
-    }
-    reader.take(len as usize)
-}
-fn identity<'a>(reader: &mut Reader<'a>) -> Result<&'a str, String> {
-    let value = std::str::from_utf8(slot(reader, 128)?)
-        .map_err(|_| "embedded source identity is not ASCII")?;
-    if !valid_id(value) {
-        return Err("invalid embedded source identity or revision".into());
-    }
-    Ok(value)
+    let master = Master::new(source, 0);
+    let (matrix, place) = (binding.transform.numbers(), [offset.0, offset.1]);
+    let size = [fallback.0, fallback.1];
+    refusable(|refusal| blood::native_binding_check(&[master], matrix, &place, &size, refusal))
+        .map(|_| ())
 }
 
 impl<'a> PendingSources<'a> {
@@ -232,171 +213,73 @@ impl<'a> PendingSources<'a> {
         float_masters: bool,
         float_raw_masters: bool,
     ) -> Result<Self, String> {
-        if matches!(
+        let form = u32::from(float_masters) | u32::from(float_raw_masters) << 1;
+        let (takes, [assets, bindings, payloads, references]) =
+            reader.lend(|context, cursor, [a, b, p, r], refusal| {
+                blood::native_sources_parse(
+                    context, cursor, records, version, form, a, b, p, r, refusal,
+                )
+            })?;
+        // Blood has found each of these to be UTF-8.
+        let text = |place: usize| std::str::from_utf8(takes[place]).unwrap_or_default();
+        let pooled = matches!(
             version,
             BYTE_RESOURCE_VERSION
                 | PRECISION_RESOURCE_VERSION
                 | BYTE_FILTER_VERSION
                 | PRECISION_FILTER_VERSION
-        ) {
-            let base = reader.u32()?;
-            if base
-                != if matches!(version, BYTE_RESOURCE_VERSION | BYTE_FILTER_VERSION) {
-                    BYTE_LINK_VERSION
-                } else {
-                    PRECISION_LINK_VERSION
-                }
-            {
-                return Err("invalid binary source base-table version".into());
-            }
-            let mut sources = Self::parse(reader, records, base, float_masters, float_raw_masters)?;
-            let (binary, filtered) = binary::PendingResources::parse(
-                reader,
-                &sources.assets,
-                &sources.bindings,
-                matches!(version, BYTE_FILTER_VERSION | PRECISION_FILTER_VERSION),
-                float_raw_masters,
-            )?;
-            sources.binary = binary;
-            for (binding, filtered) in sources.bindings.iter_mut().zip(filtered) {
-                binding.dropped |= filtered;
-            }
-            return Ok(sources);
-        }
+        );
+        // Without a table of them there are no records, and so no checkpoint for each.
         let has_raw = matches!(version, BYTE_RAW_VERSION | PRECISION_RAW_VERSION);
-        let advanced = has_raw || matches!(version, BYTE_LINK_VERSION | PRECISION_LINK_VERSION);
-        let owner_depth = match version {
-            BYTE_SOURCE_VERSION | BYTE_LINK_VERSION | BYTE_RAW_VERSION => 8,
-            PRECISION_SOURCE_VERSION | PRECISION_LINK_VERSION | PRECISION_RAW_VERSION => 16,
-            _ => return Err("unsupported native source-table version".into()),
-        };
-        if reader.take(4)? != b"RSRC" {
-            return Err("missing embedded source asset table".into());
-        }
-        let count = reader.u32()? as usize;
-        if count == 0 || count > MAX_DRDC_LAYERS as usize {
-            return Err("invalid embedded source asset count".into());
-        }
-        let mut assets = Vec::with_capacity(count);
-        let mut identities = HashSet::new();
-        let mut profile_bytes = 0;
-        let mut raw = raw::PendingRawTable::default();
-        for _ in 0..count {
-            let id = identity(reader)?;
-            let revision_id = if advanced { identity(reader)? } else { id };
-            if !identities.insert((id, revision_id)) {
-                return Err("duplicate embedded source identity and revision".into());
-            }
-            let depth = if advanced {
-                let depth = reader.u8()?;
-                if !(matches!(depth, 8 | 16) || (depth == 32 && float_masters))
-                    || reader.take(3)? != [0, 0, 0]
-                {
-                    return Err("unsupported embedded source depth or flags".into());
-                }
-                depth
-            } else {
-                owner_depth
-            };
-            let profile = slot(reader, MAX_DRDC_BLOB_LEN)?;
-            profile_capacity(profile.len(), &mut profile_bytes)?;
-            let dimensions = (reader.u32()?, reader.u32()?);
-            pixel_count(dimensions.0, dimensions.1)?;
-            let len = reader.u64()?;
-            if depth == 32 {
-                let exact = (pixel_count(dimensions.0, dimensions.1)? as u64)
-                    .checked_mul(16)
-                    .ok_or("float native raster byte overflow")?;
-                if len != exact {
-                    return Err(
-                        "float native raster byte length differs from its dimensions".into(),
-                    );
-                }
-            } else if len > u64::from(MAX_DRDC_PNG_LEN) {
-                return Err("embedded source PNG exceeds its byte limit".into());
-            }
-            let png = reader.take_payload(len)?;
-            if has_raw {
-                raw.parse_record(reader, depth, float_raw_masters)?;
-            }
-            assets.push(PendingAsset {
-                id,
-                revision_id,
-                depth,
-                profile,
+        let payloads: Vec<_> = payloads.counts.iter().map(|&place| takes[place]).collect();
+        let mut out = Self::default();
+        let (mut raw, mut binary) = (Vec::new(), Vec::new());
+        let mut references = references.counts.into_iter();
+        for asset in assets.counts.as_chunks::<12>().0 {
+            let &[id, revision, depth, profile, width, height, at, len, payload, original, attached, count] =
+                asset;
+            let dimensions = (width as u32, height as u32);
+            out.assets.push(PendingAsset {
+                id: text(id),
+                revision_id: text(revision),
+                depth: depth as u8,
+                profile: takes[profile],
                 dimensions,
-                png,
+                png: reader.span(at as u64, len as u64),
                 profile_refusal: None,
             });
+            let original = (payload != NONE).then(|| (payload, text(original)));
+            if pooled {
+                let attachment = (attached != NONE)
+                    .then(|| (text(attached), references.by_ref().take(count).collect()));
+                binary.push((dimensions, original, attachment));
+            } else if has_raw {
+                raw.push(original);
+            }
         }
-        let count = reader.u32()? as usize;
-        if count == 0 || count > records {
-            return Err("invalid embedded source binding count".into());
-        }
-        let mut bindings = Vec::with_capacity(count);
-        let mut links = Vec::with_capacity(count);
-        let mut targets = HashSet::new();
-        let mut used_assets = HashSet::new();
-        for _ in 0..count {
-            let layer = reader.u32()? as usize;
-            let asset = reader.u32()? as usize;
-            if layer >= records || asset >= assets.len() || !targets.insert(layer) {
-                return Err("invalid or duplicate embedded source reference".into());
-            }
-            used_assets.insert(asset);
-            let filter = match reader.u8()? {
-                0 => GeometryFilter::Nearest,
-                1 => GeometryFilter::Bilinear,
-                2 => GeometryFilter::Bicubic,
-                3 => GeometryFilter::Lanczos3,
-                _ => return Err("unsupported embedded source sampling filter".into()),
-            };
-            if reader.take(3)? != [0, 0, 0] {
-                return Err("unsupported embedded source flags".into());
-            }
-            let mut transform = [0.0; 6];
-            for value in &mut transform {
-                *value = reader.f64()?;
-            }
-            let link = if advanced {
-                match reader.u8()? {
-                    0 => None,
-                    1 => {
-                        let path = std::str::from_utf8(slot(reader, 16 * 1024)?)
-                            .map_err(|_| "linked source path is not UTF-8")?;
-                        let sha256 = std::str::from_utf8(reader.take(64)?)
-                            .map_err(|_| "linked source fingerprint is not ASCII")?;
-                        SourceLink::validate_parts(path, sha256)?;
-                        Some(PendingLink { path, sha256 })
-                    }
-                    _ => return Err("invalid linked source presence flag".into()),
-                }
-            } else {
-                None
-            };
-            bindings.push(Binding {
+        for (binding, matrix) in
+            (bindings.counts.as_chunks::<6>().0.iter()).zip(bindings.numbers.as_chunks::<6>().0)
+        {
+            let &[layer, asset, filter, path, sha256, dropped] = binding;
+            out.bindings.push(Binding {
                 layer,
                 asset,
-                transform: crate::source_transform::SourceTransform::Affine(transform),
-                filter,
+                transform: crate::source_transform::SourceTransform::Affine(*matrix),
+                filter: FILTERS[filter],
                 link: None,
-                dropped: false,
+                dropped: dropped != 0,
             });
-            links.push(link);
+            out.links.push((path != NONE).then(|| PendingLink {
+                path: text(path),
+                sha256: text(sha256),
+            }));
         }
-        if used_assets.len() != assets.len() {
-            return Err("unreferenced embedded source asset".into());
+        if pooled {
+            out.binary = binary::PendingResources::of(binary, payloads);
+        } else {
+            out.raw = raw::PendingRawTable::of(raw, payloads);
         }
-        if has_raw {
-            raw.parse_payloads(reader)?;
-        }
-        Ok(Self {
-            assets,
-            bindings,
-            links,
-            raw,
-            binary: binary::PendingResources::default(),
-        })
+        Ok(out)
     }
     pub fn profiles(&self) -> Result<Vec<Arc<IccProfile>>, String> {
         self.assets
@@ -411,11 +294,11 @@ impl<'a> PendingSources<'a> {
     /// Σ `w · h` over the 32-bit float masters: the reopen
     /// charges them as float rasters.
     pub fn float_master_pixels(&self) -> u64 {
-        self.assets
+        let masters = self
+            .assets
             .iter()
-            .filter(|a| a.depth == 32)
-            .map(|a| u64::from(a.dimensions.0) * u64::from(a.dimensions.1))
-            .sum()
+            .map(|a| Master::new(a.dimensions, a.depth.into()));
+        assets::pixels(masters)[1]
     }
     /// Whether some 32-bit float master carries a RAW record, in either
     /// table: what typed word 78 claims (`float_native`).
@@ -435,23 +318,20 @@ impl<'a> PendingSources<'a> {
         self.binary.validate_descriptors()
     }
     pub fn nonpixel_retained_bound(&self) -> u64 {
-        self.assets
-            .iter()
+        let names: Vec<_> = (self.assets.iter())
             .map(|a| {
-                4 * a.profile.len() as u64
-                    + a.id.len() as u64
-                    + a.revision_id.len() as u64
-                    + a.profile_refusal.map_or(0, |text| text.len() as u64)
+                let refusal = a.profile_refusal.map_or(0, str::len);
+                [a.profile.len(), a.id.len(), a.revision_id.len(), refusal]
             })
-            .sum::<u64>()
-            + self
-                .links
-                .iter()
-                .flatten()
-                .map(|l| l.path.len() as u64 + 64)
-                .sum::<u64>()
-            + self.raw.retained_bound()
-            + self.binary.retained_bound()
+            .collect();
+        let links: Vec<_> = self.links.iter().flatten().map(|l| l.path.len()).collect();
+        // A file has one of the two tables.
+        let (mut descriptors, mut payloads) = (Vec::new(), Vec::new());
+        self.raw.lengths(&mut descriptors, &mut payloads);
+        self.binary.lengths(&mut descriptors, &mut payloads);
+        let mut out = 0;
+        blood::native_sources_retained(&names, &links, &descriptors, &payloads, &mut out);
+        out
     }
     /// Drops every binding of an asset in `assets` (a skipped `SOCT`
     /// entry's, module doc).
@@ -459,6 +339,12 @@ impl<'a> PendingSources<'a> {
         for binding in &mut self.bindings {
             binding.dropped |= assets.contains(&binding.asset);
         }
+    }
+    /// Each binding's link as the file has it, a dropped binding's too.
+    pub(crate) fn links(&self) -> impl Iterator<Item = Option<(&'a str, &'a str)>> + '_ {
+        self.links
+            .iter()
+            .map(|link| link.as_ref().map(|l| (l.path, l.sha256)))
     }
     /// Only after complete native admission: dependencies are metadata, never I/O.
     /// A dropped binding is left out (module doc).
@@ -493,84 +379,46 @@ pub(crate) const STACK_MODE_PRECISION_WORD: u32 = 70;
 /// The refusal of a contents or stack-mode word whose companion is missing.
 pub(crate) const CONTENTS_WORD_REFUSAL: &str = "invalid native smart object contents word";
 
-/// Skips the `SOCT` table, checking its framing as the writer laid it out:
-/// `SOCT`, u32 schema 1, u32 count (1…`asset_count`), then per entry a u32
-/// asset index (strictly ascending, in range), a u32 kind (1 byte, 2 typed,
-/// 3 float only under `float_contents`, 4 an alias only under `aliases`), and
-/// a u64 length with that many bytes starting `DRDC` — or, for an alias, the
-/// asset index of an earlier full entry and no bytes. Nothing is decoded.
-/// Answers each entry's asset index and whether some entry was kind 3.
+/// Skips the `SOCT` table, checking its framing: a float entry is allowed only under `float_contents`, and an alias only under
+/// `aliases`. Answers each entry's asset index and whether some entry was float contents.
 pub(crate) fn skip_contents_table(
     reader: &mut Reader<'_>,
     asset_count: usize,
     float_contents: bool,
     aliases: bool,
 ) -> Result<(Vec<usize>, bool), String> {
-    if reader.take(4)? != b"SOCT" || reader.u32()? != 1 {
-        return Err("invalid smart object contents table tag or schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > asset_count {
-        return Err("invalid smart object contents table count".into());
-    }
-    let mut assets: Vec<usize> = Vec::with_capacity(count);
-    let mut full = Vec::with_capacity(count);
+    let form = u32::from(float_contents) | u32::from(aliases) << 1;
     let mut float = false;
-    for _ in 0..count {
-        let asset = reader.u32()? as usize;
-        if asset >= asset_count || assets.last().is_some_and(|prior| asset <= *prior) {
-            return Err("invalid or duplicate smart object contents asset".into());
-        }
-        let kind = reader.u32()?;
-        if aliases && kind == 4 {
-            let target = reader.u64()?;
-            if !full.iter().any(|&f: &usize| f as u64 == target) {
-                return Err("invalid smart object contents alias".into());
-            }
-        } else {
-            if !(kind == 1 || kind == 2 || (float_contents && kind == 3)) {
-                return Err("unsupported smart object contents kind".into());
-            }
-            let length = reader.u64()?;
-            if length < 8 || length > reader.remaining() as u64 {
-                return Err("smart object contents length is out of range".into());
-            }
-            if !crate::native_magic::is_native_magic(&reader.take_payload(length)?.head(4)?) {
-                return Err("smart object contents are not a DRDC document".into());
-            }
-            float |= kind == 3;
-            full.push(asset);
-        }
-        assets.push(asset);
-    }
-    Ok((assets, float))
+    let (_, [assets]) = reader.lend(|context, cursor, [assets], refusal| {
+        blood::native_contents_skip(
+            context,
+            cursor,
+            asset_count,
+            form,
+            assets,
+            &mut float,
+            refusal,
+        )
+    })?;
+    Ok((assets.counts, float))
 }
 
-/// Skips the `SOSM` table: `SOSM`, u32 schema 1, u32 count (1…`records`),
-/// then per entry a u32 record index (strictly ascending, in range) and a
-/// nonzero u32 mode code. Every moded record's asset has a `SOCT` entry, so
-/// its binding is already dropped.
+/// Skips the `SOSM` table of a file with `records` layers.
 pub(crate) fn skip_stack_mode_table(reader: &mut Reader<'_>, records: usize) -> Result<(), String> {
-    if reader.take(4)? != b"SOSM" || reader.u32()? != 1 {
-        return Err("invalid stack mode table tag or schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid stack mode table count".into());
-    }
-    let mut last = None;
-    for _ in 0..count {
-        let index = reader.u32()? as usize;
-        if index >= records || last.is_some_and(|prior| index <= prior) {
-            return Err("invalid or duplicate stack mode record".into());
-        }
-        if reader.u32()? == 0 {
-            return Err("invalid stack mode code".into());
-        }
-        last = Some(index);
-    }
-    Ok(())
+    reader
+        .lend(|context, cursor, [], refusal| {
+            blood::native_stack_skip(context, cursor, records, refusal)
+        })
+        .map(|_| ())
 }
+
+/// The filters in the order of their stored codes.
+const FILTERS: [GeometryFilter; 4] = [
+    GeometryFilter::Nearest,
+    GeometryFilter::Bilinear,
+    GeometryFilter::Bicubic,
+    GeometryFilter::Lanczos3,
+];
 
 pub(crate) fn append(
     out: &mut dyn NativeSink,
@@ -594,15 +442,17 @@ pub(crate) fn append(
     }
     Ok(())
 }
-pub(crate) fn put_slot(
+/// Puts a record laid out in Blood through [`append`].
+fn put(
     out: &mut dyn NativeSink,
-    bytes: &[u8],
+    layout: impl FnOnce(u64) -> i32,
+    own: &[&[u8]],
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let len = u32::try_from(bytes.len()).map_err(|_| "embedded source slot length overflow")?;
-    append(out, &len.to_le_bytes(), bound, job)?;
-    append(out, bytes, bound, job)
+    put_fields(out, layout, own, |out, bytes| {
+        append(out, bytes, bound, job)
+    })
 }
 pub(crate) fn put_asset_header(
     out: &mut dyn NativeSink,
@@ -611,17 +461,18 @@ pub(crate) fn put_asset_header(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    put_slot(out, asset.id.as_bytes(), bound, job)?;
-    if advanced {
-        put_slot(out, asset.revision_id.as_bytes(), bound, job)?;
-        append(out, &[asset.depth() as u8, 0, 0, 0], bound, job)?;
-    }
-    put_slot(out, asset.profile().bytes(), bound, job)?;
-    let dimensions = asset.dimensions();
-    for v in [dimensions.0, dimensions.1] {
-        append(out, &v.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let (id, revision) = (asset.id.as_bytes(), asset.revision_id.as_bytes());
+    let profile = asset.profile().bytes();
+    let lengths = [id.len(), revision.len(), profile.len()];
+    let (width, height) = asset.dimensions();
+    let layout = |fields| {
+        blood::native_asset_header(&lengths, &[width, height], asset.depth(), advanced, fields)
+    };
+    let own: &[&[u8]] = match advanced {
+        true => &[id, revision, profile],
+        false => &[id, profile],
+    };
+    put(out, layout, own, bound, job)
 }
 pub(crate) fn put_bindings(
     out: &mut dyn NativeSink,
@@ -630,31 +481,27 @@ pub(crate) fn put_bindings(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    append(out, &(bindings.len() as u32).to_le_bytes(), bound, job)?;
+    put(
+        out,
+        |fields| blood::native_count(bindings.len(), fields),
+        &[],
+        bound,
+        job,
+    )?;
     for b in bindings {
-        append(out, &(b.layer as u32).to_le_bytes(), bound, job)?;
-        append(out, &(b.asset as u32).to_le_bytes(), bound, job)?;
-        let filter = match b.filter {
-            GeometryFilter::Nearest => 0,
-            GeometryFilter::Bilinear => 1,
-            GeometryFilter::Bicubic => 2,
-            GeometryFilter::Lanczos3 => 3,
+        // The filters are declared in the order of their codes, `FILTERS`' order.
+        let filter = b.filter as u32;
+        let path = b.link.as_ref().map_or(NONE, |link| link.path.len());
+        let matrix = b.transform.numbers();
+        let layout = |fields| {
+            blood::native_binding(b.layer, b.asset, filter, matrix, path, advanced, fields)
         };
-        append(out, &[filter, 0, 0, 0], bound, job)?;
-        let legacy = match b.transform {
-            crate::source_transform::SourceTransform::Affine(matrix) => matrix,
-            crate::source_transform::SourceTransform::Projective(_) => [1., 0., 0., 1., 0., 0.],
-        };
-        for v in legacy {
-            append(out, &v.to_le_bytes(), bound, job)?;
-        }
-        if advanced {
-            append(out, &[u8::from(b.link.is_some())], bound, job)?;
-            if let Some(link) = &b.link {
-                put_slot(out, link.path.as_bytes(), bound, job)?;
-                append(out, link.sha256.as_bytes(), bound, job)?;
-            }
-        }
+        let own = b
+            .link
+            .as_ref()
+            .map(|link| [link.path.as_bytes(), link.sha256.as_bytes()]);
+        let own = own.as_ref().map_or(&[][..], |own| own);
+        put(out, layout, own, bound, job)?;
     }
     Ok(())
 }

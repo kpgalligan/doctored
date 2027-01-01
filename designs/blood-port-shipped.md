@@ -179,3 +179,38 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Time against Rust, best of 9 at 1.5 megapixels: opens 0.74 to 0.97, saves 1.0, a native save 0.9 and its reopen 1.2 (3.5 ms), a header
     1.0, the clipboard's stream written 3.0 and read 3.6 (2 and 3 ms), its samples having been copied whole.
   - Peak memory at 24 megapixels: as Rust's in every open, save, reopen and clipboard case.
+
+- 4.6, the native file's streams and sources: `native_magic`, `native_stream`'s reader, `native_sources` with its `_assets`, `_byte` and
+  `_raw`, `native_source_resources`, `drdc_capacity`; with them what they call: the rules of a source's identity and link
+  (`source_asset`), a map's canvas box (`source_transform`, over `doc_transform` and `doc_perspective`) and the pool's cap of
+  `source_attachment`. No kernel module among them, so the counts stay.
+  - Nothing to move in `drdc_planes` (planes offered to the sink as tiles, or handed to the PNG encoder and the sink) and
+    `native_sources_precision` (a document's walk).
+  - Still Rust in the others: files, their read-ahead and the arena of takes, the sinks and `append`, whose bound is checked against
+    the sink's own place as it is reached; the crates' decoders and the refusals of their answers; the descriptors' JSON and a RAW
+    local's check; which allocations are one; the payloads' copies; the walks over documents. The reader's cursor and the versions'
+    and caps' numbers are in both languages until 4.7 and 4.8 take the writers and readers that use them.
+  - For 4.7 and 4.8: `blood/CLAUDE.md`, "A native table is read by" and "A native record is laid out as". `Reader::lend` runs a kernel
+    that reads on; `native_sources.parse` can be called from Blood as it is. `refusal.checked` is the export of one check.
+  - No difference from Rust is excused, and no input was left out. Five sentences no input reaches are gone: the 32- or 64-bit
+    overflow of a slot's length, a float master's bytes, and the totals of profiles, originals and resources, which the caps before them
+    keep away.
+  - Tested: `core/tests/blood_native_{sources,sizes}.rs` in `suite_blood_3`. Source tables of all ten versions: 60,000 and 540,000
+    spoilt, what each says, what is left of the reader and every refusal. Cut at EVERY length: 600 tables in memory, one in twenty of those
+    below as a file that shrinks once open (by both readers), and 1,500 of the removed `SOCT` and `SOSM` tables. Every byte of ten tables set to six values. Only
+    sampled: 1,200 tables as files, with the count of positional reads, one in ten under every limit its takes meet; tables longer than the
+    read-ahead, shrunk at five places. 9,000 tables written, with their sizes and read back: one in fifteen stopped at every checkpoint and
+    refused at every call of its sink, and small ones under every bound. Each cap from both sides (1,024 masters and bindings, 16 MiB
+    and 64 MiB of profile, 1 GiB of PNG, 256 MiB, 512 MiB and 1 GiB of payload, 64 KiB, 16 KiB, 128 bytes, 16 references, the formats'
+    pixels), 600,000 maps, 400,000 masters' sizes.
+    Whole `.doctored` files: everything nine suites write and read at every depth and mode (4,037 writes, 21,151 reads), with the sinks' calls,
+    the plans and the refusals, and of 3,121 whole writes 387,000 stopped ones, by a cancel or a full disk at each of the first 60 calls and
+    at 40 more: all the same as a build of the commit before. `make gate`; and on the
+    Release app the retained-source (8D, 8E), placement, geometry (12F-1, 12F-2, 12F-3), perspective and puppet warp, RAW locals, recovery
+    (5, estimate, yield), 6, 6C, history, save interruption, rename, mode loss, duplicate, batch, action files, 9D, 11E, 16-bit, float
+    gaps, layer comp, stamp, paths, TIFF pages, spot channel, CMYK structure, Indexed, Bitmap, Grayscale and Lab drives (Lab without its
+    fixture checks). 11F (F36, F46; its other gates pass), Duotone (the Bitmap sentence) and 12F-1b (e3, e7) fail at the checks the all-Rust app is known
+    to fail. The 8C, 8G, HDR photo and camera RAW drives did not run: their fixtures are absent.
+  - Time against Rust, best of 9, with 300 linked masters: a 16-bit save in memory 1.07 (1.7 ms) and its parse 1.02, opens 1.01, an 8-bit save
+    1.0, a save plan 1.03, one of a single master 1.07 (1.2 µs).
+  - Peak memory at 24 megapixels with a 24-megapixel master, and at 16 bits a 200 MB camera original: as Rust's in the opens and saves.

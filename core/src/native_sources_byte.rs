@@ -1,5 +1,7 @@
 //! Byte fallback documents retain original assets at their genuine sample depth.
 use super::{validate_binding, Binding, PendingSources, SourceTable};
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::{DrDocument, LayerKind};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
@@ -39,9 +41,8 @@ impl PendingSources<'_> {
         fallback_pixels: u64,
     ) -> Result<u64, String> {
         self.validate_raw_descriptors()?;
-        let mut bytes = fallback_pixels
-            .checked_mul(4)
-            .ok_or("native fallback byte overflow")?;
+        let mut bytes = 0;
+        refusable(|refusal| blood::native_fallback_bytes(fallback_pixels, &mut bytes, refusal))?;
         self.inspect_pixels(&mut bytes, crate::drdc::MAX_DRDC_DECODED_BYTES)?;
         for binding in &self.bindings {
             let layer = &layers[binding.layer];

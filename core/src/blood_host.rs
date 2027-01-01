@@ -16,6 +16,7 @@ use crate::artwork_coverage::Extent;
 use crate::blood::CANCELLED;
 use crate::job_control;
 use crate::merge_hdr::{FrameRows, FrameSample};
+use crate::native_stream::NativeReads;
 
 /// Pixels by row-major index.
 pub(crate) trait Pixels {
@@ -670,6 +671,36 @@ extern "C" fn drb_host_take_span(context: u64, out: *mut u8, len: usize) -> i32 
     let (host, out) = unsafe { (hosted::<Spans>(context), lent_mut(out, len)) };
     host.call(|spans| {
         out.copy_from_slice(&spans.kept.take());
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_native_read(
+    context: u64,
+    at: u64,
+    ahead: bool,
+    out: *mut u8,
+    len: usize,
+) -> i32 {
+    let (host, out) = unsafe { (hosted::<NativeReads>(context), lent_mut(out, len)) };
+    host.call(|reads| reads.read(at, ahead, out))
+}
+
+#[no_mangle]
+extern "C" fn drb_host_native_take(context: u64, at: u64, length: u64, place: &mut u64) -> i32 {
+    let host = unsafe { hosted::<NativeReads>(context) };
+    host.call(|reads| {
+        *place = reads.take(at, length as usize)? as u64;
+        Ok(())
+    })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_native_taken(context: u64, place: u64, out: *mut u8, len: usize) -> i32 {
+    let (host, out) = unsafe { (hosted::<NativeReads>(context), lent_mut(out, len)) };
+    host.call(|reads| {
+        out.copy_from_slice(reads.taken(place as usize));
         Ok(())
     })
 }

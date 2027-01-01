@@ -28,10 +28,6 @@ use crate::doc_transform::{
 };
 use crate::style::{quad_mean_scale, scaled_style};
 
-/// Smallest homogeneous w a forward map may give a corner; `blood/doc_perspective.blood` has the
-/// reasons, and solves with the same.
-const MIN_CORNER_W: f64 = 1e-6;
-
 /// A row-major 3x3 projective matrix in canvas space: row 0 is the x
 /// numerator, row 1 the y numerator, row 2 the denominator. The typed geometry
 /// planner shares this internal model; quads still cross the FFI, and the
@@ -60,7 +56,7 @@ impl Homography {
 /// The classic 4-point closed form (Heckbert) maps the UNIT square to the
 /// quad; the rect is first taken to the unit square by an exact affine, and
 /// the two compose. `None` when the quad's corner w's fall below
-/// [`MIN_CORNER_W`] (concave or self-intersecting), when the quad collapses
+/// `MIN_CORNER_W` (`blood/doc_perspective.blood`) (concave or self-intersecting), when the quad collapses
 /// (determinant below `doc_transform::MIN_DETERMINANT` in the unit-square frame, where
 /// with w pinned to 1 the determinant is area-LIKE — exactly the area when
 /// `g = h = 0` — so the floor refuses quads whose area is under a
@@ -111,27 +107,16 @@ pub(crate) fn transformed_projective_bounds(
 
 /// The plane rect's four corners (TL, TR, BL, BR) through the forward
 /// homography. `None` when a corner's homogeneous w falls below
-/// [`MIN_CORNER_W`], i.e. the rect reaches the horizon.
+/// `MIN_CORNER_W` (`blood/doc_perspective.blood`), i.e. the rect reaches the horizon.
 pub(crate) fn project_corners(
     size: (u32, u32),
     offset: (i32, i32),
     forward: &[f64; 9],
 ) -> Option<[(f64, f64); 4]> {
-    let (x, y) = (f64::from(offset.0), f64::from(offset.1));
-    let (w, h) = (f64::from(size.0), f64::from(size.1));
-    let mut corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
-    for corner in &mut corners {
-        let (x, y) = *corner;
-        let den = forward[6] * x + forward[7] * y + forward[8];
-        if den < MIN_CORNER_W {
-            return None;
-        }
-        *corner = (
-            (forward[0] * x + forward[1] * y + forward[2]) / den,
-            (forward[3] * x + forward[4] * y + forward[5]) / den,
-        );
-    }
-    Some(corners)
+    let (mut out, mut found) = ([[0.0; 2]; 4], false);
+    let (size, offset) = ([size.0, size.1], [offset.0, offset.1]);
+    blood::project_corners(&size, &offset, forward, &mut out, &mut found);
+    found.then(|| out.map(Into::into))
 }
 
 impl DrDocument {
