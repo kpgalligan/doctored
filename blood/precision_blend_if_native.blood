@@ -1,0 +1,186 @@
+// The conditional table of a typed native file's Blend If ranges, `LBIF`, ported from `core/src/precision_blend_if_native.rs`, whose
+// module doc is the format of both schemas. A channel is its place in `style_model.BlendIfChannel`, which is its code in the file: 0
+// gray, 1 red, 2 green, 3 blue, and a CMYK document's plates 4 to 7.
+namespace doctored.precision_blend_if_native
+
+const CHANNELS: u32 = 8
+/// The most ranges one schema 2 entry holds: one per channel.
+const MAX_RANGES: u64 = 8
+
+/// The `LBIF` table's bound: schema 1 (`multichannel` false) is 16 bytes of
+/// header plus 16 an entry; schema 2 bounds an entry at its index, its range
+/// count and eight ranges of 12 bytes (`16 + count·(8 + 12·8)`).
+pub fn header_bytes(count: u64, multichannel: bool) -> u64 {
+    if count == 0 {
+        0
+    } else if multichannel {
+        16 + count * (8 + 12 * MAX_RANGES)
+    } else {
+        16 + count * 16
+    }
+}
+
+fn head(multichannel: bool, count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"LBIF")
+    out.u32(if multichannel { 2 } else { 1 })
+    out.count(count)
+    out
+}
+
+fn put_range(mut out: doctored.native_stream.Fields, range: doctored.style_blend_if.BlendIfRange) {
+    out.raw(range.this_layer)
+    out.raw(range.underlying)
+}
+
+/// The record `index`'s entry: schema 1's for its one range, or schema 2's (the module doc). The writer enforces the reader's
+/// rules: a schema 2 entry's ranges are canonical (channels strictly
+/// ascending, none identity), so every table it writes reads back.
+fn entry(index: u64, ranges: [doctored.style_blend_if.BlendIfRange], multichannel: bool)
+    -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    let out = doctored.native_stream.Fields.new()
+    if !multichannel {
+        out.count(index)
+        out.u32(ranges[0].channel)
+        put_range(mut out, ranges[0])
+        return out
+    }
+    for i in 0..ranges.len() {
+        if ranges[i].is_identity() || (i > 0 && ranges[i - 1].channel >= ranges[i].channel) {
+            fail doctored.drdc_capacity.refused("noncanonical native blend-if entry")
+        }
+    }
+    out.count(index)
+    out.count(ranges.len())
+    for range in ranges {
+        out.u32(range.channel)
+        put_range(mut out, range)
+    }
+    out
+}
+
+/// One range's channel code and two ramps.
+fn read_range(mut reader: doctored.native_stream.Reader) -> doctored.style_blend_if.BlendIfRange
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let channel = reader.u32()?
+    if channel >= CHANNELS { fail doctored.drdc_capacity.refused("unsupported native blend-if channel") }
+    let ramps: [[u8; 4]; 2] = [[0; 4]; 2]
+    for i in 0..2 {
+        let held = reader.take(4)?
+        let ramp = reader.bytes(held)?
+        for k in 0..4 { ramps[i][k] = ramp[k] }
+        if ramp[0] > ramp[1] || ramp[1] > ramp[2] || ramp[2] > ramp[3] {
+            fail doctored.drdc_capacity.refused("invalid native blend-if ramp order")
+        }
+    }
+    doctored.style_blend_if.BlendIfRange { channel, this_layer: ramps[0], underlying: ramps[1] }
+}
+
+/// What a table holds: two numbers an entry, its record's index and how many ranges it has, and nine bytes a range, its channel's
+/// code and its two ramps.
+struct Entries {
+    counts: Vec<u64>
+    ranges: Vec<u8>
+}
+
+/// Reads the table. Schema 2 needs word 101 (`multichannel`,
+/// `blend_if_channels_native`); every refusal lands before any PNG decodes
+/// (module doc).
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, multichannel: bool, job: doctored.job.JobContext)
+    -> Entries
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LBIF")? { fail doctored.drdc_capacity.refused("unsupported native blend-if schema") }
+    let second = match reader.u32()? {
+        1 => false,
+        // Worded as the schema refusal an older reader gives too, ending in
+        // the word's own refusal.
+        2 => {
+            let claimed = try doctored.native_words.claim(101, if multichannel { 3 } else { 2 })
+            if claimed is .Err(refused) {
+                fail doctored.drdc_capacity.refused("unsupported native blend-if schema: ${refused.why}")
+            }
+            true
+        }
+        _ => fail doctored.drdc_capacity.refused("unsupported native blend-if schema"),
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native blend-if count") }
+    let out = Entries { counts: Vec.with_capacity(2 * count), ranges: [] }
+    // The least index the next entry may have.
+    let least: u64 = 0
+    let several = false
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid native blend-if reference order or index")
+        }
+        least = index + 1
+        let n: u64 = if second { reader.u32()?.to_u64() } else { 1 }
+        if n == 0 || n > MAX_RANGES { fail doctored.drdc_capacity.refused("invalid native blend-if range count") }
+        // The least channel the next range may have.
+        let next: u32 = 0
+        for _ in 0..n {
+            let range = read_range(mut reader)?
+            if range.channel < next { fail doctored.drdc_capacity.refused("invalid native blend-if channel order") }
+            if range.is_identity() { fail doctored.drdc_capacity.refused("invalid native blend-if identity entry") }
+            next = range.channel + 1
+            out.ranges.push(range.channel.to_u8())
+            out.ranges.push_bytes(range.this_layer)
+            out.ranges.push_bytes(range.underlying)
+        }
+        several = several || n > 1
+        out.counts.push(index)
+        out.counts.push(n)
+    }
+    if second && !several { fail doctored.drdc_capacity.refused("noncanonical native blend-if schema") }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_blend_if_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_layer_blend_if_head")
+pub fn export_head(multichannel: bool, count: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    head(multichannel, count).handed(fields)
+}
+
+@export("drb_layer_blend_if_entry")
+pub fn export_entry(
+    index: u64,
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    multichannel: bool,
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.native_stream.laid(try entry(index, ranges, multichannel), fields, refusal)
+}
+
+/// `entries` takes what `Entries` says.
+@export("drb_layer_blend_if_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    records: u64,
+    multichannel: bool,
+    job: u64,
+    entries: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, multichannel, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, made.ranges, made.counts, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

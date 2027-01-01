@@ -242,11 +242,22 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     No difference is excused.
   - Peak memory: as Rust's in every mode; with one name of 90 MB, less.
 
+- 4.18, the typed native file, writing: `precision_native_write` (`WORDS`, every record), `precision_native_plan`, and both ways the tables
+  `LBLD`, `LBIF`, `LCLP`, `LOPN`, `LGDE`, `LGLT`, `LLNK`, `LSTY`, `CHPR`, `ADSC`, `CMYK`, `GRAY`, `LAB `, `DUOT`, `INDX`, `BTMP`, `FLOT`, with
+  `native_modes`. The counts stay.
+  - Still Rust: what a word with no table claims (so `levels_native`, `noise_native` and their like have no Blood half), JSON, planes and
+    walks. 4.19 has `precision_native_read` alone. The refusal of an index past 32 bits is gone.
+  - Tested: `core/tests/blood_typed_{tables,layout,plan}.rs` in `suite_blood_5`: 340,000 tables written, 2.6 million read, every pair of
+    words, 3 million plans. Beside the commit before: 39,000 documents made of all that nine suites write, in every mode and depth, with
+    40 features alone, in pairs and together, each read back; 1.3 million stopped saves, 77,000 plans. No difference is excused.
+  - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 62 drives of
+    the Release app pass; Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does.
+
 - 4.15, PSD reading: `psd`'s tree and blend keys; of `psd_import` and its modes' files which records an open keeps, the blend and Blend If rules,
   the plans, the 32-bit and Lab planes and composites, every sentence; `float_document::sanitize`, the documents' blend lists.
   - Still Rust: each layer's build, whether a document holds a style or an adjustment, `gray_meta`, profiles, renders, the order of the
     admissions, the report's JSON, `fingerprint`, the 32-bit repair warnings (`retained_bytes` counts a text's room).
   - Tested: `core/tests/blood_psd_import{,_report}.rs` in `suite_blood_8`. Whole files, as the commit before: 23,000 generated in every mode and
-    depth, 246 fixtures, 25,000 spoilings. No difference is excused. 28 drives pass; four fail
+    depth, 246 fixtures, 25,000 spoilings. No difference is excused. 26 drives pass; four fail
     where the all-Rust app does (PSD exchange, gradient fill, Duotone, 11F's F36 and F46).
   - Peak memory: as Rust's in every mode and at the caps; a Duotone's report less.

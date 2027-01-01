@@ -8,7 +8,7 @@ pub const BYTE_VERSION: u32 = 45
 /// The table's own size: the outermost version word the writer emits
 /// alongside it, then the tag, the schema word and the count word ahead of
 /// the ids. Unconditional, because the table is.
-fn header_bytes(count: u64) -> u64 { 16 + 8 * count }
+pub fn header_bytes(count: u64) -> u64 { 16 + 8 * count }
 
 fn encode(ids: [u64]) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
     // The writer must never emit a file its own reader refuses, so the two

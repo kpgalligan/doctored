@@ -58,13 +58,3 @@ pub(crate) fn byte_carries(layers: &[Layer]) -> bool {
 pub(crate) fn precision_carries(document: &PrecisionDocument) -> bool {
     precision_any(document, meta_carries)
 }
-
-/// The header bytes word 64 adds to a typed save plan: the version word
-/// alone, since there is no table.
-pub(crate) fn header_bytes(carries: bool) -> u64 {
-    if carries {
-        4
-    } else {
-        0
-    }
-}

@@ -1,0 +1,60 @@
+// The table of a typed native file's Bitmap document, `BTMP`, ported from `core/src/bitmap_native.rs`, whose module doc is the format.
+// What a plane may be is `BitmapPolicy::new`'s.
+namespace doctored.bitmap_native
+
+/// The table of a packed plane of `length` bytes; 0 for no such document, which `NONE` says. The word itself takes the
+/// Gray word's place, which `gray_native.header_bytes` already counts.
+pub fn header_bytes(length: u64) -> u64 { if length == doctored.native_sources.NONE { 0 } else { 16 + length } }
+
+/// The table, whose packed plane is the writer's buffer.
+fn encode(width: u32, height: u32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"BTMP")
+    out.u32(1)
+    out.u32(width)
+    out.u32(height)
+    out.own()
+    out
+}
+
+/// The plane's size, and its packed rows.
+fn parse(mut reader: doctored.native_stream.Reader) -> ([u32; 2], doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"BTMP")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native Bitmap schema")
+    }
+    let width = reader.u32()?
+    let height = reader.u32()?
+    doctored.precision_image.pixel_count(width, height)?
+    // A row's bytes are fewer than its pixels and seven, so the product is within 64 bits.
+    let bytes = (width.to_u64() + 7) / 8 * height.to_u64()
+    ([width, height], reader.take(bytes)?)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bitmap_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_bitmap_table_encode")
+pub fn export_encode(width: u32, height: u32, fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(width, height).handed(fields)
+}
+
+/// `place` is the plane's among the takes of this call.
+@export("drb_bitmap_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut size: [u32], mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (stated, packed) = parse(mut reader)?
+        reader.left(mut cursor)
+        for i in 0..2 { size[i] = stated[i] }
+        place = packed.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

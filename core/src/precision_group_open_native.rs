@@ -43,10 +43,11 @@
 //! an empty/unordered/out-of-range list or a non-group index refuses by name before any PNG
 //! decodes.
 
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const PRECISION_VERSION: u32 = 55;
 
@@ -62,41 +63,14 @@ pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<usize> {
         .collect()
 }
 
-/// The table's own size, or 0 when it is not written: the version word the
-/// writer emits alongside it, then the tag, the schema word and the count
-/// word ahead of the indices.
-pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * 4
-    }
-}
-
 pub(crate) fn encode(
     entries: &[usize],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    // The writer must never emit a file its own reader refuses, so the
-    // ordering claim `parse` makes is checked here too.
-    if entries.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return Err("invalid native group open table".into());
-    }
-    let count = u32::try_from(entries.len()).map_err(|_| "too many native group open entries")?;
-    append(out, b"LOPN", bound, job)?;
-    for value in [1u32, count] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &index in entries {
-        let index = u32::try_from(index).map_err(|_| "invalid native group open table")?;
-        append(out, &index.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let layout = |fields, refusal| blood::group_open_encode(entries, fields, refusal);
+    append_fields(out, layout, &[], bound, job)
 }
 
 /// Reads the closed-group indices. Whether each one names a GROUP is checked
@@ -107,21 +81,9 @@ pub(crate) fn parse(
     records: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<usize>, String> {
-    if reader.take(4)? != b"LOPN" || reader.u32()? != 1 {
-        return Err("unsupported native group open schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native group open table".into());
-    }
-    let mut entries: Vec<usize> = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records || entries.last().is_some_and(|&last| index <= last) {
-            return Err("invalid native group open table".into());
-        }
-        entries.push(index);
-    }
-    Ok(entries)
+    let (_, [indices]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = blood::host(&job);
+        blood::group_open_parse(context, cursor, records, job, entries, refusal)
+    })?;
+    Ok(indices.counts)
 }

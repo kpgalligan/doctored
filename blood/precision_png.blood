@@ -289,6 +289,11 @@ pub fn export_bound(width: u32, height: u32, mut out: u64, refusal: u64) -> i32 
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }
 
+/// What is held beside a native PNG of these dimensions that is decoded whole.
+pub fn native_decode_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_image.pixel_count(width, height)? * NATIVE_DECODE_BYTES_PER_PIXEL + NATIVE_FIXED
+}
+
 /// What is held beside a native PNG of these dimensions as it is written: a row (`put_native_png` streams them).
 pub fn native_encode_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
     doctored.precision_image.pixel_count(width, height)?
@@ -309,8 +314,7 @@ pub fn band_rows(row: u64) -> u64 { NATIVE_BAND_ROWS * (row + 1) + NATIVE_FIXED 
 @export("drb_native_png_scratch")
 pub fn export_scratch(width: u32, height: u32, mut out: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
     try {
-        let count = doctored.precision_image.pixel_count(width, height)?
-        out[0] = count * NATIVE_DECODE_BYTES_PER_PIXEL + NATIVE_FIXED
+        out[0] = native_decode_scratch(width, height)?
         out[1] = native_band_scratch(width, height)?
         out[2] = native_encode_scratch(width, height)?
         1

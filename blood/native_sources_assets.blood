@@ -29,7 +29,7 @@ pub struct Master {
 /// nor a 16-bit master (the banded reader) passes through an `image`
 /// decoder, so that crate's own cap, `decoder`, applies to 8-bit originals only:
 /// `pixel_count` bounds the others.
-fn source_plane_capacity(master: Master, mut total: u64, cap: u64, decoder: u64)
+pub fn source_plane_capacity(master: Master, mut total: u64, cap: u64, decoder: u64)
     fails { doctored.refusal.Refused }
 {
     if !(master.depth is 8 | 16 | 32) { fail refused("unsupported native source depth") }
@@ -91,7 +91,7 @@ pub fn png_bound(master: Master) -> u64 fails { doctored.refusal.Refused } {
 /// the former 48 B/px figure, an over-count since the original streams row by
 /// row (`put_source_png8`), kept until a measurement lowers it, and charged
 /// only for 8-bit originals.
-fn byte_source_png_encode_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+pub fn byte_source_png_encode_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
     doctored.precision_image.pixel_count(width, height)? * 48 + 16 * width.to_u64() + NATIVE_FIXED
 }
 

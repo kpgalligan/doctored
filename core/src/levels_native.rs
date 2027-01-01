@@ -109,13 +109,3 @@ pub(crate) fn precision_any(document: &PrecisionDocument, carries: fn(&str) -> b
     }
     walk(&document.layers, carries)
 }
-
-/// The header bytes word 62 adds to a typed save plan: the version word
-/// alone, since there is no table.
-pub(crate) fn header_bytes(carries: bool) -> u64 {
-    if carries {
-        4
-    } else {
-        0
-    }
-}

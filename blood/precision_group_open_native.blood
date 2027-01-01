@@ -1,0 +1,34 @@
+// The conditional table of a typed native file's closed groups, `LOPN`, ported from `core/src/precision_group_open_native.rs`, whose
+// module doc is the format. It is laid out and read as `MOUT` is (`mask_outside_native`).
+namespace doctored.precision_group_open_native
+
+const INVALID: str = "invalid native group open table"
+
+const REFUSALS: [str; 3] = ["unsupported native group open schema", INVALID, INVALID]
+
+fn encode(entries: [u64]) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    // The writer must never emit a file its own reader refuses, so the
+    // ordering claim a reader makes is checked here too.
+    for i in 1..entries.len() {
+        if entries[i - 1] >= entries[i] { fail doctored.drdc_capacity.refused(INVALID) }
+    }
+    doctored.mask_outside_native.encode(b"LOPN", entries)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_group_open_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_group_open_encode")
+pub fn export_encode(indices: [u64], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.native_stream.laid(try encode(indices), fields, refusal)
+}
+
+/// `entries` takes the indices.
+@export("drb_group_open_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    doctored.mask_outside_native.read_all(
+        context, mut cursor, b"LOPN", records, job, REFUSALS, entries, refusal,
+    )
+}

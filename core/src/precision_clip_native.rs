@@ -14,10 +14,11 @@
 //! render in `precision_render.rs` through `PrecisionLayer::with_clipped_members` with the byte
 //! `composite_clip_group_into` rule, derived per level in `precision_document::render_layers` from
 //! `clipped` alone.
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const PRECISION_VERSION: u32 = 32;
 
@@ -27,51 +28,23 @@ pub(crate) fn precision_indices(document: &PrecisionDocument) -> Vec<usize> {
         .filter(|&i| document.layer(i).is_some_and(|l| l.clipped()))
         .collect()
 }
-pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * 4
-    }
-}
 pub(crate) fn encode(
     indices: &[usize],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if indices.is_empty() {
-        return Ok(());
-    }
-    append(out, b"LCLP", bound, job)?;
-    for value in [1, indices.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &index in indices {
-        append(out, &(index as u32).to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let layout = |fields, _| blood::clip_encode(indices, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 pub(crate) fn parse(
     reader: &mut Reader<'_>,
     records: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<usize>, String> {
-    if reader.take(4)? != b"LCLP" || reader.u32()? != 1 {
-        return Err("unsupported native clipping schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native clipping count".into());
-    }
-    let mut indices = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records || indices.last().is_some_and(|&previous| previous >= index) {
-            return Err("invalid native clipping reference order or index".into());
-        }
-        indices.push(index);
-    }
-    Ok(indices)
+    let (_, [indices]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = blood::host(&job);
+        blood::clip_parse(context, cursor, records, job, entries, refusal)
+    })?;
+    Ok(indices.counts)
 }

@@ -10,7 +10,7 @@ const LINEAR_LIGHT: u32 = 1
 /// count the writer writes (`precision_native`'s word 39 and `encode`'s 12
 /// bytes), since the exact PNG bound leaves the plan no slack to hide a
 /// short count in.
-const WRITTEN_BYTES: u64 = 16
+pub const WRITTEN_BYTES: u64 = 16
 
 /// The table of a linear-light document.
 fn encode() -> doctored.native_stream.Fields {

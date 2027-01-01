@@ -6,7 +6,7 @@ namespace doctored.label_native
 const MAX_LABEL: u32 = 7
 
 /// The version word and the table, or 0 when neither is written.
-fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 8 } }
+pub fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 8 } }
 
 /// The table of `entries`, each a record's index and its label's code, or nothing for none.
 fn encode(entries: [[u64; 2]]) -> doctored.native_stream.Fields {

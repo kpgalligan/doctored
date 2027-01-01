@@ -1,0 +1,131 @@
+// The conditional table of a typed native file's layer styles, `LSTY`, ported from `core/src/precision_style_native.rs`, whose module
+// doc is the format. A style's JSON, and what of it an entry may be, are there.
+namespace doctored.precision_style_native
+
+/// The largest canonical style body an entry may carry (`MAX_STYLE_JSON_LEN` there, which says why), and that of a style which
+/// holds native pattern samples (`pattern_samples_native::MAX_SAMPLES_STYLE_JSON_LEN`).
+const MAX_JSON_LEN: u64 = 2 * 1024 * 1024
+const MAX_SAMPLES_JSON_LEN: u64 = doctored.drdc_capacity.MAX_META_LEN.to_u64()
+
+fn body_cap(samples: bool) -> u64 { if samples { MAX_SAMPLES_JSON_LEN } else { MAX_JSON_LEN } }
+
+/// The version word and the table of bodies `lengths` long, or 0 when neither is written.
+pub fn header_bytes(lengths: [u64]) -> u64 {
+    if lengths.is_empty() { return 0 }
+    let sum: u64 = 16
+    for length in lengths { sum += 8 + length }
+    sum
+}
+
+fn head(count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.table(b"LSTY", count)
+    out
+}
+
+/// The record `index`'s entry, whose body is the writer's buffer.
+fn entry(index: u64, length: u64, samples: bool) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    if length == 0 || length > body_cap(samples) {
+        fail doctored.drdc_capacity.refused("native layer style body exceeds its byte limit")
+    }
+    let out = doctored.native_stream.Fields.new()
+    out.count(index)
+    out.slot(length)
+    out
+}
+
+// ------------------------------------------------------------- what is read --
+
+/// The count of a table's entries, in a file of `records`.
+fn opened(mut reader: doctored.native_stream.Reader, records: u64) -> u64
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LSTY")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native layer style schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native layer style count") }
+    count
+}
+
+/// An entry, whose record is `least` or one after it, and its body. `samples` is whether the file claims word 115.
+fn read_entry(mut reader: doctored.native_stream.Reader, least: u64, records: u64, samples: bool)
+    -> (u64, doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let index = reader.u32()?.to_u64()
+    if index >= records || index < least {
+        fail doctored.drdc_capacity.refused("invalid native layer style reference order or index")
+    }
+    let length = reader.u32()?.to_u64()
+    body_length(length, samples)?
+    (index, reader.take(length)?)
+}
+
+/// Refuses a body of `length` bytes that is none or past its cap. A file's is asked twice: before it is read with what the file
+/// claims, and after with what the style holds.
+fn body_length(length: u64, samples: bool) fails { doctored.refusal.Refused } {
+    if length == 0 || length > body_cap(samples) {
+        fail doctored.drdc_capacity.refused("invalid native layer style body length")
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_style_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_layer_style_head")
+pub fn export_head(count: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(count).handed(fields) }
+
+@export("drb_layer_style_entry")
+pub fn export_entry(index: u64, length: u64, samples: bool, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.native_stream.laid(try entry(index, length, samples), fields, refusal)
+}
+
+@export("drb_layer_style_open")
+pub fn export_open(context: u64, mut cursor: [u64], records: u64, mut count: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        count = opened(mut reader, records)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `place` is the body's among the takes of this call.
+@export("drb_layer_style_read")
+pub fn export_read(
+    context: u64,
+    mut cursor: [u64],
+    least: u64,
+    records: u64,
+    samples: bool,
+    mut index: u64,
+    mut place: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (at, body) = read_entry(mut reader, least, records, samples)?
+        reader.left(mut cursor)
+        index = at
+        place = body.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_layer_style_length")
+pub fn export_length(length: u64, samples: bool, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try body_length(length, samples), refusal)
+}

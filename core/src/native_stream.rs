@@ -706,13 +706,6 @@ impl<'a> Reader<'a> {
     pub(crate) fn u64(&mut self) -> Result<u64, String> {
         Ok(u64::from_le_bytes(self.fixed()?))
     }
-
-    /// The version-8 guide block's currency: a guide position and each ruler
-    /// origin component are geometric quantities that must survive an Image
-    /// Size round trip, so they are stored at f64 precision.
-    pub(crate) fn f64(&mut self) -> Result<f64, String> {
-        Ok(f64::from_le_bytes(self.fixed()?))
-    }
 }
 
 /// A span: a pixel payload borrowed from a slice, or its offset and length

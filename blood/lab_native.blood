@@ -1,0 +1,47 @@
+// The table of a typed native file's Lab Color document, `LAB `, ported from `core/src/lab_native.rs`, whose module doc is the format.
+namespace doctored.lab_native
+
+/// The version word and the table.
+pub const HEADER_BYTES: u64 = 13
+
+fn encode(depth: u32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"LAB ")
+    out.u32(1)
+    out.raw([depth.to_u8()])
+    out
+}
+
+/// The declared depth.
+fn parse(mut reader: doctored.native_stream.Reader) -> u8
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LAB ")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native Lab schema")
+    }
+    let depth = reader.u8()?
+    if !(depth is 8 | 16) { fail doctored.drdc_capacity.refused("invalid native Lab depth") }
+    depth
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/lab_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_lab_table_encode")
+pub fn export_encode(depth: u32, fields: u64) -> i32 needs { doctored.source.Source } { encode(depth).handed(fields) }
+
+@export("drb_lab_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut depth: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        depth = parse(mut reader)?.to_u32()
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

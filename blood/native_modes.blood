@@ -1,0 +1,40 @@
+// What a colour-mode document's body must be for its word (`gray_native` 106, `lab_native` 107, `indexed_native` 108, `duotone_native`
+// 109 and `bitmap_native` 110 of `core/src/`, whose module docs say why). The reader checks it, and the writer first. What the
+// document has is found there.
+namespace doctored.native_modes
+
+/// A word, and its refusals in the order they are looked at.
+const CHECKS: [(u32, str); 16] = [
+    (106, "native Gray depth does not match the document's storage"),
+    (106, "native Gray document profile is not its Gray profile's twin"),
+    (107, "native Lab document storage must be 16-bit"),
+    (107, "native Lab document profile is not the Lab twin"),
+    (108, "native Indexed Color document storage must be 16-bit"),
+    (108, "native Indexed Color document plane does not match the canvas"),
+    (108, "native Indexed Color document must hold one raster layer"),
+    (108, "native Indexed Color document profile is not an RGB profile"),
+    (108, "native Indexed Color document pixels are not its palette's"),
+    (109, "native Duotone document storage must be 8 or 16 bits"),
+    (110, "native Bitmap document storage must be 16-bit"),
+    (110, "native Bitmap document must be 8-bit Grayscale"),
+    (110, "native Bitmap document holds no alpha channel"),
+    (110, "native Bitmap document plane does not match the canvas"),
+    (110, "native Bitmap document must hold one raster layer"),
+    (110, "native Bitmap document pixels are not its plane's"),
+]
+
+/// Refuses a document of `word` for the first of its checks that failed; `failed` has a bit for each, the first the lowest.
+fn check(word: u32, failed: u32) fails { doctored.refusal.Refused } {
+    let left = failed
+    for (of, why) in CHECKS {
+        if of != word { continue }
+        if left & 1 != 0 { fail doctored.drdc_capacity.refused(why) }
+        left >>= 1
+    }
+}
+
+/// For the modules above. Answers 1, or 3 for a refusal; a trap answers 0.
+@export("drb_native_mode_check")
+pub fn export_check(word: u32, failed: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check(word, failed), refusal)
+}

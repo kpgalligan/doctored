@@ -19,48 +19,41 @@
 //! unchanged. `DRDC_VERSION` stays 89: 109 is a conditional word like 90 to
 //! 108.
 
+use crate::blood;
 use crate::drdc::Reader;
-use crate::duotone_ink::{overprint_subsets, DuotoneInk, DuotoneInks, MAX_INKS};
+use crate::duotone_ink::{DuotoneInk, DuotoneInks};
 use crate::job_control::JobContext;
+use crate::native_stream::gather;
 use crate::precision_native::append;
 
 /// The Duotone document word.
 pub(crate) const WORD: u32 = 109;
 
-/// The refusal of float storage under the word.
-pub(crate) const FLOAT_REFUSAL: &str = "native Duotone document storage must be 8 or 16 bits";
-
-/// The `DUOT` table's bytes (module doc); the word replaces 106, so it adds
-/// no word bytes of its own. 0 for every other document.
-pub(crate) fn header_bytes(inks: Option<&DuotoneInks>) -> u64 {
-    inks.map_or(0, |inks| table_bytes(inks).len() as u64)
-}
-
 /// The `DUOT` table's bytes (module doc).
-pub(crate) fn table_bytes(inks: &DuotoneInks) -> Vec<u8> {
+pub(crate) fn table_bytes(inks: &DuotoneInks) -> Result<Vec<u8>, String> {
+    let (list, overprints) = (inks.inks(), inks.overprints());
+    let names: Vec<_> = list.iter().map(|ink| ink.name.len()).collect();
+    let labs: Vec<_> = list.iter().map(|ink| ink.lab).collect();
+    let curves: Vec<_> = (list.iter())
+        .map(|ink| ink.curve.map(|slot| slot.unwrap_or(0.0)))
+        .collect();
+    let set: Vec<_> = (list.iter())
+        .map(|ink| ink.curve.map(|slot| u8::from(slot.is_some())))
+        .collect();
+    let authored: Vec<_> = overprints
+        .iter()
+        .map(|lab| u8::from(lab.is_some()))
+        .collect();
+    let overprints: Vec<_> = (overprints.iter())
+        .map(|lab| lab.unwrap_or([0.0; 3]))
+        .collect();
+    let own: Vec<_> = list.iter().map(|ink| ink.name.as_bytes()).collect();
     let mut out = Vec::new();
-    out.extend_from_slice(b"DUOT");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.push(inks.inks().len() as u8);
-    for ink in inks.inks() {
-        out.extend_from_slice(&(ink.name.len() as u16).to_le_bytes());
-        out.extend_from_slice(ink.name.as_bytes());
-        for v in ink.lab {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        for slot in ink.curve {
-            out.push(u8::from(slot.is_some()));
-            out.extend_from_slice(&slot.unwrap_or(0.0).to_le_bytes());
-        }
-    }
-    out.push(inks.overprints().len() as u8);
-    for lab in inks.overprints() {
-        out.push(u8::from(lab.is_some()));
-        for v in lab.unwrap_or([0.0; 3]) {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out
+    let table = |fields, _| {
+        blood::duotone_table_encode(&names, &labs, &curves, &set, &overprints, &authored, fields)
+    };
+    gather(&mut out, table, &own)?;
+    Ok(out)
 }
 
 /// Writes the `DUOT` table for a Duotone document; nothing otherwise.
@@ -71,64 +64,50 @@ pub(crate) fn encode(
     job: JobContext<'_>,
 ) -> Result<(), String> {
     match inks {
-        Some(inks) => append(out, &table_bytes(inks), bound, job),
+        Some(inks) => append(out, &table_bytes(inks)?, bound, job),
         None => Ok(()),
-    }
-}
-
-/// A set flag: 0 or 1, else a refusal.
-fn flag(reader: &mut Reader<'_>) -> Result<bool, String> {
-    match reader.u8()? {
-        0 => Ok(false),
-        1 => Ok(true),
-        _ => Err("native Duotone flag must be 0 or 1".into()),
     }
 }
 
 /// Reads the `DUOT` table. A schema, count, name, flag or value this build
 /// does not admit refuses before any pixel decodes.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<DuotoneInks, String> {
-    if reader.take(4)? != b"DUOT" || reader.u32()? != 1 {
-        return Err("unsupported native Duotone schema".into());
-    }
-    let count = usize::from(reader.u8()?);
-    if !(1..=MAX_INKS).contains(&count) {
-        return Err("native Duotone ink count must be 1 to 4".into());
-    }
-    let mut inks = Vec::with_capacity(count);
-    for _ in 0..count {
-        let length = usize::from(reader.u16()?);
-        let name = std::str::from_utf8(reader.take(length)?)
-            .map_err(|_| "native Duotone ink name is not UTF-8")?
-            .to_string();
-        let lab = [reader.f64()?, reader.f64()?, reader.f64()?];
-        let mut curve = [None; 13];
-        for slot in &mut curve {
-            let set = flag(reader)?;
-            let value = reader.f64()?;
-            *slot = set.then_some(value);
-        }
-        inks.push(DuotoneInk { name, lab, curve });
-    }
-    let expected = overprint_subsets(count).len();
-    if usize::from(reader.u8()?) != expected {
-        return Err("native Duotone overprint count does not match its inks".into());
-    }
-    let mut overprints = Vec::with_capacity(expected);
-    for _ in 0..expected {
-        let authored = flag(reader)?;
-        let lab = [reader.f64()?, reader.f64()?, reader.f64()?];
-        overprints.push(authored.then_some(lab));
-    }
+    let (takes, [list]) = reader.lend(|context, cursor, [list], refusal| {
+        blood::duotone_table_parse(context, cursor, list, refusal)
+    })?;
+    let (mut numbers, mut flags) = (list.numbers.into_iter(), list.bytes.into_iter());
+    let mut number = || numbers.next().unwrap_or_default();
+    let mut set = || flags.next() == Some(1);
+    let inks: Vec<_> = (list.counts.iter())
+        .map(|&place| DuotoneInk {
+            // Blood has found it to be UTF-8.
+            name: String::from_utf8_lossy(takes[place]).into_owned(),
+            lab: std::array::from_fn(|_| number()),
+            curve: std::array::from_fn(|_| {
+                let value = number();
+                set().then_some(value)
+            }),
+        })
+        .collect();
+    let combinations = (1 << inks.len()) - 1 - inks.len();
+    let overprints = (0..combinations)
+        .map(|_| {
+            let lab = std::array::from_fn(|_| number());
+            set().then_some(lab)
+        })
+        .collect();
     DuotoneInks::new(inks, overprints).map_err(|e| format!("native Duotone document: {e}"))
+}
+
+/// Refuses float storage under the word.
+pub(crate) fn check_storage(float: bool) -> Result<(), String> {
+    crate::native_modes::check(WORD, &[float])
 }
 
 /// The reader's (and writer's) checks (module doc): u16 storage and a
 /// description `DuotoneInks::new` accepts.
 pub(crate) fn check(inks: &DuotoneInks, float: bool) -> Result<(), String> {
-    if float {
-        return Err(FLOAT_REFUSAL.into());
-    }
+    check_storage(float)?;
     DuotoneInks::new(inks.inks().to_vec(), inks.overprints().to_vec())
         .map(|_| ())
         .map_err(|e| format!("native Duotone document: {e}"))

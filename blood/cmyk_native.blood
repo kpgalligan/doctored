@@ -1,0 +1,70 @@
+// The words of a typed native file's CMYK document and its table, `CMYK`, ported from `core/src/cmyk_native.rs`, whose module doc is
+// the format and the ladder of the words. What of the ladder a document needs is found there, and its rasters' rows.
+namespace doctored.cmyk_native
+
+/// The bytes of a stored CMYKA16 pixel (`cmyk_image::CMYK_BYTES_PER_PIXEL`).
+const BYTES_PER_PIXEL: u64 = 10
+
+/// The CMYK reopen's charge a raster pixel beside the decoded tiles and the held header (`REOPEN_MARGIN_PER_PIXEL` there has the
+/// measurement), which `precision_native_plan.reopen_scratch` adds for a CMYK document.
+pub const REOPEN_MARGIN_PER_PIXEL: u64 = 25
+
+/// The ladder from its top, each word with the bit of what needs it; a document that needs none writes 82.
+const LADDER: [(u32, u32); 6] = [
+    (1, 88), // `STACKED_VERSION`.
+    (2, 87), // `DESCRIPTION_VERSION`.
+    (4, 86), // `EFFECTS_VERSION`.
+    (8, 85), // `CHANNEL_VERSION`.
+    (16, 84), // `STRUCTURE_VERSION`.
+    (32, 83), // `EDIT_VERSION`.
+]
+
+/// The word a CMYK document writes.
+fn version(needs_of: u32) -> u32 {
+    for (need, word) in LADDER { if needs_of & need != 0 { return word } }
+    82
+}
+
+/// One CMYK raster's raw payload, `w · h · 10` bytes, counted against the
+/// typed format's decoded cap.
+pub fn raster_capacity(width: u32, height: u32, mut total: u64) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_native.counted(
+        width,
+        height,
+        BYTES_PER_PIXEL,
+        mut total,
+        "CMYK native raster byte overflow",
+        doctored.precision_native.PAST_CAP,
+    )?
+}
+
+const REFUSALS: [str; 3] = [
+    "unsupported native CMYK schema",
+    "invalid native CMYK depth",
+    "native CMYK profile exceeds its byte limit",
+]
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+/// `needs_of` has the bits of `LADDER`.
+@export("drb_cmyk_version")
+pub fn export_version(needs_of: u32, mut out: u32) -> i32 {
+    out = version(needs_of)
+    1
+}
+
+@export("drb_cmyk_table_encode")
+pub fn export_encode(depth: u32, length: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    doctored.gray_native.encode(b"CMYK", depth, length).handed(fields)
+}
+
+/// `place` is the profile's among the takes of this call.
+@export("drb_cmyk_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut depth: u32, mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.gray_native.read_all(
+        context, mut cursor, b"CMYK", [8, 16], REFUSALS, mut depth, mut place, refusal,
+    )
+}

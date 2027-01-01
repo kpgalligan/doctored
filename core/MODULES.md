@@ -430,10 +430,10 @@ Detail belongs in the source file's own header comment.
 - `precision_layer_canvas.rs` — one typed record's RAW pixels on a transparent canvas (`PrecisionDocument::layer_canvas_image`), the typed twin of `dr_doc_layer_canvas_image`.
 - `precision_layer_hit.rs` — typed layer hit test: `PrecisionDocument::layer_at`, 16/32-bit twin of the byte `DrDocument::layer_at` (`doc_group_query.rs`) behind `dr_precision_doc_layer_at`.
 - `precision_document.rs` / `precision_native.rs` / `precision_native_read.rs` — immutable typed documents and their native records (v11+ reads); open and save stream the file (`native_stream`).
-- `precision_native_write.rs` — the typed native writer: admission, then the format in order to a `NativeSink` (the temp file or a Vec); small tables via one scratch Vec.
-- `precision_native_plan.rs` — the ONE metadata-only typed native capacity plan: construction, writing, the banded reopen and hypothetical geometry/mask edits.
+- `precision_native_write.rs` — the typed native writer: admission, the walk, planes and tables to a `NativeSink`; the words' order, records and every table's layout are in `blood/`.
+- `precision_native_plan.rs` — the ONE typed native capacity plan (construction, writing, banded reopen, hypothetical edits): counts here, sums and refusals in `blood/`.
 - `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (lent to Blood by `lend`), `NativeSink`, `put_fields` and `gather` for a record Blood laid out, `FileSink`, the window.
-- `native_magic.rs` — leaf: the native magic, written `DRDC` (`NATIVE_MAGIC`), read `DRDC` or legacy `RZDC` (`is_native_magic`, told in `blood/`); every writer and reader sniff uses it.
+- `native_magic.rs` — leaf: the native magic, written `DRDC`, read `DRDC` or legacy `RZDC` (`is_native_magic`, told in `blood/`); every writer and reader sniff uses it.
 - `precision_clip_native.rs` — the typed `clipped` flag's conditional native v32 wrapper: the outermost version word, then the `LCLP` table after MOUT.
 - `precision_blend_if.rs` / `precision_blend_if_native.rs` — typed `Option<BlendIf>` on rasters, RGB adjustments and isolated groups: `validate`, `with_blend_if`, `layer_blend_if`; LBIF 1/2.
 - `precision_style.rs` / `precision_style_render.rs` / `precision_style_native.rs` — typed `Option<Arc<LayerStyle>>` on rasters, adjustments, groups: validate, `LayerStyleEdit`, render, persist (v36).
@@ -469,6 +469,7 @@ Detail belongs in the source file's own header comment.
 - `gray_encode.rs` — KERNEL: one-channel encoders: PNG L8/LA8/L16/LA16 (16-bit bytes in `blood/`), TIFF gray (+ alpha) 8/16, JPEG L8, behind the export sidecar.
 - `gray_export.rs` — a Gray document's kept-gray export (profile document): R and alpha of the staged u16 composite, Gray ICC; refusals.
 - `gray_convert.rs` — Image ▸ Mode ▸ Grayscale from RGB or Lab (u16 and float, tree carried), RGB Color back through Convert to Profile; plans, blockers.
+- `native_modes.rs` — what a colour-mode document's body must be for its native word (106 to 110), for reader and writer; the order and the sentences are in `blood/`.
 - `gray_native.rs` — the Gray document in the native format: word 106 in the CMYK slot and the `GRAY` table before LIDS.
 - `gray_profile.rs` — a Gray document's Assign / Convert to Profile Gray↔Gray and 8/16/32 Bits/Channel; plan, refusals.
 - `gray_clipboard.rs` — the Gray clipboard payload and RZCB v5, the paste across modes, the one-channel pasteboard TIFF out and in.

@@ -519,6 +519,7 @@ mod metadata_xmp;
 mod metadata_xmp_split;
 pub mod model_mask;
 mod native_magic;
+mod native_modes;
 pub(crate) mod native_sources;
 mod native_stream;
 mod neural_colorize;

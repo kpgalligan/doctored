@@ -29,12 +29,3 @@ pub(crate) fn carries(entries: &[PathEntry], masks: &[TableMask<'_>]) -> bool {
     entries.iter().any(|entry| entry.shape.ops.is_some())
         || masks.iter().any(|mask| mask.shape.ops.is_some())
 }
-
-/// The word's size when the document writes it, else 0.
-pub(crate) fn header_bytes(entries: &[PathEntry], masks: &[TableMask<'_>]) -> u64 {
-    if carries(entries, masks) {
-        4
-    } else {
-        0
-    }
-}

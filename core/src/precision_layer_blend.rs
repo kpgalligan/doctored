@@ -59,10 +59,6 @@ pub(crate) const COLOR_MODES: [BlendMode; 27] = [
     BlendMode::LighterColor,
     BlendMode::HardMix,
 ];
-pub(crate) fn is_nondefault(mode: BlendMode) -> bool {
-    mode != BlendMode::Normal && COLOR_MODES.contains(&mode)
-}
-
 /// What a record is, for blend-mode admission. Adjustment layers blend their
 /// adjusted result as the source; only Pass Through stays group-only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

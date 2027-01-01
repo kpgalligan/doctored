@@ -32,23 +32,13 @@
 //! document writes the 57 writer's bytes exactly. A bad tag or schema refuses before any PNG
 //! decodes, and so does word 58 in a float file.
 
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 use crate::style::GlobalLight;
 
 pub const PRECISION_VERSION: u32 = 58;
-
-/// The table's own size, or 0 when it is not written: the version word the
-/// writer emits alongside it, then the tag, the schema word and the two
-/// f32 components.
-pub(crate) fn header_bytes(light: GlobalLight) -> u64 {
-    if light == GlobalLight::default() {
-        0
-    } else {
-        20
-    }
-}
 
 /// Writes the table, or nothing for the default light.
 pub(crate) fn encode(
@@ -57,24 +47,18 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if light == GlobalLight::default() {
-        return Ok(());
-    }
-    append(out, b"LGLT", bound, job)?;
-    append(out, &1u32.to_le_bytes(), bound, job)?;
-    append(out, &light.angle.to_le_bytes(), bound, job)?;
-    append(out, &light.altitude.to_le_bytes(), bound, job)
+    let light = [light.angle, light.altitude];
+    let layout = |fields, _| blood::light_encode(&light, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 
 /// Reads the table. The values are repaired, never refused, through the one
 /// sanitizer.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<GlobalLight, String> {
-    if reader.take(4)? != b"LGLT" || reader.u32()? != 1 {
-        return Err("unsupported native global light schema".into());
-    }
-    Ok(GlobalLight {
-        angle: reader.f32()?,
-        altitude: reader.f32()?,
-    }
-    .sane())
+    let mut light = [0.0; 2];
+    reader.lend(|context, cursor, [], refusal| {
+        blood::light_parse(context, cursor, &mut light, refusal)
+    })?;
+    let [angle, altitude] = light;
+    Ok(GlobalLight { angle, altitude }.sane())
 }

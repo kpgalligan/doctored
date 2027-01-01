@@ -1,0 +1,27 @@
+// The conditional table of a typed native file's clipped records, `LCLP`, ported from `core/src/precision_clip_native.rs`, whose
+// module doc is the format. It is laid out and read as `MOUT` is (`mask_outside_native`).
+namespace doctored.precision_clip_native
+
+const REFUSALS: [str; 3] = [
+    "unsupported native clipping schema",
+    "invalid native clipping count",
+    "invalid native clipping reference order or index",
+]
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_clip_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_clip_encode")
+pub fn export_encode(indices: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
+    doctored.mask_outside_native.encode(b"LCLP", indices).handed(fields)
+}
+
+/// `entries` takes the indices.
+@export("drb_clip_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    doctored.mask_outside_native.read_all(
+        context, mut cursor, b"LCLP", records, job, REFUSALS, entries, refusal,
+    )
+}

@@ -1,0 +1,164 @@
+// The conditional table of a typed native file's blend modes, `LBLD`, and the word that claims it, ported from
+// `core/src/precision_blend_native.rs`, whose module doc is the format and says what each schema added.
+namespace doctored.precision_blend_native
+
+/// The words, in the order of their schemas, which count from 1.
+const VERSIONS: [u32; 7] = [
+    26, // `BASIC_VERSION`.
+    27, // `SEPARABLE_VERSION`.
+    30, // `FOUR_MODE_VERSION`.
+    31, // `FIVE_MODE_VERSION`.
+    33, // `HSL_VERSION`.
+    34, // `THRESHOLD_VERSION`.
+    37, // `ADJUSTMENT_VERSION`: schema 6's twenty-six modes, now also on adjustment records.
+]
+
+/// The schema a mode first appeared in, or `None` for one no schema has.
+///
+/// Persisted meanings are immutable: never derive an older schema's whitelist
+/// from the current editable mode set when admitting a new feature.
+fn introduced(mode: doctored.blend.BlendMode) -> Option<u64> {
+    match mode {
+        .Multiply | .Screen => .Some(1),
+        .Overlay | .SoftLight | .HardLight | .Darken | .Lighten | .Difference | .Exclusion => .Some(2),
+        .ColorDodge | .ColorBurn | .Addition | .LinearBurn => .Some(3),
+        .Subtract | .VividLight | .LinearLight | .PinLight | .Divide => .Some(4),
+        .Hue | .Saturation | .Color | .Luminosity => .Some(5),
+        .Dissolve | .DarkerColor | .LighterColor | .HardMix => .Some(6),
+        .Normal | .PassThrough => .None,
+    }
+}
+
+fn schema(version: u32) -> u64 fails { doctored.refusal.Refused } {
+    for i in 0..VERSIONS.len() { if VERSIONS[i] == version { return i + 1 } }
+    fail doctored.drdc_capacity.refused("unsupported native layer blend version")
+}
+
+/// Whether a file of `schema` may have `mode`.
+fn is_allowed(schema: u64, mode: doctored.blend.BlendMode) -> bool {
+    introduced(mode) is .Some(first) && first <= schema
+}
+
+/// A record's mode, and whether it is an adjustment's.
+@repr(C) @derive(Copy)
+pub struct Blended {
+    mode: u32
+    adjusts: u32
+}
+
+/// The schema a record needs, or `None` for the default mode, which is not written: Normal, and a group's Pass Through.
+///
+/// An adjustment TARGET needs schema 7 whatever its mode is; every
+/// other record keeps the oldest schema its mode first appeared in.
+fn needed(record: Blended) -> Option<u64> {
+    let .Some(mode) = doctored.blend.BlendMode.from_c(record.mode.to_i32()) else { return .None }
+    let .Some(first) = introduced(mode) else { return .None }
+    .Some(if record.adjusts != 0 { 7 } else { first })
+}
+
+/// The oldest sufficient word of the records, 0 for none, and how many of them are written.
+fn claimed(records: [Blended]) -> (u32, u64) {
+    let schema: u64 = 0
+    let count: u64 = 0
+    for record in records {
+        if needed(record) is .Some(least) {
+            schema = std.num.max(schema, least)
+            count += 1
+        }
+    }
+    (if schema == 0 { 0 } else { VERSIONS[schema - 1] }, count)
+}
+
+/// The version word and the table, or 0 when neither is written.
+pub fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 8 } }
+
+fn head(version: u32, count: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"LBLD")
+    out.count(schema(version)?)
+    out.count(count)
+    out
+}
+
+/// One entry: a record's postorder index and its mode; nothing for the default one.
+fn entry(index: u64, mode: u32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if needed(Blended { mode, adjusts: 0 }).is_none() { return out }
+    out.count(index)
+    out.u32(mode)
+    out
+}
+
+/// The entries of the table under the word `version`, each record's index and its mode, one after the other.
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, version: u32, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LBLD")? { fail doctored.drdc_capacity.refused("unsupported native layer blend schema") }
+    let stated = reader.u32()?.to_u64()
+    let schema = schema(version)?
+    if stated != schema { fail doctored.drdc_capacity.refused("unsupported native layer blend schema") }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native layer blend count") }
+    let entries: Vec<u64> = Vec.with_capacity(2 * count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        let code = reader.u32()?
+        let allowed = code <= 26 && doctored.blend.BlendMode.from_c(code.to_i32()) is .Some(mode) && is_allowed(schema, mode)
+        if !allowed { fail doctored.drdc_capacity.refused("unsupported native layer blend mode") }
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid native layer blend reference order or index")
+        }
+        least = index + 1
+        entries.push(index)
+        entries.push(code.to_u64())
+    }
+    entries
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_blend_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_layer_blend_version")
+pub fn export_version(records: [Blended], mut out: u32, mut count: u64) -> i32 {
+    let (word, written) = claimed(records)
+    out = word
+    count = written
+    1
+}
+
+@export("drb_layer_blend_head")
+pub fn export_head(version: u32, count: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.native_stream.laid(try head(version, count), fields, refusal)
+}
+
+@export("drb_layer_blend_entry")
+pub fn export_entry(index: u64, mode: u32, fields: u64) -> i32 needs { doctored.source.Source } {
+    entry(index, mode).handed(fields)
+}
+
+/// `entries` takes two counts an entry: its index and its mode.
+@export("drb_layer_blend_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    records: u64,
+    version: u32,
+    job: u64,
+    entries: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, version, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

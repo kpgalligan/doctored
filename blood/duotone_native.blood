@@ -1,0 +1,138 @@
+// The table of a typed native file's Duotone description, `DUOT`, ported from `core/src/duotone_native.rs`, whose module doc is the
+// format. What a description may be is `DuotoneInks::new`'s.
+namespace doctored.duotone_native
+
+/// The most inks (`duotone_ink::MAX_INKS`), and the slots of an ink's curve.
+const MAX_INKS: u64 = 4
+const SLOTS: u64 = 13
+/// What an ink takes beside its name, and an overprint.
+const INK_BYTES: u64 = 2 + 3 * 8 + SLOTS * 9
+const OVERPRINT_BYTES: u64 = 1 + 3 * 8
+
+/// The table of inks whose names are `names` bytes long; 0 for every other document. Its word takes the Gray word's place, which
+/// `gray_native.header_bytes` already counts.
+pub fn header_bytes(names: [u64], overprints: u64) -> u64 {
+    if names.is_empty() { return 0 }
+    let sum = 4 + 4 + 1 + 1 + overprints * OVERPRINT_BYTES
+    for length in names { sum += INK_BYTES + length }
+    sum
+}
+
+/// The table. Each ink's name is the writer's buffer; `labs` and `curves` are an ink's three and thirteen numbers, `set` says which
+/// of its slots are, and `authored` which overprints are.
+fn encode(
+    names: [u64],
+    labs: [[f64; 3]],
+    curves: [[f64; 13]],
+    set: [[u8; 13]],
+    overprints: [[f64; 3]],
+    authored: [u8],
+) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"DUOT")
+    out.u32(1)
+    out.raw([names.len().to_u8()])
+    for i in 0..names.len() {
+        // A name is at most 64 characters.
+        out.u16(names[i].to_u16())
+        out.own()
+        for v in labs[i] { out.f64(v) }
+        for slot in 0..SLOTS {
+            out.flag(set[i][slot] != 0)
+            out.f64(if set[i][slot] != 0 { curves[i][slot] } else { 0.0 })
+        }
+    }
+    out.raw([overprints.len().to_u8()])
+    for i in 0..overprints.len() {
+        out.flag(authored[i] != 0)
+        for v in overprints[i] { out.f64(if authored[i] != 0 { v } else { 0.0 }) }
+    }
+    out
+}
+
+/// What a table holds: an ink's name is a take, and its numbers are its Lab and then its slots; an overprint's are its Lab. A flag for
+/// each slot and then for each overprint.
+struct Description {
+    names: Vec<u64>
+    numbers: Vec<f64>
+    flags: Vec<u8>
+}
+
+/// A set flag: 0 or 1, else a refusal.
+fn flag(mut reader: doctored.native_stream.Reader) -> u8
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let value = reader.u8()?
+    if value > 1 { fail doctored.drdc_capacity.refused("native Duotone flag must be 0 or 1") }
+    value
+}
+
+fn parse(mut reader: doctored.native_stream.Reader) -> Description
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"DUOT")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native Duotone schema")
+    }
+    let count = reader.u8()?.to_u64()
+    if count == 0 || count > MAX_INKS {
+        fail doctored.drdc_capacity.refused("native Duotone ink count must be 1 to 4")
+    }
+    let out = Description { names: [], numbers: [], flags: [] }
+    for _ in 0..count {
+        let length = reader.u16()?.to_u64()
+        let name = reader.take(length)?
+        if !std.bytes.is_valid_utf8(reader.bytes(name)?) {
+            fail doctored.drdc_capacity.refused("native Duotone ink name is not UTF-8")
+        }
+        out.names.push(name.place)
+        for _ in 0..3 { out.numbers.push(reader.f64()?) }
+        for _ in 0..SLOTS {
+            out.flags.push(flag(mut reader)?)
+            out.numbers.push(reader.f64()?)
+        }
+    }
+    let expected = (1u64 << count.to_u32()) - count - 1
+    if reader.u8()?.to_u64() != expected {
+        fail doctored.drdc_capacity.refused("native Duotone overprint count does not match its inks")
+    }
+    for _ in 0..expected {
+        out.flags.push(flag(mut reader)?)
+        for _ in 0..3 { out.numbers.push(reader.f64()?) }
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/duotone_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_duotone_table_encode")
+pub fn export_encode(
+    names: [u64],
+    labs: [[f64; 3]],
+    curves: [[f64; 13]],
+    set: [[u8; 13]],
+    overprints: [[f64; 3]],
+    authored: [u8],
+    fields: u64,
+) -> i32 needs { doctored.source.Source } {
+    encode(names, labs, curves, set, overprints, authored).handed(fields)
+}
+
+/// `list` takes what `Description` says: the names' places among the takes of this call as counts, the flags as bytes.
+@export("drb_duotone_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], list: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader)?
+        reader.left(mut cursor)
+        doctored.source.lists(list, made.flags, made.names, made.numbers, [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

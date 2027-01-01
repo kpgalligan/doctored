@@ -15,30 +15,23 @@
 //! refuses the file; every earlier file reads unchanged. `DRDC_VERSION`
 //! stays 89: 106 is a conditional word like 90 to 105.
 
-use crate::drdc::{Reader, MAX_DRDC_BLOB_LEN};
+use crate::blood;
+use crate::drdc::Reader;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::job_control::JobContext;
+use crate::native_stream::gather;
 use crate::precision_native::append;
 
 /// The Gray document word.
 pub(crate) const WORD: u32 = 106;
 
-/// The word plus the table: 4 + `"GRAY"` 4 + schema 4 + depth 1 + length 4
-/// + the profile; 0 for every other document.
-pub(crate) fn header_bytes(policy: Option<&GrayPolicy>) -> u64 {
-    policy.map_or(0, |p| 17 + p.bytes().len() as u64)
-}
-
 /// The `GRAY` table's bytes (module doc).
-pub(crate) fn table_bytes(policy: &GrayPolicy) -> Vec<u8> {
-    let bytes = policy.bytes();
+pub(crate) fn table_bytes(policy: &GrayPolicy) -> Result<Vec<u8>, String> {
+    let (depth, bytes) = (policy.depth().bits(), policy.bytes());
     let mut out = Vec::with_capacity(13 + bytes.len());
-    out.extend_from_slice(b"GRAY");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.push(policy.depth().bits() as u8);
-    out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(bytes);
-    out
+    let table = |fields, _| blood::gray_table_encode(depth, bytes.len(), fields);
+    gather(&mut out, table, &[bytes])?;
+    Ok(out)
 }
 
 /// Writes the `GRAY` table for a Gray document; nothing otherwise.
@@ -49,7 +42,7 @@ pub(crate) fn encode(
     job: JobContext<'_>,
 ) -> Result<(), String> {
     match policy {
-        Some(policy) => append(out, &table_bytes(policy), bound, job),
+        Some(policy) => append(out, &table_bytes(policy)?, bound, job),
         None => Ok(()),
     }
 }
@@ -57,25 +50,25 @@ pub(crate) fn encode(
 /// Reads the table into a policy. A schema, depth or profile this build does
 /// not admit refuses before any pixel decodes.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<GrayPolicy, String> {
-    if reader.take(4)? != b"GRAY" || reader.u32()? != 1 {
-        return Err("unsupported native Gray schema".into());
-    }
-    let depth = GrayDepth::from_bits(u32::from(reader.u8()?)).ok_or("invalid native Gray depth")?;
-    let length = reader.u32()?;
-    if length > MAX_DRDC_BLOB_LEN {
-        return Err("native Gray profile exceeds its byte limit".into());
-    }
-    GrayPolicy::new(reader.take(length as usize)?, depth)
+    let (depth, profile) = stated(reader)?;
+    GrayPolicy::new(profile, depth)
+}
+
+/// The depth and the profile the table states.
+pub(crate) fn stated<'a>(reader: &mut Reader<'a>) -> Result<(GrayDepth, &'a [u8]), String> {
+    let (mut depth, mut place) = (0, 0);
+    let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+        blood::gray_table_parse(context, cursor, &mut depth, &mut place, refusal)
+    })?;
+    let depth = GrayDepth::from_bits(depth).ok_or("invalid native Gray depth")?;
+    Ok((depth, takes[place]))
 }
 
 /// The reader's checks of a parsed policy against the body (module doc):
 /// 32 ⇔ float, and the body's profile byte-equal to the twin of the ICC.
 pub(crate) fn check(policy: &GrayPolicy, float: bool, profile: &[u8]) -> Result<(), String> {
-    if float != (policy.depth() == GrayDepth::ThirtyTwo) {
-        return Err("native Gray depth does not match the document's storage".into());
-    }
-    if crate::icc_builtin::twin_blob(policy.bytes())? != profile {
-        return Err("native Gray document profile is not its Gray profile's twin".into());
-    }
-    Ok(())
+    let depth = float != (policy.depth() == GrayDepth::ThirtyTwo);
+    crate::native_modes::check(WORD, &[depth])?;
+    let twin = crate::icc_builtin::twin_blob(policy.bytes())? != profile;
+    crate::native_modes::check(WORD, &[depth, twin])
 }

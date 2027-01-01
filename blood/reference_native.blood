@@ -4,7 +4,7 @@ namespace doctored.reference_native
 
 /// The word and the table's size together (4 + 12 + 12 · count), or 0 when
 /// neither is written.
-fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 12 } }
+pub fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 12 } }
 
 /// The table of the records `indices` and their points, or nothing for none.
 fn encode(indices: [u64], points: [[i32; 2]]) -> doctored.native_stream.Fields {

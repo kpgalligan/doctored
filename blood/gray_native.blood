@@ -1,0 +1,78 @@
+// The table of a typed native file's Grayscale document, `GRAY`, ported from `core/src/gray_native.rs`, whose module doc is the
+// format. The profile is a blob here; what it must be is asked there.
+namespace doctored.gray_native
+
+/// The version word and the table of a profile of `length` bytes, or 0 for no such document, which `NONE` says.
+pub fn header_bytes(length: u64) -> u64 { if length == doctored.native_sources.NONE { 0 } else { 17 + length } }
+
+/// The table `tag` of a declared depth and a profile, which is the writer's buffer. A CMYK document's is laid out as this one is.
+pub fn encode(tag: [u8], depth: u32, length: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(tag)
+    out.u32(1)
+    out.raw([depth.to_u8()])
+    out.slot(length)
+    out
+}
+
+/// What such a table is refused with, `refusals` below: for another tag or schema, a depth the mode has not, and a profile past the
+/// cap of a packet.
+const REFUSALS: [str; 3] = [
+    "unsupported native Gray schema",
+    "invalid native Gray depth",
+    "native Gray profile exceeds its byte limit",
+]
+
+/// Reads the table `tag`: a depth of those `depths` has, and the profile.
+fn parse(mut reader: doctored.native_stream.Reader, tag: [u8], depths: [u8], refusals: [str])
+    -> (u8, doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(tag)? || reader.u32()? != 1 { fail doctored.drdc_capacity.refused(refusals[0]) }
+    let depth = reader.u8()?
+    if !std.slice.any(depths, { d => d == depth }) { fail doctored.drdc_capacity.refused(refusals[1]) }
+    let length = reader.u32()?
+    if length > doctored.drdc_capacity.MAX_PACKET_LEN { fail doctored.drdc_capacity.refused(refusals[2]) }
+    (depth, reader.take(length.to_u64())?)
+}
+
+/// The reading of such a table, for its export, which answers what this answers. `place` is the profile's among the takes of the
+/// call.
+pub fn read_all(
+    context: u64,
+    mut cursor: [u64],
+    tag: [u8],
+    depths: [u8],
+    refusals: [str],
+    mut depth: u32,
+    mut place: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (declared, profile) = parse(mut reader, tag, depths, refusals)?
+        reader.left(mut cursor)
+        depth = declared.to_u32()
+        place = profile.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_gray_table_encode")
+pub fn export_encode(depth: u32, length: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(b"GRAY", depth, length).handed(fields)
+}
+
+@export("drb_gray_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut depth: u32, mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    read_all(context, mut cursor, b"GRAY", [8, 16, 32], REFUSALS, mut depth, mut place, refusal)
+}

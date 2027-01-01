@@ -25,12 +25,3 @@ pub(crate) const WORD: u32 = 114;
 pub(crate) fn carries(entries: &[PathEntry]) -> bool {
     entries.iter().any(|entry| entry.clipping.is_some())
 }
-
-/// The word's size when the document writes it, else 0.
-pub(crate) fn header_bytes(entries: &[PathEntry]) -> u64 {
-    if carries(entries) {
-        4
-    } else {
-        0
-    }
-}

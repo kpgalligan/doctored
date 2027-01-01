@@ -12,7 +12,7 @@ pub const PRECISION_RAW_VERSION: u32 = 19
 pub const BYTE_RESOURCE_VERSION: u32 = 21
 pub const PRECISION_RESOURCE_VERSION: u32 = 22
 const BYTE_FILTER_VERSION: u32 = 23
-const PRECISION_FILTER_VERSION: u32 = 24
+pub const PRECISION_FILTER_VERSION: u32 = 24
 
 /// Four existing blob slots worth of aggregate ICC bytes bounds profile/TRC
 /// parsing even for 1024 tiny source assets. This is unchanged from v14/v15.

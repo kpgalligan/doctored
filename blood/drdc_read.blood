@@ -306,10 +306,28 @@ fn tail(mut reader: doctored.native_stream.Reader, mut ppi: [f32]) -> Vec<Option
 }
 
 /// The guides a file holds, and how many it states: 0 for a line of constant y and 1 for one of constant x, and where each is.
-struct Guides {
+pub struct Guides {
     stated: u64
     orientations: Vec<u8>
     positions: Vec<f64>
+}
+
+pub fn Guides.of(count: u64) -> Guides {
+    Guides { stated: count, orientations: Vec.with_capacity(count), positions: Vec.with_capacity(count) }
+}
+
+/// Keeps a guide where it was repaired to, or drops one that is nowhere. `orientation` is one of the two.
+pub fn Guides.keep(mut g: Guides, orientation: u8, position: f64, canvas: [u32]) {
+    let extent = canvas[if orientation == 0 { 1 } else { 0 }].to_f64()
+    if doctored.doc_guide.sane_position(position, extent) is .Some(kept) {
+        g.orientations.push(orientation)
+        g.positions.push(kept)
+    }
+}
+
+/// Hands the host the orientations as bytes and the positions as numbers, and as the one count how many the file states.
+pub fn Guides.handed(g: Guides, list: u64) needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    doctored.source.lists(list, g.orientations, [g.stated], g.positions, [])?
 }
 
 /// Version 8: the ruler origin and the guide list, closing the file.
@@ -326,15 +344,11 @@ fn guides(mut reader: doctored.native_stream.Reader, canvas: [u32], mut origin: 
     for i in 0..2 { origin[i] = doctored.doc_guide.sane_origin(origin[i], canvas[i].to_f64()) }
     let count = reader.u32()?.to_u64()
     if count > doctored.doc_guide.MAX_GUIDES { fail refused("invalid guide count $count") }
-    let out = Guides { stated: count, orientations: Vec.with_capacity(count), positions: Vec.with_capacity(count) }
+    let out = Guides.of(count)
     for _ in 0..count {
         let orientation = reader.u8()?
         if orientation > 1 { fail refused("unsupported guide orientation $orientation") }
-        let extent = canvas[if orientation == 0 { 1 } else { 0 }].to_f64()
-        if doctored.doc_guide.sane_position(reader.f64()?, extent) is .Some(position) {
-            out.orientations.push(orientation)
-            out.positions.push(position)
-        }
+        out.keep(orientation, reader.f64()?, canvas)
     }
     out
 }
@@ -542,7 +556,7 @@ pub fn export_tail(context: u64, mut cursor: [u64], mut ppi: [f32], mut packets:
     }
 }
 
-/// `list` takes the guides' orientations as bytes and their positions as numbers, and as its one count how many the file states.
+/// `list` takes what `Guides.handed` says.
 @export("drb_drdc_read_guides")
 pub fn export_guides(
     context: u64,
@@ -556,7 +570,7 @@ pub fn export_guides(
     try {
         let made = guides(mut reader, canvas, mut origin)?
         reader.left(mut cursor)
-        doctored.source.lists(list, made.orientations, [made.stated], made.positions, [])?
+        made.handed(list)?
         1
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),

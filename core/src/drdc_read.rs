@@ -20,7 +20,7 @@ use image::{GrayImage, ImageDecoder, RgbaImage};
 
 use super::*;
 use crate::blend::BlendMode;
-use crate::blood_host::refusable;
+use crate::blood_host::{refusable, Lists};
 use crate::cancel_io::Polled;
 use crate::doc::{GrayRaster, LayerRaster};
 use crate::doc_channel::Channel;
@@ -796,6 +796,11 @@ fn read_guides(r: &mut Reader<'_>, canvas: [u32; 2]) -> Result<((f64, f64), Vec<
     let (_, [list]) = r.lend(|context, cursor, [list], refusal| {
         blood::drdc_read_guides(context, cursor, &canvas, &mut origin, list, refusal)
     })?;
+    Ok((origin.into(), normalized(guides_of(list))))
+}
+
+/// The guides of a list as Blood hands it over (`Guides.handed` in `blood/drdc_read.blood`), for both depths' tables.
+pub(crate) fn guides_of(list: Lists) -> Vec<Guide> {
     // Through `Guide::new`, so the loaded guide gets a fresh
     // identity: `Guide::id` is a host-facing handle for as long as a
     // document is open, never a persisted property (see its doc).
@@ -805,7 +810,7 @@ fn read_guides(r: &mut Reader<'_>, canvas: [u32; 2]) -> Result<((f64, f64), Vec<
         let orientation = GuideOrientation::from_c(code.into());
         guides.extend(orientation.map(|orientation| Guide::new(orientation, position)));
     }
-    Ok((origin.into(), normalized(guides)))
+    guides
 }
 
 /// Read PNG dimensions without inflating its pixels. Match the decoder's

@@ -7,8 +7,8 @@ namespace doctored.drdc_reopen_plan
 /// tables, allocator slack). The host's snapshot load requires at least this
 /// much decode scratch for an 8-bit archive (`drdc_reopen_plan::DECODE_OVERHEAD_BYTES`).
 const DECODE_OVERHEAD_BYTES: u64 = 64 * 1024 * 1024
-/// What a float master's decode holds past its samples, a pixel (`precision_native_plan::FLOAT_REOPEN_MARGIN_PER_PIXEL`).
-const FLOAT_REOPEN_MARGIN_PER_PIXEL: u64 = 9
+/// What a float master's decode holds past its samples, a pixel (`float_native.REOPEN_MARGIN_PER_PIXEL`).
+const FLOAT_REOPEN_MARGIN_PER_PIXEL: u64 = doctored.float_native.REOPEN_MARGIN_PER_PIXEL
 
 fn overflow() -> doctored.refusal.Refused { doctored.drdc_capacity.refused("native reopen plan overflow") }
 

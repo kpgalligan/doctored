@@ -52,7 +52,7 @@ pub const CONTENTS_WORD_REFUSAL: str = "invalid native smart object contents wor
 
 /// Checks `word` against what the file holds, both directions: a claim that does not match the file is a broken RELATION, never
 /// something to repair. `form` is 1 when the file has the word, and 2 more when it holds what the word claims.
-fn claim(word: u32, form: u32) fails { doctored.refusal.Refused } {
+pub fn claim(word: u32, form: u32) fails { doctored.refusal.Refused } {
     for (claimed, invalid, missing) in CLAIMS {
         if claimed != word { continue }
         if form == 1 { fail doctored.drdc_capacity.refused(invalid) }

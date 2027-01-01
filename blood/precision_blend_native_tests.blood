@@ -1,0 +1,10 @@
+namespace doctored.precision_blend_native
+
+test "records take the oldest word that has all their modes" {
+    let (none, no) = claimed([Blended { mode: 0, adjusts: 1 }, Blended { mode: 27, adjusts: 0 }])
+    assert none == 0 && no == 0
+    let (word, count) = claimed([Blended { mode: 2, adjusts: 0 }, Blended { mode: 23, adjusts: 0 }])
+    assert word == 33 && count == 2
+    let (adjusted, _) = claimed([Blended { mode: 1, adjusts: 1 }])
+    assert adjusted == 37
+}

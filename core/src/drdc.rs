@@ -26,7 +26,7 @@ use planes::{put_channel, put_layer, put_mask, put_pending};
 #[path = "drdc_read.rs"]
 mod read;
 pub(crate) use crate::native_stream::Reader;
-pub(crate) use read::parse_native;
+pub(crate) use read::{guides_of, parse_native};
 
 /// Hard caps applied while reading DRDC files so corrupt headers cannot ask
 /// for absurd allocations. The meta cap is shared by BOTH per-layer string

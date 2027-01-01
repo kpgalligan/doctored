@@ -325,15 +325,6 @@ fn isolated_group_pixels(layers: [LayerRecord], width: u32, height: u32) -> u64 
 // For `core/src/drdc.rs`. Each hands its fields to `fields` and answers 1, or 3 for a refusal; a trap answers 0. `layer` holds one
 // record, and a slot's `length` is `NONE` for one that is absent.
 
-fn laid(made: Result<doctored.native_stream.Fields, doctored.refusal.Refused>, fields: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
-{
-    match made {
-        .Ok(out) => out.handed(fields),
-        .Err(refused) => doctored.refusal.told(refusal, refused.why),
-    }
-}
-
 @export("drb_drdc_head")
 pub fn export_head(carried: [u32], version: u32, size: [u32], layers: u64, light: [f32], fields: u64) -> i32
     needs { doctored.source.Source }
@@ -348,19 +339,19 @@ pub fn export_layer_start(layer: [LayerRecord], name: [u8], fields: u64) -> i32 
 
 @export("drb_drdc_layer_mask")
 pub fn export_layer_mask(layer: [LayerRecord], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
-    laid(try layer_mask(layer[0]), fields, refusal)
+    doctored.native_stream.laid(try layer_mask(layer[0]), fields, refusal)
 }
 
 @export("drb_drdc_layer_meta")
 pub fn export_layer_meta(length: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
-    laid(try layer_meta(length), fields, refusal)
+    doctored.native_stream.laid(try layer_meta(length), fields, refusal)
 }
 
 @export("drb_drdc_layer_style")
 pub fn export_layer_style(layer: [LayerRecord], length: u64, fields: u64, refusal: u64) -> i32
     needs { doctored.source.Source }
 {
-    laid(try layer_style(layer[0], length), fields, refusal)
+    doctored.native_stream.laid(try layer_style(layer[0], length), fields, refusal)
 }
 
 @export("drb_drdc_layer_end")
@@ -372,7 +363,7 @@ pub fn export_layer_end(layer: [LayerRecord], fields: u64) -> i32 needs { doctor
 pub fn export_channel_list(count: u64, canvas: [u32], fields: u64, refusal: u64) -> i32
     needs { doctored.source.Source }
 {
-    laid(try channel_list(count, canvas), fields, refusal)
+    doctored.native_stream.laid(try channel_list(count, canvas), fields, refusal)
 }
 
 @export("drb_drdc_channel_start")
@@ -386,7 +377,7 @@ pub fn export_channel_start(
     fields: u64,
     refusal: u64,
 ) -> i32 needs { doctored.source.Source } {
-    laid(try channel_start(name, color, opacity, selected, plane, canvas), fields, refusal)
+    doctored.native_stream.laid(try channel_start(name, color, opacity, selected, plane, canvas), fields, refusal)
 }
 
 @export("drb_drdc_tail")
@@ -395,7 +386,7 @@ pub fn export_tail(ppi: [f32], fields: u64) -> i32 needs { doctored.source.Sourc
 /// `which` is the blob's place in `PACKETS`.
 @export("drb_drdc_packet")
 pub fn export_packet(which: u64, length: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
-    laid(try packet(which, length), fields, refusal)
+    doctored.native_stream.laid(try packet(which, length), fields, refusal)
 }
 
 @export("drb_drdc_guides")
@@ -407,7 +398,7 @@ pub fn export_guides(
     fields: u64,
     refusal: u64,
 ) -> i32 needs { doctored.source.Source } {
-    laid(try guides(origin, orientations, positions, canvas), fields, refusal)
+    doctored.native_stream.laid(try guides(origin, orientations, positions, canvas), fields, refusal)
 }
 
 @export("drb_drdc_group_pixels")
