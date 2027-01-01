@@ -38,20 +38,12 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
 
-/// Bytes a canvas pixel a kept-Indexed export charges, its whole scratch
-/// beside bookkeeping: the packed or interleaved plane the encoder takes (at
-/// most 2 B/px, a TIFF's index and alpha) and the encoded bytes the result
-/// holds. The heaviest case, a TIFF with a transparent index, measured
-/// 4.01 B/px (2 B/px of interleaved samples and 2 B/px of uncompressed
-/// output), so 1.25 × that needs 5.01 B/px: 6 keeps the rule with margin.
-/// Held by `scripts/indexed-admission/measure.py` (`export-indexed-png`,
-/// `export-indexed-gif`, `export-indexed-tiff` and their `-alpha` twins) to
-/// ⌈1.25 × the measured peak⌉; a miss raises this term.
-pub(crate) const EXPORT_BYTES_PER_PIXEL: u64 = 6;
-
-/// The kept refusal while the one layer is hidden (module doc, phase 3a).
-pub(crate) const HIDDEN_LAYER: &str =
-    "The Index layer is hidden: show it before exporting or saving a copy that keeps Indexed Color.";
+/// Why a kept-Indexed file cannot be written (module doc): the one layer is `hidden`, the depth is not 8 bits, or the output is
+/// resized or sharpened (`changed`).
+pub(crate) fn kept_refusal(hidden: bool, changed: bool, bit_depth: u32) -> Option<String> {
+    let of = u32::from(hidden) | u32::from(changed) << 1;
+    refusable(|refusal| blood::indexed_export_checked(of, bit_depth, refusal)).err()
+}
 
 impl PrecisionDocument {
     /// True when `request` keeps Indexed (module doc).
@@ -70,8 +62,7 @@ impl PrecisionDocument {
         let canvas = self.dimensions();
         let resized = !matches!(output_dimensions(canvas, request), Ok(out) if out == canvas);
         let sharpened = request.sharpen.is_some_and(|s| !s.is_bypass());
-        let of = u32::from(hidden) | u32::from(resized || sharpened) << 1;
-        refusable(|refusal| blood::indexed_export_checked(of, request.bit_depth, refusal)).err()
+        kept_refusal(hidden, resized || sharpened, request.bit_depth)
     }
 
     /// The typed `export_plan` of a kept-Indexed request:

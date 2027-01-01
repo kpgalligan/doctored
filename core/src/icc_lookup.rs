@@ -183,7 +183,7 @@ pub(crate) fn bake_profile_bytes(
     }
     let table = table.as_flattened();
     let name = profile_name(bytes).unwrap_or_default();
-    let params = lookup_params_json(&name, size, source_size, table)?;
+    let params = lookup_params_json(&name, size, source_size, table);
     if link {
         return Ok(params);
     }

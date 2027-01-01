@@ -92,8 +92,8 @@ phase.
   of the Index layer untrimmed takes the kept path. Export As ▸ PSD… (`export_psd`, both modes) writes a
   colour-mode-2 PSD or PSB in Photoshop's form (take1): one channel, the table zero-padded, 1046 and 1047
   (0xFFFF with no t) after the shared resources, an empty layer section (Photoshop writes no layer record, t or
-  not: the image is a Background), the RLE plane; a renamed layer is a loss (`NAME_LOSS`); a TIFF, a side past
-  the container and a hidden layer refuse. Plan `indexed_psd_worst_case` + pixels × `EXPORT_BYTES_PER_PIXEL` +
+  not: the image is a Background), the RLE plane; a renamed layer is a loss; a TIFF, a side past
+  the container and a hidden layer refuse. Plan `indexed_psd_figures`' worst case + pixels × `EXPORT_BYTES_PER_PIXEL` +
   bookkeeping.
 - **`.doctored` word 108** (legacy `.rz` still read) with its `INDX` table (u32 schema 1, u16 count, count × 3 RGB, i16 transparent, u32 width,
   u32 height, the plane), last before LIDS. `DRDC_VERSION` stays 89 (a conditional word like 90–107). Reader and
@@ -141,7 +141,7 @@ phase.
   the palette colours.
 - **Memory** (24 MP, Release, 3 runs, `scripts/indexed-admission/measure.py`): `indexed_convert::
   TO_INDEXED_BYTES_PER_PIXEL` 41 (conversion and Color Table); `indexed_io.OPEN_BYTES_PER_PIXEL` of `blood/` 42 (open);
-  `indexed_export::EXPORT_BYTES_PER_PIXEL` 6 (export); `indexed_paint::INDEXED_PAINT_BYTES_PER_PIXEL` 10
+  `indexed_export.EXPORT_BYTES_PER_PIXEL` of `blood/` 6 (export); `indexed_paint::INDEXED_PAINT_BYTES_PER_PIXEL` 10
   (`brush-indexed` plan 1,293,444,640 ≥ ⌈1.25 × 570,982,784⌉ = 713,728,480); `indexed_geometry::
   GEOMETRY_BYTES_PER_PIXEL` 21 (`transform-nearest-indexed` plan 1,047,848,838 ≥ 992,830,370);
   `indexed_clipboard.PASTE_MERGE_BYTES_PER_PIXEL` of `blood/` 72 (`paste-indexed` plan 3,734,801,442 ≥ 1,239,450,620);

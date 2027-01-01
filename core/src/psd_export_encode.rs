@@ -75,15 +75,6 @@ pub(crate) fn encode_plane(samples: &[u8], row_bytes: u32, height: u32, large: b
     out
 }
 
-/// The largest [`encode_plane`] result for a plane of `height` rows of
-/// `row_bytes` bytes each: the compression word, the row table (4 bytes a row
-/// when `large`, else 2), and each row's all-literal worst case.
-pub(crate) fn plane_worst_case(row_bytes: u64, height: u64, large: bool) -> u64 {
-    let mut out = 0;
-    blood::psd_plane_worst_case(row_bytes, height, large, &mut out);
-    out
-}
-
 /// One Raw channel plane (the 32-bit form): compression word 0, then the
 /// plane's bytes as they stand.
 pub(crate) fn raw_plane(bytes: &[u8]) -> Vec<u8> {
@@ -241,21 +232,6 @@ pub struct ResourceBlock {
     pub id: u16,
     pub name: String,
     pub body: Vec<u8>,
-}
-
-/// One image resource: signature, id, an empty Pascal name and an even-padded
-/// body.
-pub(crate) fn resource(id: u16, body: &[u8]) -> Vec<u8> {
-    resource_named(id, "", body)
-}
-
-/// [`resource`] with a Pascal name: its UTF-8 bytes, cut on a character
-/// boundary at 255, the length byte and the name padded to an even size.
-pub(crate) fn resource_named(id: u16, name: &str, body: &[u8]) -> Vec<u8> {
-    gathered(
-        |fields, _| blood::psd_resource(id, name.as_bytes(), body.len(), fields),
-        &[body],
-    )
 }
 
 /// [`gather`] of a layout that refuses nothing.

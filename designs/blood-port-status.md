@@ -83,7 +83,7 @@ what goes on around a third-party call.
 ## Phase 4
 
 The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.16, 4.17a, 4.18 and 4.19 have shipped.
+files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.19, but for the closing check of 4.17, have shipped.
 
 ## What Phases 4 to 7 inherit
 
@@ -105,7 +105,7 @@ them:
 
 ## Shipped runs
 
-[blood-port-shipped.md](blood-port-shipped.md) has the batches since Phase 3; [blood-port.md](blood-port.md) is the settled record of Phase 3.
+[blood-port-shipped.md](blood-port-shipped.md) has the batches since 4.6; [blood-port.md](blood-port.md) is the settled record of Phase 3 and of 4.1 to 4.6.
 
 ## Open, upstream
 

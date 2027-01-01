@@ -29,7 +29,7 @@ figures behind the plans are the per-pixel terms beside the code they charge:
 Indexed → RGB terms in
 `EditorViewController+CmykMode.swift` and `+IndexedMode.swift`), beside the exact 32 MiB
 nearest-colour memo, the Adaptive palette's exact 64 MiB histogram and 8 B a distinct colour
-(`to-indexed-adaptive`), and `indexed_export::EXPORT_BYTES_PER_PIXEL` (`export-indexed-png`,
+(`to-indexed-adaptive`), and `indexed_export.EXPORT_BYTES_PER_PIXEL` of `blood/` (`export-indexed-png`,
 `export-indexed-gif`, `export-indexed-tiff` and their `-alpha` twins). Phase 1c's
 `to-cmyk-from-indexed` and `to-lab-from-indexed` are the RGB → CMYK and RGB → Lab plans of the
 expanded palette, whose samples are shared. Phase 2b's `brush-indexed` is the Brush's stroke job
@@ -51,7 +51,7 @@ The Move tool's whole-pixel moves reuse `transform-nearest-indexed`'s exact path
 Color PSD's `open-indexed-psd` (`open_document` psd_mode composite of a 24 MP colour-mode-2 PSD
 written by `measure.py`) is `indexed_io::open_scratch`, `OPEN_BYTES_PER_PIXEL`; its
 `export-indexed-psd` (`export_psd` of the transparent-index palette PNG's document) is
-`indexed_psd_worst_case` plus `EXPORT_BYTES_PER_PIXEL`. A miss raises the new
+`indexed_psd_figures`' worst case plus `EXPORT_BYTES_PER_PIXEL`. A miss raises the new
 term that charges it, never the bound and never a shared constant. The receipt
 (`receipt.json`) records every run, the baselines, the plan, the need and the ratio; the
 run's measurement record stays in the handoff directory, not in the repository.

@@ -1,0 +1,211 @@
+// The RZLM1 blob of a RAW local mask: its header and what it must hold, byte coverage widened into it, and its exact remap, ported
+// from `core/src/raw_local_mask.rs` and `core/src/raw_local_remap.rs`, whose module docs have the format. The blob's memory, the plans, the
+// requests and the walks through a map or a resize kernel are there.
+namespace doctored.raw_local_mask
+
+const MAX_RAW_LOCAL_PIXELS: u64 = 64_000_000
+const RAW_LOCAL_HEADER: u64 = 16
+
+/// The samples a walk takes between two checks.
+const RUN: u64 = 65536
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+pub fn dimensions(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    let n = doctored.precision_image.pixel_count(width, height)?
+    if n > MAX_RAW_LOCAL_PIXELS { fail refused("local mask exceeds the 64 megapixel limit") }
+    n
+}
+
+/// Word `i` of a header.
+fn word(bytes: [u8], i: u64) -> u32 { doctored.tiff_directory.u32_of(false, bytes[4 * i..4 * i + 4]) }
+
+fn check_magic(bytes: [u8]) fails { doctored.refusal.Refused } {
+    if bytes.len() < RAW_LOCAL_HEADER || !doctored.tiff_layers.same(bytes[0..4], b"RZLM") {
+        fail refused("local mask requires a complete RZLM header")
+    }
+}
+
+/// Validate borrowed records before any native image or mask allocation.
+fn header_dimensions(bytes: [u8]) -> [u32; 2] fails { doctored.refusal.Refused } {
+    check_magic(bytes)?
+    if word(bytes, 1) != 1 { fail refused("unsupported local mask payload version") }
+    let size = [word(bytes, 2), word(bytes, 3)]
+    let _ = dimensions(size[0], size[1])?
+    size
+}
+
+fn validate_blob(bytes: [u8]) -> [u32; 2] fails { doctored.refusal.Refused } {
+    let size = header_dimensions(bytes)?
+    let n = dimensions(size[0], size[1])?
+    if bytes.len() != RAW_LOCAL_HEADER + n * 2 {
+        fail refused("local mask sample length differs from its dimensions")
+    }
+    size
+}
+
+/// Native containers preserve unknown binary versions as opaque resources.
+/// Only a known version grants permission to interpret coverage samples.
+fn validate_stored_blob(bytes: [u8]) -> Option<[u32; 2]> fails { doctored.refusal.Refused } {
+    check_magic(bytes)?
+    if word(bytes, 1) != 1 { return .None }
+    .Some(validate_blob(bytes)?)
+}
+
+/// The header of a blob of `width` by `height` samples into its first bytes.
+fn put_header(width: u32, height: u32, mut out: [u8]) {
+    let magic: [u8; 4] = b"RZLM"
+    let words: [u32; 3] = [1, width, height]
+    for i in 0..4 {
+        out[i] = magic[i]
+        for w in 0..3 { out[4 + 4 * w + i] = ((words[w] >> (8 * i.to_u32())) & 0xFF).to_u8() }
+    }
+}
+
+fn put(mut stored: [u8], i: u64, code: u16) {
+    stored[2 * i] = (code & 0xFF).to_u8()
+    stored[2 * i + 1] = (code >> 8).to_u8()
+}
+
+/// Byte coverage as the blob's samples (`RawLocalMask::from_coverage`): sample `v` is stored
+/// as `v * 257`, the u16 of the same fraction. False when every one is 0.
+fn widen(samples: [u8], mut stored: [u8], job: doctored.job.JobContext) -> bool
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let covered = false
+    for run in 0..runs(samples.len()) {
+        job.check()?
+        for i in run * RUN..std.num.min((run + 1) * RUN, samples.len()) {
+            if samples[i] != 0 { covered = true }
+            put(mut stored, i, samples[i].to_u16() * 257)
+        }
+    }
+    covered
+}
+
+/// The runs of `RUN` in `len`, the last one shorter.
+fn runs(len: u64) -> u64 { (len + RUN - 1) / RUN }
+
+/// Whether two blobs of one length are the same, a check for each run of bytes.
+fn is_equal(a: [u8], b: [u8], job: doctored.job.JobContext) -> bool
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let equal = true
+    for run in 0..runs(a.len()) {
+        job.check()?
+        let (from, to) = (run * RUN, std.num.min((run + 1) * RUN, a.len()))
+        if !doctored.tiff_layers.same(a[from..to], b[from..to]) { equal = false }
+    }
+    equal
+}
+
+/// The samples of `blob` through a map of signed unit axes (`raw_source_geometry::ExactMap`, whose `source` this is), `from` the source's size and
+/// `to` the destination's; one from outside the source is 0. `stored` is the new blob's samples.
+fn remap_exact(
+    blob: [u8],
+    map: [i64],
+    from: [u32],
+    to: [u32],
+    mut stored: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host } fails { doctored.job.Cancelled } {
+    let width = to[0].to_u64()
+    for y in 0..to[1].to_u64() {
+        job.check()?
+        job.every_run(0, width)?
+        for x in 0..width {
+            // The affine is in edge coordinates. For signed unit axes, a
+            // destination centre maps onto a source centre exactly.
+            let (dx, dy) = (x.to_i64(), y.to_i64())
+            let sx = map[0] * dx + map[2] * dy + map[4] + (map[0] + map[2] - 1) / 2
+            let sy = map[1] * dx + map[3] * dy + map[5] + (map[1] + map[3] - 1) / 2
+            let code: u16 = 0
+            if sx >= 0 && sy >= 0 && sx < from[0].to_i64() && sy < from[1].to_i64() {
+                let at = RAW_LOCAL_HEADER + 2 * (sy.to_u64() * from[0].to_u64() + sx.to_u64())
+                code = doctored.tiff_directory.u16_of(false, blob[at..at + 2])
+            }
+            put(mut stored, y * width + x, code)
+        }
+        job.report((y + 1).to_f64() / to[1].to_f64(), 6)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/raw_local_mask.rs` and `core/src/raw_local_remap.rs`. A size is a width and a height; `stored` is a blob past its header.
+// 2 is a cancel and 3 a refusal; a trap answers 0.
+
+@export("drb_local_mask_dimensions")
+pub fn export_dimensions(width: u32, height: u32, mut n: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        n = dimensions(width, height)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// What is asked of a blob: 0 its header alone, 1 the whole of it, 2 the same of a stored one, whose version may be unknown, which
+/// `known` says.
+@export("drb_local_mask_checked")
+pub fn export_checked(bytes: [u8], ask: u32, mut size: [u32], mut known: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let found: Option<[u32; 2]> = match ask {
+            0 => .Some(header_dimensions(bytes)?),
+            1 => .Some(validate_blob(bytes)?),
+            _ => validate_stored_blob(bytes)?,
+        }
+        known = found.is_some()
+        if found is .Some(held) {
+            size[0] = held[0]
+            size[1] = held[1]
+        }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_local_mask_header")
+pub fn export_header(width: u32, height: u32, mut out: [u8]) -> i32 {
+    put_header(width, height, mut out)
+    1
+}
+
+@export("drb_local_mask_widen")
+pub fn export_widen(samples: [u8], mut stored: [u8], mut covered: bool, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        covered = widen(samples, mut stored, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_local_mask_is_equal")
+pub fn export_is_equal(a: [u8], b: [u8], mut equal: bool, job: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        equal = is_equal(a, b, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `map` is the affine's six integers.
+@export("drb_local_mask_remap_exact")
+pub fn export_remap_exact(blob: [u8], map: [i64], from: [u32], to: [u32], mut stored: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        remap_exact(blob, map, from, to, mut stored, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

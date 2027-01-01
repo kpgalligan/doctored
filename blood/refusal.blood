@@ -63,7 +63,7 @@ pub fn texts_handed(context: u64, texts: [str]) -> i32 needs { doctored.source.S
 }
 
 /// Whether Rust's `char::is_whitespace` takes `c`: Unicode's White_Space.
-fn is_white(c: u32) -> bool {
+pub fn is_white(c: u32) -> bool {
     (c >= 0x09 && c <= 0x0D) || (c >= 0x2000 && c <= 0x200A)
         || c is 0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
 }

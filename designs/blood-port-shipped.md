@@ -1,171 +1,7 @@
 # Blood port: shipped runs
 
-The settled record of the batches since Phase 3; [blood-port-status.md](blood-port-status.md) has the plan, the decisions in force and what is open,
-and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.md`.
-
-- Blood 0.0.28 (from 0.0.26): only the pin in `blood/package.blood` and `mcp-proxy/package.blood` changed; no source did. All
-  496 parity tests agree, and every canary in `blood_boundary.rs` answers as it did, so every workaround stays. 75 timed kernels
-  keep their times (0.92 to 1.07 of 0.0.26's), but for the byte search, which takes a sixth.
-
-- 4.1, ICC transforms: `icc_transform`, `icc_lut` (its parser is `blood/icc_lut_parse.blood`), `icc_intent`, `icc_black_point`; of
-  4.2's `icc`, what they read a profile with (`blood/icc.blood`): the header's check, the tag walk, the pixel classes, `XYZType` and
-  the two curve tags.
-  - Settled for the batches after it: how a refusal and a parsed file cross (`blood/CLAUDE.md`, "A format module refuses with its
-    sentence" and "A parsed file crosses as records").
-  - Still Rust in them: the types and the memory, and until 4.2 a profile's name, the choice between its two models, `icc_precision`
-    and the refusals that name a profile.
-  - No difference from Rust is excused, and no input was left out.
-  - Tested: `core/tests/blood_icc_{files,colours}.rs` in `suite_blood_2`: every profile of the fixtures and of ColorSync, 300,000
-    spoilt ones, each tag and each file cut at every length, 200,000 headers, each limit from both sides, and the numbers as bits
-    both ways at every intent. `make gate`; and on the Release app the CMYK colour, plates, export and mode, Color Range, proof presets,
-    LUT document colours, untagged CMYK, export depth, TIFF pages, mode loss, 8E, Indexed, Grayscale and Lab drives (Lab without its
-    fixture checks). 11D (its decoders are not installed), 11F (F36, F46; its other gates pass) and PSD exchange (AUTHORED) fail
-    where the all-Rust app does. The CMYK files and 10B drives did not run, their fixtures being absent or changed.
-  - Time against Rust, best of 9: a CMYK profile parsed 0.4 (0.11 ms), a colour through its tables 1.7 either way (0.1 µs), a destination
-    black 1.2; an 8-bit matrix transform 2.7 (29 ms at 1.5 megapixels); one colour through a pipeline 1.6 to 2.4, as bytes on the fast
-    path 4.8 (31 ns); a pipeline prepared 3.2 (6.6 ms), which 4.2 won back.
-
-- 4.2, ICC profiles: `icc`, `icc_builtin`, `icc_lookup`, `icc_encode_refusal`, `icc_precision`; with them what `png_declared` (3p) had
-  left, its profiles and their names, since they are assembled from `icc_builtin`'s tags; and of 4.1's `icc_intent`, which conversions take
-  the shipped path and the refusals that name a profile.
-  - Still Rust in them: the types and the memory, what is built once, the description and a look's params as JSON, a look file's own
-    reads, `rebake_meta` (a layer's JSON), which profile is asked for which refusal, and `exact_eq`, a comparison of the Rust types.
-    `ColorPipeline` still holds its fast path's two transforms, each colour through them one call.
-  - For later batches: a text or a file made in Blood goes out with `refusal.handed` or `bytes_handed` and comes in with
-    `blood_host::Lists::text` or `bytes`; `refusal.trimmed` is Rust's `trim`, `icc.is_control` its `is_control`, `icc.utf16_lossy` its
-    `from_utf16_lossy` over big-endian bytes, `std.text.fmt_f64_fixed_ties_even` its `{:.N}`, and `below` in `icc_precision` its
-    `partition_point`. An integer's `to_u32()` keeps the low bits, as Rust's `as` does.
-  - No difference from Rust is excused, and no input was left out.
-  - Tested: `core/tests/blood_icc_{profiles,looks}.rs` in `suite_blood_2`: the twelve built-ins and the Lab twin byte for byte, 300,000
-    spoilt profiles with their twins (one in 97 with its description), files cut at every length, 400,000 names of malformed UTF-16 and Latin-1, the
-    16 MiB, 4 MiB and 33-node limits from both sides, 1,800 looks, an encoder's tables, index and colours as bits, and every refusal;
-    in `blood_png_files.rs`, the profile of every `gAMA` a PNG may state. `make gate`; and on the Release app the CMYK mode, colour,
-    export and adjustment, LUT document colours, proof presets, 12H conversion, 11E, 8E, 11A, 11B, export depth, float gaps, 16-bit,
-    untagged CMYK, canvas size colour, 12C-2, locked re-render, mode loss, action files, Fade, masks and fills, Indexed, Grayscale and
-    Lab drives (Lab without its fixture checks). 11F (F36; its other gates but F46 pass), 11D (D6), 9F, Duotone (the Bitmap sentence), gradient fill PSD and PSD exchange
-    (AUTHORED) fail at the checks the all-Rust app is known to fail. The Camera RAW output drive did not run: its NEF is absent.
-  - Time against Rust, best of 9: a pipeline prepared 1.13 (0.8 ms, where 4.1 left it at 3.2), the precision check 0.95, a profile parsed
-    1.25 (5 µs), a link baked 1.35 (2 ms), an abstract 1.23 (8 ms); one colour 3.2 (0.09 µs), as the continuous encoder now
-    crosses for each.
-
-- 4.3, XMP and metadata reading: `xmp_rdf`, `metadata_xmp`, `metadata_xmp_extended`, `metadata_xmp_split`, `metadata_tiff`, `metadata`,
-  `file_info`'s and `file_info_legacy`'s reading. With them what they call: `md5`, `metadata_write`'s JPEG segment, File Info's XMP
-  edit and its one writer of the `dc:` properties (a credit goes through both), and of `tiff_view` the pointers, the resolution and the
-  lens an EXIF block names. `png_declared`'s refusals are Blood's too. `xmp_rdf` and `metadata_xmp_extended` are Blood alone; no kernel
-  module among them, so the count stays 222, 204 of them an adapter.
-  - Still Rust in them: the types and the packets' memory; the inflating of a deflated PNG packet (`psd_zip`); the `tiff` crate's
-    encoder, which lays a relocated EXIF packet out, and the tree it writes; the `image` crate's `Orientation`; File Info's JSON, limits
-    and choice of packets.
-  - No difference from Rust is excused, and no input was left out.
-  - For later batches: `metadata.crc32`, `metadata_write.jpeg_segment` and `md5.md5` are there for the writers; a scan's warnings are
-    `String`s now. Two walks are quadratic in Rust and stay so: an element that is never closed, searched for once an occurrence
-    (`metadata_xmp.element_value`), and a wrapper's declarations copied for each Description (bounded by the blob cap).
-  - Tested: `core/tests/blood_{xmp,metadata}.rs` in `suite_blood_2`: 360,000 packets and 300,000 runs of their pieces through every reader
-    and rewriter, nesting to 200,000, 10⁵ bindings, splits of 12,000 large packets, 360,000 JPEGs with their chunks in any order and
-    wrong in any number, 300,000 PNGs, 420,000 TIFFs, every tag in every directory, each file kind cut at every length, and each limit
-    from both sides (4,096 chunks, 16 MiB of each packet, 1,000 entries, a segment, a chunk).
-    `make gate`; and on the Release app the 11A export, production, export depth, CMYK export, TIFF pages, layered TIFF note, spot channel,
-    mode loss, untagged CMYK, duplicate, batch, action files, HDR merge, lens, LUT document colours, 16-bit, paths, Indexed, Bitmap,
-    Grayscale and Lab drives (Lab without its fixture checks), and the metadata probe with its RAW and HEIC opens. 11F (F36; its other
-    gates but F46 pass), 11D (D6), v1 formats and Duotone (the Bitmap sentence) fail at the checks the all-Rust app is known to fail, and
-    the Phase 3 drive at an Assign Profile answer that app gives too. The Lensfun drive did not run: its RAW files are absent.
-  - Time against Rust, best of 9: a small JPEG's walk 0.8, a small TIFF's 1.9 (1.6 µs), a 4 MB merge 0.4, an RDF scan 0.2 to 0.3, an
-    export's packet 0.03, a 1 MB split 0.9, MD5 1.2, CRC-32 3.4 (5 ms a MB), and so a PNG with a large packet 3.2.
-  - Peak memory at 16 MB packets: as Rust's or below, but for a split, 80 MB where Rust's was 74.
-
-- 4.4, metadata and TIFF writing: `metadata_write`, `tiff_encode`, `tiff_float`, and the rest of `file_info` and `file_info_legacy`: the
-  limits, which packets an edit writes, and the older forms' writing and removal. `file_info_legacy` is Blood alone. The walk of an 8BIM
-  run is one now, `metadata_write.resources`, for the export's filter, the TIFF paths' (`filtered_run`, which takes the ranges of ids to
-  drop) and File Info's. `tiff_view` keeps no reads in Rust.
-  - Still Rust in them: in `metadata_write` the sidecar with the order of its blocks and the injector's stream, its writes and what it
-    says at its end; in `tiff_encode` the colour types, every tag and every write, which are the `tiff` crate's; in `tiff_float` what is
-    asked of the crate's decoder and encoder, the refusals of its answers and the pixel limit's; File Info's JSON.
-  - No difference from Rust is excused, and no input was left out.
-  - For later batches: `metadata_write.png_chunk` makes a PNG's chunk, `tiff_float`'s `drb_halves_widened` and `drb_halves_of` turn halves
-    to floats and back (`to_f16` gives the bits of Rust's `half` for every f32, a NaN's too), and `common/writing_sink.rs` is a file in
-    memory that keeps every call made on it and fails at any of them.
-  - Tested: `core/tests/blood_{metadata_write,tiff_write,tiff_float,file_info_write}.rs` in the new `suite_blood_3`, which took
-    `blood_file_info.rs` over: 560,000 EXIF packets, 450,000 spoilt 8BIM runs, 60,000 streams spliced in pieces of any size, 18,000 JPEG,
-    PNG and WebP files, 12,000 TIFFs of the ten colour types and 12,000 float ones, 300,000 float headers, 180,000 File Info edits, and
-    files cut at every length; each limit from both sides (a segment, 16 MiB of each packet, a strip, 1,000 entries, a u32 of strip); what
-    is written before a sink fails at each of its calls; and each file read back. `make gate`; whole saves of 1,500 documents to four formats,
-    the same bytes as a build of the commit before; and on the Release app the 11A export,
-    production, export depth, CMYK export, TIFF pages, layered TIFF note, spot channel, save interruption, mode loss, untagged CMYK,
-    duplicate, batch, action files, HDR merge, lens, LUT document colours, 16-bit, float gaps, 11E, 12H, paths, Indexed, Bitmap, Grayscale
-    and Lab drives (Lab without its fixture checks), and the metadata probe with its RAW and HEIC opens. 11F (F36; its other gates but F46
-    pass), 11D (D6), v1 formats and Duotone (the Bitmap sentence) fail at the checks the all-Rust app is known to fail. The Lensfun and
-    CMYK files drives did not run: their fixtures are absent.
-  - Time against Rust, best of 9: an EXIF packet rewritten 0.8 (0.3 µs), an 8BIM run filtered 2.1 (76 µs for 4 MB) and split 2.7, a
-    `pHYs` chunk 4.3 (0.09 µs), an XMP chunk 3.3 (its CRC-32), a stream's start spliced 1.9 (0.14 µs), a file with two spot channels 0.8 to
-    0.9, a small TIFF 1.1, halves written 0.2 and read 0.5 at 1.5 megapixels, a float header 1.5 (1.4 µs), a File Info edit 1.4 to 1.6
-    (7 µs), its limits 2.7.
-  - Peak memory at packets of 15 MB each: as Rust's for a File Info edit and for each of the four formats.
-
-- 4.5, PNG, gray and precision codecs: `precision_png`, `precision_png_rows`, `precision_codec`, `precision_clipboard_codec`, `gray_io`,
-  `gray16_import`; with them what they call: `precision_image`'s `pixel_count`, `pixel_orientation`, a stored tone map's check, and
-  `unpremultiply` over a whole image. No kernel module among them, so the counts stay.
-  - Nothing to move in `precision_io` (which reader a file goes to), `gray_raster` (tiles and their identity, Phase 5) and what
-    `gray_encode` had left (calls to encoders).
-  - Still Rust in the others: every call of a crate's decoder or encoder and the refusals of its answers, files, sinks, tiles and
-    admissions; a Gray profile's check and the sentences that name a profile; the IDAT window's buffer and its CRC; the clipboard's
-    editable section, `serde_json`'s to read, and its description. `extended_pixel` is in both languages, the walks over tiles being Rust.
-  - For later batches: `precision_image.pixel_count` and `pixel_orientation` are there for any reader; `tiff_float::asked` and `numbers`
-    take a header's tags to a kernel for any module. `lab_tiff_read`, `indexed_io`, `bitmap_io`, `float_io` and `host_pixels` cross once a
-    pixel for the orientation until they are ported.
-  - Batch 4.17 takes the other clipboard streams, RZCB v4 (`cmyk_clipboard_codec`), v5 (`gray_clipboard`) and v6 (`lab_clipboard`), of which
-    v4 and v6 still read through the Rust `Reader`, with the colour modes' own file code.
-  - No difference from Rust is excused, and no input was left out.
-  - Tested: `core/tests/blood_{png16,precision_codec,gray_files,clipboard}.rs` in `suite_blood_3`: 200,000 PNG headers and every byte of
-    one, 240,000 chunk runs, 84,000 PNGs and TIFFs at 16 bits and 54,000 gray PNGs, TIFFs and JPEGs, valid and spoilt, 300,000 JPEG
-    segment runs and 350,000 clipboard streams of the three versions; cut at every length, 70 of the 16-bit files, 90 of the gray ones, 20
-    native payloads, 300 of the chunk runs and 40 clipboard streams; every checkpoint of twelve reads, stopped; native payloads and saved files
-    written whole, before a cancel and, for a part of them, before a sink fails at each of its calls; every gray code
-    through 60 curves; each limit from both sides (the pixel limit, 1 GiB encoded, 16 MiB of a packet, a profile and a section, a 32 MiB
-    PNG head, an open's and a save's bytes). Whole opens, saves, reopens and copies of 3,500 files, with their checkpoints, the same as a build
-    of the commit before. `make gate`; and on the Release app the 11A export, production, export depth, 11E, 12H, 9D, TIFF pages,
-    layered TIFF note, spot channel, save interruption, both recovery, history, mode loss, untagged CMYK, CMYK paste, duplicate, batch, action
-    files, HDR merge, LUT document colours, 16-bit, float gaps, frequency separation, masks and fills, stamp and flatten, paths, Indexed,
-    Bitmap, Grayscale and Lab drives (Lab without its fixture checks). 11F (F36; its other gates but F46 pass), 11D (D6), v1 formats and
-    Duotone (the Bitmap sentence) fail at the checks the all-Rust app is known to fail, and the typed
-    clipboard's g23 as [#508](https://github.com/kpgalligan/doctored/issues/508) says, its other gates passing.
-  - Time against Rust, best of 9 at 1.5 megapixels: opens 0.74 to 0.97, saves 1.0, a native save 0.9 and its reopen 1.2 (3.5 ms), a header
-    1.0, the clipboard's stream written 3.0 and read 3.6 (2 and 3 ms), its samples having been copied whole.
-  - Peak memory at 24 megapixels: as Rust's in every open, save, reopen and clipboard case.
-
-- 4.6, the native file's streams and sources: `native_magic`, `native_stream`'s reader, `native_sources` with its `_assets`, `_byte` and
-  `_raw`, `native_source_resources`, `drdc_capacity`; with them what they call: the rules of a source's identity and link
-  (`source_asset`), a map's canvas box (`source_transform`, over `doc_transform` and `doc_perspective`) and the pool's cap of
-  `source_attachment`. No kernel module among them, so the counts stay.
-  - Nothing to move in `drdc_planes` (planes offered to the sink as tiles, or handed to the PNG encoder and the sink) and
-    `native_sources_precision` (a document's walk).
-  - Still Rust in the others: files, their read-ahead and the arena of takes, the sinks and `append`, whose bound is checked against
-    the sink's own place as it is reached; the crates' decoders and the refusals of their answers; the descriptors' JSON and a RAW
-    local's check; which allocations are one; the payloads' copies; the walks over documents. The reader's cursor and the versions'
-    and caps' numbers are in both languages until 4.7 and 4.8 take the writers and readers that use them.
-  - For 4.7 and 4.8: `blood/CLAUDE.md`, "A native table is read by" and "A native record is laid out as". `Reader::lend` runs a kernel
-    that reads on; `native_sources.parse` can be called from Blood as it is. `refusal.checked` is the export of one check.
-  - No difference from Rust is excused, and no input was left out. Five sentences no input reaches are gone: the 32- or 64-bit
-    overflow of a slot's length, a float master's bytes, and the totals of profiles, originals and resources, which the caps before them
-    keep away.
-  - Tested: `core/tests/blood_native_{sources,sizes}.rs` in `suite_blood_3`. Source tables of all ten versions: 60,000 and 540,000
-    spoilt, what each says, what is left of the reader and every refusal. Cut at EVERY length: 600 tables in memory, one in twenty of those
-    below as a file that shrinks once open (by both readers), and 1,500 of the removed `SOCT` and `SOSM` tables. Every byte of ten tables set to six values. Only
-    sampled: 1,200 tables as files, with the count of positional reads, one in ten under every limit its takes meet; tables longer than the
-    read-ahead, shrunk at five places. 9,000 tables written, with their sizes and read back: one in fifteen stopped at every checkpoint and
-    refused at every call of its sink, and small ones under every bound. Each cap from both sides (1,024 masters and bindings, 16 MiB
-    and 64 MiB of profile, 1 GiB of PNG, 256 MiB, 512 MiB and 1 GiB of payload, 64 KiB, 16 KiB, 128 bytes, 16 references, the formats'
-    pixels), 600,000 maps, 400,000 masters' sizes.
-    Whole `.doctored` files: everything nine suites write and read at every depth and mode (4,037 writes, 21,151 reads), with the sinks' calls,
-    the plans and the refusals, and of 3,121 whole writes 387,000 stopped ones, by a cancel or a full disk at each of the first 60 calls and
-    at 40 more: all the same as a build of the commit before. `make gate`; and on the
-    Release app the retained-source (8D, 8E), placement, geometry (12F-1, 12F-2, 12F-3), perspective and puppet warp, RAW locals, recovery
-    (5, estimate, yield), 6, 6C, history, save interruption, rename, mode loss, duplicate, batch, action files, 9D, 11E, 16-bit, float
-    gaps, layer comp, stamp, paths, TIFF pages, spot channel, CMYK structure, Indexed, Bitmap, Grayscale and Lab drives (Lab without its
-    fixture checks). 11F (F36, F46; its other gates pass), Duotone (the Bitmap sentence) and 12F-1b (e3, e7) fail at the checks the all-Rust app is known
-    to fail. The 8C, 8G, HDR photo and camera RAW drives did not run: their fixtures are absent.
-  - Time against Rust, best of 9, with 300 linked masters: a 16-bit save in memory 1.07 (1.7 ms) and its parse 1.02, opens 1.01, an 8-bit save
-    1.0, a save plan 1.03, one of a single master 1.07 (1.2 µs).
-  - Peak memory at 24 megapixels with a 24-megapixel master, and at 16 bits a 200 MB camera original: as Rust's in the opens and saves.
+The settled record of the batches since 4.6; [blood-port-status.md](blood-port-status.md) has the plan, the decisions in force and what is open,
+and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rules: `blood/CLAUDE.md`.
 
 - 4.7, the native file's writer: `drdc` (the words' order and every record), `drdc_save_plan`, `doc_guide`'s sanitizers; both ways the
   tables `EVAL`, `MOUT`, `LLBL`, `LIDS`, `LBKG`, `LREF`, `SPOT`, `CSMP`, `RSPR`, `RSPJ`; as written, what frames `LCMP`, `GVAR`, `PATH`, `WARP`.
@@ -280,6 +116,14 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     39,000 generated, 1,100 documents in twelve modes with their saves, exports and Gray edits, 246 fixtures, 23,000 spoilings. No difference is
     excused. 26 drives pass; CMYK geometry, 12F-1b, Duotone, 11F (F36, F46) and PSD exchange fail where the all-Rust app does.
   - Peak memory: as Rust's for saves, flat opens and Gray's edits; a little-endian layered open less.
+
+- 4.17b, the last PSD files and small formats: `indexed_psd`, `bitmap_psd`, `adjust_lut` (its lookup too) with `cube_file` and `base64`,
+  `adjustment_preset_file`, `cmyk_preset_file`, `hdr_toning_preset_file`, `heif_container`, `zip_store`, `raw_local_mask`, `raw_local_remap`. The counts stay.
+  - Still Rust: documents, profiles, deflate, CRC-32, JSON, files, a name's Unicode lower case, an f32's shortest decimal, the walks through a map.
+  - Tested: `core/tests/blood_{one_plane_psd,cube_files,small_files,local_masks}.rs` in `suite_blood_10`. Whole files, as the all-Rust core: 1,200
+    one-plane PSDs, 570 fixtures, 600 looks, 750 bundles. No difference is excused.
+  - An Indexed PSD's palette holds no spare room: since 3o a document counted up to 762 bytes too many.
+  - Peak memory: as Rust's at the caps. 16 drives pass; PSD exchange and HDR Toning fail where the all-Rust app does.
 
 - 4.17a, the colour modes' files and clipboards: `indexed_{io,tiff,encode,act,export}`, `bitmap_io`, `lab_tiff_read`, `cmyk_{tiff_read,source,jpeg,io}`,
   `duotone_{ado,files}`, `float_io`, `host_pixels`, RZCB v4 to v6, over `flat_open`. The counts stay.

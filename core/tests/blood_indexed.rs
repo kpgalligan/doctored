@@ -391,7 +391,7 @@ fn an_act_file_reads_and_writes_as_it_did() {
 }
 
 #[test]
-fn a_psds_table_reads_and_writes_as_it_did() {
+fn a_psds_table_reads_as_it_did() {
     let mut random = Random(3518);
     let read = |mode: &[u8], count: Option<&[u8]>, index: Option<&[u8]>| {
         let table = records::read_table(mode, count, index).map(|t| (t.palette, t.transparent));
@@ -415,18 +415,5 @@ fn a_psds_table_reads_and_writes_as_it_did() {
     for body in [&[][..], &[1], &[0, 7, 9, 9]] {
         read(mode, Some(body), Some(body));
         read(mode, None, Some(body));
-    }
-    for count in 0..=300 {
-        let colors = colours(&mut random, count);
-        assert_eq!(
-            live::color_mode_data(&colors),
-            records::color_mode_data(&colors)
-        );
-    }
-    for index in (0..=255).map(Some).chain([None]) {
-        for len in [usize::from(index.unwrap_or(0)), 256, 257, 65536, usize::MAX] {
-            let bodies = [records::count_body(len), records::transparent_body(index)];
-            assert_eq!(live::table_bodies(len, index), bodies, "{len}, {index:?}");
-        }
     }
 }

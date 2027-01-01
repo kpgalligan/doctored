@@ -1,0 +1,274 @@
+// The Adobe Cube LUT (`.cube`) parser, ported from `read_cube` of `core/src/adjust_lut.rs`, whose module doc has the format. The file's text, the
+// JSON of what it declares and the sentences that hold a number in scientific form or a field, which may be as long as the file, are there.
+//
+// A field, a line and the title are places in the text, which the host holds and has found to be UTF-8.
+namespace doctored.cube_file
+
+/// Sizes the PARSER accepts from a file (the spec's 1D bound; 3D is capped
+/// at 64 because that is the largest table anyone ships).
+const MAX_FILE_1D: i64 = 65536
+const MAX_FILE_3D: i64 = 64
+
+/// Longest `title` kept, in characters — display only, so a long one is
+/// truncated by the file parser rather than failing the whole read.
+const MAX_TITLE_CHARS: u64 = 128
+
+/// Everything one `.cube` file declares but for its table, each domain corner as `adjust_lut.domain_number` stores it. `title` is its place in
+/// the text when `has_title`. A file whose `odd` is not 0 is refused: for 1 or 2 a corner of its DOMAIN_MIN or its DOMAIN_MAX, which is `corner`, is
+/// outside the range a stored domain can hold; for 3 the field at `title` of line `source_size` is not a number, and for 4 not finite.
+@repr(C)
+pub struct CubeFacts {
+    domain_min: [f64; 3]
+    domain_max: [f64; 3]
+    title: [u64; 2]
+    size: u64
+    source_size: u64
+    corner: f64
+    odd: u32
+    three_d: u32
+    has_title: u32
+    unused: u32
+}
+
+/// A field that is no finite number: its place in the text, its line and its `CubeFacts.odd`.
+@derive(Copy)
+struct Misread { field: [u64; 2], line: u64, odd: u32 }
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// -------------------------------------------------------------- the text --
+
+/// The character at `at`, and the bytes it takes.
+fn character(text: [u8], at: u64) -> (u32, u64) {
+    let lead = text[at].to_u32()
+    if lead < 0x80 { return (lead, 1) }
+    let more: u64 = if lead < 0xE0 { 1 } else if lead < 0xF0 { 2 } else { 3 }
+    let c = if more == 1 { lead & 0x1F } else if more == 2 { lead & 0x0F } else { lead & 0x07 }
+    for i in 1..=more { c = (c << 6) | (text[at + i] & 0x3F).to_u32() }
+    (c, 1 + more)
+}
+
+/// Where the field that starts at or after `at` starts and ends, and `at` goes on to its end; `None` when `text` has no more.
+fn field(text: [u8], mut at: u64) -> Option<[u64; 2]> {
+    let start: Option<u64> = .None
+    while at < text.len() {
+        let (c, len) = character(text, at)
+        let white = doctored.refusal.is_white(c)
+        if start is .Some(from) { if white { return .Some([from, at]) } } else if !white { start = .Some(at) }
+        at += len
+    }
+    .Some([start?, at])
+}
+
+/// Where what Rust's `trim` leaves of `text[from..]` starts and ends.
+fn trimmed(text: [u8], from: u64) -> [u64; 2] {
+    let at = from
+    let .Some(first) = field(text, mut at) else { return [text.len(), text.len()] }
+    let end = first[1]
+    while field(text, mut at) is .Some(next) { end = next[1] }
+    [first[0], end]
+}
+
+/// Where the first `MAX_TITLE_CHARS` characters of `text[from..to]` end.
+fn cut(text: [u8], from: u64, to: u64) -> u64 {
+    let at = from
+    for _ in 0..MAX_TITLE_CHARS {
+        if at >= to { return to }
+        at += character(text, at).1
+    }
+    at
+}
+
+/// The title of a directive's `line`, which is trimmed: what follows its name, without the quotes around it.
+fn title_of(line: [u8]) -> [u64; 2] {
+    let (from, to) = match trimmed(line, 5) { rest => (rest[0], rest[1]) }
+    if to >= from + 2 && line[from] == '"' && line[to - 1] == '"' { from += 1; to -= 1 }
+    [from, cut(line, from, to)]
+}
+
+/// A line without its comment, trimmed: where it is in the text, and its number there, from 1.
+@derive(Copy)
+struct Place { at: u64, n: u64 }
+
+/// The next whitespace-separated field of `line` as a finite number.
+fn number(line: [u8], mut at: u64, place: Place, what: str) -> f64 fails { doctored.refusal.Refused, Misread } {
+    let .Some(held) = field(line, mut at) else { fail refused("line ${place.n}: $what is missing a value") }
+    let odd = Misread { field: [place.at + held[0], place.at + held[1]], line: place.n, odd: 3 }
+    let .Ok(value) = try std.num.parse_f64_bytes(line[held[0]..held[1]]) else { fail odd }
+    if !value.is_finite() {
+        odd.odd = 4
+        fail odd
+    }
+    value
+}
+
+// -------------------------------------------------------------- the file --
+
+fn is_word(text: [u8], word: [u8]) -> bool { doctored.tiff_layers.same(text, word) }
+
+/// The most numbers a file's table has, a 3D one's: of a file with more rows than it can have, only their count is kept.
+const MAX_ENTRIES: u64 = 3 * 64 * 64 * 64
+
+/// What has been read so far: the facts, whether a size directive was among them, and the data rows.
+struct Reading {
+    facts: CubeFacts
+    sized: bool
+    rows: u64
+    table: Vec<f32>
+}
+
+/// Parses the text of a `.cube` file and resamples it to the storage cap.
+fn read(source: [u8]) -> (CubeFacts, Vec<f32>) fails { doctored.refusal.Refused, Misread } {
+    let out = Reading {
+        facts: CubeFacts {
+            domain_min: [0.0, 0.0, 0.0],
+            domain_max: [1.0, 1.0, 1.0],
+            title: [0, 0],
+            size: 0,
+            source_size: 0,
+            corner: 0.0,
+            odd: 0,
+            three_d: 0,
+            has_title: 0,
+            unused: 0,
+        },
+        sized: false,
+        rows: 0,
+        table: [],
+    }
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < source.len() {
+        let start = at
+        let end = source.find_byte(at, source.len(), '\n')
+        at = end + 1
+        let content = source[start..source.find_byte(start, end, '#')]
+        let kept = trimmed(content, 0)
+        n += 1
+        read_line(content[kept[0]..kept[1]], Place { at: start + kept[0], n }, mut out)?
+    }
+    finished(move out)?
+}
+
+fn read_line(line: [u8], place: Place, mut out: Reading) fails { doctored.refusal.Refused, Misread } {
+    let at: u64 = 0
+    let .Some(first) = field(line, mut at) else { return }
+    let head = line[0..first[1]]
+    if is_word(head, b"TITLE") {
+        let title = title_of(line)
+        out.facts.title = [place.at + title[0], place.at + title[1]]
+        out.facts.has_title = 1
+    } else if is_word(head, b"LUT_1D_SIZE") {
+        read_size(line, mut at, place, false, mut out)?
+    } else if is_word(head, b"LUT_3D_SIZE") {
+        read_size(line, mut at, place, true, mut out)?
+    } else if is_word(head, b"DOMAIN_MIN") {
+        out.facts.domain_min = read_bound(line, mut at, place, "DOMAIN_MIN")?
+    } else if is_word(head, b"DOMAIN_MAX") {
+        out.facts.domain_max = read_bound(line, mut at, place, "DOMAIN_MAX")?
+    } else if is_word(head, b"LUT_1D_INPUT_RANGE") || is_word(head, b"LUT_3D_INPUT_RANGE") {
+        let what = if head[4] == '1' { "LUT_1D_INPUT_RANGE" } else { "LUT_3D_INPUT_RANGE" }
+        let lo = number(line, mut at, place, what)?
+        let hi = number(line, mut at, place, what)?
+        out.facts.domain_min = [lo, lo, lo]
+        out.facts.domain_max = [hi, hi, hi]
+    } else {
+        read_row(line, place, mut out)?
+    }
+}
+
+fn read_size(line: [u8], mut at: u64, place: Place, cube: bool, mut out: Reading) fails { doctored.refusal.Refused, Misread } {
+    if out.sized { fail refused("line ${place.n}: a second size directive") }
+    if out.rows != 0 { fail refused("line ${place.n}: the size directive follows data") }
+    let head = if cube { "LUT_3D_SIZE" } else { "LUT_1D_SIZE" }
+    let max = if cube { MAX_FILE_3D } else { MAX_FILE_1D }
+    let declared = number(line, mut at, place, head)?
+    if declared.trunc() != declared { fail refused("line ${place.n}: $head must be a whole number") }
+    let value = declared.to_i64()
+    if value < 2 || value > max { fail refused("line ${place.n}: $head $value is outside 2..=$max") }
+    out.sized = true
+    out.facts.three_d = if cube { 1 } else { 0 }
+    out.facts.source_size = value.to_u64()
+}
+
+fn read_bound(line: [u8], mut at: u64, place: Place, head: str) -> [f64; 3] fails { doctored.refusal.Refused, Misread } {
+    let bound: [f64; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3 { bound[c] = number(line, mut at, place, head)? }
+    bound
+}
+
+fn read_row(line: [u8], place: Place, mut out: Reading) fails { doctored.refusal.Refused, Misread } {
+    let at: u64 = 0
+    let row: [f32; 3] = [0.0f32, 0.0f32, 0.0f32]
+    for c in 0..3 {
+        let v = number(line, mut at, place, "data row")?.to_f32()
+        if !v.is_finite() { fail refused("line ${place.n}: a data value is not finite") }
+        row[c] = v
+    }
+    if field(line, mut at).is_some() { fail refused("line ${place.n}: a data row is not three numbers") }
+    if !out.sized { fail refused("line ${place.n}: data before any size directive") }
+    out.rows += 1
+    if out.table.len() < MAX_ENTRIES { for v in row { out.table.push(v) } }
+}
+
+/// What the whole file must be, and its table at the size that is stored.
+fn finished(move read: Reading) -> (CubeFacts, Vec<f32>) fails { doctored.refusal.Refused } {
+    if !read.sized { fail refused("no LUT_1D_SIZE or LUT_3D_SIZE directive") }
+    let out = read.facts
+    let three_d = out.three_d != 0
+    let size = out.source_size
+    let expected = doctored.adjust_lut.node_count(three_d, size)
+    if read.rows != expected { fail refused("expected $expected data rows, found ${read.rows}") }
+    for c in 0..3 {
+        if !(out.domain_max[c] > out.domain_min[c]) { fail refused("the domain has zero or negative width") }
+    }
+    // A corner the STORED form cannot hold is refused here, next to the
+    // width check, so `dr_lut_parse_cube` can never hand a host params
+    // `CubeLut::parse` will turn round and refuse: the file's own domain is
+    // the one thing about it a caller cannot re-derive.
+    for c in 0..6 {
+        let v = if c < 3 { out.domain_min[c] } else { out.domain_max[c - 3] }
+        let .Some(stored) = doctored.adjust_lut.domain_number(v) else {
+            out.odd = if c < 3 { 1 } else { 2 }
+            out.corner = v
+            return (out, [])
+        }
+        if c < 3 { out.domain_min[c] = stored } else { out.domain_max[c - 3] = stored }
+    }
+    let cap = if three_d { doctored.adjust_lut.MAX_STORED_3D } else { doctored.adjust_lut.MAX_STORED_1D }
+    out.size = std.num.min(size, cap)
+    let table = if size > cap { doctored.adjust_lut.resample(read.table, three_d, size, cap) } else { read.table }
+    (out, table)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_lut.rs`. 3 is a refusal; a trap answers 0.
+
+/// `facts` is one, and the table goes to `context` as its stored text.
+@export("drb_cube_read")
+pub fn export_read(source: [u8], mut facts: [CubeFacts], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let (declared, table) = read(source)?
+        facts[0] = declared
+        let text: Vec<u8> = Vec.filled(doctored.adjust_lut.stored_len(table.len()), 0)
+        doctored.adjust_lut.stored(table, mut text)
+        doctored.refusal.bytes_handed(context, text)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        Misread { field, line, odd } => {
+            facts[0].title = field
+            facts[0].source_size = line
+            facts[0].odd = odd
+            1
+        }
+    }
+}
+
+/// A field as a number, for the test: a table hides the last bits of what was read.
+@export("drb_cube_number")
+pub fn export_number(text: [u8], mut out: f64, mut found: bool) -> i32 {
+    let made = try std.num.parse_f64_bytes(text)
+    found = made.is_ok()
+    if made is .Ok(value) { out = value }
+    1
+}

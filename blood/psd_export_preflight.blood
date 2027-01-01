@@ -451,17 +451,23 @@ fn side_clause(container: doctored.psd_framing.LayeredContainer) -> (str, str) {
     }
 }
 
+/// Why a canvas of this width and height is too large for the container.
+pub fn side_refusal(container: doctored.psd_framing.LayeredContainer, size: [u32; 2]) -> Option<str> {
+    let max_side = container.max_side()
+    if size[0] <= max_side && size[1] <= max_side { return .None }
+    let (stores, route) = side_clause(container)
+    .Some("This canvas is ${size[0]} x ${size[1]} pixels; $stores.$route")
+}
+
 /// The first reason this mode cannot be written at all, in a fixed order so a
 /// host always sees the most fundamental one. Every sentence names the
 /// container, and a PSD or TIFF refused for a side or for size names PSB.
 fn export_refusal(all: Inventory, request: Request, worst_case: u64) -> Option<str> {
     let of = all.record()
     let container = doctored.psd_framing.LayeredContainer.from_code(request.container)
+    if side_refusal(container, [of.width, of.height]) is .Some(why) { return .Some(why) }
     let max_side = container.max_side()
     let (stores, route) = side_clause(container)
-    if of.width > max_side || of.height > max_side {
-        return .Some("This canvas is ${of.width} x ${of.height} pixels; $stores.$route")
-    }
     if worst_case > request.max_file_bytes { return .Some(too_large(container, worst_case, request.max_file_bytes)) }
     if request.layers == 0 { return .None }
     // A CMYK document (`psd_export_cmyk`) bakes nothing: an adjustment

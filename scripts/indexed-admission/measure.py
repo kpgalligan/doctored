@@ -9,7 +9,7 @@ drive runs; a miss is recorded in `receipt.json` and fails, and the answer to a
 miss is the plan's own new per-pixel term (`indexed_io.OPEN_BYTES_PER_PIXEL` of `blood/`
 for the opens, `indexed_tiff::open_plan`'s samples term for the palette TIFF,
 `indexed_convert::TO_INDEXED_BYTES_PER_PIXEL` and the Adaptive term for the
-conversions and the colour table edit, `indexed_export::EXPORT_BYTES_PER_PIXEL` for
+conversions and the colour table edit, `indexed_export.EXPORT_BYTES_PER_PIXEL` of `blood/` for
 the kept exports, an Indexed-arm term in the host's `scratch` for the direct CMYK and
 Lab conversions, `indexed_paint::INDEXED_PAINT_BYTES_PER_PIXEL` for the Brush,
 `indexed_geometry::GEOMETRY_BYTES_PER_PIXEL` for the geometry), never
@@ -121,7 +121,7 @@ The plans:
   transparent index; it holds the empty layer section and the RLE composite
   only, Photoshop's own form); `export_psd` format psd mode
   flattened; plan = the reply's `working_memory_plan_bytes` (the core's
-  `indexed_psd_worst_case` + pixels x `EXPORT_BYTES_PER_PIXEL` + bookkeeping);
+  `indexed_psd_figures`' worst case + pixels x `EXPORT_BYTES_PER_PIXEL` + bookkeeping);
   the reply's `bit_depth` 8. A miss raises `EXPORT_BYTES_PER_PIXEL`.
 """
 import argparse

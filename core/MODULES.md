@@ -57,7 +57,7 @@ Detail belongs in the source file's own header comment.
 - `cmyk_tone_analysis.rs` — per-plate histograms, Auto endpoints, eyedropper sample/target, ⌥ clip display; plans.
 - `cmyk_export.rs` — a CMYK document's export: to RGB through `CmykToRgb`, or kept CMYK (TIFF 8/16, JPEG intermediate) with the policy sidecar.
 - `cmyk_export_ink.rs` — kept-CMYK export stages on paper: `resize_cmyk`, PLATE-L output sharpen, depth; its plan, the max stage peak.
-- `cmyk_preset_file.rs` — `.acv`/`.alv` with ink channels → CMYK Levels/Curves params.
+- `cmyk_preset_file.rs` — `.acv`/`.alv` with ink channels → CMYK Levels/Curves params; the records are `blood/cmyk_preset_file.blood`'s.
 - `ffi_cmyk_colour.rs` — the CMYK colour exports: profile edits, New in CMYK, proof, separate, tone analysis, clip display, preset decode.
 - `cmyk_artwork_render.rs` — KERNEL: type/shape/fill/pattern on ink: `cmyk_components`, `assemble_cmyk` (passes in `blood/cmyk_artwork_render.blood`), `pattern_scratch`.
 - `cmyk_artwork.rs` — `PrecisionDocument::cmyk_artwork` (publish a CMYK raster with its description), the glyph sRGB→ink leg, `artwork_colors`.
@@ -285,7 +285,7 @@ Detail belongs in the source file's own header comment.
 - `look_native.rs` — native word 71, one number at both depths, first inside 45/46, no table: written iff a Color Lookup meta keeps `abstract_profile`.
 - `icc_encode_refusal.rs` — the ONE home of the refusal of an encode INTO a matrix/TRC profile whose curves fail `validate_precision` (its sentences in `blood/`): who asks.
 - `icc_precision.rs` — continuous encoding through the shared ICC forward curve: the tables' memory and accounting; the check and the search are `blood/icc_precision.blood`.
-- `adjustment_preset_file.rs` / `ffi_adjustment_preset.rs` — Photoshop adjustment PRESET files (`dr_adjustment_preset_file_decode`): `.alv`/`.ahu`/`.eap`/`.blw`/`.cha`/`.acv` to params.
+- `adjustment_preset_file.rs` / `ffi_adjustment_preset.rs` — adjustment PRESET files (`.alv`/`.ahu`/`.eap`/`.blw`/`.cha`/`.acv`) to params; the `.acv` reframe is Blood's.
 - `doc_color_policy.rs` / `precision_color_policy.rs` — Phase 11C conversion POLICY, both depths: `ConversionOptions`, the preflight and its `ConversionReport`, and the two explicit Assign workflows.
 - `ffi_output_color.rs` — output colour exports: `dr_icc_describe`, the conversion preflight and Convert with options, the Assign workflows, soft proof and gamut mask at both depths.
 - `metadata.rs` / `metadata_write.rs` / `metadata_xmp.rs` / `tiff_view.rs` — the ONE JPEG/PNG container walk (EXIF/XMP/IPTC/ppi in), its write half, the TIFF-stream reader; all over `blood/`.
@@ -355,7 +355,7 @@ Detail belongs in the source file's own header comment.
 - `adjust_precision.rs` / `adjust_precision_plan.rs` — the typed precision-v1 preparation of the same kernels (continuous Curves and ICC encoding, f32 guides); the guide's work plan.
 - `adjust_levels.rs` / `levels_native.rs` — the `levels` payload: a master stage plus optional `r`/`g`/`b` stages, each channel's BEFORE the master's; the kernel is `blood/adjust_levels.blood`.
 - `adjust_curves.rs` / `curves_native.rs` — the `curves` adjustment's payload: point lists, or the 256-entry MAP form a Photoshop pencil curve imports as; native words 63/64.
-- `adjust_lut.rs` — `color_lookup`: the `.cube` parser, the stored table, the tetrahedral 3D lookup, every table at 32 bits and the parse memo.
+- `adjust_lut.rs` — `color_lookup`: params, files, the parse memo. The `.cube` text, the stored table and the tetrahedral lookup: `blood/{cube_file,adjust_lut,base64}.blood`.
 - `adjust_float.rs` — each adjustment's 32-bit float form (`FloatForm`): fitted, closed and display forms, derived at parse; a thin adapter. Fits in its doc.
 - `adjust_photo_filter.rs` — Photo Filter at 8/16 bits bound to the profile's D50 PCS (`BoundPhotoFilter`, `pcs_ratio`); adapter over `adjust_mix`. Fits in its doc.
 - `adjust_vibrance.rs` — Vibrance at 8/16 bits bound to the profile's TRC (`BoundVibrance`); adapter over `adjust_color`'s kernel. Fits in its doc.
@@ -523,8 +523,8 @@ Detail belongs in the source file's own header comment.
 - `indexed_tiff.rs` — palette TIFF facts (Photometric 3), decode to indices and transparent index, `open_plan`, the export preview (`blood/` but the decoder).
 - `indexed_encode.rs` — palette PNG (type 3), GIF89a and TIFF (Photometric 3) encoders over a palette, transparent index and plane (tables, rows in `blood/`).
 - `indexed_export.rs` — the kept-Indexed export (PNG/GIF/TIFF), refusals (a hidden layer too) and scratch (`blood/`), stages; Export Layers of the Index layer.
-- `indexed_psd.rs` — colour-mode-2 PSD/PSB: import report, stored-composite open, export report and writer (Photoshop's form: no layer record), `indexed_psd_worst_case`.
-- `indexed_psd_records.rs` — KERNEL: the ONE reader and writer (`blood/`) of the 768-byte planar colour table and resources 1046 (count) and 1047 (transparent index).
+- `indexed_psd.rs` — colour-mode-2 PSD/PSB: reports, stored-composite open, writer (no layer record). Admission, words, figures, framing: `blood/indexed_psd.blood`.
+- `indexed_psd_records.rs` — KERNEL: the ONE reader (`blood/`, which also writes them) of the 768-byte planar colour table and resources 1046 (count) and 1047 (transparent).
 - `indexed_native.rs` — the Indexed document in the native format: word 108 in the CMYK slot and the `INDX` table before LIDS.
 - `ffi_indexed.rs` — every export of the Indexed Color mode: source test, open, conversions and plan, index under a point, Color Table get/plan/set, `.act` read/write, paste plan/apply.
 - `duotone_ink.rs` — KERNEL: `DuotoneInks` (1–4 Lab inks, 13-slot curves, overprints), checks, parse/JSON; subsets, primaries, spline points, the Neugebauer mix in `blood/`.
@@ -544,7 +544,7 @@ Detail belongs in the source file's own header comment.
 - `ffi_bitmap.rs` — the Bitmap mode's exports: Mode ▸ Bitmap, Bitmap → Grayscale and plans; the 1-bit source test, its open, the Bitmap PSD open.
 - `bitmap_codec.rs` — KERNEL: which 1-bit PNG/TIFF/BMP files hold a plane, their decode, PNG/BMP encoders, polarity flip; headers, BMP rows and pad bits are Blood's.
 - `bitmap_io.rs` — the 1-bit PNG/TIFF/BMP open (`open_bitmap`; turn and 42 B/px plan in `blood/`), `from_bitmap_plane`, the header-only source test.
-- `bitmap_psd.rs` — colour-mode-0 PSD/PSB: import report, stored-composite open, export report and writer (1 is black).
+- `bitmap_psd.rs` — colour-mode-0 PSD/PSB: reports, stored-composite open, writer (1 is black). Admission, words, figures, framing: `blood/bitmap_psd.blood`.
 - `bitmap_export.rs` — the kept 1-bit PNG/TIFF/BMP export (bit_depth 1 reply), its refusals and plan (2 B/px).
 - `tile_store.rs` — the Phase 13B-1 shared immutable tile store: `TilePlane<S>` over the five retained sample types, fixed 256×256 tiles, edge tiles clipped; the ONLY tile equality.
 - `tile_pool.rs` — KERNEL, 13C-1: the content-addressed pool's packs and index: append, flush (payloads before entries), hash-checked fetch, collection; the index's layout is `blood/`'s.
@@ -552,7 +552,7 @@ Detail belongs in the source file's own header comment.
 - `sha256.rs` — KERNEL leaf (`blood/`), 13C-1: FIPS 180-4 SHA-256, the pool's content key and the skeleton digest.
 - `pool_skeleton.rs` — 13C-1: the skeleton file (a native file's payloads as pool keys: literal, tile and blob segments, a closing digest).
 - `doc_tile_pool.rs` / `ffi_tile_pool.rs` — 13C-1: `DrTilePool`, the byte and typed writes into a pool, the identity memo, the rebuild, `dr_tile_pool_*`.
-- `zip_store.rs` / `ffi_zip.rs` — the zipped Action bundle: a deterministic ZIP writer and a containment-checked reader (raw deflate via `psd_zip`), `dr_zip_*`.
+- `zip_store.rs` / `ffi_zip.rs` — the zipped Action bundle, `dr_zip_*`: files, deflate, CRC. Headers, names and every refusal of an archive: `blood/zip_store.blood`.
 - `layer_raster.rs` — Phase 13B-2a's `LayerRaster`, the ONE accessor for byte layer pixels (tiled, private representation): layer pixels, retained-source and warp planes share its identity.
 - `gray_raster.rs` — 13B-4's `GrayRaster`, the ONE accessor for a byte mask or channel plane: shared 256×256 tiles, identity token, in-place row reads, no view cache.
 - `layer_rect.rs` — layer-space rects for the byte and typed rect writers: an edit with a natural bound reads, runs on and writes back only its own rect.
@@ -572,7 +572,7 @@ Detail belongs in the source file's own header comment.
 - `hdr_toning.rs` — kernel: HDR Toning's request (`HdrRequest`), its plan; the three global maps and plane statistics are `blood/hdr_toning.blood`.
 - `hdr_local_adaptation.rs` — kernel: Local Adaptation's request, stages and plan; log range, map and Toning Curve histogram in `blood/`.
 - `doc_hdr_toning.rs` / `ffi_hdr_toning.rs` — HDR Toning adapters: render, decode, tone into a flattened 16-bit document; the 8/16-bit plans; the histogram; four exports.
-- `hdr_toning_preset_file.rs` / `ffi_hdr_toning_preset.rs` — `.hdt` HDR Toning preset files (`dr_hdr_toning_preset_file_decode`) to Local Adaptation arguments, with a report.
+- `hdr_toning_preset_file.rs` / `ffi_hdr_toning_preset.rs` — `.hdt` HDR Toning presets to Local Adaptation arguments, with a report; the fields are `blood/`'s.
 - `doc_export_float.rs` — the 32-bit float deliverable: TIFF, OpenEXR, Radiance, its preview; the HDR HEIC/AVIF's gain-map or PQ intermediate.
 - `precision_metadata_edit.rs` / `ffi_precision_metadata.rs` — Phase 11D typed twins of the three byte metadata edits (`import_metadata`, `set_metadata`, `set_resolution`), byte contracts verbatim.
 - `doc_export.rs` / `ffi_export.rs` — the Phase 11A export workspace: ONE pure render → resample → sharpen → convert → reduce → encode chain producing a deliverable's ENCODED BYTES, at both depths.
@@ -604,7 +604,7 @@ Detail belongs in the source file's own header comment.
 - `doc_scrub.rs` / `ffi_scrub.rs` — the Layers panel's 8-bit Opacity/Fill scrub cache: the composite below the entry and an adjustment's targets, in the registry; the FFI exports the typed twin too.
 - `precision_scrub.rs` — the typed scrub cache (`PrecisionScrubCache`): `doc_scrub`'s plan, key and planes over the typed scene, its walk split at the entry.
 - `native_source_resources.rs` — byte v21 / typed v22 (`blood/`): per-asset ATCH records plus ONE deduplicated RBIN pool for RAW and generic resources. Never create two pools.
-- `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 source-coordinate RAW local mask blobs, shared with native RBIN resources.
+- `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 RAW local masks, shared with RBIN; the blob's rules are `blood/`'s.
 - `raw_local_range.rs` — kernel: a RAW local's luminance/colour range as coverage of the base's D50 Lab (L* clamped 0…100); requests here, laws in `blood/raw_local_range.blood`.
 - `raw_local_tone.rs` — kernel: a RAW local's tone controls onto adjustment descriptions (JSON here), Presence and `LocalDetail`; ranges, numbers in `blood/raw_local_tone.blood`.
 - `raw_local_tone_apply.rs` — `ToneStage`: binds a local's tone descriptions to the base profile, builds its guide/Presence planes, answers its sample.
@@ -616,7 +616,7 @@ Detail belongs in the source file's own header comment.
 - `raw_source_geometry.rs` / `raw_local_remap.rs` / `ffi_raw_geometry.rs` — strict inverse EXIF/affine/lens maps, exact permutation copies, f64 u16 image/mask sampling, plans; normalised mask resize.
 - `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — `blood/`: RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF.
 - `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF of ExtraSamples 1 (`blood/`).
-- `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from an ISO-BMFF/HEIF file's own boxes, no decode.
+- `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from a HEIF file's own boxes, no decode; the walk is `blood/`'s.
 - `develop_inspect.rs` / `ffi_develop_inspect.rs` — read-only inspection of retained u16/f32 masters; the f32 rule-X preview at Fit/100 %, float clipping, HDR marker; the Fit pick.
 - `clip_display.rs` / `ffi_clip_display.rs` — the ⌥-drag Levels/Curves clipping display: a transient threshold image of an edited composite; u16 0/65535, f32 >= 1.0 / <= 0.0; the > 1.0 HDR predicate.
 - `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — RGB/RGBA16 PNG/TIFF in and out, native pixel payloads, typed C owners; headers, sizes, sample order in `blood/`.

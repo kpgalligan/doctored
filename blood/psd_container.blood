@@ -359,13 +359,7 @@ pub fn support(h: Head) fails { doctored.refusal.Refused } {
     // Multichannel (#1, `designs/multichannel-mode.md`) is refused by name
     // at every depth and size, before any other check: it is not built.
     if h.color == 7 { fail refused(MULTICHANNEL_REFUSAL) }
-    let side = h.container().max_side()
-    if h.width > side || h.height > side {
-        if h.container() == .Psd {
-            fail refused("PSD canvas exceeds the classic format's 30000-pixel dimension limit")
-        }
-        fail side_refusal(h)
-    }
+    check_side(h)?
     // A Lab file (#1 Lab phase 3a) is `psd_import_lab::lab_admission`'s:
     // the RGB and gray opens, and every composite here, refuse it.
     if h.color == 9 && h.depth is 8 | 16 { fail refused("a Lab Color file opens only as a Lab Color document") }
@@ -380,6 +374,17 @@ pub fn support(h: Head) fails { doctored.refusal.Refused } {
         fail refused("${h.depth}-bit ${color_name(h.color)} PSD cannot be imported without an explicit color/depth conversion; only 8- and 16-bit RGB and grayscale and 32-bit RGB and grayscale are supported")
     }
     if h.channels.to_u64() < h.base() { fail refused("PSD has too few color channels") }
+}
+
+/// The side limit of the container, which a classic PSD's sentence names as the format's.
+pub fn check_side(h: Head) fails { doctored.refusal.Refused } {
+    let side = h.container().max_side()
+    if h.width > side || h.height > side {
+        if h.container() == .Psd {
+            fail refused("PSD canvas exceeds the classic format's 30000-pixel dimension limit")
+        }
+        fail side_refusal(h)
+    }
 }
 
 fn side_refusal(h: Head) -> doctored.refusal.Refused {
@@ -477,13 +482,13 @@ pub fn color_samplers(resources: [u8], width: u32, height: u32) -> doctored.psd_
 
 // ---------------------------------------------------- the stored composite --
 
-/// The stored composite's compression word, its Raw length or its RLE rows checked, saved channels' rows too.
-fn composite_form(composite: [u8], h: Head, sample_bytes: u64) -> u16 fails { doctored.refusal.Refused } {
+/// The stored composite's compression word, its Raw length or its RLE rows checked, saved channels' rows too. A row is `row_bytes`.
+fn composite_form(composite: [u8], h: Head, row_bytes: u64) -> u16 fails { doctored.refusal.Refused } {
     let word = u16_at(composite, 0)?
     match word {
         0 => {
             // At most 56 channels of 100 million pixels of 4 bytes.
-            if composite.len() != 2 + h.pixels() * h.channels.to_u64() * sample_bytes {
+            if composite.len() != 2 + row_bytes * h.height.to_u64() * h.channels.to_u64() {
                 fail refused("PSD raw composite length mismatch")
             }
         }
@@ -497,6 +502,18 @@ fn composite_form(composite: [u8], h: Head, sample_bytes: u64) -> u16 fails { do
         _ => fail refused("PSD stored composite uses unsupported compression"),
     }
     word
+}
+
+/// Every check an open of a Raw or an RLE composite makes of it, with nothing decoded.
+pub fn composite_checked(composite: [u8], h: Head, row_bytes: u64) fails { doctored.refusal.Refused } {
+    if composite_form(composite, h, row_bytes)? != 1 { return }
+    let plane = composite[2..composite.len()]
+    let rows = h.channels.to_u64() * h.height.to_u64()
+    let next = doctored.psd_framing.rle_framed(plane, rows, h.large())?
+    for index in 0..rows {
+        let row = doctored.psd_framing.rle_row(plane, h.large(), index, mut next)
+        doctored.psd_framing.validate_packbits(plane[row[0]..row[1]], row_bytes)?
+    }
 }
 
 /// The kept planes of a Raw or an RLE composite `composite_form` has checked, plane-major: as many as `out` holds of
@@ -723,11 +740,11 @@ pub fn export_samplers(resources: [u8], side: [u32], contexts: [u64], refusal: u
 }
 
 @export("drb_composite_form")
-pub fn export_composite_form(composite: [u8], head: [Head], sample_bytes: u64, mut word: u16, refusal: u64) -> i32
+pub fn export_composite_form(composite: [u8], head: [Head], row_bytes: u64, mut word: u16, refusal: u64) -> i32
     needs { doctored.source.Source }
 {
     try {
-        word = composite_form(composite, head[0], sample_bytes)?
+        word = composite_form(composite, head[0], row_bytes)?
         1
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),

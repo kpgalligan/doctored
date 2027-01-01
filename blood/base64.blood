@@ -1,0 +1,91 @@
+// Standard base64 with padding, ported from `base64_encode` and `base64_decode` of `core/src/adjust_lut.rs`: the form a table, a tile, a
+// plane or an archive has inside JSON.
+namespace doctored.base64
+
+const DIGITS: [u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/// `count` bytes, each `byte`'s, as the text that `out` is as long as: four characters for each three bytes or fewer.
+pub fn encode(count: u64, byte: u64 -> u8, mut out: [u8]) {
+    for group in 0..out.len() / 4 {
+        let at = 3 * group
+        let held = std.num.min(count - at, 3)
+        let n: u32 = 0
+        for i in 0..3 { n = (n << 8) | (if i < held { byte(at + i).to_u32() } else { 0 }) }
+        for i in 0..4 {
+            out[4 * group + i] = if i <= held { DIGITS[((n >> (18 - 6 * i.to_u32())) & 0x3F).to_u64()] } else { '=' }
+        }
+    }
+}
+
+/// What a character stands for, or `None` outside the alphabet.
+fn digit(c: u8) -> Option<u32> {
+    if c >= 'A' && c <= 'Z' { return .Some((c - 'A').to_u32()) }
+    if c >= 'a' && c <= 'z' { return .Some((c - 'a').to_u32() + 26) }
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u32() + 52) }
+    if c == '+' { return .Some(62) }
+    if c == '/' { return .Some(63) }
+    .None
+}
+
+/// The inverse. ASCII whitespace is skipped (a host may wrap the string);
+/// any other character outside the alphabet, or a length that is not a whole
+/// number of 4-character groups, is `None`. `out` has room for three bytes of each four characters; it answers how many there are.
+pub fn decode(text: [u8], mut out: [u8]) -> Option<u64> {
+    let acc: u32 = 0
+    let bits: u32 = 0
+    let pad: u64 = 0
+    let digits: u64 = 0
+    let len: u64 = 0
+    for c in text {
+        if c is ' ' | 0x09 | 0x0A | 0x0C | 0x0D { continue }
+        digits += 1
+        if c == '=' {
+            pad += 1
+            continue
+        }
+        // Data after padding.
+        if pad != 0 { return .None }
+        let value = digit(c)?
+        // At most 18 bits are held here.
+        acc = (acc << 6) | value
+        bits += 6
+        if bits == 24 {
+            out[len] = (acc >> 16).to_u8()
+            out[len + 1] = ((acc >> 8) & 0xFF).to_u8()
+            out[len + 2] = (acc & 0xFF).to_u8()
+            len += 3
+            acc = 0
+            bits = 0
+        }
+    }
+    if digits % 4 != 0 || pad > 2 { return .None }
+    if bits == 0 && pad == 0 { return .Some(len) }
+    if bits == 12 && pad == 2 {
+        out[len] = ((acc >> 4) & 0xFF).to_u8()
+        return .Some(len + 1)
+    }
+    if bits == 18 && pad == 1 {
+        out[len] = ((acc >> 10) & 0xFF).to_u8()
+        out[len + 1] = ((acc >> 2) & 0xFF).to_u8()
+        return .Some(len + 2)
+    }
+    .None
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_lut.rs`. A trap answers 0.
+
+/// `out` is as long as the text.
+@export("drb_base64_encode")
+pub fn export_encode(bytes: [u8], mut out: [u8]) -> i32 {
+    encode(bytes.len(), { i => bytes[i] }, mut out)
+    1
+}
+
+@export("drb_base64_decode")
+pub fn export_decode(text: [u8], mut out: [u8], mut len: u64, mut found: bool) -> i32 {
+    let made = decode(text, mut out)
+    found = made.is_some()
+    if made is .Some(n) { len = n }
+    1
+}

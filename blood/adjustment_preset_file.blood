@@ -1,0 +1,103 @@
+// An adjustment preset file as the PSD record it is the body of, ported from `core/src/adjustment_preset_file.rs`, whose module doc has the six
+// files and the one reframe. The record's own decode is `psd_adjustment.blood`'s, and the params' JSON is there.
+namespace doctored.adjustment_preset_file
+
+/// The most curves an `.acv` may hold (Photoshop's multichannel ceiling is
+/// far below this; the bound only keeps a hostile count from walking far).
+const MAX_CURVES: u16 = 32
+
+/// The curves `curv`'s channel bitmask can name: composite, red, green, blue.
+const RGB_CURVES: u16 = 4
+
+/// The only curve accepted past the fourth: two points, (output 0, input 0)
+/// and (output 255, input 255), big-endian.
+const IDENTITY_POINTS: [u8; 8] = [0, 0, 0, 0, 0, 255, 0, 255]
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// The PSD record key the body of a file with this extension (any case, no dot) is.
+fn key_of(extension: [u8]) -> Option<[u8; 4]> {
+    if extension.len() != 3 { return .None }
+    let lower: [u8; 3] = [0, 0, 0]
+    for i in 0..3 { lower[i] = std.text.ascii_lower(extension[i]) }
+    if lower == b"acv" { return .Some(b"curv") }
+    if lower == b"alv" { return .Some(b"levl") }
+    if lower == b"ahu" { return .Some(b"hue2") }
+    if lower == b"eap" { return .Some(b"expA") }
+    if lower == b"blw" { return .Some(b"blwh") }
+    if lower == b"cha" { return .Some(b"mixr") }
+    .None
+}
+
+/// The big-endian u16 at `at`, or the truncation refusal.
+fn u16_at(bytes: [u8], at: u64) -> u16 fails { doctored.refusal.Refused } {
+    if at + 2 > bytes.len() { fail refused("curves preset is truncated") }
+    doctored.tiff_directory.u16_of(true, bytes[at..at + 2])
+}
+
+/// How many curves an `.acv` says it holds, its version checked before.
+pub fn curve_count(bytes: [u8]) -> u16 fails { doctored.refusal.Refused } {
+    let version = u16_at(bytes, 0)?
+    let count = u16_at(bytes, 2)?
+    if !(version is 1 | 4) { fail refused("curves preset version $version is not 1 or 4") }
+    if count < 1 || count > MAX_CURVES {
+        fail refused("curves preset holds $count curves; expected 1 to $MAX_CURVES")
+    }
+    count
+}
+
+/// Where the points of the curve at `at` start and end, each four bytes.
+pub fn curve_at(bytes: [u8], at: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let points = u16_at(bytes, at)?.to_u64()
+    let start = at + 2
+    let end = start + points * 4
+    if end > bytes.len() { fail refused("curves preset is truncated") }
+    [start, end]
+}
+
+/// Whether a curve's points are the two of the identity.
+pub fn is_identity(points: [u8]) -> bool { doctored.tiff_layers.same(points, IDENTITY_POINTS) }
+
+/// The `curv` record body an `.acv` file's curves reframe to (module doc).
+fn curves_body(bytes: [u8]) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let count = curve_count(bytes)?
+    let kept = std.num.min(count, RGB_CURVES)
+    let at: u64 = 4
+    let kept_end = at
+    for index in 0..count {
+        let curve = curve_at(bytes, at)?
+        if index >= RGB_CURVES && !is_identity(bytes[curve[0]..curve[1]]) {
+            fail refused("curves preset curve ${index + 1} is not identity; only RGB presets (at most four curves) are supported")
+        }
+        at = curve[1]
+        if index + 1 == kept { kept_end = at }
+    }
+    let body: Vec<u8> = Vec.with_capacity(kept_end + 4)
+    body.push(0)
+    body.push_bytes(bytes[0..2])
+    body.push_u32_be((1u32 << kept.to_u32()) - 1)
+    body.push_bytes(bytes[4..kept_end])
+    body.push(0)
+    body
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjustment_preset_file.rs`. 3 is a refusal; a trap answers 0.
+
+/// `key` is four bytes.
+@export("drb_preset_key")
+pub fn export_key(extension: [u8], mut key: [u8], mut found: bool) -> i32 {
+    let held = key_of(extension)
+    found = held.is_some()
+    if held is .Some(made) { for i in 0..4 { key[i] = made[i] } }
+    1
+}
+
+@export("drb_preset_curves_body")
+pub fn export_curves_body(bytes: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        doctored.refusal.bytes_handed(context, curves_body(bytes)?)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

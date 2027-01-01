@@ -457,17 +457,6 @@ pub fn read_table(
         .map(|t| (t.palette, t.transparent))
 }
 
-pub fn color_mode_data(colors: &[Rgb]) -> Vec<u8> {
-    indexed_psd_records::color_mode_data(colors)
-}
-
-pub fn table_bodies(len: usize, index: Option<u8>) -> [[u8; 2]; 2] {
-    [
-        indexed_psd_records::count_body(len),
-        indexed_psd_records::transparent_body(index),
-    ]
-}
-
 // ----------------------------------------------------------------- Duotone --
 
 /// An ink's name, colour and curve.

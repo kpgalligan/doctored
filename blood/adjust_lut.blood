@@ -1,0 +1,220 @@
+// The `color_lookup` adjustment's table: its tetrahedral (and linear) evaluation, its resample to the storage cap and its stored form, ported from
+// `core/src/adjust_lut.rs`, whose module doc has where the table lives, the lookup and what it does at each depth. Its parameters'
+// JSON, the table's memory and the memo are there; a `.cube` file is `cube_file.blood`'s.
+namespace doctored.adjust_lut
+
+/// Sizes this build STORES in a layer's meta (the module doc's cap).
+pub const MAX_STORED_1D: u64 = 1024
+pub const MAX_STORED_3D: u64 = 33
+
+/// A parsed lookup table but for its entries, which are `size` (1D) or `size^3` (3D) RGB
+/// triples, red fastest.
+@repr(C) @derive(Copy)
+pub struct Lut {
+    size: u64
+    domain_min: [f32; 3]
+    domain_max: [f32; 3]
+    strength: f32
+    three_d: u32
+}
+
+/// `size` for a 1D table, `size^3` for a 3D one.
+pub fn node_count(three_d: bool, size: u64) -> u64 { if three_d { size * size * size } else { size } }
+
+/// Why a high-depth document refuses the table.
+fn check_precision(lut: Lut, table: [f32]) fails { doctored.refusal.Refused } {
+    for c in 0..3 {
+        let span = lut.domain_max[c] - lut.domain_min[c]
+        if !span.is_finite() || span <= 0.0f32 {
+            fail doctored.refusal.Refused { why: "high-depth LUT requires finite positive domain spans" }
+        }
+    }
+    // Shared tetrahedral interpolation forms endpoint differences in f32.
+    // Leave headroom for those differences and their nested additions;
+    // ordinary HDR LUT values remain far inside this numerical limit.
+    for v in table {
+        if v.abs() > std.f32.MAX / 4.0f32 {
+            fail doctored.refusal.Refused { why: "high-depth LUT values exceed safe interpolation range" }
+        }
+    }
+}
+
+/// One straight RGB triple, lerped from the original by `strength`
+/// (1 = the LUT alone, 0 = the identity). THE Color Lookup entry at every
+/// depth: 8 and 16 bits hand it encoded values in [0, 1], a 32-bit float
+/// document its stored linear values of any sign or magnitude (module
+/// doc, "32 bits"), which `axis` clamps into the table's domain.
+fn apply(lut: Lut, table: [f32], rgb: [f32; 3]) -> [f32; 3] {
+    let node = [lut.axis(0, rgb[0]), lut.axis(1, rgb[1]), lut.axis(2, rgb[2])]
+    let mapped = if lut.three_d != 0 {
+        sample_3d(table, lut.size, node)
+    } else {
+        [
+            sample_1d(table, lut.size, node[0], 0),
+            sample_1d(table, lut.size, node[1], 1),
+            sample_1d(table, lut.size, node[2], 2),
+        ]
+    }
+    // At full strength the answer is the table value itself, not the
+    // lerp below: f32 rounds `mapped − rgb` at `rgb`'s ulp, which is
+    // 1/256 above 32768, so a float document's 40000.0 through a table
+    // value of 0.2715 came back 0.2734375.
+    if lut.strength == 1.0f32 { return mapped }
+    let out = rgb
+    for c in 0..3 { out[c] = rgb[c] + (mapped[c] - rgb[c]) * lut.strength }
+    out
+}
+
+/// Channel `c`'s input value in NODE space, [0, size - 1].
+fn Lut.axis(lut: Lut, c: u64, v: f32) -> f32 {
+    let span = lut.domain_max[c] - lut.domain_min[c]
+    std.f32.clamp((v - lut.domain_min[c]) / span, 0.0f32, 1.0f32) * (lut.size - 1).to_f32()
+}
+
+/// The lower node index and the fraction above it for a node-space
+/// coordinate. The `min(.., n - 2)` is what keeps the top of the domain from
+/// indexing past the end. `n` is always at least 2 — every construction path
+/// (the params parse and the file parse) refuses a smaller size.
+fn split(t: f32, n: u64) -> (u64, f32) {
+    // A negative number and a NaN are 0 as an integer.
+    let i = std.num.min(t.floor().to_u64(), n - 2)
+    (i, std.f32.clamp(t - i.to_f32(), 0.0f32, 1.0f32))
+}
+
+/// Tetrahedral sample of a 3D table at a node-space coordinate — THE 3D
+/// lookup, shared by evaluation at every depth and by the resample to the
+/// storage cap. Photoshop's interpolation (module doc).
+///
+/// With (index, fraction) per axis from `split`, the axes are ordered by
+/// fraction DESCENDING (ties in r, g, b order: the sort is stable) and the
+/// corner walks from (0, 0, 0) to (1, 1, 1) setting one axis at a time in
+/// that order, `c0 → c1 → c2 → c3`:
+/// `out = c0 + fa·(c1 − c0) + fb·(c2 − c1) + fc·(c3 − c2)`, the weights being
+/// the fractions themselves. The master copy is
+/// `icc_lut.Clut.tetrahedral`; this one differs in layout only (red
+/// fastest rather than ICC order, f32 rather than f64, always three outputs).
+fn sample_3d(table: [f32], n: u64, t: [f32; 3]) -> [f32; 3] {
+    let (ir, fr) = split(t[0], n)
+    let (ig, fg) = split(t[1], n)
+    let (ib, fb) = split(t[2], n)
+    let fractions = [fr, fg, fb]
+    let keys = [doctored.float.total_order32(fr), doctored.float.total_order32(fg), doctored.float.total_order32(fb)]
+    let strides: [u64; 3] = [1, n, n * n]
+    let order: [u64; 3] = [0, 1, 2]
+    for pass in [0u64, 1, 0] {
+        if keys[order[pass]] < keys[order[pass + 1]] {
+            let held = order[pass]
+            order[pass] = order[pass + 1]
+            order[pass + 1] = held
+        }
+    }
+    let at = ir + ig * n + ib * n * n
+    let previous = [table[at * 3], table[at * 3 + 1], table[at * 3 + 2]]
+    let out = previous
+    for axis in order {
+        at += strides[axis]
+        let here = [table[at * 3], table[at * 3 + 1], table[at * 3 + 2]]
+        for c in 0..3 { out[c] += fractions[axis] * (here[c] - previous[c]) }
+        previous = here
+    }
+    out
+}
+
+/// Linear sample of channel `c` of a 1D table at a node-space coordinate.
+fn sample_1d(table: [f32], n: u64, t: f32, c: u64) -> f32 {
+    let (i, f) = split(t, n)
+    table[i * 3 + c] * (1.0f32 - f) + table[(i + 1) * 3 + c] * f
+}
+
+/// Resamples a table from `from` nodes per axis to `to`, through the SAME
+/// interpolation the lookup uses. Node index `i` of the result sits at the
+/// same fraction of the domain as `i * (from - 1) / (to - 1)` of the source,
+/// so the domain is carried across untouched.
+pub fn resample(table: [f32], three_d: bool, from: u64, to: u64) -> Vec<f32> {
+    let scale = (from - 1).to_f32() / (to - 1).to_f32()
+    let out: Vec<f32> = Vec.with_capacity(node_count(three_d, to) * 3)
+    if three_d {
+        for b in 0..to {
+            for g in 0..to {
+                for r in 0..to {
+                    let t = [r.to_f32() * scale, g.to_f32() * scale, b.to_f32() * scale]
+                    for v in sample_3d(table, from, t) { out.push(v) }
+                }
+            }
+        }
+    } else {
+        for i in 0..to {
+            let t = i.to_f32() * scale
+            for c in 0..3 { out.push(sample_1d(table, from, t, c)) }
+        }
+    }
+    out
+}
+
+/// One domain corner in its STORED form: quantized to six decimals so a
+/// `-0.1` does not round-trip as `-0.10000000149`, and `None` when that form
+/// is not a number `CubeLut::parse` will read back.
+///
+/// The two ways a corner can fail are the same failure at different scales.
+/// `triple` narrows every stored corner to f32, so anything past f32's range
+/// (`DOMAIN_MAX 3.5e38`) has no stored representation at all; and past about
+/// 1.8e302 the quantizer's own multiply overflows f64, so there is
+/// nothing to write either. Both are refused rather than substituted:
+/// a parser whose contract is "every failure is an `Err`" may not return
+/// success carrying a domain the file never declared — that produced params
+/// the compositor then refused, and the host was left holding an adjustment
+/// layer that did nothing.
+pub fn domain_number(v: f64) -> Option<f64> {
+    let quantized = (v * 1e6).round() / 1e6
+    if quantized.to_f32().is_finite() { .Some(quantized) } else { .None }
+}
+
+/// The table as its stored text: base64 of little-endian f32. `out` is as long as it.
+pub fn stored(table: [f32], mut out: [u8]) {
+    doctored.base64.encode(
+        4 * table.len(),
+        { i => ((table[i / 4].to_bits() >> (8 * (i % 4).to_u32())) & 0xFF).to_u8() },
+        mut out,
+    )
+}
+
+/// The characters of `stored`.
+pub fn stored_len(entries: u64) -> u64 { (4 * entries + 2) / 3 * 4 }
+
+/// The inverse of its bytes, four for each of `table`; false when one is no finite number.
+fn read_stored(bytes: [u8], mut table: [f32]) -> bool {
+    for i in 0..table.len() {
+        let v = std.f32.from_bits(doctored.tiff_directory.u32_of(false, bytes[4 * i..4 * i + 4]))
+        if !v.is_finite() { return false }
+        table[i] = v
+    }
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/adjust_lut.rs`. A `Lut` is a slice of one. 3 is a refusal; a trap answers 0.
+
+@export("drb_lut_precision")
+pub fn export_precision(lut: [Lut], table: [f32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_precision(lut[0], table), refusal)
+}
+
+/// `rgb` is one triple.
+@export("drb_lut_apply")
+pub fn export_apply(lut: [Lut], table: [f32], mut rgb: [f32]) -> i32 {
+    let made = apply(lut[0], table, [rgb[0], rgb[1], rgb[2]])
+    for c in 0..3 { rgb[c] = made[c] }
+    1
+}
+
+@export("drb_lut_stored")
+pub fn export_stored(table: [f32], mut out: [u8]) -> i32 {
+    stored(table, mut out)
+    1
+}
+
+@export("drb_lut_read_stored")
+pub fn export_read_stored(bytes: [u8], mut table: [f32], mut finite: bool) -> i32 {
+    finite = read_stored(bytes, mut table)
+    1
+}

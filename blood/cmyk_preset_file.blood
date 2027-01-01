@@ -1,0 +1,93 @@
+// The records of a Levels and the curves of a Curves preset file with ink channels, ported from `core/src/cmyk_preset_file.rs`, whose module doc has both
+// layouts. What a Levels record is as a stage is `psd_adjustment.blood`'s, and the params' JSON is there.
+namespace doctored.cmyk_preset_file
+
+/// Records (and curves) a CMYK preset uses: the composite and four inks.
+const CMYK_RECORDS: u64 = 5
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// The big-endian u16 at `at` of an `.alv`.
+fn word(bytes: [u8], at: u64) -> u16 fails { doctored.refusal.Refused } {
+    if at + 2 > bytes.len() { fail refused("levels preset is truncated") }
+    doctored.tiff_directory.u16_of(true, bytes[at..at + 2])
+}
+
+/// The composite's record and the four inks'.
+fn levels(bytes: [u8], mut records: [[u16; 5]]) fails { doctored.refusal.Refused } {
+    if word(bytes, 0)? != 2 { fail refused("this Photoshop Levels preset cannot be used: its version is not 2") }
+    for r in 0..CMYK_RECORDS {
+        for f in 0..5 { records[r][f] = word(bytes, 2 + (r * 5 + f) * 2)? }
+    }
+    // The rest of the 29 records must be present, as in a `levl` body.
+    let _ = word(bytes, 2 + (29 * 5 - 1) * 2)?
+    for r in 0..CMYK_RECORDS {
+        let (floor, ceil, gamma) = (records[r][0], records[r][1], records[r][4])
+        if ceil <= floor {
+            fail refused("this Photoshop Levels preset cannot be used: its input ceiling does not exceed its floor")
+        }
+        if gamma < 10 || gamma > 999 {
+            fail refused("this Photoshop Levels preset cannot be used: its gamma is outside 0.10…9.99")
+        }
+    }
+}
+
+/// The curves that are not the identity, on the ink axes: which of the five each is and where its points end, and every
+/// curve's points.
+struct Curves {
+    places: Vec<u64>
+    points: Vec<[f64; 2]>
+}
+
+fn curves(bytes: [u8]) -> Curves fails { doctored.refusal.Refused } {
+    let count = doctored.adjustment_preset_file.curve_count(bytes)?.to_u64()
+    if count < CMYK_RECORDS {
+        fail refused("this curves preset holds $count curves, an RGB preset; a CMYK document needs a CMYK preset of five curves")
+    }
+    let out = Curves { places: [], points: [] }
+    let at: u64 = 4
+    for index in 0..count {
+        let span = doctored.adjustment_preset_file.curve_at(bytes, at)?
+        at = span[1]
+        let points = bytes[span[0]..span[1]]
+        let identity = doctored.adjustment_preset_file.is_identity(points)
+        if index >= CMYK_RECORDS {
+            if !identity { fail refused("curves preset curve ${index + 1} is not identity; a CMYK preset holds five curves") }
+            continue
+        }
+        for p in 0..points.len() / 2 {
+            if points[2 * p] != 0 { fail refused("curves preset curve ${index + 1} has a point outside 0…255") }
+        }
+        if identity { continue }
+        // The point reflection onto the ink axes (module doc): a point is its output and then its input.
+        let n = points.len() / 4
+        for p in 0..n {
+            let from = 4 * (n - 1 - p)
+            out.points.push([(255 - points[from + 3]).to_f64(), (255 - points[from + 1]).to_f64()])
+        }
+        out.places.push(index)
+        out.places.push(out.points.len())
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_preset_file.rs`. 3 is a refusal; a trap answers 0.
+
+/// `records` is five.
+@export("drb_cmyk_preset_levels")
+pub fn export_levels(bytes: [u8], mut records: [[u16; 5]], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try levels(bytes, mut records), refusal)
+}
+
+/// `Curves`' places as the counts and its points as the points.
+@export("drb_cmyk_preset_curves")
+pub fn export_curves(bytes: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = curves(bytes)?
+        let numbers: [f64] = []
+        doctored.source.Source.lists(context, [], made.places, numbers, made.points)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

@@ -179,8 +179,7 @@ pub fn with_alpha(indices: &[u8], transparent: u8) -> Vec<u8> {
 }
 
 pub fn export_refusal(hidden: bool, bit_depth: u8, changed: bool) -> Option<String> {
-    let of = u32::from(hidden) | u32::from(changed) << 1;
-    refusable(|refusal| blood::indexed_export_checked(of, bit_depth.into(), refusal)).err()
+    crate::indexed_export::kept_refusal(hidden, changed, bit_depth.into())
 }
 
 pub fn export_scratch(w: u32, h: u32) -> Result<u64, String> {

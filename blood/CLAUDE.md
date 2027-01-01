@@ -178,11 +178,16 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   when it moves: grep `scripts/` for the file's name.
 - **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
   test runs the live module and the oracle over a folder each and compares the files.
+- **What a sentence quotes may be as long as the file** (a `.cube`'s field): the kernel answers its place and why, and Rust words it, since a
+  sentence made in Blood is held three times on its way out. Of a list the file may not have that long, only the count is kept
+  (`cube_file.MAX_ENTRIES`).
+- **`std.num.parse_f64_bytes` is Rust's `parse::<f64>()`** (60 million spellings, halfway cases among them); **`std.text.lower` is not Rust's
+  `to_lowercase`** (`İ`, a last `Σ`), so a set of names is the host's, asked as a file whose spans are found while new (`zip_store.asked`).
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a) and `suite_blood_10.rs` (4.16). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a) and `suite_blood_10.rs` (4.16, 4.17b). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

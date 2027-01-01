@@ -464,12 +464,6 @@ pub fn export_set_row_count(mut table: [u8], at: u64, count: u64, large: bool) -
     1
 }
 
-@export("drb_psd_plane_worst_case")
-pub fn export_plane_worst_case(row_bytes: u64, height: u64, large: bool, mut out: u64) -> i32 {
-    out = plane_worst_case(row_bytes, height, large)
-    1
-}
-
 @export("drb_psd_record_len")
 pub fn export_record_len(
     head: [RecordHead],
@@ -537,15 +531,6 @@ pub fn export_folder_section(divider: u32, blend: [u8], mut body: [u8], mut foun
         for i in 0..16 { body[i] = made[i] }
     }
     1
-}
-
-@export("drb_psd_resource")
-pub fn export_resource(id: u16, name: [u8], len: u64, fields: u64) -> i32 needs { doctored.source.Source } {
-    let made = doctored.native_stream.Fields.new()
-    let out: Vec<u8> = []
-    own_resource(mut out, mut made, id, name, len)
-    made.raw(out)
-    made.handed(fields)
 }
 
 /// `resolution` is two, and `light` two or none.

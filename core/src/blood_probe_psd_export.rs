@@ -32,14 +32,6 @@ pub fn encode_plane(samples: &[u8], row_bytes: u32, height: u32, large: bool) ->
     encode::encode_plane(samples, row_bytes, height, large)
 }
 
-pub fn plane_worst_case(row_bytes: u64, height: u64, large: bool) -> u64 {
-    encode::plane_worst_case(row_bytes, height, large)
-}
-
-pub fn resource_named(id: u16, name: &str, body: &[u8]) -> Vec<u8> {
-    encode::resource_named(id, name, body)
-}
-
 pub fn image_resources(
     icc: &[u8],
     resolution: Resolution,

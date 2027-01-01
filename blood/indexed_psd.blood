@@ -1,0 +1,243 @@
+// An Indexed Color PSD or PSB (colour mode 2) around its one plane, ported from `core/src/indexed_psd.rs`, whose module doc has the file, what
+// an open takes of it and what an export writes; `bitmap_psd.blood` is the template. The documents, the profiles, the packed
+// rows, the shared image resources and the file itself are the host's.
+namespace doctored.indexed_psd
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// ---------------------------------------------------------------- import --
+
+/// Why an Indexed Color file cannot open, before its table or rows are
+/// read: the depth, the channel count, the side limit and the composite's
+/// compression.
+fn admission(h: doctored.psd_container.Head, composite: [u8]) fails { doctored.refusal.Refused } {
+    if h.depth != 8 { fail refused("an Indexed Color PSD stores 8 bits a pixel; this file declares ${h.depth}") }
+    if h.channels == 0 { fail refused("an Indexed Color PSD stores at least one channel; this file declares none") }
+    doctored.psd_container.check_side(h)?
+    doctored.bitmap_psd.check_compression(
+        composite,
+        "an Indexed Color PSD's composite is Raw or RLE; this file's uses ZIP",
+    )?
+}
+
+/// The stored plane's indices are all of the `colors` in use.
+fn check_indices(indices: [u8], colors: u64) fails { doctored.refusal.Refused } {
+    if std.slice.any(indices, { i => i.to_u64() >= colors }) { fail refused("an index is outside the palette") }
+}
+
+fn u32_at(bytes: [u8], at: u64) -> Option<u64> {
+    if at + 4 > bytes.len() { return .None }
+    .Some(doctored.tiff_directory.u32_of(true, bytes[at..at + 4]).to_u64())
+}
+
+/// Where the first layer record's Pascal name is, when the layer information holds
+/// a record: a bounded walk of Adobe's fixed record fields to the name and
+/// nothing further (the full record walk is `psd_group_records.blood`'s, which an
+/// open of the composite does not run). Every length is 32 bits or fewer, so no sum wraps.
+fn first_record_name(info: [u8], large: bool) -> Option<[u64; 2]> {
+    if info.len() < 20 || (info[0] == 0 && info[1] == 0) { return .None }
+    // The count, then the bounds (16 bytes) and the channel count.
+    let channels = doctored.tiff_directory.u16_of(true, info[18..20]).to_u64()
+    // The blend signature and key, opacity, clipping, flags and filler.
+    let at = channels * (if large { 10 } else { 6 }) + 20 + 12
+    let extra_len = u32_at(info, at)?
+    let start = at + 4
+    if start + extra_len > info.len() { return .None }
+    let extra = info[start..start + extra_len]
+    let cursor = u32_at(extra, 0)? + 4
+    cursor += u32_at(extra, cursor)? + 4
+    if cursor >= extra.len() { return .None }
+    let end = cursor + 1 + extra[cursor].to_u64()
+    if end > extra.len() { return .None }
+    .Some([start + cursor + 1, start + end])
+}
+
+/// How many records the layer information counts, whose sign says something else.
+fn layer_count(info: [u8]) -> u32 {
+    if info.len() < 2 { return 0 }
+    let count = doctored.tiff_directory.u16_of(true, info[0..2]).to_u32()
+    if count >= 0x8000 { 0x1_0000 - count } else { count }
+}
+
+/// What a report says whatever the file holds: the layered choice's refusal (an Indexed Color document holds one layer), its note, the
+/// composite's note and the one limitation.
+fn import_words() -> [str; 4] {
+    [
+        "An Indexed Color file opens from its stored composite: an Indexed Color document holds one layer.",
+        "An Indexed Color file holds one 8-bit index plane; its stored composite is the image.",
+        "Opens the file's saved index plane as an Indexed Color document: its palette, transparent index and every index.",
+        "An Indexed Color PSD or PSB opens as an Indexed Color document from its saved composite, with its palette, transparent index, resolution, colour samplers and an RGB profile from resource 1039 (else sRGB); its metadata is not read.",
+    ]
+}
+
+/// What the open does not keep of a file with so many channels.
+fn import_losses(channels: u32) -> Vec<str> {
+    let out: Vec<str> = []
+    for channel in 2..channels + 1 {
+        out.push("Saved channel $channel is not retained: an Indexed Color document holds its index plane only.")
+    }
+    out
+}
+
+// ---------------------------------------------------------------- export --
+
+fn export_losses(facts: u32, channels: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if channels != 0 {
+        out.push("$channels saved channels are not written; an Indexed Color PSD stores the index plane only.")
+    }
+    if facts & doctored.bitmap_psd.GUIDES != 0 { out.push(doctored.bitmap_psd.GUIDES_LOSS.clone()) }
+    if facts & doctored.bitmap_psd.METADATA != 0 { out.push(doctored.bitmap_psd.METADATA_LOSS.clone()) }
+    if facts & doctored.bitmap_psd.LOCKS != 0 { out.push("The layer's locks and colour label are not written.") }
+    if facts & doctored.bitmap_psd.SAMPLE_SIZES != 0 { out.push(doctored.bitmap_psd.SAMPLE_SIZE_LOSS.clone()) }
+    // The layer is not named "Index": the file carries no layer record (module doc).
+    if facts & doctored.bitmap_psd.NAMED != 0 {
+        out.push("The layer's name is not written: an Indexed Color PSD holds no layer record, as Photoshop writes it.")
+    }
+    out
+}
+
+fn export_observations(facts: u32) -> Vec<str> {
+    if facts & doctored.bitmap_psd.LAYERS == 0 { return [] }
+    ["An Indexed Color document's one layer is its composite, so Layers writes the same Indexed Color file as Flattened."]
+}
+
+const EXPORT_LIMITATION: str = "An Indexed Color PSD or PSB stores the palette, the transparent index, the 8-bit index plane, the profile, the resolution and the colour samplers; it holds one layer and no metadata."
+
+/// Resources 1046 and 1047 of a palette of `colors` entries.
+fn table_resources(colors: u64, transparent: Option<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    doctored.psd_export_encode.push_resource(mut out, 1046, doctored.indexed_psd_records.count_body(colors))
+    doctored.psd_export_encode.push_resource(mut out, 1047, doctored.indexed_psd_records.transparent_body(transparent))
+    out
+}
+
+/// The largest file the export can write, and its working memory: the file's worst case, the planes the
+/// encoder takes, `indexed_export.EXPORT_BYTES_PER_PIXEL` each, and bookkeeping. `resources` is the length of the image resources but for the table's two.
+fn figures(size: [u32; 2], large: bool, resources: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let plane = doctored.psd_export_encode.plane_worst_case(size[0].to_u64(), size[1].to_u64(), large)
+    // The header, the table and its
+    // length, the resources, the empty layer section and the composite's
+    // worst case.
+    let worst = (26 + 4 + doctored.indexed_psd_records.COLOR_MODE_DATA_BYTES + 4)
+        .saturating_add(resources + table_resources(0, .None).len())
+        .saturating_add(doctored.psd_export_file.field(large))
+        .saturating_add(plane)
+    let pixels = doctored.precision_image.pixel_count(size[0], size[1])?
+    [
+        worst,
+        worst.saturating_add(pixels * doctored.indexed_export.EXPORT_BYTES_PER_PIXEL).saturating_add(doctored.precision_image.BOOKKEEPING_BYTES),
+    ]
+}
+
+/// The file up to its plane. The host's own buffer is the image resources.
+fn opening(
+    size: [u32; 2],
+    large: bool,
+    resources: u64,
+    palette: [[u8; 3]],
+    transparent: Option<u8>,
+) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.psd_export_file.header(size, large, 1, 8, 2)
+    let table: Vec<u8> = Vec.filled(doctored.indexed_psd_records.COLOR_MODE_DATA_BYTES, 0)
+    doctored.indexed_psd_records.color_mode_data(palette, mut table)
+    out.push_u32_be(table.len().to_u32())
+    out.push_bytes(table)
+    doctored.bitmap_psd.opened(move out, large, resources, table_resources(palette.len(), transparent))?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_psd.rs`. A `head` is a slice of one, a `size` a width and a height; a transparent index is −1 for none. 3 is a
+// refusal; a trap answers 0.
+
+@export("drb_indexed_psd_admission")
+pub fn export_admission(head: [doctored.psd_container.Head], composite: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try admission(head[0], composite), refusal)
+}
+
+/// The rows of a file that is admitted and whose table is one: the report's twin of the decode.
+@export("drb_indexed_psd_frames")
+pub fn export_frames(head: [doctored.psd_container.Head], composite: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let width = head[0].width.to_u64()
+    doctored.refusal.checked(try doctored.psd_container.composite_checked(composite, head[0], width), refusal)
+}
+
+@export("drb_indexed_psd_check_indices")
+pub fn export_check_indices(indices: [u8], colors: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_indices(indices, colors), refusal)
+}
+
+/// `info` is a layer information: `count` is its records, and `name` where the first one's is when `found` is 1.
+@export("drb_indexed_psd_layers")
+pub fn export_layers(info: [u8], large: bool, mut count: u32, mut name: [u64], mut found: u32) -> i32 {
+    count = layer_count(info)
+    let place = first_record_name(info, large)
+    found = if place.is_some() { 1 } else { 0 }
+    if place is .Some(held) {
+        name[0] = held[0]
+        name[1] = held[1]
+    }
+    1
+}
+
+/// `contexts` take the report's own words and the losses.
+@export("drb_indexed_psd_import_words")
+pub fn export_import_words(channels: u32, contexts: [u64]) -> i32 needs { doctored.source.Source } {
+    let _ = doctored.refusal.texts_handed(contexts[0], import_words())
+    doctored.refusal.texts_handed(contexts[1], import_losses(channels))
+}
+
+@export("drb_indexed_psd_export_refusal")
+pub fn export_export_refusal(kind: u32, size: [u32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    let tiff = "An Indexed Color document writes an 8-bit Indexed PSD or PSB; a TIFF with layers cannot hold it. Save a Copy writes its palette TIFF."
+    doctored.refusal.checked(try doctored.bitmap_psd.export_refusal(kind, [size[0], size[1]], tiff), refusal)
+}
+
+/// `channels` are the document's saved ones. `contexts` take the limitation, the losses and the observations.
+@export("drb_indexed_psd_export_words")
+pub fn export_export_words(facts: u32, channels: u64, contexts: [u64]) -> i32 needs { doctored.source.Source } {
+    let _ = doctored.refusal.texts_handed(contexts[0], [EXPORT_LIMITATION])
+    let _ = doctored.refusal.texts_handed(contexts[1], export_losses(facts, channels))
+    doctored.refusal.texts_handed(contexts[2], export_observations(facts))
+}
+
+/// `out` is the worst case and the plan.
+@export("drb_indexed_psd_figures")
+pub fn export_figures(
+    size: [u32],
+    large: bool,
+    resources: u64,
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = figures([size[0], size[1]], large, resources)?
+        out[0] = made[0]
+        out[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_indexed_psd_opening")
+pub fn export_opening(
+    size: [u32],
+    large: bool,
+    resources: u64,
+    palette: [[u8; 3]],
+    transparent: i32,
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let index: Option<u8> = if transparent < 0 { .None } else { .Some(transparent.to_u8()) }
+    doctored.psd_export_encode.laid(
+        try opening([size[0], size[1]], large, resources, palette, index),
+        fields,
+        refusal,
+    )
+}
