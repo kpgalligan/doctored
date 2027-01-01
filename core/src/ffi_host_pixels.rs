@@ -48,7 +48,7 @@ unsafe fn intake<T>(
         return Err("host layout name exceeds its limit".into());
     }
     let layout = HostLayout::parse(name)?;
-    if layout.depth != depth {
+    if layout.depth() != depth {
         return Err("host layout does not match the requested document depth".into());
     }
     let plan = HostPixelPlan::new(

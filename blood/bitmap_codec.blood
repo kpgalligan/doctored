@@ -7,7 +7,7 @@ namespace doctored.bitmap_codec
 const METRES_PER_INCH: f64 = 0.0254
 
 /// Rows of `width` pixels, packed (`bitmap_method::stride`).
-fn stride(width: u32) -> u64 { (width.to_u64() + 7) / 8 }
+pub fn stride(width: u32) -> u64 { (width.to_u64() + 7) / 8 }
 
 /// A BMP's stored row: padded to four bytes.
 fn padded(width: u32) -> u64 { (width.to_u64() + 31) / 32 * 4 }

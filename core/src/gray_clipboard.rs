@@ -59,15 +59,18 @@
 //! to 16 bits under its own tone map first, with the Gray ICC verbatim.
 //! [`GrayClipboardPayload::from_gray_tiff`] reads such a TIFF from another
 //! app (any gray TIFF `gray_io::gray_source` answers for) back as a payload.
+//!
+//! The stream's own header, the pasteboard TIFF's samples and the charges are Blood's (`blood/gray_clipboard.blood`).
 
 use std::io::Cursor;
 use std::sync::Arc;
 
 use serde_json::Value;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cmyk_clipboard_codec::AnyClipboardPayload;
 use crate::dr_image::Format;
-use crate::drdc::MAX_DRDC_BLOB_LEN;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_io::GraySource;
 use crate::gray_working::GrayWorkingSpace;
@@ -76,23 +79,48 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
 use crate::metadata_write::EncodeSidecar;
 use crate::precision_clipboard::{ClipboardPayload, PasteProfile, PasteRequest};
-use crate::precision_clipboard_codec::{payload_bytes, MAGIC};
+use crate::precision_clipboard_codec::{payload_bytes, UNREAD_DEPTH};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{
-    admit, pixel_count, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
+    admit, filled, pixel_count, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };
 
 /// The Gray payload's version.
 pub(crate) const VERSION_GRAY: u32 = 5;
-/// The inner stream's version.
-const VERSION_INNER: u32 = 3;
 /// Magic, version, depth byte and ICC length word.
 const HEADER: usize = 13;
 
 /// The refusal of Don't Convert across colour modes (module doc).
 pub(crate) const CROSS_MODE_PRESERVE: &str = "Don't Convert keeps numbers within one colour mode; pixels pasted between Grayscale and another mode are always converted";
 
-const OVERFLOW: &str = "clipboard size overflow";
+/// What `held` samples of `per` bytes are charged with a pipeline's `tables` and bookkeeping (`conversion` in
+/// `blood/gray_clipboard.blood`).
+pub(crate) fn conversion_scratch(held: u64, per: u64, tables: u64) -> Result<u64, String> {
+    let mut out = 0;
+    refusable(|refusal| blood::clip_conversion(held, per, tables, &mut out, refusal))?;
+    Ok(out)
+}
+
+/// `other` with a converted payload's `held` bytes, `times` over.
+pub(crate) fn holding(other: u64, held: u64, times: u64) -> Result<u64, String> {
+    let mut out = 0;
+    refusable(|refusal| blood::clip_holding(other, held, times, &mut out, refusal))?;
+    Ok(out)
+}
+
+/// The insertion and the host's display preparation of a converted paste's result into `doc`, admitted with `held` (module doc, "Memory"),
+/// charged as a CMYK paste charges them.
+pub(crate) fn admit_insertion(
+    doc: &PrecisionDocument,
+    held: u64,
+    limit: u64,
+) -> Result<(), String> {
+    let (w, h) = doc.dimensions();
+    let margin = crate::doc_paste_layers::LAYER_PASTE_MARGIN_PER_PIXEL;
+    let (pixels, mut insertion) = (pixel_count(w, h)? as u64, 0);
+    refusable(|refusal| blood::clip_insertion(pixels, margin, &mut insertion, refusal))?;
+    admit(doc.retained_bytes(), insertion, held, limit)
+}
 
 /// One Gray clipboard window (module doc).
 #[derive(Clone)]
@@ -128,19 +156,15 @@ impl GrayClipboardPayload {
     /// The RZCB v5 stream (module doc).
     pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
         let icc = self.policy.bytes();
-        let icc_len = u32::try_from(icc.len()).map_err(|_| "clipboard profile is too large")?;
-        let mut header: Vec<u8> = reserved_vec(HEADER + icc.len())?;
-        header.extend_from_slice(MAGIC);
-        header.extend_from_slice(&VERSION_GRAY.to_le_bytes());
-        header.push(self.policy.depth().bits() as u8);
-        header.extend_from_slice(&icc_len.to_le_bytes());
-        header.extend_from_slice(icc);
+        let mut header = [0; HEADER];
+        let depth = self.policy.depth().bits();
+        refusable(|refusal| blood::gray_clip_head_bytes(depth, icc.len(), &mut header, refusal))?;
         // The inner stream is the bulk: prefix it in place rather than copy
         // it into a second buffer.
         let mut out = self.rgb.encode()?;
-        out.try_reserve_exact(header.len())
+        out.try_reserve_exact(header.len() + icc.len())
             .map_err(|_| "clipboard payload size overflow")?;
-        out.splice(0..0, header);
+        out.splice(0..0, header.iter().chain(icc.iter()).copied());
         Ok(out)
     }
 
@@ -149,39 +173,16 @@ impl GrayClipboardPayload {
     /// admits.
     pub(crate) fn decode(bytes: &[u8], limit: u64, other: u64) -> Result<Self, String> {
         admit(0, BOOKKEEPING_BYTES, other, limit)?;
-        if bytes.len() < HEADER || bytes[..4] != MAGIC[..] {
-            return Err("clipboard payload is not an RZCB stream".into());
-        }
-        let word = |at: usize| {
-            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
-        };
-        let version = word(4);
-        if version != VERSION_GRAY {
-            return Err(format!(
-                "clipboard payload version {version} is not a Grayscale payload (Grayscale payloads are version {VERSION_GRAY})"
-            ));
-        }
-        let bits = bytes[8];
-        let depth = GrayDepth::from_bits(u32::from(bits))
-            .ok_or_else(|| format!("clipboard payload Gray depth {bits} is not 8, 16 or 32"))?;
-        let icc_len = word(9) as usize;
-        if icc_len == 0 || icc_len > MAX_DRDC_BLOB_LEN as usize {
-            return Err("clipboard payload Gray profile length is out of range".into());
-        }
-        let inner_at = HEADER
-            .checked_add(icc_len)
-            .filter(|end| *end <= bytes.len())
-            .ok_or("clipboard payload is shorter than its Gray profile")?;
+        let (mut bits, mut inner_at) = (0, 0);
+        refusable(|refusal| blood::gray_clip_head(bytes, &mut bits, &mut inner_at, refusal))?;
+        let depth = GrayDepth::from_bits(bits).ok_or(UNREAD_DEPTH)?;
+        let icc_len = inner_at - HEADER;
         // ICC parsers can materialize sampled curves; 64 times the encoded
         // bytes bounds their parsed state (`ffi_precision_input`'s rule).
         admit(0, BOOKKEEPING_BYTES + icc_len as u64 * 64, other, limit)?;
         let policy = GrayPolicy::new(&bytes[HEADER..inner_at], depth)?;
         let inner = &bytes[inner_at..];
-        let inner_version = (inner.len() >= 8 && inner[..4] == MAGIC[..])
-            .then(|| u32::from_le_bytes([inner[4], inner[5], inner[6], inner[7]]));
-        if inner_version != Some(VERSION_INNER) {
-            return Err("a Grayscale clipboard payload must hold one RZCB version 3 stream".into());
-        }
+        refusable(|refusal| blood::gray_clip_inner(inner, refusal))?;
         let rgb = ClipboardPayload::decode(inner, limit, other)?;
         Self::new(rgb, Arc::new(policy))
     }
@@ -203,10 +204,7 @@ impl GrayClipboardPayload {
     pub(crate) fn gray_tiff(&self, limit: u64, other: u64) -> Result<Vec<u8>, String> {
         let (w, h) = self.rgb.dimensions();
         let count = pixel_count(w, h)?;
-        let scratch = (count as u64)
-            .checked_mul(8)
-            .and_then(|n| n.checked_add(BOOKKEEPING_BYTES))
-            .ok_or(OVERFLOW)?;
+        let scratch = conversion_scratch(count as u64, 8, 0)?;
         admit(0, scratch, other, limit)?;
         let own = self.rgb.image().profile().clone();
         let staged = self.rgb.converted_with_context(
@@ -214,7 +212,7 @@ impl GrayClipboardPayload {
             &own,
             PasteProfile::Convert,
             limit,
-            other.checked_add(scratch).ok_or(OVERFLOW)?,
+            holding(other, scratch, 1)?,
             JobContext::NONE,
         )?;
         let source = staged.as_ref().unwrap_or(&self.rgb);
@@ -224,7 +222,11 @@ impl GrayClipboardPayload {
                 .runs_rgba16()
                 .ok_or("the Grayscale clipboard payload has no 16-bit samples")
         };
-        let alpha = runs()?.flatten().any(|p| p[3] < u16::MAX);
+        let alpha = runs()?.any(|run| {
+            let mut translucent = false;
+            blood::gray_clip_translucent(run, &mut translucent);
+            translucent
+        });
         let channels = if alpha { 2 } else { 1 };
         let side = EncodeSidecar {
             icc: Some(self.policy.bytes()),
@@ -232,13 +234,11 @@ impl GrayClipboardPayload {
             ..EncodeSidecar::NONE
         };
         if self.policy.depth() == GrayDepth::Eight {
-            let byte = |v: u16| ((u32::from(v) + 128) / 257) as u8;
-            let mut samples: Vec<u8> = reserved_vec(count * channels)?;
-            for pixel in runs()?.flatten() {
-                samples.push(byte(pixel[0]));
-                if alpha {
-                    samples.push(byte(pixel[3]));
-                }
+            let (mut samples, mut at) = (filled(count * channels, 0u8)?, 0);
+            for run in runs()? {
+                let len = run.len() * channels;
+                blood::gray_clip_samples8(run, alpha, &mut samples[at..at + len]);
+                at += len;
             }
             crate::gray_encode::encode_gray8(
                 &samples,
@@ -250,12 +250,11 @@ impl GrayClipboardPayload {
                 JobContext::NONE,
             )
         } else {
-            let mut samples: Vec<u16> = reserved_vec(count * channels)?;
-            for pixel in runs()?.flatten() {
-                samples.push(pixel[0]);
-                if alpha {
-                    samples.push(pixel[3]);
-                }
+            let (mut samples, mut at) = (filled(count * channels, 0u16)?, 0);
+            for run in runs()? {
+                let len = run.len() * channels;
+                blood::gray_samples16(run.as_flattened(), alpha, &mut samples[at..at + len]);
+                at += len;
             }
             crate::gray_encode::encode_gray16(
                 &samples,
@@ -314,12 +313,9 @@ impl GrayClipboardPayload {
                 "the clipboard image's sample count differs from its dimensions".to_string(),
             );
         }
-        let mut pixels: Vec<[u16; 4]> = reserved_vec(count)?;
-        for sample in decoded.samples.chunks_exact(channels) {
-            let gray = sample[0];
-            let alpha = if channels == 2 { sample[1] } else { u16::MAX };
-            pixels.push([gray, gray, gray, alpha]);
-        }
+        let mut pixels = filled(count, [0u16; 4])?;
+        // One row of every sample, as it lies.
+        blood::gray_row(&decoded.samples, channels, &[count, 1], 1, 0, &mut pixels);
         drop(decoded);
         let image = PrecisionImage::from_rgba16_decoded(w, h, pixels, policy.twin().clone(), None)?;
         let rgb = ClipboardPayload {
@@ -360,14 +356,14 @@ impl ClipboardPayload {
             job.range(0.0, 0.3),
         )?;
         let source = staged.as_ref().unwrap_or(self);
-        let held = other
-            .checked_add(staged.as_ref().map_or(0, ClipboardPayload::payload_bytes))
-            .ok_or(OVERFLOW)?;
+        let held = holding(
+            other,
+            staged.as_ref().map_or(0, ClipboardPayload::payload_bytes),
+            1,
+        )?;
         let (w, h) = self.dimensions();
-        let scratch = payload_bytes(w, h, storage, self.coverage.is_some())
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(BOOKKEEPING_BYTES))
-            .ok_or(OVERFLOW)?;
+        let window = payload_bytes(w, h, storage, self.coverage.is_some());
+        let scratch = conversion_scratch(window, 2, 0)?;
         admit(0, scratch, held, limit)?;
         job.reserve(scratch)?;
         let image = crate::gray_convert::gray_image(
@@ -438,21 +434,12 @@ pub(crate) fn paste(
                     other,
                     JobContext::NONE,
                 )?;
-                let held = other.checked_add(rgb.payload_bytes()).ok_or(OVERFLOW)?;
+                let held = holding(other, rgb.payload_bytes(), 1)?;
                 rgb.converted_to_gray(policy, limit, held, JobContext::NONE)?
             }
         };
-        let held = other
-            .checked_add(2 * converted.payload_bytes())
-            .ok_or(OVERFLOW)?;
-        // The insertion and the host's display preparation of the result,
-        // charged as a CMYK paste charges them (module doc, "Memory").
-        let (w, h) = doc.dimensions();
-        let insertion = (pixel_count(w, h)? as u64)
-            .checked_mul(crate::doc_paste_layers::LAYER_PASTE_MARGIN_PER_PIXEL)
-            .and_then(|n| n.checked_add(4 * BOOKKEEPING_BYTES))
-            .ok_or(OVERFLOW)?;
-        admit(doc.retained_bytes(), insertion, held, limit)?;
+        let held = holding(other, converted.payload_bytes(), 2)?;
+        admit_insertion(doc, held, limit)?;
         return doc.clipboard_paste(&converted, request, limit, held, control);
     }
     let AnyClipboardPayload::Gray(gray) = payload else {
@@ -477,8 +464,6 @@ pub(crate) fn paste(
         other,
         job.range(0.0, 0.6),
     )?;
-    let held = other
-        .checked_add(2 * converted.payload_bytes())
-        .ok_or(OVERFLOW)?;
+    let held = holding(other, converted.payload_bytes(), 2)?;
     doc.cmyk_clipboard_paste(&converted, request, limit, held, job.range(0.6, 1.0))
 }

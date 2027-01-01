@@ -42,16 +42,20 @@ use crate::doc_transform::SourceMap;
 use crate::drdc::LayerRecord;
 use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
+use crate::float_io::Stored as FloatStored;
 use crate::focus_stack::Radii;
 use crate::generated_native::{EntryRecord as VariationEntry, Offered, Picture};
 use crate::gradient_field::FieldStop;
 use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
 use crate::hdr_toning::Statistics;
+use crate::host_pixels::{HostLayout, HostPixelPlan};
 use crate::icc_lut::{Facts as ProfileFacts, StageRecord, TableRecord};
 use crate::icc_transform::{CurveRecord, ModelRecord};
+use crate::indexed_io::FileFacts as IndexedFacts;
 use crate::job_control::JobContext;
 use crate::json_value::Held;
+use crate::lab_tiff_read::FileFacts as LabFacts;
 use crate::landmark_region::{LoopRecord, RegionRecord};
 use crate::lens_db::Met;
 use crate::lens_interp::Between;
@@ -1906,7 +1910,8 @@ exports! {
 
     // `blood/indexed_act.blood` and `blood/indexed_psd_records.blood`. A resource's body is empty for none.
     fn act_parse = drb_act_parse(
-        slice bytes: u8, edit colors: [u8; 3], out count: u16, out transparent: i32);
+        slice bytes: u8, edit colors: [u8; 3], out count: u16, out transparent: i32, val refusal: u64);
+    fn act_file_checked = drb_act_file_checked(slice path: u8, val length: u64, val refusal: u64);
     fn act_encode = drb_act_encode(slice colors: [u8; 3], val transparent: i32, edit out: u8);
     fn indexed_read_table = drb_indexed_read_table(
         slice mode_data: u8, slice count: u8, slice transparent: u8, edit palette: [u8; 3],
@@ -1924,20 +1929,31 @@ exports! {
     fn duotone_uncovered = drb_duotone_uncovered(
         slice points: [f64; 2], slice m: f64, val k: f64, out out: f64);
     fn duotone_mix = drb_duotone_mix(slice primaries: [f64; 3], slice decoded: f64, edit out: f64);
-    fn ado_head = drb_ado_head(slice bytes: u8, out version: u16, out count: u16);
+    fn ado_head = drb_ado_head(slice bytes: u8, out count: u16, val refusal: u64);
     fn ado_ink_colour = drb_ado_ink_colour(
-        slice bytes: u8, val i: usize, edit lab: f64, edit srgb: f32, out space: u16);
+        slice bytes: u8, val i: usize, slice what: u8, edit lab: f64, edit srgb: f32, val refusal: u64);
     fn ado_ink_name = drb_ado_ink_name(
-        slice bytes: u8, val i: usize, out start: usize, out length: usize);
+        slice bytes: u8, val i: usize, out start: usize, out length: usize, val refusal: u64);
     fn ado_ink_curve = drb_ado_ink_curve(
-        slice bytes: u8, val i: usize, edit curve: f64, out slot: usize, out raw: i16);
+        slice bytes: u8, val i: usize, edit curve: f64, val refusal: u64);
     fn ado_overprint = drb_ado_overprint(
-        slice bytes: u8, val j: usize, slice default: f64, edit lab: f64, edit srgb: f32,
-        out space: u16);
+        slice bytes: u8, val j: usize, slice default: f64, slice what: u8, edit lab: f64, edit srgb: f32,
+        val refusal: u64);
     fn ado_as_written = drb_ado_as_written(slice lab: f64, edit out: f64);
     fn ado_write = drb_ado_write(
         slice labs: [f64; 3], slice curves: [f64; 13], slice names: u8, slice ends: usize,
         slice overprints: [f64; 3], edit out: u8);
+
+    // `blood/duotone_files.blood`. A resource's body is known by its length.
+    fn duotone_container = drb_duotone_container(val tiff: bool, val color: u32, val refusal: u64);
+    fn duotone_file_size = drb_duotone_file_size(
+        slice file: u8, val mode_data: usize, slice bodies: usize, out total: usize, out appended: usize,
+        val refusal: u64);
+    fn duotone_file = drb_duotone_file(
+        slice file: u8, slice mode_data: u8, val appended: usize, edit out: u8, out carried: usize,
+        val refusal: u64);
+    fn duotone_resource = drb_duotone_resource(val id: u16, slice body: u8, edit out: u8, out at: usize);
+    fn ado_file_checked = drb_ado_file_checked(slice path: u8, val length: u64, val refusal: u64);
 
     // `blood/display_encoding.blood`, with `blood/doc_retouch.blood`'s two curves. A context answers a document's curves
     // on 0…1 (`blood_host::Transfer`); a rule is a slice of one.
@@ -3601,7 +3617,6 @@ exports! {
         slice samples: u16, val channels: u8, slice table: u16, edit out: [u16; 4], val job: u64);
     fn clipboard_payload_bytes = drb_clipboard_payload_bytes(
         val width: u32, val height: u32, val bytes_per_pixel: u64, val coverage: bool, out out: u64);
-    fn clipboard_resolution = drb_clipboard_resolution(val x: f32, val y: f32, val refusal: u64);
     fn clipboard_head = drb_clipboard_head(slice bytes: u8, edit out: ClipboardHead, val refusal: u64);
     fn clipboard_head_bytes = drb_clipboard_head_bytes(
         slice of: ClipboardHead, val profile: usize, val section: usize, edit out: u8, val refusal: u64);
@@ -3612,6 +3627,138 @@ exports! {
         slice raw: u8, val byte_origin: bool, edit out: [u16; 4], val refusal: u64);
     fn clipboard_floats = drb_clipboard_floats(slice raw: u8, edit out: [f32; 4], val refusal: u64);
     fn clipboard_float_bytes = drb_clipboard_float_bytes(slice run: [f32; 4], edit out: u8);
+
+    // The colour modes' clipboard streams and what their conversions are charged: `blood/cmyk_clipboard_codec.blood`,
+    // `blood/gray_clipboard.blood`, `blood/lab_clipboard.blood` and `blood/indexed_clipboard.blood`.
+    fn clip_version = drb_clip_version(slice bytes: u8, out version: u32, out found: bool);
+    fn cmyk_clip_head = drb_cmyk_clip_head(
+        slice bytes: u8, edit out: ClipboardHead, out depth: u32, val refusal: u64);
+    fn cmyk_clip_head_bytes = drb_cmyk_clip_head_bytes(
+        slice of: ClipboardHead, val profile: usize, val section: usize, val depth: u32, edit out: u8,
+        val refusal: u64);
+    fn cmyk_clip_samples = drb_cmyk_clip_samples(slice raw: u8, edit row: [u16; 5]);
+    fn cmyk_clip_trimmed = drb_cmyk_clip_trimmed(
+        slice offset: i32, slice window: u32, val coverage: bool, val profile: usize, edit place: i32,
+        out retained: u64, val refusal: u64);
+    fn gray_clip_head = drb_gray_clip_head(
+        slice bytes: u8, out depth: u32, out inner_at: usize, val refusal: u64);
+    fn gray_clip_inner = drb_gray_clip_inner(slice inner: u8, val refusal: u64);
+    fn gray_clip_head_bytes = drb_gray_clip_head_bytes(
+        val depth: u32, val profile: usize, edit out: u8, val refusal: u64);
+    fn gray_clip_translucent = drb_gray_clip_translucent(slice run: [u16; 4], out out: bool);
+    fn gray_clip_samples8 = drb_gray_clip_samples8(slice run: [u16; 4], val alpha: bool, edit out: u8);
+    fn clip_conversion = drb_clip_conversion(
+        val held: u64, val per: u64, val tables: u64, out out: u64, val refusal: u64);
+    fn clip_insertion = drb_clip_insertion(val pixels: u64, val margin: u64, out out: u64, val refusal: u64);
+    fn clip_holding = drb_clip_holding(
+        val other: u64, val held: u64, val times: u64, out out: u64, val refusal: u64);
+    fn lab_clip_head = drb_lab_clip_head(slice bytes: u8, slice twin: u8, out depth: u32, val refusal: u64);
+    fn lab_clip_checked = drb_lab_clip_checked(val of: u32, val refusal: u64);
+    fn lab_clip_head_bytes = drb_lab_clip_head_bytes(val depth: u32, edit out: u8);
+    fn indexed_paste_scratch = drb_indexed_paste_scratch(
+        val rgb: bool, val rgb_term: u64, val payload: u64, val canvas: u64, val reindex: u64, out out: u64);
+
+    // The colour modes' flat files: `blood/flat_open.blood`, `blood/indexed_io.blood`, `blood/indexed_tiff.blood`,
+    // `blood/indexed_encode.blood`, `blood/indexed_export.blood`, `blood/bitmap_io.blood`, `blood/lab_tiff_read.blood`,
+    // `blood/cmyk_{source,tiff_read,jpeg,io}.blood`. A `path` names the file in a refusal; facts are a slice of one.
+    fn flat_kind = drb_flat_kind(slice bytes: u8, out out: u32);
+    fn flat_decoding_bytes = drb_flat_decoding_bytes(
+        val width: u32, val height: u32, val per_pixel: u64, out out: u64);
+    fn indexed_open_scratch = drb_indexed_open_scratch(
+        val width: u32, val height: u32, val encoded: u64, out out: u64, val refusal: u64);
+    fn indexed_png_facts = drb_indexed_png_facts(
+        slice head: u8, edit palette: [u8; 3], edit out: IndexedFacts, out found: bool);
+    fn indexed_gif_facts = drb_indexed_gif_facts(
+        slice bytes: u8, edit palette: [u8; 3], edit out: IndexedFacts, out found: bool);
+    fn indexed_gif_facts_read = drb_indexed_gif_facts_read(
+        edit palette: [u8; 3], edit out: IndexedFacts, out found: bool, val context: u64);
+    fn indexed_rows = drb_indexed_rows(
+        val held: usize, val w: usize, val h: usize, val depth: usize, val line: usize);
+    fn indexed_unpack = drb_indexed_unpack(
+        slice packed: u8, val w: usize, val h: usize, val depth: usize, val line: usize, edit out: u8);
+    fn indexed_inside = drb_indexed_inside(
+        slice indices: u8, val entries: usize, slice path: u8, val refusal: u64);
+    fn indexed_turned = drb_indexed_turned(
+        slice stored: u8, val w: usize, val h: usize, val orientation: u8, edit out: u8, val job: u64);
+    fn indexed_tiff_facts = drb_indexed_tiff_facts(
+        edit palette: [u8; 3], edit out: IndexedFacts, out found: bool, val context: u64);
+    fn indexed_split_alpha = drb_indexed_split_alpha(
+        slice raw: u8, edit indices: u8, out transparent: i32, slice path: u8, val refusal: u64);
+    fn indexed_tiff_plan = drb_indexed_tiff_plan(
+        val width: u32, val height: u32, val alpha: bool, val encoded: u64, out out: u64, val refusal: u64);
+    fn indexed_preview = drb_indexed_preview(
+        slice indices: u8, slice palette: [u8; 3], val transparent: i32, edit out: u8, slice path: u8,
+        val refusal: u64);
+    fn indexed_check_plane = drb_indexed_check_plane(
+        val entries: usize, val held: usize, val w: u32, val h: u32, val refusal: u64);
+    fn indexed_png_form = drb_indexed_png_form(val entries: usize, val w: usize, out depth: u32, out line: usize);
+    fn indexed_packed_rows = drb_indexed_packed_rows(
+        slice indices: u8, val w: usize, val h: usize, val depth: usize, edit out: u8);
+    fn indexed_gif_entries = drb_indexed_gif_entries(
+        val entries: usize, val w: u32, val h: u32, out out: usize, val refusal: u64);
+    fn indexed_color_map = drb_indexed_color_map(slice palette: [u8; 3], edit map: u16);
+    fn indexed_with_alpha = drb_indexed_with_alpha(slice indices: u8, val transparent: u8, edit out: u8);
+    fn indexed_export_checked = drb_indexed_export_checked(val of: u32, val bit_depth: u32, val refusal: u64);
+    fn indexed_export_scratch = drb_indexed_export_scratch(
+        val w: u32, val h: u32, out out: u64, val refusal: u64);
+    fn bitmap_open_scratch = drb_bitmap_open_scratch(
+        val width: u32, val height: u32, val encoded: u64, out out: u64, val refusal: u64);
+    fn bitmap_turned = drb_bitmap_turned(
+        slice stored: u8, val sw: u32, val sh: u32, val orientation: u8, edit out: u8, val job: u64);
+    fn lab_tiff_facts = drb_lab_tiff_facts(edit out: LabFacts, out found: bool, val context: u64);
+    fn lab_tiff_plan = drb_lab_tiff_plan(
+        slice facts: LabFacts, val encoded: u64, val per_pixel: u64, out out: u64, val refusal: u64);
+    fn lab_tiff_codes8 = drb_lab_tiff_codes8(slice facts: LabFacts, edit raw: u8, edit out: u16);
+    fn lab_tiff_codes16 = drb_lab_tiff_codes16(slice facts: LabFacts, edit raw: u16);
+    fn lab_tiff_row = drb_lab_tiff_row(
+        slice codes: u16, val samples: usize, slice size: usize, val orientation: u8, val y: usize,
+        edit row: [u16; 4]);
+    fn jpeg_header_marker = drb_jpeg_header_marker(val first: u8, val code: u8);
+    fn jpeg_header_segment = drb_jpeg_header_segment(slice field: u8, val held: usize, out count: usize);
+    fn cmyk_planar_shortfall = drb_cmyk_planar_shortfall(slice bytes: u8, out out: bool);
+    fn cmyk_decoded_bytes = drb_cmyk_decoded_bytes(
+        val width: u32, val height: u32, val bytes: u64, val alpha: u32, out all: u64, out extra: u64);
+    fn cmyk_samples8 = drb_cmyk_samples8(slice raw: u8, val alpha: u32, val planar: bool, edit out: [u16; 5]);
+    fn cmyk_samples16 = drb_cmyk_samples16(
+        slice raw: u16, val alpha: u32, val planar: bool, edit out: [u16; 5]);
+    fn cmyk_jpeg_ink = drb_cmyk_jpeg_ink(edit samples: u8, val form: u32);
+    fn cmyk_open_scratch = drb_cmyk_open_scratch(
+        val width: u32, val height: u32, val per_pixel: u64, val encoded: u64, val extra: u64, out out: u64,
+        val refusal: u64);
+    fn cmyk_save_scratch = drb_cmyk_save_scratch(
+        val pixels: u64, val width: u32, val per_pixel: u64, val stack: u64, out out: u64);
+    fn cmyk_turned = drb_cmyk_turned(
+        slice stored: [u16; 5], val w: usize, val h: usize, val orientation: u8, edit out: [u16; 5]);
+    fn cmyk_opaque = drb_cmyk_opaque(slice ink: u8, edit out: [u16; 5]);
+    fn cmyk_flat_row = drb_cmyk_flat_row(slice row: [f32; 5], val eight: bool, edit out: u16);
+    fn cmyk_narrowed = drb_cmyk_narrowed(slice codes: u16, edit out: u8);
+    fn cmyk_stored_plane = drb_cmyk_stored_plane(
+        slice samples: u16, val ink: usize, val eight: bool, edit out: u8);
+
+    // `blood/float_io.blood` and `blood/host_pixels.blood`. A layout, a plan and what is stored are slices of one.
+    fn float_open_scratch = drb_float_open_scratch(
+        val container: u32, val width: u32, val height: u32, val seam: u64, out out: u64, val refusal: u64);
+    fn float_problem = drb_float_problem(
+        val container: u32, slice category: u8, slice label: u8, slice error: u8, val context: u64);
+    fn float_row = drb_float_row(
+        slice samples: f32, slice of: FloatStored, val y: usize, edit row: [f32; 4], out clamped: u64,
+        val job: u64);
+    fn float_translucent = drb_float_translucent(slice run: [f32; 4], out out: bool);
+    fn float_stored_run = drb_float_stored_run(
+        slice run: [f32; 4], val from: usize, val form: u32, edit out: f32, val job: u64);
+    fn host_layout = drb_host_layout(slice name: u8, edit out: HostLayout, val refusal: u64);
+    fn host_plan = drb_host_plan(
+        val width: u32, val height: u32, val row_bytes: usize, val held: usize, slice layout: HostLayout,
+        val orientation: u32, val profile_length: usize, val profiled: bool, edit out: HostPixelPlan,
+        val refusal: u64);
+    fn host_byte = drb_host_byte(slice input: u8, slice plan: HostPixelPlan, edit out: u8, val job: u64);
+    fn host_typed = drb_host_typed(
+        slice input: u8, slice plan: HostPixelPlan, edit out: [u16; 4], val job: u64, val refusal: u64);
+    fn host_linear = drb_host_linear(
+        slice input: u8, slice plan: HostPixelPlan, edit out: [f32; 4], val job: u64, val refusal: u64);
+    fn host_signal = drb_host_signal(
+        slice input: u8, slice plan: HostPixelPlan, val hlg: bool, slice luma: f64, edit out: [f32; 4],
+        val job: u64, val refusal: u64);
 
     // `blood/bitmap_codec.blood`, `blood/radiance_hdr.blood`, `blood/exr_float.blood` and `blood/jxl_encode.blood`.
     fn bitmap_png_facts = drb_bitmap_png_facts(slice head: u8, edit out: PngFacts, out found: bool);
@@ -3797,6 +3944,10 @@ pub mod probe_psd_export;
 pub mod probe_psd_import;
 
 /// A layered TIFF, a flat one's spot channels and paths, and a Gray document's figures, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_modes.rs"]
+pub mod probe_modes;
+
 #[doc(hidden)]
 #[path = "blood_probe_tiff.rs"]
 pub mod probe_tiff;

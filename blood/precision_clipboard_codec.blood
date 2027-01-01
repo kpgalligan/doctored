@@ -3,21 +3,21 @@
 // and its editable section's JSON are there.
 namespace doctored.precision_clipboard_codec
 
-const MAGIC: [u8; 4] = b"RZCB"
+pub const MAGIC: [u8; 4] = b"RZCB"
 /// The version this build writes.
-const VERSION: u32 = 3
+pub const VERSION: u32 = 3
 /// 12G-2's stream, still read: no editable-length word.
 const VERSION_2: u32 = 2
 /// 12G-1's stream, still read.
 const VERSION_1: u32 = 1
-const STORAGE_U16: u32 = 1
+pub const STORAGE_U16: u32 = 1
 const STORAGE_F32: u32 = 2
-const FLAG_COVERAGE: u8 = 1
-const FLAG_BYTE_ORIGIN: u8 = 2
+pub const FLAG_COVERAGE: u8 = 1
+pub const FLAG_BYTE_ORIGIN: u8 = 2
 /// v3: the stream ends with an editable section.
-const FLAG_EDITABLE: u8 = 4
+pub const FLAG_EDITABLE: u8 = 4
 /// Magic through the profile length word: ten 4-byte fields.
-const FIXED_HEADER: u64 = 40
+pub const FIXED_HEADER: u64 = 40
 /// The flag byte, the tone map's operator and white, and the editable section's length.
 const AFTER_PROFILE: u64 = 13
 
@@ -48,27 +48,27 @@ pub struct Head {
 
 /// A little-endian cursor over a borrowed stream; every read is bounded.
 @derive(Copy)
-struct Reader {
-    bytes: view [u8]
-    at: u64
+pub struct Reader {
+    pub bytes: view [u8]
+    pub at: u64
 }
 
-fn reader(bytes: view [u8]) -> Reader from { bytes } { Reader { bytes, at: 0 } }
+pub fn reader(bytes: view [u8]) -> Reader from { bytes } { Reader { bytes, at: 0 } }
 
 /// Where the next `n` bytes start.
-fn Reader.take(mut r: Reader, n: u64) -> u64 fails { doctored.refusal.Refused } {
+pub fn Reader.take(mut r: Reader, n: u64) -> u64 fails { doctored.refusal.Refused } {
     let from = r.at
     if n > r.bytes.len - from { fail doctored.refusal.Refused { why: "clipboard payload is truncated" } }
     r.at = from + n
     from
 }
 
-fn Reader.u32(mut r: Reader) -> u32 fails { doctored.refusal.Refused } {
+pub fn Reader.u32(mut r: Reader) -> u32 fails { doctored.refusal.Refused } {
     let at = r.take(4)?
     doctored.tiff_directory.u32_of(false, r.bytes[at..at + 4])
 }
 
-fn Reader.f32(mut r: Reader) -> f32 fails { doctored.refusal.Refused } { std.f32.from_bits(r.u32()?) }
+pub fn Reader.f32(mut r: Reader) -> f32 fails { doctored.refusal.Refused } { std.f32.from_bits(r.u32()?) }
 
 fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
 
@@ -81,33 +81,23 @@ fn sane_resolution(x: f32, y: f32) fails { doctored.refusal.Refused } {
 }
 
 /// The samples' bytes and the coverage's. A window no image has wraps, as the Rust's did.
-fn payload_bytes(width: u32, height: u32, bytes_per_pixel: u64, coverage: bool) -> u64 {
+pub fn payload_bytes(width: u32, height: u32, bytes_per_pixel: u64, coverage: bool) -> u64 {
     let n = width.to_u64() * height.to_u64()
     n.wrapping_mul(bytes_per_pixel).wrapping_add(if coverage { n.wrapping_mul(2) } else { 0 })
 }
 
-/// The header of a stream (versions 1, 2 and 3), which refuses every malformed one (module doc), its length among the rest. The
-/// samples, the profile and the section are looked at later.
-fn head(bytes: [u8]) -> Head fails { doctored.refusal.Refused } {
-    let r = reader(bytes)
-    if bytes.len() < 4 || !doctored.tiff_layers.same(bytes[0..4], MAGIC) {
-        fail refused("clipboard payload is not an RZCB stream")
-    }
-    r.at = 4
-    let version = r.u32()?
-    if version != VERSION_1 && version != VERSION_2 && version != VERSION {
-        fail refused(
-            "clipboard payload version $version is not supported (this build reads versions $VERSION_1 to $VERSION)",
-        )
-    }
-    let storage = r.u32()?
-    if storage != STORAGE_U16 && storage != STORAGE_F32 {
-        fail refused("clipboard payload storage code $storage is unknown")
-    }
+/// A stream's version word, `None` for bytes that do not start as a stream does.
+pub fn version_of(bytes: [u8]) -> Option<u32> {
+    if bytes.len() < 8 || !doctored.tiff_layers.same(bytes[0..4], MAGIC) { return .None }
+    .Some(doctored.tiff_directory.u32_of(false, bytes[4..8]))
+}
+
+/// What follows the storage word in every version: the window, its place, its resolution and its profile, which is stepped over.
+pub fn window(mut r: Reader, storage: u32) -> Head fails { doctored.refusal.Refused } {
     let width = r.u32()?
     let height = r.u32()?
     if width == 0 || height == 0 { fail refused("clipboard payload has an empty window") }
-    let count = doctored.precision_image.pixel_count(width, height)?
+    let _ = doctored.precision_image.pixel_count(width, height)?
     let out = Head {
         samples_at: 0,
         payload: 0,
@@ -131,6 +121,42 @@ fn head(bytes: [u8]) -> Head fails { doctored.refusal.Refused } {
         fail refused("clipboard payload profile length is out of range")
     }
     let _ = r.take(profile)?
+    out
+}
+
+/// Refuses an editable section the flags do not say, or one past the cap.
+pub fn sectioned(flags: u8, length: u32) fails { doctored.refusal.Refused } {
+    if (flags & FLAG_EDITABLE != 0) != (length > 0) {
+        fail refused("clipboard payload editable flag disagrees with its section length $length")
+    }
+    if length.to_u64() > doctored.metadata.MAX_BLOB { fail refused("clipboard editable section exceeds the size cap") }
+}
+
+/// Refuses a stream that is not as long as its header says. The pixels are within the pixel limit, so no sum of what it says wraps.
+pub fn whole(bytes: [u8], expected: u64) fails { doctored.refusal.Refused } {
+    let held = bytes.len()
+    if held != expected { fail refused("clipboard payload is $held bytes; its header declares $expected") }
+}
+
+/// The header of a stream (versions 1, 2 and 3), which refuses every malformed one (module doc), its length among the rest. The
+/// samples, the profile and the section are looked at later.
+fn head(bytes: [u8]) -> Head fails { doctored.refusal.Refused } {
+    let r = reader(bytes)
+    if bytes.len() < 4 || !doctored.tiff_layers.same(bytes[0..4], MAGIC) {
+        fail refused("clipboard payload is not an RZCB stream")
+    }
+    r.at = 4
+    let version = r.u32()?
+    if version != VERSION_1 && version != VERSION_2 && version != VERSION {
+        fail refused(
+            "clipboard payload version $version is not supported (this build reads versions $VERSION_1 to $VERSION)",
+        )
+    }
+    let storage = r.u32()?
+    if storage != STORAGE_U16 && storage != STORAGE_F32 {
+        fail refused("clipboard payload storage code $storage is unknown")
+    }
+    let out = window(mut r, storage)?
     let flags_at = r.take(1)?
     let flags = bytes[flags_at]
     if version == VERSION_1 {
@@ -159,31 +185,22 @@ fn head(bytes: [u8]) -> Head fails { doctored.refusal.Refused } {
             }
         }
         if version == VERSION { out.section_len = r.u32()? }
-        let length = out.section_len
-        if (flags & FLAG_EDITABLE != 0) != (length > 0) {
-            fail refused("clipboard payload editable flag disagrees with its section length $length")
-        }
-        if length.to_u64() > doctored.metadata.MAX_BLOB { fail refused("clipboard editable section exceeds the size cap") }
+        sectioned(flags, out.section_len)?
     }
     out.flags = (flags & (FLAG_COVERAGE | FLAG_BYTE_ORIGIN)).to_u32()
     out.samples_at = r.at
     let coverage = flags & FLAG_COVERAGE != 0
-    out.payload = count * (if storage == STORAGE_U16 { 8 } else { 16 }) + (if coverage { 2 * count } else { 0 })
-    // The pixels are within the pixel limit, so no sum here wraps.
-    let expected = out.samples_at + out.payload + out.section_len.to_u64()
-    if bytes.len() != expected {
-        let held = bytes.len()
-        fail refused("clipboard payload is $held bytes; its header declares $expected")
-    }
+    out.payload = payload_bytes(out.width, out.height, if storage == STORAGE_U16 { 8 } else { 16 }, coverage)
+    whole(bytes, out.samples_at + out.payload + out.section_len.to_u64())?
     out
 }
 
 /// The stream's bytes before its profile and, from `FIXED_HEADER` on, those between the profile and the samples. `h` says all but
 /// the `profile`'s and the `section`'s bytes.
-fn head_bytes(h: Head, profile: u64, section: u64) -> Vec<u8> fails { doctored.refusal.Refused } {
+pub fn head_of(version: u32, h: Head, profile: u64, section: u64) -> Vec<u8> fails { doctored.refusal.Refused } {
     let out: Vec<u8> = Vec.with_capacity(FIXED_HEADER + AFTER_PROFILE)
     out.push_bytes(MAGIC)
-    for word in [VERSION, h.storage, h.width, h.height] { out.push_u32_le(word) }
+    for word in [version, h.storage, h.width, h.height] { out.push_u32_le(word) }
     out.push_u32_le(h.x.to_u32())
     out.push_u32_le(h.y.to_u32())
     out.push_u32_le(h.ppi_x.to_bits())
@@ -252,14 +269,6 @@ pub fn export_payload_bytes(width: u32, height: u32, bytes_per_pixel: u64, cover
     1
 }
 
-@export("drb_clipboard_resolution")
-pub fn export_resolution(x: f32, y: f32, refusal: u64) -> i32 needs { doctored.source.Source } {
-    try {
-        sane_resolution(x, y)?
-        1
-    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
-}
-
 /// `out` is one.
 @export("drb_clipboard_head")
 pub fn export_head(bytes: [u8], mut out: [Head], refusal: u64) -> i32 needs { doctored.source.Source } {
@@ -269,13 +278,13 @@ pub fn export_head(bytes: [u8], mut out: [Head], refusal: u64) -> i32 needs { do
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }
 
-/// `of` is one, and `out` is `head_bytes`' 53.
+/// `of` is one, and `out` is `head_of`'s 53.
 @export("drb_clipboard_head_bytes")
 pub fn export_head_bytes(of: [Head], profile: u64, section: u64, mut out: [u8], refusal: u64) -> i32
     needs { doctored.source.Source }
 {
     try {
-        let made = head_bytes(of[0], profile, section)?
+        let made = head_of(VERSION, of[0], profile, section)?
         for i in 0..made.len() { out[i] = made[i] }
         1
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }

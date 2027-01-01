@@ -23,7 +23,7 @@ palette TIFF written by `measure.py`.
 
 The cases and the plan each is held to are listed in `measure.py`'s docstring. The
 figures behind the plans are the per-pixel terms beside the code they charge:
-`indexed_io::OPEN_BYTES_PER_PIXEL` (`open-indexed-png`, and `open-indexed-tiff` beside
+`indexed_io.OPEN_BYTES_PER_PIXEL` of `blood/` (`open-indexed-png`, and `open-indexed-tiff` beside
 `indexed_tiff::open_plan`'s one byte a sample), `indexed_convert::TO_INDEXED_BYTES_PER_PIXEL`
 (`to-indexed-gray8`, and phase 1c's `set-color-table`; the host's 8-bit RGB source and
 Indexed → RGB terms in
@@ -42,7 +42,7 @@ translation on the carrier) and `transform-indexed` (a bicubic layer rotation, r
 the layer transform's plan, the RGB `affine_set` plan plus the same `transform_scratch` term;
 `paste-indexed` (a full-canvas RGB copy pasted centered on the case's own private pasteboard,
 `DR_PASTEBOARD_NAME`) is `indexed_clipboard::paste_plan`: the RGB paste's term, (canvas +
-payload) × `indexed_clipboard::PASTE_MERGE_BYTES_PER_PIXEL` for Merge Down and the re-index's
+payload) × `indexed_clipboard.PASTE_MERGE_BYTES_PER_PIXEL` of `blood/` for Merge Down and the re-index's
 bytes. Phase 3a's `convert-profile-indexed` (`convert_profile` display_p3 of the converted
 24 MP document: the colour table converted, the storage assigned, the one layer re-rendered) is
 `indexed_profile::plan`: the storage's assign plan plus the Color Table edit's re-render,

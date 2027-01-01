@@ -72,6 +72,14 @@ fn hlg_to_linear(signal: [f64; 3], luma: [f64; 3]) -> [f64; 3] needs { doctored.
     out
 }
 
+/// One coded RGB triple as float-document linear light (module doc): PQ per
+/// channel, HLG through the OOTF with `luma` the scene-luminance row of the
+/// stated primaries, both divided by `REFERENCE_WHITE_NITS`.
+pub fn signal_to_linear(hlg: bool, signal: [f64; 3], luma: [f64; 3]) -> [f64; 3] needs { doctored.libm.Libm } {
+    if hlg { return hlg_to_linear(signal, luma) }
+    [pq_to_linear(signal[0]), pq_to_linear(signal[1]), pq_to_linear(signal[2])]
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/hdr_transfer.rs`. Each answers 1; a trap answers 0.
 
@@ -92,12 +100,8 @@ pub fn export_pq_signal(nits: f64, mut out: f64) -> i32 needs { doctored.libm.Li
 pub fn export_signal_to_linear(hlg: bool, mut rgb: [f64], luma: [f64]) -> i32
     needs { doctored.libm.Libm }
 {
-    if hlg {
-        let out = hlg_to_linear([rgb[0], rgb[1], rgb[2]], [luma[0], luma[1], luma[2]])
-        for c in 0..3 { rgb[c] = out[c] }
-    } else {
-        for c in 0..3 { rgb[c] = pq_to_linear(rgb[c]) }
-    }
+    let out = signal_to_linear(hlg, [rgb[0], rgb[1], rgb[2]], [luma[0], luma[1], luma[2]])
+    for c in 0..3 { rgb[c] = out[c] }
     1
 }
 

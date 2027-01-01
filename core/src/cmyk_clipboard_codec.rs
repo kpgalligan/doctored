@@ -41,22 +41,26 @@
 //! stream to `gray_clipboard` (Grayscale phase 4), a v6 stream to
 //! `lab_clipboard` (Lab phase 4c) and every other one to
 //! `ClipboardPayload::decode`, which is untouched.
+//!
+//! The header, the lengths and the samples' order are Blood's (`blood/cmyk_clipboard_codec.blood`); the payload, its profile, what
+//! admits it and the section's JSON are here.
 
 use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::cmyk_image::{CmykImage, CmykSample, CMYK_BYTES_PER_PIXEL};
-use crate::drdc::MAX_DRDC_BLOB_LEN;
 use crate::gray_clipboard::{GrayClipboardPayload, VERSION_GRAY};
 use crate::lab_clipboard::{LabClipboardPayload, VERSION_LAB};
 use crate::metadata::Resolution;
 use crate::precision_clipboard_codec::{
-    sane_resolution, section_info, validate_section, ClipboardPayload, Reader, FIXED_HEADER,
-    FLAG_COVERAGE, FLAG_EDITABLE, MAGIC, TONE_WORDS,
+    appended, section_info, validate_section, ClipboardPayload, Head, FIXED_HEADER, FLAG_COVERAGE,
+    TONE_WORDS, UNREAD_DEPTH,
 };
-use crate::precision_image::{admit, pixel_count, reserved_vec, BOOKKEEPING_BYTES};
+use crate::precision_image::{admit, filled, pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 
 /// The CMYK payload's version.
 const VERSION_CMYK: u32 = 4;
@@ -80,8 +84,9 @@ pub struct CmykClipboardPayload {
 
 /// The samples and the optional coverage plane of a `w × h` CMYK window.
 pub(crate) fn cmyk_payload_bytes(width: u32, height: u32, coverage: bool) -> u64 {
-    let n = u64::from(width) * u64::from(height);
-    n * CMYK_BYTES_PER_PIXEL + if coverage { n * 2 } else { 0 }
+    let mut out = 0;
+    blood::clipboard_payload_bytes(width, height, CMYK_BYTES_PER_PIXEL, coverage, &mut out);
+    out
 }
 
 impl CmykClipboardPayload {
@@ -167,46 +172,41 @@ impl CmykClipboardPayload {
             .and_then(|n| usize::try_from(n).ok())
             .ok_or("clipboard payload size overflow")?;
         let mut out: Vec<u8> = reserved_vec(total)?;
-        out.extend_from_slice(MAGIC);
-        out.extend_from_slice(&VERSION_CMYK.to_le_bytes());
-        out.extend_from_slice(&STORAGE_CODE_CMYK.to_le_bytes());
-        out.extend_from_slice(&w.to_le_bytes());
-        out.extend_from_slice(&h.to_le_bytes());
-        out.extend_from_slice(&self.offset.0.to_le_bytes());
-        out.extend_from_slice(&self.offset.1.to_le_bytes());
-        out.extend_from_slice(&self.resolution.x.to_le_bytes());
-        out.extend_from_slice(&self.resolution.y.to_le_bytes());
-        let profile_len =
-            u32::try_from(profile.len()).map_err(|_| "clipboard profile is too large")?;
-        out.extend_from_slice(&profile_len.to_le_bytes());
-        out.extend_from_slice(profile);
-        let mut flags = 0u8;
-        if self.coverage.is_some() {
-            flags |= FLAG_COVERAGE;
-        }
-        if !section.is_empty() {
-            flags |= FLAG_EDITABLE;
-        }
-        out.push(flags);
         let map = crate::float_document::ToneMap::Clip;
-        out.extend_from_slice(&map.code().to_le_bytes());
-        out.extend_from_slice(&map.white().to_le_bytes());
-        let section_len =
-            u32::try_from(section.len()).map_err(|_| "clipboard editable section is too large")?;
-        out.extend_from_slice(&section_len.to_le_bytes());
-        out.extend_from_slice(&self.depth.bits().to_le_bytes());
+        let coverage = if self.coverage.is_some() {
+            u32::from(FLAG_COVERAGE)
+        } else {
+            0
+        };
+        let head = Head::of(
+            STORAGE_CODE_CMYK,
+            (w, h),
+            self.offset,
+            self.resolution,
+            coverage,
+            map,
+        );
+        let (mut around, depth) = ([0; FIXED_HEADER + 1 + TONE_WORDS + 8], self.depth.bits());
+        refusable(|refusal| {
+            let (profile, section) = (profile.len(), section.len());
+            blood::cmyk_clip_head_bytes(&[head], profile, section, depth, &mut around, refusal)
+        })?;
+        out.extend_from_slice(&around[..FIXED_HEADER]);
+        out.extend_from_slice(profile);
+        out.extend_from_slice(&around[FIXED_HEADER..]);
         out.extend_from_slice(section.as_bytes());
         for y in 0..h {
             for (_, run) in self.image.row_segments(y, 0, w) {
-                for v in run.as_flattened() {
-                    out.extend_from_slice(&v.to_le_bytes());
-                }
+                let samples = run.as_flattened();
+                appended(&mut out, 2 * samples.len(), |out| {
+                    blood::native_bytes16(samples, out)
+                });
             }
         }
         if let Some(coverage) = &self.coverage {
-            for v in coverage.iter() {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
+            appended(&mut out, 2 * coverage.len(), |out| {
+                blood::native_bytes16(coverage, out)
+            });
         }
         if out.len() != total {
             return Err("clipboard payload encoding length mismatch".into());
@@ -219,113 +219,42 @@ impl CmykClipboardPayload {
     /// allocating its samples.
     pub fn decode(bytes: &[u8], limit: u64, other: u64) -> Result<Self, String> {
         admit(0, BOOKKEEPING_BYTES, other, limit)?;
-        let mut reader = Reader { bytes, at: 0 };
-        if reader.take(4).ok() != Some(&MAGIC[..]) {
-            return Err("clipboard payload is not an RZCB stream".into());
-        }
-        let version = reader.u32()?;
-        if version != VERSION_CMYK {
-            return Err(format!(
-                "clipboard payload version {version} is not a CMYK payload (CMYK payloads are version {VERSION_CMYK})"
-            ));
-        }
-        let storage = reader.u32()?;
-        if storage != STORAGE_CODE_CMYK {
-            return Err(format!(
-                "clipboard payload version {VERSION_CMYK} holds only CMYK storage; storage code {storage} is not CMYK"
-            ));
-        }
-        let width = reader.u32()?;
-        let height = reader.u32()?;
-        if width == 0 || height == 0 {
-            return Err("clipboard payload has an empty window".into());
-        }
-        let count = pixel_count(width, height)?;
-        let offset = (reader.i32()?, reader.i32()?);
-        let resolution = Resolution {
-            x: reader.f32()?,
-            y: reader.f32()?,
-        };
-        sane_resolution(resolution)?;
-        let profile_len = reader.u32()? as usize;
-        if profile_len == 0 || profile_len > MAX_DRDC_BLOB_LEN as usize {
-            return Err("clipboard payload profile length is out of range".into());
-        }
-        let profile_bytes = reader.take(profile_len)?;
-        let flags = reader.take(1)?[0];
-        if flags & !(FLAG_COVERAGE | FLAG_EDITABLE) != 0 {
-            return Err(format!("clipboard payload flags {flags} are invalid"));
-        }
-        let operator = reader.u32()?;
-        let _white = reader.f32()?;
-        if operator != 0 {
-            return Err(format!(
-                "clipboard payload tone-map operator {operator} is invalid on CMYK storage"
-            ));
-        }
-        let section_len = u64::from(reader.u32()?);
-        if (flags & FLAG_EDITABLE != 0) != (section_len > 0) {
-            return Err(format!(
-                "clipboard payload editable flag disagrees with its section length {section_len}"
-            ));
-        }
-        if section_len > u64::from(MAX_DRDC_BLOB_LEN) {
-            return Err("clipboard editable section exceeds the size cap".into());
-        }
-        let bits = reader.u32()?;
-        let depth = CmykDepth::from_bits(bits)
-            .ok_or_else(|| format!("clipboard payload CMYK depth {bits} is not 8 or 16"))?;
-        let has_coverage = flags & FLAG_COVERAGE != 0;
-        let samples = cmyk_payload_bytes(width, height, has_coverage);
-        let expected = (reader.at as u64)
-            .checked_add(section_len)
-            .and_then(|n| n.checked_add(samples))
-            .ok_or("clipboard payload size overflow")?;
-        if bytes.len() as u64 != expected {
-            return Err(format!(
-                "clipboard payload is {} bytes; its header declares {expected}",
-                bytes.len()
-            ));
-        }
+        let (mut head, mut bits) = (Head::default(), 0);
+        let one = std::slice::from_mut(&mut head);
+        refusable(|refusal| blood::cmyk_clip_head(bytes, one, &mut bits, refusal))?;
+        let depth = CmykDepth::from_bits(bits).ok_or(UNREAD_DEPTH)?;
+        let ((width, height), profile_len) = (head.dimensions(), head.profile_len as usize);
+        let (samples, section_len) = (head.payload, u64::from(head.section_len));
         // ICC parsers can materialize sampled curves; 64 times the encoded
         // bytes bounds their parsed state (`ffi_precision_input`'s rule).
         let scratch = BOOKKEEPING_BYTES + profile_len as u64 * 64;
         // The decoded samples and section plus the handle's own
         // re-encoding; the caller's input bytes arrive in `other`.
         admit(2 * (samples + section_len), scratch, other, limit)?;
+        let samples_at = head.samples_at;
         let editable = if section_len > 0 {
-            Some(Arc::from(validate_section(
-                reader.take(section_len as usize)?,
-            )?))
+            let section = &bytes[samples_at - section_len as usize..samples_at];
+            Some(Arc::from(validate_section(section)?))
         } else {
             None
         };
+        let profile_bytes = &bytes[FIXED_HEADER..FIXED_HEADER + profile_len];
         let policy = Arc::new(CmykPolicy::new(profile_bytes, depth)?);
-        let raw = reader.take(count * 10)?;
-        let row = width as usize;
+        let count = pixel_count(width, height)?;
+        let (raw, plane) = bytes[samples_at..].split_at(count * 10);
+        let row = width as usize * 10;
         let image = CmykImage::from_rows(width, height, |y, out| {
-            let start = y as usize * row * 10;
-            for (x, slot) in out.iter_mut().enumerate() {
-                let at = start + x * 10;
-                *slot = std::array::from_fn(|c| {
-                    u16::from_le_bytes([raw[at + 2 * c], raw[at + 2 * c + 1]])
-                });
-            }
+            blood::cmyk_clip_samples(&raw[y as usize * row..][..row], out);
             Ok(())
         })?;
-        let coverage = if has_coverage {
-            let raw = reader.take(count * 2)?;
-            let mut plane = reserved_vec(count)?;
-            plane.extend(
-                raw.as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|c| u16::from_le_bytes([c[0], c[1]])),
-            );
-            Some(Arc::new(plane))
+        let coverage = if head.has_coverage() {
+            let mut out = filled(count, 0)?;
+            blood::precision_samples(plane, &mut out, 0);
+            Some(Arc::new(out))
         } else {
             None
         };
+        let (offset, resolution) = (head.offset(), head.resolution());
         Ok(Self {
             image,
             policy,
@@ -355,19 +284,21 @@ impl CmykClipboardPayload {
         if (x, y, w, h) == (0, 0, sw, sh) {
             return Ok(None);
         }
-        let offset = i32::try_from(x)
-            .ok()
-            .and_then(|x| self.offset.0.checked_add(x))
-            .zip(
-                i32::try_from(y)
-                    .ok()
-                    .and_then(|y| self.offset.1.checked_add(y)),
+        let (coverage, profile) = (self.coverage.is_some(), self.policy.profile_bytes().len());
+        let (mut place, mut retained) = ([0; 2], 0);
+        refusable(|refusal| {
+            let offset = <[i32; 2]>::from(self.offset);
+            blood::cmyk_clip_trimmed(
+                &offset,
+                &[x, y, w, h],
+                coverage,
+                profile,
+                &mut place,
+                &mut retained,
+                refusal,
             )
-            .ok_or("the trimmed clipboard payload's offset overflows")?;
-        let retained = cmyk_payload_bytes(w, h, self.coverage.is_some())
-            .checked_mul(2)
-            .and_then(|n| n.checked_add(self.policy.profile_bytes().len() as u64))
-            .ok_or("clipboard payload size overflow")?;
+        })?;
+        let offset = place.into();
         admit(retained, BOOKKEEPING_BYTES, other, limit)?;
         let samples: Vec<CmykSample> = self.image.read_rect((x, y, w, h), job)?;
         let row = w as usize;
@@ -416,8 +347,9 @@ impl AnyClipboardPayload {
     /// every other stream
     /// `ClipboardPayload::decode` (which refuses what it does not read).
     pub(crate) fn decode(bytes: &[u8], limit: u64, other: u64) -> Result<Self, String> {
-        let version = (bytes.len() >= 8 && bytes[..4] == MAGIC[..])
-            .then(|| u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
+        let (mut version, mut found) = (0, false);
+        blood::clip_version(bytes, &mut version, &mut found);
+        let version = found.then_some(version);
         match version {
             Some(VERSION_CMYK) => CmykClipboardPayload::decode(bytes, limit, other).map(Self::Cmyk),
             Some(VERSION_GRAY) => GrayClipboardPayload::decode(bytes, limit, other).map(Self::Gray),

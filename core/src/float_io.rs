@@ -85,14 +85,19 @@
 //! each correctly rounded), for normal samples whose straight value stays
 //! inside ±65504; where alpha is 0 the RGB comes back 0, the open's canonical
 //! zero.
+//!
+//! The charge, the repaired samples' way to the document's and an export's samples are Blood's (`blood/float_io.blood`); the codecs, the
+//! profiles and the warnings, whose room a document counts, are here.
 
 use std::io::Cursor;
 use std::sync::Arc;
 
-use crate::adjust_white_balance::{mat_vec, native_adaptation};
+use crate::adjust_white_balance::native_adaptation;
+use crate::blood;
+use crate::blood_host::{refusable, Lists};
 use crate::cancel_io::{settle, Polled};
 use crate::exr_float::{self, Chromaticities};
-use crate::float_document::{sanitize, ToneMap, FLOAT_RANGE_MAX};
+use crate::float_document::{sanitize, ToneMap};
 use crate::float_primaries;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::icc::{IccBytes, IccProfile};
@@ -100,7 +105,7 @@ use crate::job_control::JobContext;
 use crate::metadata::{Metadata, Resolution};
 use crate::metadata_write::EncodeSidecar;
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, pixel_count, reserved_vec, PrecisionImage, BOOKKEEPING_BYTES};
+use crate::precision_image::{admit, filled, pixel_count, PrecisionImage};
 use crate::radiance_hdr;
 use crate::tiff_float::{self, FloatSampleType, FloatTiff};
 use crate::tile_store::TilePlane;
@@ -116,7 +121,7 @@ pub(crate) enum FloatContainer {
 }
 
 impl FloatContainer {
-    /// The name a refusal or warning calls the container by.
+    /// The name a warning calls the container by (`container_name` in `blood/float_io.blood`, which words the refusals).
     fn name(self) -> &'static str {
         match self {
             Self::Tiff => "float TIFF",
@@ -133,7 +138,81 @@ fn problem(
     label: &str,
     error: impl std::fmt::Display,
 ) -> String {
-    format!("{} {category} for {label}: {error}", container.name())
+    let (category, label, error) = (category.as_bytes(), label.as_bytes(), error.to_string());
+    Lists::text(|context| {
+        blood::float_problem(container as u32, category, label, error.as_bytes(), context)
+    })
+}
+
+/// A decoded container's samples as `blood/float_io.blood` reads them (`Stored` there).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Stored {
+    matrix: [[f64; 3]; 3],
+    width: usize,
+    height: usize,
+    channels: usize,
+    orientation: u32,
+    associated: u32,
+    /// Whether `matrix` takes each straight colour into the document's primaries.
+    converted: u32,
+    unused: u32,
+}
+
+impl Stored {
+    pub(crate) fn new(
+        (width, height): (usize, usize),
+        channels: usize,
+        orientation: u8,
+        associated: bool,
+        matrix: Option<PrimariesMatrix>,
+    ) -> Self {
+        Stored {
+            matrix: matrix.unwrap_or_default(),
+            width,
+            height,
+            channels,
+            orientation: orientation.into(),
+            associated: associated.into(),
+            converted: matrix.is_some().into(),
+            unused: 0,
+        }
+    }
+}
+
+/// What an export stores a pixel as: a TIFF's four samples; OpenEXR's, whose colour is multiplied by alpha; Radiance's three, none below 0
+/// and multiplied by alpha; a gray TIFF's one or, with its alpha, two.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FloatForm {
+    Straight,
+    Premultiplied,
+    Opaque,
+    Gray,
+    GrayAlpha,
+}
+
+impl FloatForm {
+    fn channels(self) -> usize {
+        match self {
+            Self::Straight | Self::Premultiplied => 4,
+            Self::Opaque => 3,
+            Self::Gray => 1,
+            Self::GrayAlpha => 2,
+        }
+    }
+
+    /// Appends `run`, whose first pixel is at flat index `from`, to `out`, which has room for it; polls `job` at each pixel's index.
+    pub(crate) fn append(
+        self,
+        run: &[[f32; 4]],
+        from: usize,
+        out: &mut [f32],
+        job: JobContext<'_>,
+    ) -> Result<(), String> {
+        let (each, host) = (self.channels(), blood::host(&job));
+        let out = &mut out[from * each..][..run.len() * each];
+        blood::finished(blood::float_stored_run(run, from, self as u32, out, host))
+    }
 }
 
 /// One decoded container, whichever it was, as the ONE document builder
@@ -183,11 +262,11 @@ pub(crate) fn admit_open(
     other: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let count = pixel_count(dimensions.0, dimensions.1)?;
-    let scratch = seam_scratch
-        .checked_add(count as u64 * 16)
-        .and_then(|v| v.checked_add(BOOKKEEPING_BYTES))
-        .ok_or_else(|| format!("{} working-memory calculation overflow", container.name()))?;
+    let (w, h) = dimensions;
+    let mut scratch = 0;
+    refusable(|refusal| {
+        blood::float_open_scratch(container as u32, w, h, seam_scratch, &mut scratch, refusal)
+    })?;
     admit(bytes.len() as u64, scratch, other, limit)
         .map_err(|e| problem(container, "capacity", label, e))?;
     job.reserve(scratch)
@@ -544,46 +623,23 @@ pub(crate) fn document_of(
     // second sample buffer and every stored pixel is still read once.
     let (sw, sh) = (width as usize, height as usize);
     let (upright_w, upright_h) = crate::pixel_orientation::dimensions(sw, sh, orientation);
+    let stored = [Stored::new(
+        (sw, sh),
+        channels,
+        orientation,
+        alpha == Some(true),
+        matrix,
+    )];
+    let host = blood::host(&job);
     let fill_row = |y: u32, row: &mut [[f32; 4]]| {
-        let first = y as usize * upright_w;
-        for (x, pixel) in row.iter_mut().enumerate() {
-            job.every(first + x)?;
-            let (sx, sy) = crate::pixel_orientation::source(x, y as usize, sw, sh, orientation);
-            let at = (sy * sw + sx) * channels;
-            let (rgb, a) = match channels {
-                1 => ([samples[at]; 3], 1.0),
-                2 => ([samples[at]; 3], samples[at + 1]),
-                3 => ([samples[at], samples[at + 1], samples[at + 2]], 1.0),
-                _ => (
-                    [samples[at], samples[at + 1], samples[at + 2]],
-                    samples[at + 3],
-                ),
-            };
-            // Straight alpha is the document's storage: an associated-alpha
-            // file divides here, and `α = 0` has no colour to recover, so its
-            // RGB is the canonical zero rather than a division by zero.
-            let mut rgb = if alpha == Some(true) {
-                if a > 0.0 {
-                    rgb.map(|v| v / a)
-                } else {
-                    [0.0; 3]
-                }
-            } else {
-                rgb
-            };
-            if let Some(matrix) = matrix {
-                rgb = mat_vec(matrix, rgb.map(f64::from)).map(|v| v as f32);
-            }
-            for value in &mut rgb {
-                let bounded = value.clamp(-FLOAT_RANGE_MAX, FLOAT_RANGE_MAX);
-                if bounded != *value {
-                    clamped += 1;
-                    *value = bounded;
-                }
-            }
-            *pixel = [rgb[0], rgb[1], rgb[2], a];
-        }
-        Ok(())
+        blood::finished(blood::float_row(
+            &samples,
+            &stored,
+            y as usize,
+            row,
+            &mut clamped,
+            host,
+        ))
     };
     let plane = TilePlane::from_rows_with_job(
         upright_w as u32,
@@ -646,23 +702,30 @@ pub(crate) fn encode_float_gray(
     side: &EncodeSidecar<'_>,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    let alpha = image
-        .runs_rgba32()
-        .ok_or("a 32-bit float export requires rgba32_float storage")?
-        .flatten()
-        .any(|pixel| pixel[3] != 1.0);
-    let runs = image
-        .runs_rgba32()
-        .ok_or("a 32-bit float export requires rgba32_float storage")?;
+    let runs = || {
+        image
+            .runs_rgba32()
+            .ok_or("a 32-bit float export requires rgba32_float storage")
+    };
+    let alpha = runs()?.any(|run| {
+        let mut translucent = false;
+        blood::float_translucent(run, &mut translucent);
+        translucent
+    });
     let (width, height) = image.dimensions();
-    let channels: u8 = if alpha { 2 } else { 1 };
-    let mut flat = reserved_vec(width as usize * height as usize * usize::from(channels))?;
-    for (i, pixel) in runs.flatten().enumerate() {
-        job.every(i)?;
-        flat.push(pixel[0]);
-        if alpha {
-            flat.push(pixel[3]);
-        }
+    let (form, channels) = if alpha {
+        (FloatForm::GrayAlpha, 2)
+    } else {
+        (FloatForm::Gray, 1)
+    };
+    let mut flat = filled(
+        width as usize * height as usize * usize::from(channels),
+        0.0,
+    )?;
+    let mut from = 0;
+    for run in runs()? {
+        form.append(run, from, &mut flat, job)?;
+        from += run.len();
     }
     // The encode is the last stage; its codec polls as it writes.
     job.report(0.9, 1)?;
@@ -715,28 +778,18 @@ pub(crate) fn encode_float(
         .ok_or("a 32-bit float export requires rgba32_float storage")?;
     let (width, height) = image.dimensions();
     let count = width as usize * height as usize;
-    let per_pixel = if container == FloatContainer::Radiance {
-        3
-    } else {
-        4
+    let form = match container {
+        FloatContainer::Tiff | FloatContainer::HostStill => FloatForm::Straight,
+        // OpenEXR alpha is associated: the writer multiplies.
+        FloatContainer::Exr => FloatForm::Premultiplied,
+        // RGBE has no alpha and no negative value.
+        FloatContainer::Radiance => FloatForm::Opaque,
     };
-    let mut flat = reserved_vec(count * per_pixel)?;
-    let mut i = 0;
+    let mut flat = filled(count * form.channels(), 0.0)?;
+    let mut from = 0;
     for run in runs {
-        for pixel in run {
-            job.every(i)?;
-            i += 1;
-            let [r, g, b, a] = *pixel;
-            match container {
-                FloatContainer::Tiff | FloatContainer::HostStill => flat.extend_from_slice(pixel),
-                // OpenEXR alpha is associated: the writer multiplies.
-                FloatContainer::Exr => flat.extend_from_slice(&[r * a, g * a, b * a, a]),
-                // RGBE has no alpha and no negative value.
-                FloatContainer::Radiance => {
-                    flat.extend_from_slice(&[r.max(0.0) * a, g.max(0.0) * a, b.max(0.0) * a]);
-                }
-            }
-        }
+        form.append(run, from, &mut flat, job)?;
+        from += run.len();
     }
     // The encode is the last stage; its codec polls as it writes.
     job.report(0.9, 1)?;

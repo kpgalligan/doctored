@@ -1,0 +1,404 @@
+// A host's pixel buffer in one of its declared layouts as a document's samples, ported from `core/src/host_pixels.rs`, whose module doc has
+// every layout, its alpha policy and the two depth expansions, and the HDR still's read of it from `core/src/float_host_intake.rs`. The
+// profile, what admits an intake and the documents are there.
+namespace doctored.host_pixels
+
+/// What a layout's `form` says: 16-bit samples are big-endian; the colour is multiplied by alpha; the stored alpha is ignored; the pixel is
+/// one packed 10:10:10 word; the 12-bit colours are left-aligned; little-endian f32 samples (depth 32): the HDR float intake only.
+const BIG_ENDIAN: u32 = 1
+const PREMULTIPLIED: u32 = 2
+const OPAQUE: u32 = 4
+const PACKED10: u32 = 8
+const LEFT12: u32 = 16
+pub const FLOAT: u32 = 32
+
+@repr(C) @derive(Copy)
+pub struct Layout {
+    pub depth: u32
+    pub channels: u32
+    /// Where a pixel's red, green, blue and alpha are.
+    pub order: [u32; 4]
+    pub form: u32
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// A layout of `depth`-bit samples, four a pixel where nothing else is said.
+fn of(depth: u32, form: u32) -> Layout { Layout { depth, channels: 4, order: [0, 1, 2, 3], form } }
+
+fn three(depth: u32) -> Layout { Layout { depth, channels: 3, order: [0, 1, 2, 3], form: OPAQUE } }
+
+fn blue_first(form: u32) -> Layout { Layout { depth: 8, channels: 4, order: [2, 1, 0, 3], form } }
+
+fn alpha_first(form: u32) -> Layout { Layout { depth: 16, channels: 4, order: [1, 2, 3, 0], form: BIG_ENDIAN | form } }
+
+fn parse(name: str) -> Layout fails { doctored.refusal.Refused } {
+    match name {
+        "rgba8" => of(8, 0),
+        "rgba8_premultiplied" => of(8, PREMULTIPLIED),
+        "rgb8" => three(8),
+        "bgra8" => blue_first(0),
+        "bgra8_opaque" => blue_first(OPAQUE),
+        "rgba8_opaque" => of(8, OPAQUE),
+        "rgba16_le" => of(16, 0),
+        "rgba16_le_premultiplied" => of(16, PREMULTIPLIED),
+        "rgb16_le" => three(16),
+        "rgba16_le_opaque" => of(16, OPAQUE),
+        // `rgba16_le` / `rgba16_le_opaque` whose RGB samples are 12-bit
+        // codes stored left-aligned; each widens through `expand12`.
+        // Alpha is never expanded; only the typed owner accepts these.
+        "rgba16_le_left12" => of(16, LEFT12),
+        "rgba16_le_opaque_left12" => of(16, OPAQUE | LEFT12),
+        // `rgba16_le_left12` whose RGB is premultiplied: the typed owner
+        // widens the 12-bit codes first and divides by alpha after.
+        "rgba16_le_premultiplied_left12" => of(16, PREMULTIPLIED | LEFT12),
+        // Depth is the OUTPUT depth: the 10-bit codes widen to u16, so only
+        // the typed owner accepts this layout.
+        "rgb10_packed_le" => of(16, OPAQUE | PACKED10),
+        // Linear-light f32 from a host HDR render (Core Image's RGBAf);
+        // only `float_host_intake` reads them.
+        "rgba32f_le" => of(32, FLOAT),
+        "rgba32f_le_premultiplied" => of(32, FLOAT | PREMULTIPLIED),
+        "rgba32f_le_opaque" => of(32, FLOAT | OPAQUE),
+        "argb16_be" => alpha_first(0),
+        "argb16_be_premultiplied" => alpha_first(PREMULTIPLIED),
+        // `_opaque` ignores the stored alpha (an opaque movie decode's
+        // 64ARGB buffer), as `bgra8_opaque` does at 8 bits.
+        "argb16_be_opaque" => alpha_first(OPAQUE),
+        _ => fail refused("unsupported host integer sample layout"),
+    }
+}
+
+fn Layout.is(l: Layout, form: u32) -> bool { l.form & form != 0 }
+
+/// Stored bytes per pixel: one little-endian u32 for packed 10-bit,
+/// otherwise one sample per channel at the stored depth.
+fn Layout.stride(l: Layout) -> u64 {
+    if l.is(PACKED10) { 4 } else { l.channels.to_u64() * (l.depth / 8).to_u64() }
+}
+
+/// Widens one 10-bit code to u16 as `round(v * 65535 / 1023)` in integer
+/// arithmetic. 1023 is odd, so `v * 65535 / 1023` never lands on an exact
+/// half and adding 511 (the floor of half the divisor) is round-to-nearest.
+/// This equals CoreGraphics' redraw of the packed buffer into 16 bits for
+/// every sample measured (12288/12288); ImageIO's own expansion on its
+/// alpha path differs at one code (820 -> 52531, not 52530), so it is not
+/// the reference.
+fn expand10(code: u32) -> u16 { ((code * 65535 + 511) / 1023).to_u16() }
+
+/// Widens one left-aligned 12-bit sample (`v = c << 4`) to full scale
+/// as `(c << 4) | (c >> 8)`, bit replication, so 4095 becomes 65535.
+/// macOS's ImageIO hands back a 12-bit AVIF whose primary item declares
+/// the identity matrix (`nclx` matrix 0) and no premultiplied alpha with
+/// its RGB left-aligned in u16 (white 65520): measured on macOS 26.5.1
+/// over lossless, lossy identity, alpha and grid files, every RGB sample
+/// had its low four bits clear and `v >> 4` equalled `avifdec`'s codes
+/// exactly. Every other 12-bit AVIF decodes full scale, and its
+/// alpha always does, so only RGB widens. The host decides per file from
+/// the container (`heif_container`); the caller refuses a sample whose
+/// low bits are set before this runs.
+fn expand12(sample: u16) -> u16 {
+    let code = sample >> 4
+    (code << 4) | (code >> 8)
+}
+
+fn Layout.sample(l: Layout, pixel: [u8], channel: u64) -> u16 {
+    if l.depth == 8 { return pixel[channel].to_u16() }
+    doctored.tiff_directory.u16_of(l.is(BIG_ENDIAN), pixel[channel * 2..channel * 2 + 2])
+}
+
+/// One premultiplied colour sample divided by its alpha: rounded once,
+/// clamped to `maximum`, and 0 where alpha is 0. The one division every
+/// premultiplied layout uses, `unpremultiply.straight`.
+fn straight(value: u16, alpha: u16, maximum: u16) -> u16 {
+    // The result is at most `maximum`, a u16.
+    doctored.unpremultiply.straight(value.to_u32(), alpha.to_u32(), maximum.to_u32()).to_u16()
+}
+
+fn Layout.pixel(l: Layout, pixel: [u8]) -> [u16; 4] {
+    if l.is(PACKED10) {
+        // Bits 31..30 are padding and ignored; R = 29..20, G = 19..10,
+        // B = 9..0.
+        let word = doctored.tiff_directory.u32_of(false, pixel)
+        return [expand10((word >> 20) & 0x3ff), expand10((word >> 10) & 0x3ff), expand10(word & 0x3ff), 65535]
+    }
+    let maximum: u16 = if l.depth == 8 { 255 } else { 65535 }
+    let alpha = if l.is(OPAQUE) { maximum } else { l.sample(pixel, l.order[3].to_u64()) }
+    let out: [u16; 4] = [0, 0, 0, alpha]
+    for c in 0..3 {
+        let value = l.sample(pixel, l.order[c].to_u64())
+        // A left-aligned 12-bit sample is not at full scale yet, so its
+        // division waits for `codes`, after `expand12`.
+        out[c] = if !l.is(PREMULTIPLIED) || l.is(LEFT12) { value } else { straight(value, alpha, maximum) }
+    }
+    out
+}
+
+/// One `rgba32f_*` pixel as stored: four little-endian f32, alpha 1.0
+/// for the opaque layout. NOT yet straightened, so the caller can check
+/// the samples the host actually wrote before dividing.
+fn Layout.float_raw(l: Layout, pixel: [u8]) -> [f32; 4] {
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 1.0]
+    let stored: u64 = if l.is(OPAQUE) { 3 } else { 4 }
+    for c in 0..stored {
+        out[c] = std.f32.from_bits(doctored.tiff_directory.u32_of(false, pixel[c * 4..c * 4 + 4]))
+    }
+    out
+}
+
+/// A raw `rgba32f_*` pixel as straight samples: a premultiplied layout
+/// divides RGB by alpha (one f32 division) and alpha 0 has no colour
+/// to recover, so its RGB is the canonical zero.
+fn Layout.float_straight(l: Layout, raw: [f32; 4]) -> [f32; 4] {
+    if !l.is(PREMULTIPLIED) { return raw }
+    let a = raw[3]
+    if a > 0.0f32 { [raw[0] / a, raw[1] / a, raw[2] / a, a] } else { [0.0, 0.0, 0.0, a] }
+}
+
+/// A buffer whose sizes agree, and the upright image it makes (`HostPixelPlan`).
+@repr(C)
+pub struct Plan {
+    pub row_bytes: u64
+    pub input_length: u64
+    pub scratch_bytes: u64
+    pub width: u32
+    pub height: u32
+    pub stored_width: u32
+    pub stored_height: u32
+    pub layout: Layout
+    pub orientation: u32
+}
+
+const ROW_OVERFLOW: str = "host row byte overflow"
+
+/// The plan of a buffer of `held` bytes, or why its parts do not agree. A profile of no bytes is refused when `profiled`.
+fn plan_of(
+    width: u32,
+    height: u32,
+    row_bytes: u64,
+    held: u64,
+    layout: Layout,
+    orientation: u32,
+    profile_length: u64,
+    profiled: bool,
+) -> Plan fails { doctored.refusal.Refused } {
+    let count = doctored.precision_image.pixel_count(width, height)?
+    if orientation < 1 || orientation > 8 { fail refused("host orientation must be EXIF 1 through 8") }
+    if (profiled && profile_length == 0) || profile_length > doctored.metadata.MAX_BLOB {
+        fail refused("host pixels require a bounded original ICC profile")
+    }
+    // A pixel takes 16 bytes at most.
+    let row = width.to_u64() * layout.stride()
+    if row_bytes > std.u64.MAX / height.to_u64() { fail refused(ROW_OVERFLOW) }
+    let bound = row_bytes * height.to_u64()
+    if row > std.u64.MAX - (bound - row_bytes) { fail refused(ROW_OVERFLOW) }
+    let minimum = bound - row_bytes + row
+    if row_bytes < row || held < minimum || held > bound || held > std.i64.MAX.to_u64() {
+        fail refused("host row padding and buffer length disagree with dimensions and layout")
+    }
+    let (upright_width, upright_height) = doctored.pixel_orientation.dimensions(
+        width.to_u64(),
+        height.to_u64(),
+        orientation.to_u8(),
+    )
+    Plan {
+        row_bytes,
+        input_length: held,
+        scratch_bytes: 4 * doctored.precision_image.BOOKKEEPING_BYTES + count * 4 * (layout.depth / 8).to_u64()
+            + profile_length * 64,
+        width: upright_width.to_u32(),
+        height: upright_height.to_u32(),
+        stored_width: width,
+        stored_height: height,
+        layout,
+        orientation,
+    }
+}
+
+/// Where the stored bytes of output pixel `index` (row-major, oriented) start.
+fn Plan.at(p: Plan, index: u64) -> u64 {
+    let width = p.width.to_u64()
+    let (sx, sy) = doctored.pixel_orientation.source(
+        index % width,
+        index / width,
+        p.stored_width.to_u64(),
+        p.stored_height.to_u64(),
+        p.orientation.to_u8(),
+    )
+    sy * p.row_bytes + sx * p.layout.stride()
+}
+
+/// A stored pixel of a 16-bit layout as straight full-scale u16
+/// codes: the layout's read, then a left-aligned 12-bit layout's check,
+/// widening and division. The one per-pixel rule `typed` and the HDR
+/// float intake's PQ/HLG signal read share.
+fn Layout.codes(l: Layout, pixel: [u8]) -> [u16; 4] fails { doctored.refusal.Refused } {
+    let out = l.pixel(pixel)
+    if !l.is(LEFT12) { return out }
+    if (out[0] | out[1] | out[2]) & 0xf != 0 {
+        fail refused("12-bit left-aligned host samples must have their low 4 bits clear")
+    }
+    for c in 0..3 {
+        out[c] = expand12(out[c])
+        if l.is(PREMULTIPLIED) { out[c] = straight(out[c], out[3], 65535) }
+    }
+    out
+}
+
+/// The buffer's pixels upright, four bytes each.
+fn byte(input: [u8], p: Plan, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let stride = p.layout.stride()
+    for index in 0..out.len() / 4 {
+        job.every(index)?
+        let at = p.at(index)
+        let pixel = p.layout.pixel(input[at..at + stride])
+        for c in 0..4 { out[4 * index + c] = pixel[c].to_u8() }
+    }
+}
+
+/// The same as four codes each.
+fn typed(input: [u8], p: Plan, mut out: [[u16; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let stride = p.layout.stride()
+    for index in 0..out.len() {
+        job.every(index)?
+        let at = p.at(index)
+        out[index] = p.layout.codes(input[at..at + stride])?
+    }
+}
+
+/// What keeps the host's own sample out of a float document.
+fn problem(v: f32) -> Option<str> {
+    if !v.is_finite() { return .Some("a non-finite sample") }
+    if v.abs() > doctored.float_document.FLOAT_RANGE_MAX { .Some("a sample outside ±65504") } else { .None }
+}
+
+/// The linear light of an `rgba32f_*` buffer, straight and upright.
+fn linear(input: [u8], p: Plan, mut out: [[f32; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let stride = p.layout.stride()
+    for index in 0..out.len() {
+        job.every(index)?
+        let at = p.at(index)
+        let raw = p.layout.float_raw(input[at..at + stride])
+        for v in raw {
+            if problem(v) is .Some(what) {
+                let x = index % p.width.to_u64()
+                let y = index / p.width.to_u64()
+                fail refused("HDR host pixels hold $what at ($x, $y)")
+            }
+        }
+        out[index] = p.layout.float_straight(raw)
+    }
+}
+
+/// A PQ or HLG buffer's codes as linear light and a unit alpha; `luma` is the scene-luminance row of its primaries.
+fn signal(input: [u8], p: Plan, hlg: bool, luma: [f64; 3], mut out: [[f32; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let stride = p.layout.stride()
+    for index in 0..out.len() {
+        job.every(index)?
+        let at = p.at(index)
+        let codes = p.layout.codes(input[at..at + stride])?
+        let coded: [f64; 3] = [
+            codes[0].to_f64() / 65535.0,
+            codes[1].to_f64() / 65535.0,
+            codes[2].to_f64() / 65535.0,
+        ]
+        let light = doctored.hdr_transfer.signal_to_linear(hlg, coded, luma)
+        out[index] = [light[0].to_f32(), light[1].to_f32(), light[2].to_f32(), codes[3].to_f32() / 65535.0f32]
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/host_pixels.rs` and `core/src/float_host_intake.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap
+// answers 0. A layout and a plan are one record.
+
+@export("drb_host_layout")
+pub fn export_layout(name: [u8], mut out: [Layout], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out[0] = parse(std.text.from_utf8_lossy(name))?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_host_plan")
+pub fn export_plan(
+    width: u32,
+    height: u32,
+    row_bytes: u64,
+    held: u64,
+    layout: [Layout],
+    orientation: u32,
+    profile_length: u64,
+    profiled: bool,
+    mut out: [Plan],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        out[0] = plan_of(width, height, row_bytes, held, layout[0], orientation, profile_length, profiled)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_host_byte")
+pub fn export_byte(input: [u8], plan: [Plan], mut out: [u8], job: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        byte(input, plan[0], mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_host_typed")
+pub fn export_typed(input: [u8], plan: [Plan], mut out: [[u16; 4]], job: u64, refusal: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        typed(input, plan[0], mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_host_linear")
+pub fn export_linear(input: [u8], plan: [Plan], mut out: [[f32; 4]], job: u64, refusal: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source }
+{
+    try {
+        linear(input, plan[0], mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_host_signal")
+pub fn export_signal(
+    input: [u8],
+    plan: [Plan],
+    hlg: bool,
+    luma: [f64],
+    mut out: [[f32; 4]],
+    job: u64,
+    refusal: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+    try {
+        signal(input, plan[0], hlg, [luma[0], luma[1], luma[2]], mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

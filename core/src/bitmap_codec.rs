@@ -19,7 +19,7 @@
 //!   (WhiteIsZero) or 1 (BlackIsZero) as a SHORT, one sample of 1 bit,
 //!   SampleFormat absent or 1, PlanarConfiguration 1, FillOrder (266)
 //!   absent or 1, no ExtraSamples, a Compression in
-//!   `tiff_directory::COMPRESSIONS` and an ICC that is absent or Gray as
+//!   `tiff_directory.decodes` of `blood/` and an ICC that is absent or Gray as
 //!   above. The `tiff` crate (0.11.3) inverts WhiteIsZero samples itself and
 //!   ignores FillOrder, so a WhiteIsZero file is decoded through the shared
 //!   `Overlay` with Photometric patched to 1 (`indexed_tiff`'s patch) and

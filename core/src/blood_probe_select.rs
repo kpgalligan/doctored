@@ -7,7 +7,7 @@ use crate::blood;
 use crate::blood_host::{codes, Codes, Hosted};
 use crate::brush_coverage::BrushRequest;
 use crate::job_control::{DrJobControl, JobContext};
-use crate::lab_encode::{self, LabFileEncoding};
+use crate::lab_encode;
 use crate::lab_tone::{self, LabForm};
 use crate::selection_quick::QuickParameters;
 use crate::{lab_select, lab_stack, selection_quick, selection_region, selection_similar};
@@ -333,23 +333,23 @@ pub fn tone_color(lab: [f32; 3], to_rgb: Kernel, kernel: Kernel, to_lab: Kernel)
     lab_tone::color(lab, to_rgb, kernel, to_lab)
 }
 
-const ENCODINGS: [LabFileEncoding; 3] = [
-    LabFileEncoding::Psd,
-    LabFileEncoding::CieLab,
-    LabFileEncoding::IccLab,
-];
-
-/// `lab_encode::storage_code` of the encoding at place `encoding`.
+/// `lab_encode.storage_code` of the encoding at place `encoding`.
 pub fn storage_code(encoding: usize, bits: u16, channel: usize, sample: u16) -> u16 {
-    lab_encode::storage_code(ENCODINGS[encoding], bits, channel, sample)
+    let mut out = 0;
+    blood::lab_storage_code(encoding as i32, bits, channel, sample, &mut out);
+    out
 }
 
 pub fn psd_sample(bits: u16, channel: usize, code: u16) -> u16 {
-    lab_encode::psd_sample(bits, channel, code)
+    let mut out = 0;
+    blood::lab_psd_sample(bits, channel, code, &mut out);
+    out
 }
 
 pub fn matte_white(channel: usize, code: u16, alpha: u16) -> u16 {
-    lab_encode::matte_white(channel, code, alpha)
+    let mut out = 0;
+    blood::lab_matte_white(channel, code, alpha, &mut out);
+    out
 }
 
 pub fn tiff_samples8(pixels: &[[u16; 4]], alpha: bool, out: &mut Vec<u8>) {

@@ -10,7 +10,7 @@ Detail belongs in the source file's own header comment.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
 - `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore an embedded profile, and the one sentence that reports it.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
-- `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes as CMYK8 ink, read through `zune-jpeg` (the decoder `image` wraps) with ONE options constructor.
+- `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `zune-jpeg` (the decoder `image` wraps) with ONE options constructor; the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
 - `cmyk_color.rs` — the RGB→CMYK, CMYK→RGB and (4c) CMYK→CMYK legs over the ICC engine (shared with soft proof and the flat open) and the 33⁴ view link.
@@ -47,9 +47,9 @@ Detail belongs in the source file's own header comment.
 - `cmyk_plate_scalar.rs` — one ink plate as a scalar target (its stored 1 − ink) for `scalar_edit`, `read_plane` and `scalar_statistics`.
 - `cmyk_trim.rs` — Image ▸ Trim over the CMYK composite ink (`cmyk_frame_image`) through `trim_bounds::trim_rect`.
 - `cmyk_geometry_plans.rs` — the descriptor's six CMYK geometry plans (resize, affine, perspective crop, warp, liquify, transform selected).
-- `cmyk_io.rs` — CMYK TIFF/JPEG/PSD-composite opens as CMYK documents and the TIFF/PSD/JPEG-intermediate saves.
-- `cmyk_tiff_read.rs` — THE CMYK TIFF sample reader: chunky or planar, 8/16-bit, first extra sample as alpha, others counted.
-- `cmyk_source.rs` — which TIFF/JPEG files open as CMYK documents, from bytes or a path (header only, never the whole file).
+- `cmyk_io.rs` — CMYK TIFF/JPEG/PSD-composite opens as CMYK documents and the TIFF/PSD/JPEG-intermediate saves; turn, samples, charges in `blood/`.
+- `cmyk_tiff_read.rs` — THE CMYK TIFF sample reader (`blood/` but the decode): chunky or planar, 8/16-bit, first extra sample as alpha, others counted.
+- `cmyk_source.rs` — which TIFF/JPEG files open as CMYK documents, from bytes or a path (header only, never the whole file; a JPEG's segments by `blood/`).
 - `cmyk_native.rs` — native CMYK: word 82 (83 masks/tone, 84 groups/clip/modes/Fill, 85 channels/vector masks, 86 effects/knockout, 87 descriptions, 88 stacked effects), tag 3, raw CMYKA16.
 - `ffi_cmyk.rs` — every `dr_*cmyk*` export: mode queries, profile, conversions, sample, ink planes, thumbnails, saves.
 - `cmyk_profile.rs` — Assign / Convert to Profile CMYK↔CMYK, 8↔16 Bits/Channel and New in CMYK; plans, refusals.
@@ -63,7 +63,7 @@ Detail belongs in the source file's own header comment.
 - `cmyk_artwork.rs` — `PrecisionDocument::cmyk_artwork` (publish a CMYK raster with its description), the glyph sRGB→ink leg, `artwork_colors`.
 - `cmyk_lock.rs` — `restoring_cmyk_alpha`: a transparency lock's restore on a CMYK raster, `restoring_alpha`'s arm (a read-only scan, then a banded write).
 - `ffi_cmyk_artwork.rs` — `dr_precision_doc_cmyk_artwork`, `dr_cmyk_artwork_colors`.
-- `cmyk_clipboard_codec.rs` — `CmykClipboardPayload` and its RZCB v4 codec (editable section), trim; `AnyClipboardPayload`, the FFI handle's.
+- `cmyk_clipboard_codec.rs` — `CmykClipboardPayload`, its RZCB v4 codec (`blood/`; editable section), trim; `AnyClipboardPayload`, the FFI handle's.
 - `cmyk_payload_convert.rs` — the clipboard's conversions across modes and CMYK profiles (RGB→CMYK, CMYK→RGB, CMYK→CMYK), relative + BPC; `from_cmyk_image`.
 - `cmyk_clipboard.rs` — CMYK Copy, Copy Merged, Cut, Paste, New from Clipboard, read allocation and the descriptor's clipboard plans.
 - `ffi_cmyk_clipboard.rs` — `dr_clipboard_payload_icc`, `dr_clipboard_payload_from_cmyk_image` (a CMYK TIFF/JPEG on the pasteboard).
@@ -474,7 +474,7 @@ Detail belongs in the source file's own header comment.
 - `native_modes.rs` — what a colour-mode document's body must be for its native word (106 to 110), for reader and writer; the order and the sentences are in `blood/`.
 - `gray_native.rs` — the Gray document in the native format: word 106 in the CMYK slot and the `GRAY` table before LIDS.
 - `gray_profile.rs` — a Gray document's Assign / Convert to Profile Gray↔Gray and 8/16/32 Bits/Channel; the plan's sums, refusals and grid are `blood/gray_profile.blood`'s.
-- `gray_clipboard.rs` — the Gray clipboard payload and RZCB v5, the paste across modes, the one-channel pasteboard TIFF out and in.
+- `gray_clipboard.rs` — the Gray clipboard payload and RZCB v5 (`blood/`, with the charges), the paste across modes, the one-channel pasteboard TIFF out and in.
 - `gray_comps.rs` — RGB → Gray's comp carry (recorded styles greyed, plan bytes) and the Apply skips of a mode or style Gray cannot hold.
 - `ffi_gray.rs` — every `dr_*gray*` export of the Grayscale mode: source query, open, New, both conversions and their plans.
 - `ffi_gray_clipboard.rs` — `dr_clipboard_payload_gray_tiff`, `dr_clipboard_payload_from_gray_image` (a gray TIFF on the pasteboard).
@@ -491,10 +491,10 @@ Detail belongs in the source file's own header comment.
 - `lab_convert.rs` — Mode ▸ Lab Color from RGB/Gray (with adjustments) and back through `ColorPipeline`; plans, blockers; `lab_display`, `view_pipeline`, `view_scratch_bytes`.
 - `lab_filter.rs` — the layer filter gate (`LAB_FILTERS`; Liquify runs), the mask/alpha `scalar_refusal`, Clouds' `lab_hex`.
 - `lab_channel_filter.rs` — Emboss, Edge Detect, Lens Blur, Reduce Noise, Smart Sharpen, Offset fill as gray one-channel passes; plan; `filter_plans`.
-- `lab_encode.rs` — KERNEL (`blood/`): CIELab TIFF samples; `storage_code` reads PSD/CIELab/ICCLab; `psd_sample` writes PSD; `LAB_WHITE`, `matte_white`.
+- `lab_encode.rs` — KERNEL (`blood/`): CIELab TIFF samples; `blood/` alone calls `storage_code` (PSD/CIELab/ICCLab), `psd_sample`, `LAB_WHITE`, `matte_white`.
 - `lab_rgb.rs` — the export's Lab → RGB stage (`lab_to_rgb_image`) and the fit-first layer thumbnail (`lab_thumbnail_rgba8`).
 - `lab_save.rs` — the Lab TIFF save, its request and plan (`save_lab`, `save_lab_plan`; no ICC, alpha only when not opaque).
-- `lab_tiff_read.rs` — which flat Lab TIFFs open (Photometric 8/9, header only over `tiff_directory`, `lab_source_at`) and `open_lab`; `open_plan`.
+- `lab_tiff_read.rs` — which flat Lab TIFFs open (Photometric 8/9, header only, `lab_source_at`) and `open_lab`; rule, samples, `open_plan` in `blood/`.
 - `tiff_directory.rs` — KERNEL leaf: a classic TIFF's first directory (read by Blood), the bytes/file readers and the patching `Overlay` (Lab, palette, spot, 1-bit opens).
 - `tiff_pages.rs` (KERNEL) — multipage TIFF: which images are pages and which open as layers (Blood's walk), their sentences, and `with_page`, the patch making one page the file.
 - `doc_tiff_pages.rs` — multipage TIFF opens over `tiff_pages`: byte, and typed `stack_tiff_pages` (RGB, float, CMYK, Gray, Lab); page 1 as the file, each later page a hidden layer "Page n".
@@ -502,7 +502,7 @@ Detail belongs in the source file's own header comment.
 - `lab_native.rs` — the Lab document in the native format: word 107 in the CMYK slot and the `LAB ` table before LIDS.
 - `lab_neural.rs` — a model's input through the Display P3 view and its result back by the Mode rule (`published`), their plan terms.
 - `lab_depth.rs` — 8/16 Bits/Channel on Lab (16 → 8 on the ×257 grid, 8 → 16 relabels), its plan, `DEPTH_BYTES_PER_PIXEL`.
-- `lab_clipboard.rs` — the Lab clipboard payload and RZCB v6, the paste across modes (RGB → Lab by Mode ▸ Lab Color, Lab → RGB relative + BPC).
+- `lab_clipboard.rs` — the Lab clipboard payload and RZCB v6 (`blood/`), the paste across modes (RGB → Lab by Mode ▸ Lab Color, Lab → RGB relative + BPC).
 - `lab_cmyk.rs` — Lab → CMYK's 16-bit ProPhoto stage (relative + BPC), `stage_scratch_bytes`, the Lab-named `first_blocker`.
 - `lab_gray.rs` — Lab → Grayscale's L* rule (L*⁻¹, the Gray curve; take-confirmed), its blocker, `EXTRA_BYTES_PER_PIXEL`.
 - `ffi_lab.rs` — every `dr_*lab*` export of the Lab Color mode: New, conversions and plans, the view, thumbnail, Lab TIFF save, `dr_lab_kernel_rgb`.
@@ -512,16 +512,17 @@ Detail belongs in the source file's own header comment.
 - `indexed_geometry.rs` — canvas geometry, layer transforms: exact via `carried` (new area `clear_index` of the background), else resample + re-index.
 - `indexed_transform.rs` — `move_selected`, `transform_selected` (layer, alpha channel) and Warp, exact via `carried`, else re-indexed; the background key.
 - `indexed_profile.rs` — Assign Profile (indices, table codes kept), Convert to Profile (table converted; own profile returns first), RGB only; `plan`.
-- `indexed_clipboard.rs` — Paste and Paste Special: RGB paste, optional `set_mask`, Merge Down, re-index; `paste_plan`, `PASTE_MERGE_BYTES_PER_PIXEL`.
+- `indexed_clipboard.rs` — Paste and Paste Special: RGB paste, optional `set_mask`, Merge Down, re-index; `paste_plan` (its sum in `blood/`).
 - `indexed_palette.rs` — KERNEL: Web, Uniform, System, Exact, Adaptive palettes, forced colours, matte, `nearest_entry` and memo, Floyd–Steinberg (`blood/`); names, refusals, memory.
 - `indexed_dither.rs` — KERNEL: Pattern (Bitmap's 8×8 Bayer) and Noise (Dissolve's hash) ordered dithers (`blood/`); declared, kept by their take (Pattern missed, Noise refused).
 - `indexed_convert.rs` — Mode ▸ Indexed Color from 8-bit RGB/Gray (options, dithers, forced table, plan, one-layer rule), back to RGB; `TO_INDEXED_BYTES_PER_PIXEL`.
-- `indexed_act.rs` — KERNEL: `ColorTable`, Adobe `.act` parse/encode (768/772 B, bytes in `blood/`), the table JSON, the Custom palette (`custom`).
+- `indexed_act.rs` — KERNEL: `ColorTable`, Adobe `.act` parse/encode (768/772 B, `blood/`), the table JSON, the Custom palette (`custom`).
 - `indexed_table.rs` — Mode ▸ Color Table on a document (get, plan, set keeping the plane; `retabled`), `.act` read/write by path.
-- `indexed_io.rs` — which PNG/GIF/palette TIFF files open as Indexed (header only, `indexed_source_at`), `open_indexed`; `OPEN_BYTES_PER_PIXEL`.
-- `indexed_tiff.rs` — palette TIFF facts (Photometric 3), decode to indices and transparent index, `open_plan`, the export preview's decode.
-- `indexed_encode.rs` — palette PNG (type 3), GIF89a and TIFF (Photometric 3) encoders over a palette, transparent index and plane.
-- `indexed_export.rs` — the kept-Indexed export (PNG/GIF/TIFF), refusals (a hidden layer too), plan, stages; Export Layers of the Index layer; `EXPORT_BYTES_PER_PIXEL`.
+- `flat_open.rs` — what the modes' flat opens share (`blood/`): a file's kind by its first bytes, a TIFF decoder's patches and limits.
+- `indexed_io.rs` — which PNG/GIF/palette TIFF files open as Indexed (header only, `indexed_source_at`), `open_indexed`; walks, rows, turn, plan in `blood/`.
+- `indexed_tiff.rs` — palette TIFF facts (Photometric 3), decode to indices and transparent index, `open_plan`, the export preview (`blood/` but the decoder).
+- `indexed_encode.rs` — palette PNG (type 3), GIF89a and TIFF (Photometric 3) encoders over a palette, transparent index and plane (tables, rows in `blood/`).
+- `indexed_export.rs` — the kept-Indexed export (PNG/GIF/TIFF), refusals (a hidden layer too) and scratch (`blood/`), stages; Export Layers of the Index layer.
 - `indexed_psd.rs` — colour-mode-2 PSD/PSB: import report, stored-composite open, export report and writer (Photoshop's form: no layer record), `indexed_psd_worst_case`.
 - `indexed_psd_records.rs` — KERNEL: the ONE reader and writer (`blood/`) of the 768-byte planar colour table and resources 1046 (count) and 1047 (transparent index).
 - `indexed_native.rs` — the Indexed document in the native format: word 108 in the CMYK slot and the `INDX` table before LIDS.
@@ -529,8 +530,8 @@ Detail belongs in the source file's own header comment.
 - `duotone_ink.rs` — KERNEL: `DuotoneInks` (1–4 Lab inks, 13-slot curves, overprints), checks, parse/JSON; subsets, primaries, spline points, the Neugebauer mix in `blood/`.
 - `duotone_document.rs` — Duotone: a Gray document with a description: options, Mode ▸ Duotone plan/set, the view (one table), thumbnail, refusals; `TO_DUOTONE_BYTES_PER_PIXEL`.
 - `duotone_native.rs` — the Duotone document in the native format: word 109 in the CMYK slot and the `DUOT` table after `GRAY`.
-- `duotone_ado.rs` — KERNEL: Photoshop's duotone specification (PSD colour-mode data = `.ado`) read/written (fields in `blood/`, names, refusals here), `DuotoneFileBlock`.
-- `duotone_files.rs` — the PSD/PSB carry (`container_inks`, `into_duotone_file`) and `.ado` file I/O.
+- `duotone_ado.rs` — KERNEL: Photoshop's duotone specification (PSD colour-mode data = `.ado`) read/written (`blood/`; names' text here), `DuotoneFileBlock`.
+- `duotone_files.rs` — the PSD/PSB carry (`container_inks`, `into_duotone_file`: framing in `blood/`) and `.ado` file I/O.
 - `duotone_convert.rs` — the render through the inks (RGB in the twin), the shared tree assembly, its blockers and plan, Duotone → RGB.
 - `duotone_gray.rs` — Duotone → Grayscale (the inks' luminance in its own Gray profile, one table) and Duotone → Bitmap (that, then Bitmap); their plans.
 - `ffi_duotone.rs` — every `dr_*duotone*` export of the Duotone mode: options, Mode ▸ Duotone plan/set, the view, render, → RGB, `.ado`, thumbnail, → Grayscale, → Bitmap.
@@ -542,7 +543,7 @@ Detail belongs in the source file's own header comment.
 - `bitmap_native.rs` — the Bitmap document in the native format: word 110 in the Gray word's place, GRAY then the `BTMP` table before LIDS.
 - `ffi_bitmap.rs` — the Bitmap mode's exports: Mode ▸ Bitmap, Bitmap → Grayscale and plans; the 1-bit source test, its open, the Bitmap PSD open.
 - `bitmap_codec.rs` — KERNEL: which 1-bit PNG/TIFF/BMP files hold a plane, their decode, PNG/BMP encoders, polarity flip; headers, BMP rows and pad bits are Blood's.
-- `bitmap_io.rs` — the 1-bit PNG/TIFF/BMP open (`open_bitmap`, plan 42 B/px), `from_bitmap_plane`, the header-only source test.
+- `bitmap_io.rs` — the 1-bit PNG/TIFF/BMP open (`open_bitmap`; turn and 42 B/px plan in `blood/`), `from_bitmap_plane`, the header-only source test.
 - `bitmap_psd.rs` — colour-mode-0 PSD/PSB: import report, stored-composite open, export report and writer (1 is black).
 - `bitmap_export.rs` — the kept 1-bit PNG/TIFF/BMP export (bit_depth 1 reply), its refusals and plan (2 B/px).
 - `tile_store.rs` — the Phase 13B-1 shared immutable tile store: `TilePlane<S>` over the five retained sample types, fixed 256×256 tiles, edge tiles clipped; the ONLY tile equality.
@@ -613,7 +614,7 @@ Detail belongs in the source file's own header comment.
 - `raw_local_develop.rs` / `raw_local_attachment.rs` / `ffi_raw_local.rs` — RAW local develop: alternate RAW variants mixed through the shared premultiplied gate, vignette, one final u16 quantization.
 - `raw_float_develop.rs` — the f32 arm of the RAW local develop: blend, tone (rule L), linear-gain vignette and range sample over a scene-linear base, unclamped; `float_document`.
 - `raw_source_geometry.rs` / `raw_local_remap.rs` / `ffi_raw_geometry.rs` — strict inverse EXIF/affine/lens maps, exact permutation copies, f64 u16 image/mask sampling, plans; normalised mask resize.
-- `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, packed 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF permutation.
+- `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — `blood/`: RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF.
 - `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF of ExtraSamples 1 (`blood/`).
 - `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from an ISO-BMFF/HEIF file's own boxes, no decode.
 - `develop_inspect.rs` / `ffi_develop_inspect.rs` — read-only inspection of retained u16/f32 masters; the f32 rule-X preview at Fit/100 %, float clipping, HDR marker; the Fit pick.

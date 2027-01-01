@@ -9,7 +9,7 @@
 //! ([`bytes_reader`] over bytes already read, [`file_reader`] over a file,
 //! bounded by its size so a forged count cannot size an allocation). Each
 //! caller applies its own checks over the entries: `scalar` reads a SHORT
-//! or LONG of count 1, `shorts` a SHORT array and where each value lives
+//! or LONG of count 1, and Blood's `shorts` a SHORT array and where each value lives
 //! in the file, so a caller can patch it. The [`Overlay`] lays those patches over the file's bytes
 //! as the decoder reads them, the file itself untouched and never copied.
 //!
@@ -24,10 +24,6 @@ use crate::blood_host::reading;
 
 /// A directory this large is not a photograph's; refuse rather than walk it.
 pub(crate) const MAX_ENTRIES: usize = 4096;
-
-/// The compressions the `tiff` crate decodes losslessly on raw samples:
-/// none, LZW, Deflate (8 and the old 32946) and PackBits.
-pub(crate) const COMPRESSIONS: &[u32] = &[1, 5, 8, 32946, 32773];
 
 /// One directory entry: its field type, its count, the value field's
 /// absolute offset and the value field's four bytes.
@@ -44,8 +40,8 @@ pub struct Entry {
 
 /// The first directory of a classic TIFF (module doc).
 pub(crate) struct Directory {
-    big: bool,
-    entries: Vec<Entry>,
+    pub(crate) big: bool,
+    pub(crate) entries: Vec<Entry>,
 }
 
 impl Directory {
@@ -76,40 +72,6 @@ impl Directory {
         found.then_some(out)
     }
 
-    /// A SHORT array's values and where each lives in the file:
-    /// `Some(None)` when the tag is absent, `None` when it is not a SHORT
-    /// array of 1..=`max` values or its values cannot be read.
-    pub(crate) fn shorts(
-        &self,
-        tag: u16,
-        max: u32,
-        read: &mut dyn FnMut(u64, usize) -> Option<Vec<u8>>,
-    ) -> Option<Option<Vec<(u16, u64)>>> {
-        let mut values = vec![0; max as usize];
-        let (mut count, mut start) = (0, 0);
-        let answer = reading(&mut *read, |context| {
-            blood::tiff_shorts(
-                self.big.into(),
-                &self.entries,
-                tag,
-                max,
-                &mut values,
-                &mut count,
-                &mut start,
-                context,
-            )
-        });
-        match answer {
-            blood::DONE => {
-                values.truncate(count);
-                let at = (0..).map(|i| start + i * 2);
-                Some(Some(values.into_iter().zip(at).collect()))
-            }
-            3 => Some(None),
-            _ => None,
-        }
-    }
-
     /// `value` as a SHORT in the file's byte order (a patch's bytes).
     pub(crate) fn short_bytes(&self, value: u16) -> Vec<u8> {
         if self.big {
@@ -117,15 +79,6 @@ impl Directory {
         } else {
             value.to_le_bytes().to_vec()
         }
-    }
-
-    /// A LONG's value field read as an offset (an out-of-line array's).
-    pub(crate) fn offset_of(&self, entry: &Entry) -> u64 {
-        u64::from(if self.big {
-            u32::from_be_bytes(entry.value)
-        } else {
-            u32::from_le_bytes(entry.value)
-        })
     }
 }
 

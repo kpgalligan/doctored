@@ -19,7 +19,7 @@ pub fn export_straight(value: u32, alpha: u32, maximum: u32, mut out: u32) -> i3
 /// One interleaved 16-bit pixel whose LAST sample is its alpha, made
 /// straight in place: every other sample through `straight` at 65535. The
 /// slice is a decode's own buffer, never a published image.
-fn straighten_u16(mut pixel: [u16]) {
+pub fn straighten_u16(mut pixel: [u16]) {
     if pixel.is_empty() { return }
     let last = pixel.len() - 1
     let alpha = pixel[last].to_u32()
@@ -28,7 +28,7 @@ fn straighten_u16(mut pixel: [u16]) {
 }
 
 /// `straighten_u16` for an 8-bit pixel, at 255.
-fn straighten_u8(mut pixel: [u8]) {
+pub fn straighten_u8(mut pixel: [u8]) {
     if pixel.is_empty() { return }
     let last = pixel.len() - 1
     let alpha = pixel[last].to_u32()

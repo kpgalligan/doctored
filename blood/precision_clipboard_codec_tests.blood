@@ -20,7 +20,7 @@ fn one_pixel() -> Head {
 }
 
 test "a head is read as it was written" {
-    let around = head_bytes(one_pixel(), 2, 1)?
+    let around = head_of(VERSION, one_pixel(), 2, 1)?
     let stream: Vec<u8> = []
     stream.push_bytes(around[0..40])
     stream.push_bytes([7, 7])

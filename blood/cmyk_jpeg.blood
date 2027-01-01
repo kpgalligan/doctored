@@ -1,0 +1,47 @@
+// A CMYK or YCCK JPEG's raw planes as ink, ported from `core/src/cmyk_jpeg.rs`, whose module doc has the three ways a file stores them. The
+// decoder is there.
+namespace doctored.cmyk_jpeg
+
+/// How the file stores its samples: as ink, each `255 − ink`, or as YCCK.
+const INVERTED: u32 = 1
+const YCCK: u32 = 2
+
+fn code(v: f64) -> u8 { std.f64.clamp(v.round(), 0.0, 255.0).to_u8() }
+
+/// The JFIF YCbCr → RGB equations, rounded and clamped to 0…255. The master
+/// is zune-jpeg's private `color_convert_ycbcr`, unreachable from here for a
+/// YCCK file's first three planes, so the published equations are written
+/// out once more.
+fn ycc_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
+    let luma = y.to_f64()
+    let blue = cb.to_f64() - 128.0
+    let red = cr.to_f64() - 128.0
+    [
+        code(luma + 1.402 * red),
+        code(luma - 0.344_136 * blue - 0.714_136 * red),
+        code(luma + 1.772 * blue),
+    ]
+}
+
+/// The samples as ink, in place (module doc).
+fn ink(mut samples: [u8], form: u32) {
+    for i in 0..samples.len() / 4 {
+        let at = 4 * i
+        match form {
+            YCCK => {
+                let inks = ycc_to_rgb(samples[at], samples[at + 1], samples[at + 2])
+                for c in 0..3 { samples[at + c] = inks[c] }
+                samples[at + 3] = 255 - samples[at + 3]
+            }
+            INVERTED => { for c in 0..4 { samples[at + c] = 255 - samples[at + c] } }
+            _ => {}
+        }
+    }
+}
+
+/// For `core/src/cmyk_jpeg.rs`. Answers 1; a trap answers 0.
+@export("drb_cmyk_jpeg_ink")
+pub fn export_ink(mut samples: [u8], form: u32) -> i32 {
+    ink(mut samples, form)
+    1
+}

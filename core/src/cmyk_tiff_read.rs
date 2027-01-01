@@ -23,20 +23,24 @@
 //!   alpha channel) is counted, never read.
 //! * **Samples** come back as straight CMYKA16 ink: an 8-bit code ×257,
 //!   alpha 65535 when the file has none.
+//!
+//! All but the decode is Blood's (`blood/cmyk_tiff_read.blood`).
 
 use std::io::Cursor;
 
 use tiff::decoder::{Decoder, DecodingResult};
 
+use crate::blood;
 use crate::cmyk_image::CmykSample;
+use crate::precision_image::filled;
 
 /// How the first extra sample stores the transparency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AlphaKind {
     /// ExtraSamples 1: the inks are premultiplied by alpha.
-    Associated,
+    Associated = 1,
     /// ExtraSamples 2: straight inks.
-    Unassociated,
+    Unassociated = 2,
 }
 
 /// A CMYK TIFF as the gate describes it (`open_profile::cmyk_tiff_layout`).
@@ -62,95 +66,40 @@ pub(crate) const PLANAR_STRIPS: &str = "a planar CMYK TIFF needs one strip or ti
 /// offsets are not one set per sample — header bytes only, both byte orders,
 /// the first directory. `false` for anything it cannot read.
 pub(crate) fn planar_shortfall(bytes: &[u8]) -> bool {
-    let little = match bytes.get(..4) {
-        Some([b'I', b'I', 42, 0]) => true,
-        Some([b'M', b'M', 0, 42]) => false,
-        _ => return false,
-    };
-    let word = |at: usize| -> Option<u32> {
-        let b = bytes.get(at..at + 2)?;
-        Some(u32::from(if little {
-            u16::from_le_bytes([b[0], b[1]])
-        } else {
-            u16::from_be_bytes([b[0], b[1]])
-        }))
-    };
-    let long = |at: usize| -> Option<u32> {
-        let b: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
-        Some(if little {
-            u32::from_le_bytes(b)
-        } else {
-            u32::from_be_bytes(b)
-        })
-    };
-    let Some(directory) = long(4).map(|d| d as usize) else {
-        return false;
-    };
-    let Some(count) = word(directory) else {
-        return false;
-    };
-    let (mut photometric, mut planar, mut samples) = (0, 1, 1);
-    let (mut height, mut rows, mut strips) = (0, u32::MAX, None);
-    let (mut tile, mut tiles, mut width) = ((0, 0), None, 0);
-    for i in 0..count.min(4096) as usize {
-        let at = directory + 2 + i * 12;
-        let (Some(tag), Some(kind), Some(n)) = (word(at), word(at + 2), long(at + 4)) else {
-            return false;
-        };
-        let scalar = if kind == 3 {
-            word(at + 8)
-        } else {
-            long(at + 8)
-        };
-        match tag {
-            256 => width = scalar.unwrap_or(0),
-            257 => height = scalar.unwrap_or(0),
-            262 => photometric = scalar.unwrap_or(0),
-            277 => samples = scalar.unwrap_or(1),
-            278 => rows = scalar.unwrap_or(u32::MAX),
-            284 => planar = scalar.unwrap_or(1),
-            273 => strips = Some(n),
-            322 => tile.0 = scalar.unwrap_or(0),
-            323 => tile.1 = scalar.unwrap_or(0),
-            324 => tiles = Some(n),
-            _ => {}
-        }
-    }
-    if photometric != 5 || planar != 2 || height == 0 {
-        return false;
-    }
-    let (chunks, offsets) = match (tiles, tile) {
-        (Some(n), (tw, th)) if tw > 0 && th > 0 => (
-            u64::from(width.div_ceil(tw)) * u64::from(height.div_ceil(th)),
-            n,
-        ),
-        _ => (
-            u64::from(height.div_ceil(rows.clamp(1, height))),
-            strips.unwrap_or(0),
-        ),
-    };
-    u64::from(offsets) != chunks * u64::from(samples)
+    let mut out = false;
+    blood::cmyk_planar_shortfall(bytes, &mut out);
+    out
 }
 
 impl CmykTiffLayout {
-    /// The samples `tiff`'s readout keeps a pixel in either layout: the four
-    /// inks and the transparency (module doc).
-    fn decoded_samples(&self) -> u64 {
-        4 + u64::from(self.alpha.is_some())
+    /// The alpha's ExtraSamples value, 0 for none.
+    fn alpha_code(&self) -> u32 {
+        self.alpha.map_or(0, |kind| kind as u32)
+    }
+
+    fn decoded(&self) -> (u64, u64) {
+        let (mut all, mut extra) = (0, 0);
+        let alpha = self.alpha_code();
+        blood::cmyk_decoded_bytes(
+            self.width,
+            self.height,
+            self.bytes,
+            alpha,
+            &mut all,
+            &mut extra,
+        );
+        (all, extra)
     }
 
     /// The bytes `tiff` decodes the whole image into (its output buffer).
     pub(crate) fn decoded_bytes(&self) -> u64 {
-        u64::from(self.width) * u64::from(self.height) * self.decoded_samples() * self.bytes
+        self.decoded().0
     }
 
     /// The decoded bytes past the four inks — the transparency — which an
     /// open's plan charges beside its ink.
     pub(crate) fn extra_decoded_bytes(&self) -> u64 {
-        u64::from(self.width)
-            * u64::from(self.height)
-            * self.decoded_samples().saturating_sub(4)
-            * self.bytes
+        self.decoded().1
     }
 }
 
@@ -174,60 +123,37 @@ pub(crate) fn read_samples(
     let preference = decoder
         .read_image_to_buffer(&mut data)
         .map_err(|e| fail(e.to_string()))?;
-    let count = layout.width as usize * layout.height as usize;
-    let stride = layout.decoded_samples() as usize;
-    let short = || fail("the image data is shorter than its dimensions".into());
     if data.as_buffer(0).as_bytes().len() < preference.complete_len {
-        return Err(short());
+        return Err(short(path));
     }
-    // Sample `c` of pixel `i` at the file's own depth, and that depth's max.
-    let (read, max): (Box<dyn Fn(usize, usize) -> u32 + '_>, u32) = match &data {
-        DecodingResult::U8(v) => {
-            if v.len() < count * stride {
-                return Err(short());
-            }
-            (
-                if layout.planar {
-                    Box::new(move |c, i| u32::from(v[c * count + i]))
-                } else {
-                    Box::new(move |c, i| u32::from(v[i * stride + c]))
-                },
-                255,
-            )
-        }
-        DecodingResult::U16(v) => {
-            if v.len() < count * stride {
-                return Err(short());
-            }
-            (
-                if layout.planar {
-                    Box::new(move |c, i| u32::from(v[c * count + i]))
-                } else {
-                    Box::new(move |c, i| u32::from(v[i * stride + c]))
-                },
-                65535,
-            )
-        }
+    let raw = match &data {
+        DecodingResult::U8(raw) => Ok(raw.as_slice()),
+        DecodingResult::U16(raw) => Err(raw.as_slice()),
         _ => return Err(fail("CMYK samples changed representation".into())),
     };
-    let scale = 65535 / max;
-    let mut out = crate::precision_image::reserved_vec(count)?;
-    for i in 0..count {
-        let alpha = if layout.alpha.is_some() {
-            read(4, i)
-        } else {
-            max
-        };
-        let mut sample: CmykSample = [0, 0, 0, 0, (alpha * scale) as u16];
-        for (c, slot) in sample.iter_mut().take(4).enumerate() {
-            let stored = read(c, i);
-            let ink = match layout.alpha {
-                Some(AlphaKind::Associated) => crate::unpremultiply::straight(stored, alpha, max),
-                _ => stored,
-            };
-            *slot = (ink * scale) as u16;
-        }
-        out.push(sample);
+    samples_of(raw, path, layout)
+}
+
+/// The decoder's samples, of 8 bits or of 16, as the document's (module doc).
+pub(crate) fn samples_of(
+    raw: Result<&[u8], &[u16]>,
+    path: &str,
+    layout: &CmykTiffLayout,
+) -> Result<Vec<CmykSample>, String> {
+    let (alpha, planar) = (layout.alpha_code(), layout.planar);
+    let count = layout.width as usize * layout.height as usize;
+    let mut out = filled(count, CmykSample::default())?;
+    let answer = match raw {
+        Ok(raw) => blood::cmyk_samples8(raw, alpha, planar, &mut out),
+        Err(raw) => blood::cmyk_samples16(raw, alpha, planar, &mut out),
+    };
+    if answer != blood::DONE {
+        return Err(short(path));
     }
     Ok(out)
+}
+
+/// The refusal of a decode that holds fewer samples than the image.
+fn short(path: &str) -> String {
+    format!("failed to decode {path}: the image data is shorter than its dimensions")
 }

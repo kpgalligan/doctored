@@ -280,3 +280,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     39,000 generated, 1,100 documents in twelve modes with their saves, exports and Gray edits, 246 fixtures, 23,000 spoilings. No difference is
     excused. 26 drives pass; CMYK geometry, 12F-1b, Duotone, 11F (F36, F46) and PSD exchange fail where the all-Rust app does.
   - Peak memory: as Rust's for saves, flat opens and Gray's edits; a little-endian layered open less.
+
+- 4.17a, the colour modes' files and clipboards: `indexed_{io,tiff,encode,act,export}`, `bitmap_io`, `lab_tiff_read`, `cmyk_{tiff_read,source,jpeg,io}`,
+  `duotone_{ado,files}`, `float_io`, `host_pixels`, RZCB v4 to v6, over `flat_open`. The counts stay.
+  - Still Rust: documents, profiles, pastes across modes, codecs and the refusals of their answers, JSON, the sentences a document keeps.
+  - Tested: `core/tests/blood_{indexed_files,mode_files,float_host,mode_clipboards}.rs` in the new `suite_blood_9`. Whole files, as the commit
+    before: 18,000 generated, 42,000 fixtures and spoilings, 27,000 host buffers, 60 documents in every mode. No difference is excused. DRIVES
+  - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then: level.

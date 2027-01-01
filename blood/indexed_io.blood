@@ -1,0 +1,314 @@
+// Which PNG and GIF files open as Indexed Color documents, from the bytes before their pixels, and the decoded indices as a document's,
+// ported from `core/src/indexed_io.rs`, whose module doc has the rule. The containers' decoders, the profiles, the files and the document
+// are there; a palette TIFF is `indexed_tiff`'s.
+namespace doctored.indexed_io
+
+/// Bytes a canvas pixel the open charges beside the encoded file: the
+/// decoded and the oriented index planes (2 B/px), the RGBA16 tiles of the
+/// "Index" layer (8 B/px) and the opened document's display preparation the
+/// host runs right after. Held by `scripts/indexed-admission/measure.py`
+/// (`open-indexed-png`) to ⌈1.25 × its measured peak⌉: it started at Gray's
+/// open shape (`gray_io.OPEN_BYTES_PER_PIXEL`, 41), which missed at 24 MP
+/// (792.8 MB measured, 33.0 B/px) by 0.5 %, so it was raised to 42; a miss
+/// raises this term.
+pub const OPEN_BYTES_PER_PIXEL: u64 = 42
+
+/// What the header walk learnt of an indexed file, its palette apart.
+@repr(C) @derive(Copy)
+pub struct Facts {
+    /// Where the PNG's `iCCP` data or the TIFF's profile starts and its length, when `has_icc`; never for a GIF.
+    pub icc: [u64; 2]
+    /// What a palette TIFF's decoder is shown in place of its Photometric.
+    pub patch: doctored.flat_open.Patch
+    pub width: u32
+    pub height: u32
+    /// PNG or TIFF bit depth (1, 2, 4 or 8); 8 for a GIF.
+    pub depth: u32
+    /// The palette's entries.
+    pub entries: u32
+    /// The PNG `tRNS` or GIF transparent index, −1 for none; a palette TIFF's comes from
+    /// its decode (`indexed_tiff.split_alpha`).
+    pub transparent: i32
+    pub has_icc: u32
+    /// A TIFF's second sample is an alpha.
+    pub alpha: u32
+    /// A PNG `sRGB` chunk.
+    pub srgb: u32
+}
+
+pub const NO_FACTS: Facts = Facts {
+    icc: [0, 0],
+    patch: doctored.flat_open.NO_PATCH,
+    width: 0,
+    height: 0,
+    depth: 8,
+    entries: 0,
+    transparent: -1,
+    has_icc: 0,
+    alpha: 0,
+    srgb: 0,
+}
+
+/// A colour table's bytes into `palette`.
+fn colours(table: [u8], mut palette: [[u8; 3]]) {
+    for i in 0..table.len() / 3 { palette[i] = [table[3 * i], table[3 * i + 1], table[3 * i + 2]] }
+}
+
+/// The transparent index of a `tRNS` chunk's `alphas` over `entries` colours, −1 for none; `None` unless each is 0 or 255 and at
+/// most one is 0.
+fn clear_entry(alphas: [u8], entries: u64) -> Option<i32> {
+    if alphas.len() > entries { return .None }
+    let clear: i32 = -1
+    for i in 0..alphas.len() {
+        if alphas[i] == 255 { continue }
+        if alphas[i] != 0 || clear >= 0 { return .None }
+        clear = i.to_i32()
+    }
+    .Some(clear)
+}
+
+/// The head's facts when it is an indexed PNG `open_indexed` accepts, its profile not read.
+fn png_facts(head: [u8], mut palette: [[u8; 3]]) -> Option<Facts> {
+    if head.len() < 33 || !doctored.tiff_layers.same(head[12..16], b"IHDR") { return .None }
+    if head[25] != 3 || !(head[24] is 1 | 2 | 4 | 8) { return .None }
+    let plte: Option<doctored.gray_io.Chunk> = .None
+    let trns: Option<doctored.gray_io.Chunk> = .None
+    let out = NO_FACTS
+    out.width = doctored.tiff_directory.u32_of(true, head[16..20])
+    out.height = doctored.tiff_directory.u32_of(true, head[20..24])
+    out.depth = head[24].to_u32()
+    let at: u64 = 8
+    while doctored.gray_io.chunk(head, at) is .Some(c) {
+        if c.is_kind(head, b"acTL") { return .None }
+        // The first of each kind is the one that is read.
+        if plte.is_none() && c.is_kind(head, b"PLTE") { plte = .Some(c) }
+        if trns.is_none() && c.is_kind(head, b"tRNS") { trns = .Some(c) }
+        if out.has_icc == 0 && c.is_kind(head, b"iCCP") {
+            out.icc = [c.data, c.size]
+            out.has_icc = 1
+        }
+        if c.is_kind(head, b"sRGB") { out.srgb = 1 }
+        at = c.next()
+    }
+    let .Some(table) = plte else { return .None }
+    if table.size % 3 != 0 || table.size < 6 || table.size > 768 { return .None }
+    colours(head[table.data..table.data + table.size], mut palette)
+    out.entries = (table.size / 3).to_u32()
+    if trns is .Some(c) {
+        let .Some(clear) = clear_entry(head[c.data..c.data + c.size], table.size / 3) else { return .None }
+        out.transparent = clear
+    }
+    .Some(out)
+}
+
+/// The next `length` bytes of a file read from its start on.
+fn take(mut at: u64, length: u64, read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Vec<u8>> fails E {
+    let from = at
+    at += length
+    read(from, length)?
+}
+
+fn byte(mut at: u64, read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<u8> fails E {
+    let .Some(one) = take(mut at, 1, read)? else { return .None }
+    .Some(one[0])
+}
+
+/// Skips a run of data sub-blocks through its zero terminator, returning the
+/// first sub-block's bytes.
+fn sub_blocks(mut at: u64, read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Vec<u8>> fails E {
+    let first: Option<Vec<u8>> = .None
+    while true {
+        let .Some(size) = byte(mut at, read)? else { return .None }
+        if size == 0 { break }
+        let .Some(block) = take(mut at, size.to_u64(), read)? else { return .None }
+        if first.is_none() { first = .Some(block) }
+    }
+    .Some(first ?? [])
+}
+
+fn color_table(mut at: u64, packed: u8, read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Vec<u8>> fails E {
+    take(mut at, (2u64 << (packed & 7).to_u64()) * 3, read)?
+}
+
+fn le16(bytes: [u8], at: u64) -> u32 { doctored.tiff_directory.u16_of(false, bytes[at..at + 2]).to_u32() }
+
+/// The GIF header walk (module doc). `read` is asked for the file's bytes one run after another, from its first.
+fn gif_facts(mut palette: [[u8; 3]], read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<Facts> fails E {
+    let at: u64 = 0
+    let .Some(header) = take(mut at, 13, read)? else { return .None }
+    let out = NO_FACTS
+    out.width = le16(header, 6)
+    out.height = le16(header, 8)
+    let global: Option<Vec<u8>> = .None
+    if header[10] & 0x80 != 0 {
+        let .Some(table) = color_table(mut at, header[10], read)? else { return .None }
+        global = .Some(table)
+    }
+    let pending: i32 = -1
+    let found = false
+    // A file that ends after its image, with no trailer, still holds the
+    // one image.
+    while byte(mut at, read)? is .Some(block) {
+        match block {
+            0x21 => {
+                let .Some(label) = byte(mut at, read)? else { return .None }
+                let .Some(first) = sub_blocks(mut at, read)? else { return .None }
+                if label == 0xF9 && first.len() >= 4 {
+                    pending = if first[0] & 1 != 0 { first[3].to_i32() } else { -1 }
+                } else if label == 0xFF && first.len() >= 8 && doctored.tiff_layers.same(first[0..8], b"ICCRGBG1") {
+                    return .None
+                }
+            }
+            0x2C => {
+                if found { return .None }
+                let .Some(descriptor) = take(mut at, 9, read)? else { return .None }
+                if le16(descriptor, 0) != 0 || le16(descriptor, 2) != 0 || le16(descriptor, 4) != out.width
+                    || le16(descriptor, 6) != out.height
+                {
+                    return .None
+                }
+                if descriptor[8] & 0x80 != 0 {
+                    let .Some(table) = color_table(mut at, descriptor[8], read)? else { return .None }
+                    colours(table, mut palette)
+                    out.entries = (table.len() / 3).to_u32()
+                } else {
+                    let .Some(table) = global else { return .None }
+                    colours(table, mut palette)
+                    out.entries = (table.len() / 3).to_u32()
+                }
+                // The LZW code size, then the image's data.
+                if byte(mut at, read)?.is_none() { return .None }
+                if sub_blocks(mut at, read)?.is_none() { return .None }
+                found = true
+                out.transparent = pending
+                pending = -1
+            }
+            0x3B => break,
+            _ => return .None,
+        }
+    }
+    if !found || out.transparent >= out.entries.to_i32() { return .None }
+    .Some(out)
+}
+
+/// How rows of `line` bytes holding `depth`-bit samples become one byte a pixel: they hold them already, they are unpacked, or `held`
+/// bytes are too few.
+@derive(Copy, Eq)
+enum Rows {
+    Whole
+    Packed
+    Short
+}
+
+fn rows_of(held: u64, w: u64, h: u64, depth: u64, line: u64) -> Rows {
+    // A line past 64 bits of them is more than a file holds.
+    if h != 0 && line > std.u64.MAX / h { return .Short }
+    if line * h > held || line * 8 < w * depth { return .Short }
+    if depth == 8 && line == w { .Whole } else { .Packed }
+}
+
+/// Rows of `line` bytes holding `depth`-bit samples (1, 2, 4 or 8, most
+/// significant bits first) as one byte a pixel. The PNG and palette TIFF decodes' one unpacking.
+fn unpack_rows(packed: [u8], w: u64, h: u64, depth: u64, line: u64, mut out: [u8]) {
+    let mask = ((1u32 << depth.to_u32()) - 1).to_u8()
+    for y in 0..h {
+        for x in 0..w {
+            let bit = x * depth
+            let shift = (8 - depth - bit % 8).to_u8()
+            out[y * w + x] = (packed[y * line + bit / 8] >> shift) & mask
+        }
+    }
+}
+
+/// A `w` by `h` plane of bytes upright.
+fn turned(stored: [u8], w: u64, h: u64, orientation: u8, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let (wide, high) = doctored.pixel_orientation.dimensions(w, h, orientation)
+    for y in 0..high {
+        for x in 0..wide {
+            let (sx, sy) = doctored.pixel_orientation.source(x, y, w, h, orientation)
+            out[y * wide + x] = stored[sy * w + sx]
+        }
+        job.every(y * wide)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_io.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `out` is one record,
+// `palette` has room for 256 colours, and `found` says whether the file is one that opens.
+
+fn answer(made: Option<Facts>, mut out: [Facts], mut found: bool) -> i32 {
+    found = made.is_some()
+    if made is .Some(facts) { out[0] = facts }
+    1
+}
+
+@export("drb_indexed_open_scratch")
+pub fn export_open_scratch(width: u32, height: u32, encoded: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = doctored.flat_open.open_scratch(width, height, OPEN_BYTES_PER_PIXEL, encoded)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_indexed_png_facts")
+pub fn export_png_facts(head: [u8], mut palette: [[u8; 3]], mut out: [Facts], mut found: bool) -> i32 {
+    answer(png_facts(head, mut palette), mut out, mut found)
+}
+
+/// Of a whole file.
+@export("drb_indexed_gif_facts")
+pub fn export_gif_facts(bytes: [u8], mut palette: [[u8; 3]], mut out: [Facts], mut found: bool) -> i32 {
+    let made = gif_facts(mut palette, { offset, length => doctored.source.held_span(bytes, offset, length) })
+    answer(made, mut out, mut found)
+}
+
+/// Of a file the host reads.
+@export("drb_indexed_gif_facts_read")
+pub fn export_gif_facts_read(mut palette: [[u8; 3]], mut out: [Facts], mut found: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = gif_facts(mut palette, { offset, length => doctored.source.find_span(context, offset, length)? })?
+        answer(made, mut out, mut found)
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// 1 where the rows are the plane, 3 where `held` bytes are too few, 4 where they are to be unpacked.
+@export("drb_indexed_rows")
+pub fn export_rows(held: u64, w: u64, h: u64, depth: u64, line: u64) -> i32 {
+    match rows_of(held, w, h, depth, line) {
+        .Whole => 1,
+        .Short => 3,
+        .Packed => 4,
+    }
+}
+
+@export("drb_indexed_unpack")
+pub fn export_unpack(packed: [u8], w: u64, h: u64, depth: u64, line: u64, mut out: [u8]) -> i32 {
+    unpack_rows(packed, w, h, depth, line, mut out)
+    1
+}
+
+/// Refuses indices past the palette's `entries`.
+@export("drb_indexed_inside")
+pub fn export_inside(indices: [u8], entries: u64, path: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    if doctored.indexed_edge.within(indices, entries) { return 1 }
+    doctored.refusal.told(refusal, doctored.flat_open.undecoded(path, "an index is outside the palette").why)
+}
+
+@export("drb_indexed_turned")
+pub fn export_turned(stored: [u8], w: u64, h: u64, orientation: u8, mut out: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        turned(stored, w, h, orientation, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

@@ -32,6 +32,9 @@
 //! samples inverted and resources 1039/1005 (`psd_export_encode::write_psd`);
 //! and a `jpeg_intermediate`, an 8-bit CMYK TIFF the host's ImageIO
 //! transcodes to a CMYK JPEG.
+//!
+//! The turn, the samples both ways and the charges are Blood's (`blood/cmyk_io.blood`); the two sentences a document keeps are here,
+//! since it counts their room.
 
 use std::io::Cursor;
 use std::sync::Arc;
@@ -39,14 +42,15 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 use tiff::decoder::Decoder;
 
-use crate::cmyk_composite::{codes, on_paper};
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::cmyk_image::{CmykImage, CmykSample};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{Metadata, Resolution};
 use crate::open_profile::{cmyk_container, cmyk_gate, CmykContainer};
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, pixel_count, BOOKKEEPING_BYTES};
+use crate::precision_image::{admit, filled, pixel_count};
 use crate::psd_container::Container;
 
 /// The sentence an untagged (or unusably tagged) CMYK file opens under.
@@ -71,34 +75,19 @@ pub(crate) fn file_policy(
     Some((policy, Some(sentence)))
 }
 
-/// Where an upright pixel `(x, y)` reads from in the stored samples.
-type SourceOf = dyn Fn(usize, usize) -> (usize, usize);
-
 /// The samples turned upright by an EXIF orientation (module doc).
-fn oriented(
+pub(crate) fn oriented(
     samples: Vec<CmykSample>,
     (w, h): (u32, u32),
     orientation: image::metadata::Orientation,
 ) -> (Vec<CmykSample>, (u32, u32)) {
-    use image::metadata::Orientation::*;
-    let (w, h) = (w as usize, h as usize);
-    let (dw, dh, map): (usize, usize, Box<SourceOf>) = match orientation {
-        NoTransforms => return (samples, (w as u32, h as u32)),
-        Rotate90 => (h, w, Box::new(move |x, y| (y, h - 1 - x))),
-        Rotate180 => (w, h, Box::new(move |x, y| (w - 1 - x, h - 1 - y))),
-        Rotate270 => (h, w, Box::new(move |x, y| (w - 1 - y, x))),
-        FlipHorizontal => (w, h, Box::new(move |x, y| (w - 1 - x, y))),
-        FlipVertical => (w, h, Box::new(move |x, y| (x, h - 1 - y))),
-        Rotate90FlipH => (h, w, Box::new(|x, y| (y, x))),
-        Rotate270FlipH => (h, w, Box::new(move |x, y| (w - 1 - y, h - 1 - x))),
-    };
-    let mut out = Vec::with_capacity(samples.len());
-    for y in 0..dh {
-        for x in 0..dw {
-            let (sx, sy) = map(x, y);
-            out.push(samples[sy * w + sx]);
-        }
+    if orientation == image::metadata::Orientation::NoTransforms {
+        return (samples, (w, h));
     }
+    let (w, h, orientation) = (w as usize, h as usize, orientation.to_exif());
+    let (dw, dh) = crate::pixel_orientation::dimensions(w, h, orientation);
+    let mut out = vec![CmykSample::default(); samples.len()];
+    blood::cmyk_turned(&samples, w, h, orientation, &mut out);
     (out, (dw as u32, dh as u32))
 }
 
@@ -150,11 +139,12 @@ pub(crate) const OPEN_BYTES_PER_PIXEL: u64 = 35;
 /// file the open holds, the decoded bytes of a TIFF's transparency and extra
 /// samples past its four inks (`extra`, 0 for every other file) and
 /// bookkeeping.
-fn open_scratch(w: u32, h: u32, encoded: usize, extra: u64) -> Result<u64, String> {
-    Ok(pixel_count(w, h)? as u64 * OPEN_BYTES_PER_PIXEL
-        + encoded as u64
-        + extra
-        + BOOKKEEPING_BYTES)
+pub(crate) fn open_scratch(w: u32, h: u32, encoded: usize, extra: u64) -> Result<u64, String> {
+    let (per_pixel, encoded, mut out) = (OPEN_BYTES_PER_PIXEL, encoded as u64, 0);
+    refusable(|refusal| {
+        blood::cmyk_open_scratch(w, h, per_pixel, encoded, extra, &mut out, refusal)
+    })?;
+    Ok(out)
 }
 
 /// The warning a CMYK TIFF's unread extra samples give.
@@ -213,12 +203,8 @@ impl PrecisionDocument {
                 let (w, h, ink) =
                     crate::cmyk_jpeg::ink_samples(bytes, path, scan.adobe_transform.is_some())?;
                 job.check()?;
-                let samples = ink
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|s| [s[0], s[1], s[2], s[3], 255].map(|c| u16::from(c) * 257))
-                    .collect();
+                let mut samples = vec![CmykSample::default(); ink.len() / 4];
+                blood::cmyk_opaque(&ink, &mut samples);
                 (samples, (w, h), CmykDepth::Eight)
             }
         };
@@ -444,20 +430,11 @@ impl PrecisionDocument {
         let (w, h) = self.dimensions();
         let mut stack = self.cmyk_stack(None, job)?;
         let mut acc = vec![[0f32; 5]; w as usize];
-        let mut out = crate::precision_image::reserved_vec(pixel_count(w, h)? * 4)?;
-        for y in 0..h {
+        let mut out = filled(pixel_count(w, h)? * 4, 0)?;
+        for (y, row) in (0..h).zip(out.chunks_exact_mut(w as usize * 4)) {
             job.check()?;
             stack.row(i64::from(y), 0, &mut acc);
-            for ink in &acc {
-                let paper = on_paper(*ink);
-                let c = codes([paper[0], paper[1], paper[2], paper[3], 1.0]);
-                for v in &c[..4] {
-                    out.push(match depth {
-                        CmykDepth::Sixteen => *v,
-                        CmykDepth::Eight => ((u32::from(*v) + 128) / 257) as u16,
-                    });
-                }
-            }
+            blood::cmyk_flat_row(&acc, depth == CmykDepth::Eight, row);
         }
         Ok(out)
     }
@@ -484,10 +461,9 @@ impl PrecisionDocument {
     fn cmyk_save_scratch_for(&self, per_pixel: u64) -> Result<u64, String> {
         let (w, h) = self.dimensions();
         let pixels = pixel_count(w, h)? as u64;
-        Ok(pixels * per_pixel
-            + u64::from(w) * 20
-            + self.cmyk_stack_scratch_bytes()?
-            + BOOKKEEPING_BYTES)
+        let (stack, mut out) = (self.cmyk_stack_scratch_bytes()?, 0);
+        blood::cmyk_save_scratch(pixels, w, per_pixel, stack, &mut out);
+        Ok(out)
     }
 
     pub(crate) fn cmyk_save_scratch_of(&self, format: SaveFormat) -> Result<u64, String> {
@@ -662,7 +638,8 @@ pub(crate) fn cmyk_tiff_bytes(
     let mut sink = crate::cancel_io::Polled::new(&mut out, job);
     let written = match depth {
         CmykDepth::Eight => {
-            let bytes: Vec<u8> = samples.iter().map(|v| *v as u8).collect();
+            let mut bytes = vec![0; samples.len()];
+            blood::cmyk_narrowed(samples, &mut bytes);
             crate::tiff_encode::encode_cmyk8(&bytes, dimensions, &mut sink, side)
         }
         CmykDepth::Sixteen => {
@@ -671,6 +648,15 @@ pub(crate) fn cmyk_tiff_bytes(
     };
     crate::cancel_io::settle(job, written)?;
     Ok(out.into_inner())
+}
+
+/// The four planes of interleaved `samples`, `count` pixels at the file's depth, as a PSD stores them (module doc).
+pub(crate) fn stored_planes(samples: &[u16], count: usize, eight: bool) -> [Vec<u8>; 4] {
+    [0, 1, 2, 3].map(|ink| {
+        let mut plane = vec![0; count * if eight { 1 } else { 2 }];
+        blood::cmyk_stored_plane(samples, ink, eight, &mut plane);
+        plane
+    })
 }
 
 /// A zero-record colour-mode-4 PSD (or PSB) of flattened CMYK `samples`
@@ -685,24 +671,8 @@ fn flat_psd(
     large: bool,
     spots: &crate::psd_spot::SpotPlanes,
 ) -> Result<Vec<u8>, String> {
-    let max = match depth {
-        CmykDepth::Eight => 255u16,
-        CmykDepth::Sixteen => 65535,
-    };
     let count = w as usize * h as usize;
-    let width = if depth == CmykDepth::Eight { 1 } else { 2 };
-    let mut planes: Vec<Vec<u8>> = (0..4).map(|_| Vec::with_capacity(count * width)).collect();
-    for pixel in samples.as_chunks::<4>().0 {
-        for (plane, v) in planes.iter_mut().zip(pixel) {
-            // PSD stores CMYK as `max − ink` (module doc).
-            let stored = max - *v;
-            if depth == CmykDepth::Eight {
-                plane.push(stored as u8);
-            } else {
-                plane.extend_from_slice(&stored.to_be_bytes());
-            }
-        }
-    }
+    let planes = stored_planes(samples, count, depth == CmykDepth::Eight);
     crate::psd_export_encode::write_psd(
         w,
         h,

@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::indexed_act::{encode_act, parse_act, table_from_json, table_json, ColorTable};
 use crate::indexed_convert::TO_INDEXED_BYTES_PER_PIXEL;
 use crate::indexed_document::IndexedPolicy;
@@ -128,11 +130,8 @@ pub fn read_act(path: &str) -> Result<Value, String> {
     let length = std::fs::metadata(path)
         .map_err(|e| format!("failed to read {path}: {e}"))?
         .len();
-    if length > crate::indexed_act::ACT_FILE_BYTES as u64 {
-        return Err(format!(
-            "failed to read {path}: a colour table file is 768 or 772 bytes, not {length}"
-        ));
-    }
+    let named = path.as_bytes();
+    refusable(|refusal| blood::act_file_checked(named, length, refusal))?;
     let bytes = std::fs::read(path).map_err(|e| format!("failed to read {path}: {e}"))?;
     Ok(table_json(&parse_act(&bytes)?))
 }

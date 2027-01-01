@@ -140,11 +140,11 @@ phase.
   every index (`indexed_table::retabled`); both take an RGB profile only (`PROFILE_NOT_RGB`). Selections sample
   the palette colours.
 - **Memory** (24 MP, Release, 3 runs, `scripts/indexed-admission/measure.py`): `indexed_convert::
-  TO_INDEXED_BYTES_PER_PIXEL` 41 (conversion and Color Table); `indexed_io::OPEN_BYTES_PER_PIXEL` 42 (open);
+  TO_INDEXED_BYTES_PER_PIXEL` 41 (conversion and Color Table); `indexed_io.OPEN_BYTES_PER_PIXEL` of `blood/` 42 (open);
   `indexed_export::EXPORT_BYTES_PER_PIXEL` 6 (export); `indexed_paint::INDEXED_PAINT_BYTES_PER_PIXEL` 10
   (`brush-indexed` plan 1,293,444,640 ≥ ⌈1.25 × 570,982,784⌉ = 713,728,480); `indexed_geometry::
   GEOMETRY_BYTES_PER_PIXEL` 21 (`transform-nearest-indexed` plan 1,047,848,838 ≥ 992,830,370);
-  `indexed_clipboard::PASTE_MERGE_BYTES_PER_PIXEL` 72 (`paste-indexed` plan 3,734,801,442 ≥ 1,239,450,620);
+  `indexed_clipboard.PASTE_MERGE_BYTES_PER_PIXEL` of `blood/` 72 (`paste-indexed` plan 3,734,801,442 ≥ 1,239,450,620);
   Convert to Profile with no new constant (`convert-profile-indexed` plan 988,207,124 ≥ 959,898,290).
 
 ## Doctored's own rules

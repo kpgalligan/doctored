@@ -1,0 +1,153 @@
+// Which TIFFs are palette TIFFs, and their decoded samples as indices and a transparent one, ported from `core/src/indexed_tiff.rs`,
+// whose module doc has the rule. The `tiff` decoder, the profiles and the preview's image are there.
+namespace doctored.indexed_tiff
+
+/// The tag's values, `None` where it is there and cannot be read; an absent one has none.
+fn listed(
+    found: doctored.tiff_directory.Directory,
+    tag: u16,
+    max: u32,
+    read: (u64, u64) -> Option<Vec<u8>> fails E,
+) -> Option<Vec<u16>> fails E {
+    match doctored.tiff_directory.shorts(found.big, found.entries, tag, max, read)? {
+        .Absent => .Some([]),
+        .Unread => .None,
+        .Found { values, .. } => .Some(values),
+    }
+}
+
+/// Which palette TIFF the bytes `read` serves are (module doc), header work
+/// only, its profile not read; `None` for every other file.
+fn palette_tiff(mut palette: [[u8; 3]], read: (u64, u64) -> Option<Vec<u8>> fails E) -> Option<doctored.indexed_io.Facts>
+    fails E
+{
+    let .Some(found) = doctored.tiff_directory.first(read)? else { return .None }
+    let .Some(photometric) = found.entry(262) else { return .None }
+    if photometric.kind != 3 || (found.scalar(262) ?? 0) != 3 { return .None }
+    let .Some(width) = found.scalar(256) else { return .None }
+    let .Some(height) = found.scalar(257) else { return .None }
+    let samples = found.scalar(277) ?? 1
+    if !doctored.tiff_directory.decodes(found.scalar(259) ?? 1) || (found.scalar(284) ?? 1) != 1 { return .None }
+    let .Some(bits) = listed(found, 258, 2, read)? else { return .None }
+    let .Some(extras) = listed(found, 338, 2, read)? else { return .None }
+    // An absent tag is one bit a sample.
+    if bits.is_empty() && samples == 1 { bits.push(1) }
+    let alpha = samples == 2 && bits.len() == 2 && bits[0] == 8 && bits[1] == 8 && extras.len() == 1 && extras[0] == 2
+    if !alpha && !(samples == 1 && bits.len() == 1 && (bits[0] is 1 | 2 | 4 | 8) && extras.is_empty()) { return .None }
+    let depth = bits[0]
+    let .Some(formats) = listed(found, 339, 2, read)? else { return .None }
+    for format in formats { if format != 1 { return .None } }
+    let entries = 1u64 << depth.to_u64()
+    let .Some(map) = listed(found, 320, 768, read)? else { return .None }
+    if map.len() != 3 * entries { return .None }
+    for i in 0..entries {
+        for c in 0..3 { palette[i][c] = doctored.precision_quantize.nearest(map[c * entries + i]) }
+    }
+    let out = doctored.indexed_io.NO_FACTS
+    if found.entry(34675) is .Some(entry) {
+        let .Some(icc) = doctored.flat_open.profile_at(found.big, entry) else { return .None }
+        out.icc = icc
+        out.has_icc = 1
+    }
+    out.patch = doctored.flat_open.patch(found.big, photometric.at, 1)
+    out.width = width
+    out.height = height
+    out.depth = depth.to_u32()
+    out.entries = entries.to_u32()
+    out.alpha = if alpha { 1 } else { 0 }
+    .Some(out)
+}
+
+/// Pairs of an index and its alpha, as many as `indices`, apart, and the transparent index, −1 for none: `None` unless every alpha is 0 or
+/// 255 and the clear pixels are exactly those of one index (module doc).
+fn split_alpha(raw: [u8], mut indices: [u8]) -> Option<i32> {
+    // Which indices have a clear pixel and which an opaque one.
+    let clear: [bool; 256] = [false; 256]
+    let opaque: [bool; 256] = [false; 256]
+    for p in 0..indices.len() {
+        let index = raw[2 * p]
+        match raw[2 * p + 1] {
+            0 => clear[index.to_u64()] = true,
+            255 => opaque[index.to_u64()] = true,
+            _ => return .None,
+        }
+        indices[p] = index
+    }
+    let transparent: i32 = -1
+    for i in 0..256 {
+        if !clear[i] { continue }
+        if transparent >= 0 || opaque[i] { return .None }
+        transparent = i.to_i32()
+    }
+    .Some(transparent)
+}
+
+/// The admitted plan of opening a palette TIFF from a file
+/// of `encoded` bytes: the indexed open's own charge plus the decoded raw
+/// samples (pixels × samples).
+fn open_plan(width: u32, height: u32, alpha: bool, encoded: u64) -> u64 fails { doctored.refusal.Refused } {
+    let pixels = doctored.precision_image.pixel_count(width, height)?
+    doctored.flat_open.open_scratch(width, height, doctored.indexed_io.OPEN_BYTES_PER_PIXEL, encoded)?
+        + pixels * (if alpha { 2 } else { 1 })
+}
+
+/// The palette's colours of `indices`, alpha 0 at the transparent one; false for an index the palette does not have.
+fn preview(indices: [u8], palette: [[u8; 3]], transparent: i32, mut out: [u8]) -> bool {
+    for p in 0..indices.len() {
+        let index = indices[p]
+        if index.to_u64() >= palette.len() { return false }
+        let rgb = palette[index.to_u64()]
+        for c in 0..3 { out[4 * p + c] = rgb[c] }
+        out[4 * p + 3] = if index.to_i32() == transparent { 0 } else { 255 }
+    }
+    true
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_tiff.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `out` is one record, `palette` has room for 256
+// colours.
+
+/// 2 is a reader that panicked.
+@export("drb_indexed_tiff_facts")
+pub fn export_facts(mut palette: [[u8; 3]], mut out: [doctored.indexed_io.Facts], mut found: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = palette_tiff(mut palette, { offset, length => doctored.source.find_span(context, offset, length)? })?
+        found = made.is_some()
+        if made is .Some(facts) { out[0] = facts }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_indexed_split_alpha")
+pub fn export_split_alpha(raw: [u8], mut indices: [u8], mut transparent: i32, path: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    if split_alpha(raw, mut indices) is .Some(t) {
+        transparent = t
+        return 1
+    }
+    let what = "the palette TIFF's alpha is not one transparent index"
+    doctored.refusal.told(refusal, doctored.flat_open.undecoded(path, what).why)
+}
+
+@export("drb_indexed_tiff_plan")
+pub fn export_plan(width: u32, height: u32, alpha: bool, encoded: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = open_plan(width, height, alpha, encoded)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_indexed_preview")
+pub fn export_preview(indices: [u8], palette: [[u8; 3]], transparent: i32, mut out: [u8], path: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    if preview(indices, palette, transparent, mut out) { return 1 }
+    doctored.refusal.told(refusal, doctored.flat_open.undecoded(path, "an index is outside the palette").why)
+}

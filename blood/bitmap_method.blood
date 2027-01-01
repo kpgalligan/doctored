@@ -296,7 +296,7 @@ fn sample(k: u64, n: u64) -> f64 { (k.to_f64() + 0.5) / (n.to_f64() / 2.0) - 1.0
 
 /// Packs `bits` (one byte a pixel, nonzero white) into `out`, MSB first,
 /// the pad bits 0.
-fn pack_row(bits: [u8], mut out: [u8]) {
+pub fn pack_row(bits: [u8], mut out: [u8]) {
     for at in 0..std.num.min(out.len(), (bits.len() + 7) / 8) {
         let byte: u8 = 0
         for i in 0..std.num.min(8, bits.len() - 8 * at) {
@@ -307,7 +307,7 @@ fn pack_row(bits: [u8], mut out: [u8]) {
 }
 
 /// Whether pixel `x` of a packed row is white.
-fn is_white(packed_row: [u8], x: u64) -> bool {
+pub fn is_white(packed_row: [u8], x: u64) -> bool {
     x / 8 < packed_row.len() && packed_row[x / 8] & (0x80u8 >> (x % 8).to_u8()) != 0
 }
 

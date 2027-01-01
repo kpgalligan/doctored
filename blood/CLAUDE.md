@@ -88,6 +88,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   states only once the file is known to hold it (`source.find_span`). Each sum says why it cannot wrap, or is checked as the Rust
   was; where the Rust's wrapped in release and a later check refused, it is `wrapping_sub` (`tiff_layers.scan`). A malformed file is
   tested against the oracle whole: cut at every length, spoilt, and at each limit from both sides (`common/tiff_inputs.rs`).
+- **A file read from a stream** has its walk ask for one run after another, each from where the last ended, so the host need not seek
+  (`indexed_io.gif_facts`); over a file in memory the same walk takes `source.held_span`.
 - **A format module refuses with its sentence** (`refusal.blood`): `fail Refused { why }`, and `given(option, "…")?` for Rust's
   `ok_or("…")?`. The export takes `refusal: u64` last and answers `refusal.told(refusal, why)`; `blood_host::refusable` turns that
   into the `Err`. A signature inside a sentence is `refusal.signature`: `std`'s `trim_end` trims ASCII alone. No refusal is a code
@@ -180,7 +182,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15) and `suite_blood_10.rs` (4.16). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a) and `suite_blood_10.rs` (4.16). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

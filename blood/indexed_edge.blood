@@ -149,9 +149,13 @@ pub fn export_clear_index(palette: [[u8; 3]], transparent: i64, background: [u8]
 }
 
 /// Whether every index of `plane` names one of `entries`.
+pub fn within(plane: [u8], entries: u64) -> bool {
+    for i in plane { if i.to_u64() >= entries { break false } } else { true }
+}
+
 @export("drb_indexed_within")
-pub fn export_within(plane: [u8], entries: u64, mut within: bool) -> i32 {
-    within = for i in plane { if i.to_u64() >= entries { break false } } else { true }
+pub fn export_within(plane: [u8], entries: u64, mut out: bool) -> i32 {
+    out = within(plane, entries)
     1
 }
 

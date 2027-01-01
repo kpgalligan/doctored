@@ -1,0 +1,61 @@
+// A JPEG's header segments read one after another, ported from `core/src/cmyk_source.rs`, whose module doc has which files open as CMYK
+// documents. The file, the gate and the profile are there.
+namespace doctored.cmyk_source
+
+/// The most header bytes `jpeg_header` collects before it gives up: 255
+/// APP2 chunks carry a ~16 MiB ICC profile, and EXIF and XMP add a few
+/// segments more, so a real file stays far below it while a malformed one
+/// cannot make the header question read the file whole.
+const JPEG_HEADER_CAP: u64 = 32 * 1024 * 1024
+
+/// What a reader of a JPEG's header does with the two bytes where a marker is looked for.
+@derive(Copy, Eq)
+enum Marker {
+    /// A segment with a length follows.
+    Segment
+    /// The marker stands alone: TEM and RSTn.
+    Alone
+    /// EOI ends a header-only file.
+    Ends
+    /// Fill bytes: any number of 0xFF may precede a marker code. The second byte is read again.
+    Fill
+    Malformed
+}
+
+fn marker_of(first: u8, code: u8) -> Marker {
+    if first != 0xFF { return .Malformed }
+    if code == 0xFF { return .Fill }
+    if code == 0x01 || (code >= 0xD0 && code <= 0xD7) { return .Alone }
+    if code == 0xD9 { .Ends } else { .Segment }
+}
+
+/// The bytes of a segment after its length field, `held` of the header being kept; `None` for a length no segment has or a header
+/// over the cap.
+fn segment_of(field: [u8], held: u64) -> Option<u64> {
+    let length = doctored.tiff_directory.u16_of(true, field).to_u64()
+    if length < 2 || held + length > JPEG_HEADER_CAP { return .None }
+    .Some(length - 2)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_source.rs`. A trap answers 0.
+
+/// 1 for a segment, 3 for a malformed run, 4 for a marker that stands alone, 5 for the header's end, 6 for a fill byte.
+@export("drb_jpeg_header_marker")
+pub fn export_marker(first: u8, code: u8) -> i32 {
+    match marker_of(first, code) {
+        .Segment => 1,
+        .Malformed => 3,
+        .Alone => 4,
+        .Ends => 5,
+        .Fill => 6,
+    }
+}
+
+/// 1 and the `count` of bytes that follow the field, or 3.
+@export("drb_jpeg_header_segment")
+pub fn export_segment(field: [u8], held: u64, mut count: u64) -> i32 {
+    let .Some(more) = segment_of(field, held) else { return 3 }
+    count = more
+    1
+}
