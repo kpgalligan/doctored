@@ -1,0 +1,78 @@
+// The table of a typed native file's 32-bit float document, `FLOT`, and what its rasters take, ported from `core/src/float_native.rs`,
+// whose module doc is the format. The samples, both ways, are there.
+namespace doctored.float_native
+
+/// The bytes of a stored pixel.
+const BYTES_PER_PIXEL: u64 = 16
+
+/// The float reopen's margin per float raster pixel: fitted so the figure covers the measured peak at 5/4 (the module doc of
+/// `core/src/precision_native_plan.rs`, `# Float reopen`). A byte file's float master decodes through it too (`drdc_reopen_plan`).
+pub const REOPEN_MARGIN_PER_PIXEL: u64 = 9
+
+/// The version word plus the table — `precision_native`'s word 40 and
+/// `"FLOT"` + u32 schema + u32 operator + f32 white — or 0 when neither is
+/// written: the exact count the writer writes (the exact PNG bound leaves
+/// the plan no slack; `evaluation_native.header_bytes` is the same rule).
+pub fn header_bytes(present: bool) -> u64 { if present { 20 } else { 0 } }
+
+/// The raw payload of one float raster: `w · h · 16` bytes.
+pub fn raster_capacity(width: u32, height: u32, mut total: u64) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_native.counted(
+        width,
+        height,
+        BYTES_PER_PIXEL,
+        mut total,
+        "float native raster byte overflow",
+        doctored.precision_native.PAST_CAP,
+    )?
+}
+
+/// The table of a tone map: its operator, 0 clip and 1 reinhard, and its white point.
+fn encode(operator: u32, white: f32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"FLOT")
+    out.u32(1)
+    out.u32(operator)
+    out.f32(white)
+    out
+}
+
+/// Reads the table. A schema, an operator or a white point this build does
+/// not admit is a refusal, not a repair.
+fn parse(mut reader: doctored.native_stream.Reader) -> (u32, f32)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"FLOT")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native float schema")
+    }
+    let operator = reader.u32()?
+    let white = reader.f32()?
+    doctored.float_document.tone_map(operator, white)?
+    (operator, white)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/float_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_float_table_encode")
+pub fn export_encode(operator: u32, white: f32, fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(operator, white).handed(fields)
+}
+
+@export("drb_float_table_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut operator: u32, mut white: f32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (stated, point) = parse(mut reader)?
+        reader.left(mut cursor)
+        operator = stated
+        white = point
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

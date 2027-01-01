@@ -42,11 +42,12 @@
 //! with strict ordered `LBLD` tables. Mask29 is outermost when outside255 is present, with MOUT
 //! after LBLD.
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_layer_blend::{is_nondefault, BlendTarget};
-use crate::precision_native::append;
+use crate::precision_layer_blend::BlendTarget;
+use crate::precision_native::append_fields;
 
 pub const BASIC_VERSION: u32 = 26;
 pub const SEPARABLE_VERSION: u32 = 27;
@@ -56,151 +57,48 @@ pub const HSL_VERSION: u32 = 33;
 pub const THRESHOLD_VERSION: u32 = 34;
 /// Schema 7: schema6's twenty-six modes, now also on adjustment records.
 pub const ADJUSTMENT_VERSION: u32 = 37;
-// Persisted meanings are immutable: never derive an older schema's whitelist
-// from the current editable mode set when admitting a new feature.
-const SCHEMA1_MODES: [BlendMode; 2] = [BlendMode::Multiply, BlendMode::Screen];
-const SCHEMA2_MODES: [BlendMode; 9] = [
-    BlendMode::Multiply,
-    BlendMode::Screen,
-    BlendMode::Overlay,
-    BlendMode::SoftLight,
-    BlendMode::HardLight,
-    BlendMode::Darken,
-    BlendMode::Lighten,
-    BlendMode::Difference,
-    BlendMode::Exclusion,
-];
-const SCHEMA3_ADDITIONS: [BlendMode; 4] = [
-    BlendMode::ColorDodge,
-    BlendMode::ColorBurn,
-    BlendMode::Addition,
-    BlendMode::LinearBurn,
-];
-const SCHEMA4_ADDITIONS: [BlendMode; 5] = [
-    BlendMode::Subtract,
-    BlendMode::VividLight,
-    BlendMode::LinearLight,
-    BlendMode::PinLight,
-    BlendMode::Divide,
-];
-const SCHEMA5_ADDITIONS: [BlendMode; 4] = [
-    BlendMode::Hue,
-    BlendMode::Saturation,
-    BlendMode::Color,
-    BlendMode::Luminosity,
-];
-const SCHEMA6_ADDITIONS: [BlendMode; 4] = [
-    BlendMode::Dissolve,
-    BlendMode::DarkerColor,
-    BlendMode::LighterColor,
-    BlendMode::HardMix,
-];
-fn schema_allows(version: u32, mode: BlendMode) -> bool {
-    match version {
-        BASIC_VERSION => SCHEMA1_MODES.contains(&mode),
-        SEPARABLE_VERSION => SCHEMA2_MODES.contains(&mode),
-        FOUR_MODE_VERSION => SCHEMA2_MODES.contains(&mode) || SCHEMA3_ADDITIONS.contains(&mode),
-        FIVE_MODE_VERSION => {
-            SCHEMA2_MODES.contains(&mode)
-                || SCHEMA3_ADDITIONS.contains(&mode)
-                || SCHEMA4_ADDITIONS.contains(&mode)
-        }
-        HSL_VERSION => {
-            SCHEMA2_MODES.contains(&mode)
-                || SCHEMA3_ADDITIONS.contains(&mode)
-                || SCHEMA4_ADDITIONS.contains(&mode)
-                || SCHEMA5_ADDITIONS.contains(&mode)
-        }
-        THRESHOLD_VERSION | ADJUSTMENT_VERSION => {
-            SCHEMA2_MODES.contains(&mode)
-                || SCHEMA3_ADDITIONS.contains(&mode)
-                || SCHEMA4_ADDITIONS.contains(&mode)
-                || SCHEMA5_ADDITIONS.contains(&mode)
-                || SCHEMA6_ADDITIONS.contains(&mode)
-        }
-        _ => false,
-    }
+
+/// A record's mode, and whether it is an adjustment's (`Blended` in `blood/precision_blend_native.blood`).
+#[repr(C)]
+pub(crate) struct Blended {
+    pub(crate) mode: u32,
+    pub(crate) adjusts: u32,
 }
-pub(crate) fn version(document: &PrecisionDocument) -> Option<u32> {
-    let mut version = None;
-    for layer in (0..document.layer_count()).filter_map(|i| document.layer(i)) {
-        if is_nondefault(layer.blend_mode()) {
-            // An adjustment TARGET needs schema7 whatever its mode is; every
-            // other record keeps the oldest schema its mode first appeared in.
-            let required = if layer.blend_target() == BlendTarget::Adjustment {
-                ADJUSTMENT_VERSION
-            } else if SCHEMA1_MODES.contains(&layer.blend_mode()) {
-                BASIC_VERSION
-            } else if SCHEMA2_MODES.contains(&layer.blend_mode()) {
-                SEPARABLE_VERSION
-            } else if SCHEMA3_ADDITIONS.contains(&layer.blend_mode()) {
-                FOUR_MODE_VERSION
-            } else if SCHEMA4_ADDITIONS.contains(&layer.blend_mode()) {
-                FIVE_MODE_VERSION
-            } else if SCHEMA5_ADDITIONS.contains(&layer.blend_mode()) {
-                HSL_VERSION
-            } else {
-                THRESHOLD_VERSION
-            };
-            version = Some(version.unwrap_or(0).max(required));
-        }
-    }
-    version
-}
-fn schema(version: u32) -> Result<u32, String> {
-    match version {
-        BASIC_VERSION => Ok(1),
-        SEPARABLE_VERSION => Ok(2),
-        FOUR_MODE_VERSION => Ok(3),
-        FIVE_MODE_VERSION => Ok(4),
-        HSL_VERSION => Ok(5),
-        THRESHOLD_VERSION => Ok(6),
-        ADJUSTMENT_VERSION => Ok(7),
-        _ => Err("unsupported native layer blend version".into()),
-    }
-}
-fn count(document: &PrecisionDocument) -> usize {
+
+/// Every record's mode, in postorder.
+pub(crate) fn precision_modes(document: &PrecisionDocument) -> Vec<Blended> {
     (0..document.layer_count())
         .filter_map(|i| document.layer(i))
-        .filter(|l| is_nondefault(l.blend_mode()))
-        .count()
+        .map(|layer| Blended {
+            mode: layer.blend_mode().to_c() as u32,
+            adjusts: u32::from(layer.blend_target() == BlendTarget::Adjustment),
+        })
+        .collect()
 }
-pub(crate) fn header_bytes(document: &PrecisionDocument) -> u64 {
-    let n = count(document);
-    if n == 0 {
-        0
-    } else {
-        16 + n as u64 * 8
-    }
+
+/// The oldest word those records need, and how many of them have a mode to write; `None` for none.
+pub(crate) fn claimed(records: &[Blended]) -> Option<(u32, usize)> {
+    let (mut version, mut count) = (0, 0);
+    blood::layer_blend_version(records, &mut version, &mut count);
+    (count != 0).then_some((version, count))
 }
+
 pub(crate) fn encode(
-    document: &PrecisionDocument,
+    records: &[Blended],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let n = count(document);
-    if n == 0 {
+    let Some((version, count)) = claimed(records) else {
         return Ok(());
-    }
-    append(out, b"LBLD", bound, job)?;
-    for value in [
-        schema(version(document).ok_or("missing native blend version")?)?,
-        n as u32,
-    ] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for index in 0..document.layer_count() {
+    };
+    let head = |fields, refusal| blood::layer_blend_head(version, count, fields, refusal);
+    append_fields(out, head, &[], bound, job)?;
+    for (index, record) in records.iter().enumerate() {
         job.check()?;
-        let mode = document
-            .layer(index)
-            .ok_or("invalid native blend index")?
-            .blend_mode();
-        if is_nondefault(mode) {
-            for value in [index as u32, mode.to_c() as u32] {
-                append(out, &value.to_le_bytes(), bound, job)?;
-            }
-        }
+        // Nothing for a record with the default mode.
+        let entry = |fields, _| blood::layer_blend_entry(index, record.mode, fields);
+        append_fields(out, entry, &[], bound, job)?;
     }
     Ok(())
 }
@@ -210,26 +108,13 @@ pub(crate) fn parse(
     version: u32,
     job: JobContext<'_>,
 ) -> Result<Vec<(usize, BlendMode)>, String> {
-    if reader.take(4)? != b"LBLD" || reader.u32()? != schema(version)? {
-        return Err("unsupported native layer blend schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native layer blend count".into());
-    }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        let mode = i32::try_from(reader.u32()?)
-            .ok()
-            .and_then(BlendMode::from_c)
-            .filter(|&mode| schema_allows(version, mode))
-            .ok_or("unsupported native layer blend mode")?;
-        if index >= records || out.last().is_some_and(|&(prior, _)| index <= prior) {
-            return Err("invalid native layer blend reference order or index".into());
-        }
-        out.push((index, mode));
-    }
-    Ok(out)
+    let (_, [entries]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = blood::host(&job);
+        blood::layer_blend_parse(context, cursor, records, version, job, entries, refusal)
+    })?;
+    let entries = entries.counts.as_chunks::<2>().0.iter();
+    // Blood has found each code to be a mode's.
+    Ok(entries
+        .filter_map(|&[index, mode]| Some((index, BlendMode::from_c(mode as i32)?)))
+        .collect())
 }

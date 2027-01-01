@@ -1,0 +1,19 @@
+namespace doctored.precision_native_write
+
+test "a file's words stand in one order, whatever order they are told in" {
+    let carried: [u32; 5] = [25, 92, 116, 106, 44]
+    let first = words(carried, 0).bytes
+    let expected: [u32; 3] = [IDENTITY, 106, 116]
+    assert first.len() == 4 + 4 * expected.len()
+    for i in 0..expected.len() {
+        assert doctored.tiff_directory.u32_of(false, first[4 + 4 * i..8 + 4 * i]) == expected[i]
+    }
+    assert words(carried, 1).bytes.len() == 4
+    assert words(carried, 2).bytes.is_empty()
+    assert words(carried, 4).bytes.len() == 8
+}
+
+test "a description wraps a body that has no shared pool" {
+    assert body_version(13, true) == 20 && body_version(13, false) == 13
+    assert body_version(22, true) == 22 && body_version(24, true) == 24
+}

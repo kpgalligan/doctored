@@ -374,12 +374,14 @@
 //! examples): their buffer is the caller's and is not charged, so each
 //! admits exactly the figure `save_native` and `open_native` admit.
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::settle;
 use crate::dr_image::save_atomically;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::native_stream::{FileSink, NativeFile, Reader, NATIVE_STREAM_WINDOW_BYTES};
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
+use crate::precision_image::BOOKKEEPING_BYTES;
 #[doc(hidden)]
 pub use crate::precision_native_plan::native_color_plan;
 
@@ -387,7 +389,7 @@ pub use crate::precision_native_plan::native_color_plan;
 mod read;
 #[path = "precision_native_write.rs"]
 mod write;
-pub(crate) use write::{append, append_fields, put_plane_samples};
+pub(crate) use write::{append, append_fields, put_plane_samples, record_kind, Record};
 
 pub(crate) const STORAGE_TAG: u32 = 1;
 pub(crate) const EVALUATION_TAG: u32 = 1;
@@ -423,20 +425,22 @@ pub struct PrecisionNativePlan {
     pub write_scratch_bytes: u64,
 }
 
-/// Shared static record-capacity rule, before encoding and before decoding.
-/// A 16-bit plane never passes through an `image` decoder (the banded reader
-/// decodes rows straight into tiles), so no `image::Limits` cap applies:
-/// `pixel_count` bounds one plane (`MAX_PIXELS`, 800 MB) and
-/// [`MAX_DECODED_BYTES`], the typed format's own cap, bounds their sum.
+/// Counts one plane's bytes against `total` by the format's decoded cap (`blood/precision_native.blood`): a 16-bit raster (0), a mask
+/// or a channel (1), a float raster (2) or a CMYK one (3). Answers its bytes, or a mask's or a channel's pixels.
+pub(crate) fn capacity(
+    kind: u32,
+    (width, height): (u32, u32),
+    total: &mut u64,
+) -> Result<u64, String> {
+    let mut counted = 0;
+    refusable(|refusal| blood::typed_capacity(kind, width, height, total, &mut counted, refusal))?;
+    Ok(counted)
+}
+
+/// Shared static record-capacity rule, before encoding and before decoding:
+/// one 16-bit raster's plane.
 pub(crate) fn plane_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<(), String> {
-    let bytes = pixel_count(dimensions.0, dimensions.1)? as u64 * 8;
-    *total = total
-        .checked_add(bytes)
-        .ok_or("high-depth native pixel sum overflow")?;
-    if *total > MAX_DECODED_BYTES {
-        return Err("high-depth native serialized pixels exceed the shared byte limit; remove layers or reduce dimensions".into());
-    }
-    Ok(())
+    capacity(0, dimensions, total).map(|_| ())
 }
 
 impl PrecisionDocument {

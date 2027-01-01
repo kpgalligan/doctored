@@ -36,17 +36,32 @@ mod native_inputs;
 #[path = "common/native_readers_oracle.rs"]
 mod native_readers_oracle;
 #[allow(dead_code)]
+#[path = "common/native_sources_oracle.rs"]
+mod native_sources_oracle;
+#[allow(dead_code)]
 #[path = "common/native_stream_oracle.rs"]
 mod native_stream_oracle;
 #[allow(dead_code)]
 #[path = "common/native_tables_oracle.rs"]
 mod native_tables_oracle;
 #[allow(dead_code)]
+#[path = "common/precision_png_oracle.rs"]
+mod precision_png_oracle;
+#[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
 #[allow(dead_code)]
 #[path = "common/source_transform_oracle.rs"]
 mod source_transform_oracle;
+#[allow(dead_code)]
+#[path = "common/typed_plan_oracle.rs"]
+mod typed_plan_oracle;
+#[allow(dead_code)]
+#[path = "common/typed_tables_oracle.rs"]
+mod typed_tables_oracle;
+#[allow(dead_code)]
+#[path = "common/typed_write_oracle.rs"]
+mod typed_write_oracle;
 #[allow(dead_code)]
 #[path = "common/warp_field_oracle.rs"]
 mod warp_field_oracle;
@@ -55,3 +70,9 @@ mod warp_field_oracle;
 mod blood_drdc_read;
 #[path = "blood_drdc_readers.rs"]
 mod blood_drdc_readers;
+#[path = "blood_typed_layout.rs"]
+mod blood_typed_layout;
+#[path = "blood_typed_plan.rs"]
+mod blood_typed_plan;
+#[path = "blood_typed_tables.rs"]
+mod blood_typed_tables;

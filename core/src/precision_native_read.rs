@@ -1912,8 +1912,8 @@ pub(super) fn parse_within(
     // must agree with the storage and the body's profile must be its twin.
     let gray_policy = if has_gray || has_duotone || has_bitmap {
         // A Duotone document is 8 or 16 bits (`duotone_native`).
-        if has_duotone && float {
-            return Err(crate::duotone_native::FLOAT_REFUSAL.into());
+        if has_duotone {
+            crate::duotone_native::check_storage(float)?;
         }
         let policy = crate::gray_native::parse(&mut reader)?;
         crate::gray_native::check(&policy, float, profile_bytes)?;

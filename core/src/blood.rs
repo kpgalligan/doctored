@@ -74,7 +74,10 @@ use crate::path_native::Outline;
 use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
+use crate::precision_blend_native::Blended;
 use crate::precision_clipboard_codec::Head as ClipboardHead;
+use crate::precision_native::Record as TypedRecord;
+use crate::precision_native_plan::{Counts as TypedCounts, Node as TypedNode};
 use crate::psd_comp_limits::Weight;
 use crate::psd_comp_records::StateRecord;
 use crate::psd_comps::Tally;
@@ -3139,6 +3142,120 @@ exports! {
         val refusal: u64);
     fn raw_locals_claim = drb_raw_locals_claim(
         val resource_bytes: u64, val most_resources: usize, out claimed: bool);
+    /// The typed file's own tables, the same way; those whose entries hold a JSON are written and read an entry at a time.
+    fn clip_encode = drb_clip_encode(slice indices: usize, val fields: u64);
+    fn clip_parse = drb_clip_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn group_open_encode = drb_group_open_encode(slice indices: usize, val fields: u64, val refusal: u64);
+    fn group_open_parse = drb_group_open_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn lock_encode = drb_lock_encode(slice entries: [u32; 2], val fields: u64, val refusal: u64);
+    fn lock_parse = drb_lock_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn light_encode = drb_light_encode(slice light: f32, val fields: u64);
+    fn light_parse = drb_light_parse(val context: u64, edit cursor: u64, edit light: f32, val refusal: u64);
+    fn typed_guide_encode = drb_typed_guide_encode(
+        slice origin: f64, slice orientations: u8, slice positions: f64, val fields: u64, val refusal: u64);
+    fn typed_guide_parse = drb_typed_guide_parse(
+        val context: u64, edit cursor: u64, slice canvas: u32, edit origin: f64, val job: u64, val list: u64,
+        val refusal: u64);
+    fn layer_blend_version = drb_layer_blend_version(slice records: Blended, out out: u32, out count: usize);
+    fn layer_blend_head = drb_layer_blend_head(
+        val version: u32, val count: usize, val fields: u64, val refusal: u64);
+    fn layer_blend_entry = drb_layer_blend_entry(val index: usize, val mode: u32, val fields: u64);
+    fn layer_blend_parse = drb_layer_blend_parse(
+        val context: u64, edit cursor: u64, val records: usize, val version: u32, val job: u64,
+        val entries: u64, val refusal: u64);
+    fn layer_blend_if_head = drb_layer_blend_if_head(val multichannel: bool, val count: usize, val fields: u64);
+    fn layer_blend_if_entry = drb_layer_blend_if_entry(
+        val index: usize, slice ranges: BlendIfRange, val multichannel: bool, val fields: u64,
+        val refusal: u64);
+    fn layer_blend_if_parse = drb_layer_blend_if_parse(
+        val context: u64, edit cursor: u64, val records: usize, val multichannel: bool, val job: u64,
+        val entries: u64, val refusal: u64);
+    fn layer_style_head = drb_layer_style_head(val count: usize, val fields: u64);
+    fn layer_style_entry = drb_layer_style_entry(
+        val index: usize, val length: usize, val samples: bool, val fields: u64, val refusal: u64);
+    fn layer_style_open = drb_layer_style_open(
+        val context: u64, edit cursor: u64, val records: usize, out count: usize, val refusal: u64);
+    fn layer_style_read = drb_layer_style_read(
+        val context: u64, edit cursor: u64, val least: usize, val records: usize, val samples: bool,
+        out index: usize, out place: usize, val refusal: u64);
+    fn layer_style_length = drb_layer_style_length(val length: usize, val samples: bool, val refusal: u64);
+    fn channel_metadata_head = drb_channel_metadata_head(val count: usize, val fields: u64);
+    fn channel_metadata_entry = drb_channel_metadata_entry(
+        slice color: u8, val opacity: f32, val selected: bool, val provenance: usize, val fields: u64);
+    fn channel_opacity_valid = drb_channel_opacity_valid(val opacity: f32, val refusal: u64);
+    fn channel_metadata_open = drb_channel_metadata_open(
+        val context: u64, edit cursor: u64, val count: usize, val refusal: u64);
+    fn channel_metadata_read = drb_channel_metadata_read(
+        val context: u64, edit cursor: u64, edit color: u8, out opacity: f32, out selected: bool,
+        out place: usize, val refusal: u64);
+    fn artwork_table_head = drb_artwork_table_head(val count: usize, val fields: u64);
+    fn artwork_table_entry = drb_artwork_table_entry(val index: usize, val length: usize, val fields: u64);
+    fn artwork_table_open = drb_artwork_table_open(
+        val context: u64, edit cursor: u64, val records: usize, out count: usize, val refusal: u64);
+    fn artwork_table_read = drb_artwork_table_read(
+        val context: u64, edit cursor: u64, val least: usize, val records: usize, val cap: usize,
+        out index: usize, out place: usize, val refusal: u64);
+    /// Its documents' modes: each one's table, and what its body must be (`doctored.native_modes`).
+    fn cmyk_version = drb_cmyk_version(val needs_of: u32, out out: u32);
+    fn cmyk_table_encode = drb_cmyk_table_encode(val depth: u32, val length: usize, val fields: u64);
+    fn cmyk_table_parse = drb_cmyk_table_parse(
+        val context: u64, edit cursor: u64, out depth: u32, out place: usize, val refusal: u64);
+    fn gray_table_encode = drb_gray_table_encode(val depth: u32, val length: usize, val fields: u64);
+    fn gray_table_parse = drb_gray_table_parse(
+        val context: u64, edit cursor: u64, out depth: u32, out place: usize, val refusal: u64);
+    fn lab_table_encode = drb_lab_table_encode(val depth: u32, val fields: u64);
+    fn lab_table_parse = drb_lab_table_parse(val context: u64, edit cursor: u64, out depth: u32, val refusal: u64);
+    fn duotone_table_encode = drb_duotone_table_encode(
+        slice names: usize, slice labs: [f64; 3], slice curves: [f64; 13], slice set: [u8; 13],
+        slice overprints: [f64; 3], slice authored: u8, val fields: u64);
+    fn duotone_table_parse = drb_duotone_table_parse(
+        val context: u64, edit cursor: u64, val list: u64, val refusal: u64);
+    fn indexed_table_encode = drb_indexed_table_encode(
+        val colors: usize, val transparent: i32, val width: u32, val height: u32, val fields: u64);
+    fn indexed_table_parse = drb_indexed_table_parse(
+        val context: u64, edit cursor: u64, out transparent: i32, edit size: u32, edit places: usize,
+        val refusal: u64);
+    fn bitmap_table_encode = drb_bitmap_table_encode(val width: u32, val height: u32, val fields: u64);
+    fn bitmap_table_parse = drb_bitmap_table_parse(
+        val context: u64, edit cursor: u64, edit size: u32, out place: usize, val refusal: u64);
+    fn float_table_encode = drb_float_table_encode(val operator: u32, val white: f32, val fields: u64);
+    fn float_table_parse = drb_float_table_parse(
+        val context: u64, edit cursor: u64, out operator: u32, out white: f32, val refusal: u64);
+    fn native_mode_check = drb_native_mode_check(val word: u32, val failed: u32, val refusal: u64);
+    /// `doctored.precision_native_write`: the typed file as it is laid out.
+    fn typed_words = drb_typed_words(slice carried: u32, val part: usize, val fields: u64);
+    fn typed_body_head = drb_typed_body_head(
+        val sources: u32, val described: bool, val storage: u32, slice numbers: u32, val profile: usize,
+        slice ppi: f32, slice packets: usize, val fields: u64);
+    fn typed_record_start = drb_typed_record_start(slice record: TypedRecord, val name: usize, val fields: u64);
+    fn typed_record_content = drb_typed_record_content(slice record: TypedRecord, val fields: u64);
+    fn typed_channel_start = drb_typed_channel_start(val name: usize, slice size: u32, val fields: u64);
+    fn typed_source_prefix = drb_typed_source_prefix(val sources: u32, val described: bool, val fields: u64);
+    fn typed_pooled = drb_typed_pooled(val sources: u32, out pooled: bool);
+    /// `doctored.precision_native` and `precision_native_plan`: what its planes are counted against, and its capacity plan.
+    fn typed_capacity = drb_typed_capacity(
+        val kind: u32, val width: u32, val height: u32, out total: u64, out count: u64, val refusal: u64);
+    fn typed_counts_fit = drb_typed_counts_fit(
+        slice canvas: u32, val rasters: usize, val masks: usize, val channels: usize, val refusal: u64);
+    fn typed_header = drb_typed_header(
+        slice counts: TypedCounts, slice nodes: TypedNode, slice names: usize, slice provenances: usize,
+        slice packets: usize, slice styles: usize, slice descriptions: usize, slice inks: usize,
+        val masks: usize, val channels: usize, out out: u64, val refusal: u64);
+    fn typed_addition = drb_typed_addition(val records: usize, val name: usize, out out: u64, val refusal: u64);
+    fn typed_flattened = drb_typed_flattened(
+        val profile: usize, slice packets: usize, out out: u64, val refusal: u64);
+    fn typed_plan = drb_typed_plan(
+        slice canvas: u32, slice rasters: [u32; 2], slice originals: Master, slice masks: [u32; 2],
+        val channels: usize, slice beside: u64, val storage: u32, slice limits: u64, edit out: u64,
+        val refusal: u64);
+    fn typed_reopen_scratch = drb_typed_reopen_scratch(
+        slice held: u64, val storage: u32, val pixels: u64, out out: u64, val refusal: u64);
     /// The larger tables, by module too: their sizes and framing as they are written, and their reading.
     fn comps_size = drb_comps_size(val payload: u64, out out: u64);
     fn comps_encode = drb_comps_encode(val length: usize, val fields: u64, val refusal: u64);
@@ -3478,7 +3595,12 @@ pub mod probe_native;
 #[path = "blood_probe_drdc.rs"]
 pub mod probe_drdc;
 
-/// The same file's reader, for its tests.
+/// The typed native file's own tables, its layout and its plan, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_typed.rs"]
+pub mod probe_typed;
+
+/// The byte file's reader, for its tests.
 #[doc(hidden)]
 #[path = "blood_probe_drdc_read.rs"]
 pub mod probe_drdc_read;

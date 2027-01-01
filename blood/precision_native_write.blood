@@ -1,0 +1,254 @@
+// The typed native file as it is laid out, ported from `core/src/precision_native_write.rs`; the module doc of
+// `core/src/precision_native.rs` is the format. That walks the document, writes its planes and its tables, and asks here for what
+// stands between them, a record at a time; the tables' layouts are the `*_native` modules'.
+namespace doctored.precision_native_write
+
+/// Where the writer makes a table whose word is next, if there is one: it may refuse to, and what is before it in the file is written
+/// by then.
+const MADE_HERE: u32 = 0
+
+/// The conditional words in the order a file has them inside the identity wrapper, ahead of the body's own version. One is written
+/// only when the document needs it, so a document that needs none of them has exactly the prior writer's bytes. A file has at most
+/// one of the first twelve and one of the blend modes' seven.
+const WORDS: [u32; 71] = [
+    82, 83, 84, 85, 86, 87, 88, // `cmyk_native`: a CMYK document; its CMYK table is the last one before LIDS.
+    106, // `gray_native`: a Grayscale document; its GRAY table goes where the CMYK table goes.
+    109, // `duotone_native`: a Gray one with a description; its DUOT table follows GRAY.
+    110, // `bitmap_native`: a Bitmap one, Gray underneath; its GRAY table, then its BTMP one.
+    107, // `lab_native`: a Lab one, and its LAB table.
+    108, // `indexed_native`: an Indexed one, and its INDX table.
+    116, // `subpath_ops_native`, no table.
+    115, // `pattern_samples_native`, no table.
+    114, // `clipping_path_native`, no table.
+    113, // `background_native`; its LBKG table follows SPOT.
+    112, // `spot_channel_native`; its SPOT table follows LREF, before the CMYK table.
+    111, // `gradient_map_method_native`, no table.
+    105, // `fill_align_native`, no table.
+    104, // `gradient_midpoint_native`, no table.
+    103, // `gradient_smoothness_native`, no table.
+    102, // `large_description_native`, no table.
+    101, // `blend_if_channels_native`, no table: its ranges are in LBIF's schema 2.
+    100, // `wide_color_native`, no table.
+    99, // `glow_gradient_native`, no table.
+    98, // `texture_native`, no table.
+    97, // `noise_native`, no table.
+    96, // `contour_native`, no table.
+    95, // `stroke_pattern_native`, no table.
+    94, // `gradient_options_native`, no table.
+    93, // `pattern_angle_native`, no table.
+    MADE_HERE,
+    92, // `generated_native`; its GVAR table follows PATH.
+    91, // `reference_native`; its LREF table follows GVAR.
+    90, // `style_pattern`, no table.
+    89, // `style_instances`, no table, and never in a CMYK document, whose stacked styles are word 88's.
+    79, // `raw_locals_native`, no table.
+    MADE_HERE,
+    75, // `path_native`; its PATH table follows CSMP.
+    71, // `look_native`, no table.
+    78, // `float_native`, no table: a float master with a camera original, whose word 67 must follow.
+    67, // `float_native`, no table: a float master.
+    64, // `curves_native`, no table.
+    62, // `levels_native`, no table.
+    MADE_HERE,
+    60, // `sampler_native`; its CSMP table follows LGLT.
+    58, // `precision_light_native`; its LGLT table follows RSPR.
+    57, // `source_refusal_native`; its RSPR table follows LOPN.
+    55, // `precision_group_open_native`; its LOPN table follows WARP.
+    54, // `warp_native`; its WARP table follows RSPJ.
+    52, // `source_transform_native`; its RSPJ table follows LGDE.
+    47, // `precision_lock_native`; its LLNK table follows LCMP.
+    48, // `precision_guide_native`; its LGDE table follows LLNK.
+    50, // `precision_style_knockout`, no table: the keys ride in LSTY.
+    MADE_HERE,
+    44, // `comps_native`; its LCMP table follows LLBL.
+    42, // `label_native`; its LLBL table follows FLOT.
+    40, // `float_native`: a float document; its FLOT table follows EVAL.
+    39, // `evaluation_native`; its EVAL table follows LSTY. A float document is always linear light.
+    36, // `precision_style_native`; its LSTY table follows LBIF.
+    35, // `precision_blend_if_native`; its LBIF table follows LCLP.
+    32, // `precision_clip_native`; its LCLP table follows MOUT.
+    29, // `mask_outside_native`; its MOUT table follows LBLD.
+    26, 27, 30, 31, 33, 34, 37, // `precision_blend_native`; its LBLD table follows CHPR.
+    doctored.precision_channel_metadata.NATIVE_VERSION, // Its CHPR table follows ADSC.
+]
+
+/// The identity wrapper's word, which every file starts with (`identity_native::PRECISION_VERSION`).
+const IDENTITY: u32 = 46
+
+/// The words of `carried` in the `part` of `WORDS` that ends where the next table is made; the first part begins the file.
+fn words(carried: [u32], part: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if part == 0 {
+        out.raw(doctored.native_magic.NATIVE_MAGIC)
+        // The OUTERMOST wrapper, and the one that is ALWAYS written: ids are a property of
+        // every record, so there is no "document without the table".
+        out.u32(IDENTITY)
+    }
+    let at: u64 = 0
+    for word in WORDS {
+        if word == MADE_HERE {
+            at += 1
+        } else if at == part && std.slice.any(carried, { c => c == word }) {
+            out.u32(word)
+        }
+    }
+    out
+}
+
+/// Whether a file of this version of the source table has the shared binary pool, and so ends its body with ADSC, possibly empty.
+pub fn is_pooled(version: u32) -> bool {
+    version is doctored.native_sources.PRECISION_RESOURCE_VERSION | doctored.native_sources.PRECISION_FILTER_VERSION
+}
+
+/// The body's version: the source table's, or the descriptions' wrapped around it.
+fn body_version(sources: u32, described: bool) -> u32 {
+    if described && !is_pooled(sources) { doctored.artwork_native.NATIVE_VERSION } else { sources }
+}
+
+/// `encoded` evaluation, the one a body states (`precision_native::EVALUATION_TAG`).
+const EVALUATION_TAG: u32 = 1
+
+/// The body up to its first record: its version, its storage (1 RGBA16, 2 RGBA32 float, 3 CMYKA16), how it is evaluated, and
+/// `numbers`, the canvas's width and height, the roots and the records. The profile, `profile` bytes long, and the packets that are
+/// there, whose lengths are not `NONE`, are the writer's buffers.
+fn body_head(sources: u32, described: bool, storage: u32, numbers: [u32], profile: u64, ppi: [f32], packets: [u64])
+    -> doctored.native_stream.Fields
+{
+    let out = doctored.native_stream.Fields.new()
+    out.u32(body_version(sources, described))
+    out.u32(storage)
+    out.u32(EVALUATION_TAG)
+    for v in numbers { out.u32(v) }
+    out.slot(profile)
+    for v in ppi { out.f32(v) }
+    for length in packets {
+        let present = length != doctored.native_sources.NONE
+        out.flag(present)
+        if present { out.slot(length) }
+    }
+    out
+}
+
+/// A record but for its pixels and its texts. `kind` is 0 for a raster, 1 for an isolated group, 2 for a pass-through one and 3 for an
+/// adjustment; `flags` are `VISIBLE` and those after it, and the four after its offset are its mask's, if it has one.
+@repr(C) @derive(Copy)
+pub struct Record {
+    kind: u32
+    flags: u32
+    opacity: f32
+    offset: [i32; 2]
+    mask_offset: [i32; 2]
+    mask_size: [u32; 2]
+    density: f32
+    feather: f32
+    /// A raster's size.
+    size: [u32; 2]
+    /// An adjustment's description's bytes, or how many records a group has.
+    length: u64
+}
+
+const VISIBLE: u32 = 1
+const MASKED: u32 = 2
+const MASK_ENABLED: u32 = 4
+const MASK_LINKED: u32 = 8
+
+fn Record.has(r: Record, flag: u32) -> bool { r.flags & flag != 0 }
+
+/// The bytes of a plane's u16 samples. Two u32 multiply within 64 bits, and a plane has at most `MAX_PIXELS`.
+fn plane_bytes(size: [u32; 2]) -> u64 { size[0].to_u64() * size[1].to_u64() * 2 }
+
+fn flag_byte(on: bool) -> u8 { if on { 1 } else { 0 } }
+
+/// A record up to its mask's samples. Its name, `name` bytes long, is the writer's buffer.
+fn record_start(record: Record, name: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw([record.kind.to_u8(), flag_byte(record.has(VISIBLE)), 0, 0])
+    out.f32(record.opacity)
+    out.slot(name)
+    for v in record.offset { out.i32(v) }
+    out.flag(record.has(MASKED))
+    if record.has(MASKED) {
+        out.raw([flag_byte(record.has(MASK_ENABLED)), flag_byte(record.has(MASK_LINKED)), 0, 0])
+        for v in record.mask_offset { out.i32(v) }
+        for v in record.mask_size { out.u32(v) }
+        out.f32(record.density)
+        out.f32(record.feather)
+        out.u64(plane_bytes(record.mask_size))
+    }
+    out
+}
+
+/// What follows it: a raster's size, ahead of its pixels; an adjustment's description, which is the writer's buffer; or the count of a
+/// group's records, ahead of them.
+fn record_content(record: Record) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    match record.kind {
+        0 => { for v in record.size { out.u32(v) } }
+        3 => out.slot(record.length),
+        _ => out.count(record.length),
+    }
+    out
+}
+
+/// A channel up to its samples; its name is the writer's buffer.
+fn channel_start(name: u64, size: [u32; 2]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.slot(name)
+    out.u64(plane_bytes(size))
+    out
+}
+
+/// What stands between the channels and the source table: its version, where the body's is the descriptions'.
+fn source_prefix(sources: u32, described: bool) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if described && !is_pooled(sources) { out.u32(sources) }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_native_write.rs`. Each hands its fields to `fields` and answers 1; a trap answers 0. `record` holds one.
+
+@export("drb_typed_words")
+pub fn export_words(carried: [u32], part: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    words(carried, part).handed(fields)
+}
+
+@export("drb_typed_body_head")
+pub fn export_body_head(
+    sources: u32,
+    described: bool,
+    storage: u32,
+    numbers: [u32],
+    profile: u64,
+    ppi: [f32],
+    packets: [u64],
+    fields: u64,
+) -> i32 needs { doctored.source.Source } {
+    body_head(sources, described, storage, numbers, profile, ppi, packets).handed(fields)
+}
+
+@export("drb_typed_record_start")
+pub fn export_record_start(record: [Record], name: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    record_start(record[0], name).handed(fields)
+}
+
+@export("drb_typed_record_content")
+pub fn export_record_content(record: [Record], fields: u64) -> i32 needs { doctored.source.Source } {
+    record_content(record[0]).handed(fields)
+}
+
+@export("drb_typed_channel_start")
+pub fn export_channel_start(name: u64, size: [u32], fields: u64) -> i32 needs { doctored.source.Source } {
+    channel_start(name, [size[0], size[1]]).handed(fields)
+}
+
+@export("drb_typed_source_prefix")
+pub fn export_source_prefix(sources: u32, described: bool, fields: u64) -> i32 needs { doctored.source.Source } {
+    source_prefix(sources, described).handed(fields)
+}
+
+@export("drb_typed_pooled")
+pub fn export_pooled(sources: u32, mut pooled: bool) -> i32 {
+    pooled = is_pooled(sources)
+    1
+}

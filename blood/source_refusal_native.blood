@@ -3,7 +3,7 @@
 namespace doctored.source_refusal_native
 
 /// The table's encoded size, of `count` sentences that are `bytes` together; 0 when there is nothing to write.
-fn encoded_len(count: u64, bytes: u64) -> u64 { if count == 0 { 0 } else { 12 + 8 * count + bytes } }
+pub fn encoded_len(count: u64, bytes: u64) -> u64 { if count == 0 { 0 } else { 12 + 8 * count + bytes } }
 
 fn head(count: u64) -> doctored.native_stream.Fields {
     let out = doctored.native_stream.Fields.new()

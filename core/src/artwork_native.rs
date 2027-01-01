@@ -10,43 +10,31 @@
 //! restore a corrected description after a native rerender. Shared description allocations count in
 //! resource and serialized-capacity plans.
 use crate::artwork_document::validate;
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 use std::sync::Arc;
 
-pub(crate) fn header_bytes(doc: &PrecisionDocument) -> u64 {
-    let mut bytes = 0;
-    for i in 0..doc.layer_count() {
-        if let Some(s) = doc.artwork_description(i) {
-            bytes += 8 + s.len() as u64;
-        }
-    }
-    if bytes == 0 {
-        0
-    } else {
-        12 + bytes
-    }
+/// Every record's description at its postorder index, ascending.
+pub(crate) fn precision_entries(doc: &PrecisionDocument) -> Vec<(usize, &str)> {
+    (0..doc.layer_count())
+        .filter_map(|i| Some((i, doc.artwork_description(i)?)))
+        .collect()
 }
 pub(crate) fn encode(
-    doc: &PrecisionDocument,
+    entries: &[(usize, &str)],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let count = (0..doc.layer_count())
-        .filter(|&i| doc.artwork_description(i).is_some())
-        .count();
-    append(out, b"ADSC", bound, job)?;
-    append(out, &(count as u32).to_le_bytes(), bound, job)?;
-    for index in 0..doc.layer_count() {
-        if let Some(text) = doc.artwork_description(index) {
-            validate(text)?;
-            append(out, &(index as u32).to_le_bytes(), bound, job)?;
-            append(out, &(text.len() as u32).to_le_bytes(), bound, job)?;
-            append(out, text.as_bytes(), bound, job)?;
-        }
+    let head = |fields, _| blood::artwork_table_head(entries.len(), fields);
+    append_fields(out, head, &[], bound, job)?;
+    for &(index, text) in entries {
+        validate(text)?;
+        let entry = |fields, _| blood::artwork_table_entry(index, text.len(), fields);
+        append_fields(out, entry, &[text.as_bytes()], bound, job)?;
     }
     Ok(())
 }
@@ -57,25 +45,23 @@ pub(crate) fn parse<'a>(
     records: usize,
     cap: usize,
 ) -> Result<Vec<(usize, &'a str)>, String> {
-    if reader.take(4)? != b"ADSC" {
-        return Err("missing typed artwork description table".into());
-    }
-    let count = reader.u32()? as usize;
-    if count > records {
-        return Err("typed artwork description count exceeds layer count".into());
-    }
+    let mut count = 0;
+    reader.lend(|context, cursor, [], refusal| {
+        blood::artwork_table_open(context, cursor, records, &mut count, refusal)
+    })?;
     let mut out = Vec::with_capacity(count);
-    let mut previous = None;
+    let mut least = 0;
     for _ in 0..count {
-        let index = reader.u32()? as usize;
-        let size = reader.u32()? as usize;
-        if index >= records || previous.is_some_and(|old| index <= old) || size > cap {
-            return Err("invalid typed artwork description reference or size".into());
-        }
-        let text = std::str::from_utf8(reader.take(size)?)
+        let (mut index, mut place) = (0, 0);
+        let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+            blood::artwork_table_read(
+                context, cursor, least, records, cap, &mut index, &mut place, refusal,
+            )
+        })?;
+        let text = std::str::from_utf8(takes[place])
             .map_err(|_| "typed artwork description is not UTF-8")?;
         out.push((index, text));
-        previous = Some(index);
+        least = index + 1;
     }
     Ok(out)
 }

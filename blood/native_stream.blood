@@ -164,6 +164,8 @@ pub fn Fields.raw(mut f: Fields, bytes: [u8]) {
 /// A flag byte.
 pub fn Fields.flag(mut f: Fields, on: bool) { f.raw([if on { 1 } else { 0 }]) }
 
+pub fn Fields.u16(mut f: Fields, value: u16) { f.raw([(value & 0xFF).to_u8(), (value >> 8).to_u8()]) }
+
 pub fn Fields.u32(mut f: Fields, value: u32) {
     f.bytes.push_u32_le(value)
     f.ends.push(f.bytes.len())
@@ -208,6 +210,16 @@ pub fn Fields.handed(f: Fields, context: u64) -> i32 needs { doctored.source.Sou
 }
 
 // ------------------------------------------------------------- the exports --
+
+/// Hands over the fields a layout made, or tells what it refused. The export answers what this answers.
+pub fn laid(made: Result<Fields, doctored.refusal.Refused>, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    match made {
+        .Ok(out) => out.handed(fields),
+        .Err(refused) => doctored.refusal.told(refusal, refused.why),
+    }
+}
 
 /// The reader an export of a table goes on with: `cursor` is the input's length, the place in it and the bytes taken so far.
 pub fn resumed(context: u64, cursor: [u64]) -> Reader {

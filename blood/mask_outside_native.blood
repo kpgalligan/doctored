@@ -2,40 +2,75 @@
 // `core/src/mask_outside_native.rs`, whose module doc is the format.
 namespace doctored.mask_outside_native
 
-/// The version word and the table, or 0 when neither is written.
-fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 4 } }
+/// The version word and the table, or 0 when neither is written. `LCLP` (`precision_clip_native`) and `LOPN`
+/// (`precision_group_open_native`) are lists of records too.
+pub fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 4 } }
 
-/// The table of the records `indices`, or nothing for none.
-fn encode(indices: [u64]) -> doctored.native_stream.Fields {
+/// The table `tag` of the records `indices`, or nothing for none.
+pub fn encode(tag: [u8], indices: [u64]) -> doctored.native_stream.Fields {
     let out = doctored.native_stream.Fields.new()
     if indices.is_empty() { return out }
-    out.table(b"MOUT", indices.len())
+    out.table(tag, indices.len())
     for index in indices { out.count(index) }
     out
 }
 
-fn parse(mut reader: doctored.native_stream.Reader, records: u64, job: doctored.job.JobContext) -> Vec<u64>
+/// What such a table is refused with, `refusals` below: for another tag or schema, a count of none or of more than the records, and a
+/// record out of order or that is none.
+const OUTSIDE: [str; 3] = [
+    "unsupported native mask outside schema",
+    "invalid native mask outside count",
+    "invalid native mask outside reference order or index",
+]
+
+/// The records a table `tag` lists, strictly ascending, in a file with `records` of them.
+pub fn parse(
+    mut reader: doctored.native_stream.Reader,
+    tag: [u8],
+    records: u64,
+    job: doctored.job.JobContext,
+    refusals: [str],
+) -> Vec<u64>
     needs { doctored.source.Source, doctored.job.Host }
     fails { doctored.refusal.Refused, doctored.job.Cancelled }
 {
-    if !reader.is_next(b"MOUT")? || reader.u32()? != 1 {
-        fail doctored.drdc_capacity.refused("unsupported native mask outside schema")
-    }
+    if !reader.is_next(tag)? || reader.u32()? != 1 { fail doctored.drdc_capacity.refused(refusals[0]) }
     let count = reader.u32()?.to_u64()
-    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native mask outside count") }
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused(refusals[1]) }
     let indices: Vec<u64> = Vec.with_capacity(count)
     // The least index the next entry may have.
     let least: u64 = 0
     for _ in 0..count {
         job.check()?
         let index = reader.u32()?.to_u64()
-        if index >= records || index < least {
-            fail doctored.drdc_capacity.refused("invalid native mask outside reference order or index")
-        }
+        if index >= records || index < least { fail doctored.drdc_capacity.refused(refusals[2]) }
         least = index + 1
         indices.push(index)
     }
     indices
+}
+
+/// The reading of a whole such table, for its export, which answers what this answers. `entries` takes the indices.
+pub fn read_all(
+    context: u64,
+    mut cursor: [u64],
+    tag: [u8],
+    records: u64,
+    job: u64,
+    refusals: [str],
+    entries: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, tag, records, doctored.job.JobContext { host: job }, refusals)?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
 }
 
 // ------------------------------------------------------------- the exports --
@@ -49,7 +84,7 @@ pub fn export_size(count: u64, mut out: u64) -> i32 {
 
 @export("drb_mask_outside_encode")
 pub fn export_encode(indices: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
-    encode(indices).handed(fields)
+    encode(b"MOUT", indices).handed(fields)
 }
 
 /// `entries` takes the indices.
@@ -57,14 +92,5 @@ pub fn export_encode(indices: [u64], fields: u64) -> i32 needs { doctored.source
 pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
     needs { doctored.source.Source, doctored.job.Host }
 {
-    let reader = doctored.native_stream.resumed(context, cursor)
-    try {
-        let made = parse(mut reader, records, doctored.job.JobContext { host: job })?
-        reader.left(mut cursor)
-        doctored.source.lists(entries, [], made, [], [])?
-        1
-    } catch {
-        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
-        doctored.job.Cancelled { .. } => 2,
-    }
+    read_all(context, mut cursor, b"MOUT", records, job, OUTSIDE, entries, refusal)
 }

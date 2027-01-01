@@ -1,0 +1,81 @@
+// The conditional table of a typed native file's guides and ruler origin, `LGDE`, ported from `core/src/precision_guide_native.rs`,
+// whose module doc is the format. An identity for each guide that is read, and the model's order, are there.
+namespace doctored.precision_guide_native
+
+/// The version word and the table of `count` guides, or 0 when neither is written, which `NONE` says.
+pub fn header_bytes(count: u64) -> u64 { if count == doctored.native_sources.NONE { 0 } else { 32 + count * 9 } }
+
+/// The table. The origin and the positions are what `doc_guide`'s sanitizers left of them; `orientations` are 0 for a line of
+/// constant y, 1 for one of constant x.
+fn encode(origin: [f64], orientations: [u8], positions: [f64]) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    // The writer enforces the reader's cap, as the byte writer does.
+    let most = doctored.doc_guide.MAX_GUIDES
+    if positions.len() > most { fail doctored.drdc_capacity.refused("too many guides (max $most)") }
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"LGDE")
+    out.u32(1)
+    for v in origin { out.f64(v) }
+    out.count(positions.len())
+    for i in 0..positions.len() {
+        out.raw([orientations[i]])
+        out.f64(positions[i])
+    }
+    out
+}
+
+fn parse(mut reader: doctored.native_stream.Reader, canvas: [u32], mut origin: [f64], job: doctored.job.JobContext)
+    -> doctored.drdc_read.Guides
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LGDE")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native guide schema")
+    }
+    for i in 0..2 { origin[i] = reader.f64()? }
+    for i in 0..2 { origin[i] = doctored.doc_guide.sane_origin(origin[i], canvas[i].to_f64()) }
+    let count = reader.u32()?.to_u64()
+    if count > doctored.doc_guide.MAX_GUIDES { fail doctored.drdc_capacity.refused("invalid native guide count") }
+    let out = doctored.drdc_read.Guides.of(count)
+    for _ in 0..count {
+        job.check()?
+        let orientation = reader.u8()?
+        if orientation > 1 { fail doctored.drdc_capacity.refused("unsupported native guide orientation") }
+        out.keep(orientation, reader.f64()?, canvas)
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_guide_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_typed_guide_encode")
+pub fn export_encode(origin: [f64], orientations: [u8], positions: [f64], fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.native_stream.laid(try encode(origin, orientations, positions), fields, refusal)
+}
+
+/// `list` takes what `Guides.handed` of `drdc_read` says.
+@export("drb_typed_guide_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    canvas: [u32],
+    mut origin: [f64],
+    job: u64,
+    list: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, canvas, mut origin, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        made.handed(list)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

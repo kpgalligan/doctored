@@ -17,38 +17,26 @@
 //! earlier file reads unchanged. `DRDC_VERSION` stays 89: 108 is a
 //! conditional word like 90 to 107.
 
+use crate::blood;
 use crate::drdc::Reader;
 use crate::indexed_document::IndexedPolicy;
 use crate::job_control::JobContext;
+use crate::native_stream::gather;
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_native::append;
 
 /// The Indexed document word.
 pub(crate) const WORD: u32 = 108;
 
-/// The word plus the table (module doc); 0 for every other document.
-pub(crate) fn header_bytes(policy: Option<&IndexedPolicy>) -> u64 {
-    policy.map_or(0, |p| {
-        4 + 4 + 4 + 2 + 3 * p.palette().len() as u64 + 2 + 4 + 4 + p.indices().len() as u64
-    })
-}
-
 /// The `INDX` table's bytes (module doc).
-pub(crate) fn table_bytes(policy: &IndexedPolicy) -> Vec<u8> {
-    let (width, height) = policy.dimensions();
-    let mut out = Vec::with_capacity(header_bytes(Some(policy)) as usize);
-    out.extend_from_slice(b"INDX");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.extend_from_slice(&(policy.palette().len() as u16).to_le_bytes());
-    for rgb in policy.palette() {
-        out.extend_from_slice(rgb);
-    }
-    let transparent = policy.transparent().map_or(-1, i16::from);
-    out.extend_from_slice(&transparent.to_le_bytes());
-    out.extend_from_slice(&width.to_le_bytes());
-    out.extend_from_slice(&height.to_le_bytes());
-    out.extend_from_slice(policy.indices());
-    out
+pub(crate) fn table_bytes(policy: &IndexedPolicy) -> Result<Vec<u8>, String> {
+    let ((width, height), colors) = (policy.dimensions(), policy.palette());
+    let transparent = policy.transparent().map_or(-1, i32::from);
+    let mut out = Vec::with_capacity(28 + 3 * colors.len() + policy.indices().len());
+    let table =
+        |fields, _| blood::indexed_table_encode(colors.len(), transparent, width, height, fields);
+    gather(&mut out, table, &[colors.as_flattened(), policy.indices()])?;
+    Ok(out)
 }
 
 /// Writes the `INDX` table for an Indexed document; nothing otherwise.
@@ -59,7 +47,7 @@ pub(crate) fn encode(
     job: JobContext<'_>,
 ) -> Result<(), String> {
     match policy {
-        Some(policy) => append(out, &table_bytes(policy), bound, job),
+        Some(policy) => append(out, &table_bytes(policy)?, bound, job),
         None => Ok(()),
     }
 }
@@ -67,30 +55,23 @@ pub(crate) fn encode(
 /// Reads the table into a policy. A schema, count, transparent index or
 /// index this build does not admit refuses before any pixel decodes.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<IndexedPolicy, String> {
-    if reader.take(4)? != b"INDX" || reader.u32()? != 1 {
-        return Err("unsupported native Indexed Color schema".into());
-    }
-    let count = usize::from(reader.u16()?);
-    if !(crate::indexed_palette::MIN_COLORS..=crate::indexed_palette::MAX_COLORS).contains(&count) {
-        return Err("native Indexed Color palette must hold 2 to 256 colours".into());
-    }
-    let palette: Vec<[u8; 3]> = reader
-        .take(count * 3)?
-        .as_chunks::<3>()
-        .0
-        .iter()
-        .map(|c| [c[0], c[1], c[2]])
-        .collect();
-    let transparent = match reader.u16()? as i16 {
-        -1 => None,
-        t if (0..count as i16).contains(&t) => Some(t as u8),
-        _ => return Err("native Indexed Color transparent index is outside the palette".into()),
-    };
-    let width = reader.u32()?;
-    let height = reader.u32()?;
-    let pixels = crate::precision_image::pixel_count(width, height)?;
-    let indices = reader.take(pixels)?.to_vec();
-    IndexedPolicy::new(palette, transparent, indices, width, height)
+    let (mut transparent, mut size, mut places) = (0, [0; 2], [0; 2]);
+    let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+        blood::indexed_table_parse(
+            context,
+            cursor,
+            &mut transparent,
+            &mut size,
+            &mut places,
+            refusal,
+        )
+    })?;
+    let [palette, indices] = places.map(|place| takes[place]);
+    let palette = palette.as_chunks::<3>().0.to_vec();
+    let [width, height] = size;
+    // -1 for none, and Blood has found any other inside the palette.
+    let transparent = u8::try_from(transparent).ok();
+    IndexedPolicy::new(palette, transparent, indices.to_vec(), width, height)
         .map_err(|e| format!("native Indexed Color document: {e}"))
 }
 
@@ -102,27 +83,26 @@ pub(crate) fn check(
     document: &PrecisionDocument,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if document.is_float() {
-        return Err("native Indexed Color document storage must be 16-bit".into());
-    }
-    if policy.dimensions() != document.dimensions() {
-        return Err("native Indexed Color document plane does not match the canvas".into());
-    }
     let image = match document.root_layers() {
         [layer] => match &layer.content {
             Content::Raster {
                 image,
                 offset: (0, 0),
-            } => image,
-            _ => return Err("native Indexed Color document must hold one raster layer".into()),
+            } => Some(image),
+            _ => None,
         },
-        _ => return Err("native Indexed Color document must hold one raster layer".into()),
+        _ => None,
     };
-    if !crate::indexed_document::is_rgb_profile(document.profile()) {
-        return Err("native Indexed Color document profile is not an RGB profile".into());
+    let mut failed = [
+        document.is_float(),
+        policy.dimensions() != document.dimensions(),
+        image.is_none(),
+        !crate::indexed_document::is_rgb_profile(document.profile()),
+        false,
+    ];
+    crate::native_modes::check(WORD, &failed)?;
+    if let Some(image) = image {
+        failed[4] = !policy.renders(image, job)?;
     }
-    if !policy.renders(image, job)? {
-        return Err("native Indexed Color document pixels are not its palette's".into());
-    }
-    Ok(())
+    crate::native_modes::check(WORD, &failed)
 }

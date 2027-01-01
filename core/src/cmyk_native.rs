@@ -82,25 +82,26 @@
 //! file rather than misreading it, and every prior version still reads exactly as
 //! before. The body's own profile slot holds the document's view profile
 //! (built-in Display P3), never the CMYK profile.
+//!
+//! The reopen's charge a raster pixel beside the decoded tiles and the
+//! held header (`REOPEN_MARGIN_PER_PIXEL` in `blood/cmyk_native.blood`, 25),
+//! which `precision_native_plan::reopen_scratch` adds for a
+//! CMYK document: the row read and the reopened document's display
+//! preparation the host runs right after (640 MB measured at 24 MP against
+//! the float figure's 9 B/px, 462 MB); a miss raises this term. Raised from
+//! 24 to 25 by the channels batch: `native-reopen-85` (two alpha channels
+//! and a vector mask at 24 MP) measured E 776,421,976 against a plan of
+//! 957,315,588 (1.233×).
 
+use crate::blood;
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::cmyk_image::{CmykImage, CmykSample, CMYK_BYTES_PER_PIXEL};
-use crate::drdc::{Reader, MAX_DRDC_BLOB_LEN};
+use crate::drdc::Reader;
 use crate::job_control::JobContext;
-use crate::native_stream::{NativeSink, Payload};
+use crate::native_stream::{put_words, NativeSink, Payload};
 use crate::precision_document::PrecisionDocumentLayer;
 use crate::precision_image::pixel_count;
-use crate::precision_native::{append, MAX_DECODED_BYTES};
-
-/// The CMYK reopen's charge a raster pixel beside the decoded tiles and the
-/// held header, which `precision_native_plan::reopen_scratch` adds for a
-/// CMYK document: the row read and the reopened document's display
-/// preparation the host runs right after (640 MB measured at 24 MP against
-/// the float figure's 9 B/px, 462 MB); a miss raises this term. Raised from
-/// 24 to 25 by the channels batch: `native-reopen-85` (two alpha channels
-/// and a vector mask at 24 MP) measured E 776,421,976 against a plan of
-/// 957,315,588 (1.233×).
-pub(crate) const REOPEN_MARGIN_PER_PIXEL: u64 = 25;
+use crate::precision_native::{append, append_fields, capacity};
 
 /// The CMYK document word.
 pub(crate) const PRECISION_VERSION: u32 = 82;
@@ -200,63 +201,40 @@ fn any_record(
 
 /// The word a CMYK document writes (module doc), every record walked.
 pub(crate) fn version(document: &crate::precision_document::PrecisionDocument) -> u32 {
-    if needs_stacked(document) {
-        return STACKED_VERSION;
-    }
-    if needs_descriptions(document) {
-        return DESCRIPTION_VERSION;
-    }
     let layers = document.root_layers();
-    if any_record(layers, &needs_effects) {
-        return EFFECTS_VERSION;
-    }
-    if needs_channels(document) {
-        return CHANNEL_VERSION;
-    }
-    if any_record(layers, &needs_structure) {
-        return STRUCTURE_VERSION;
-    }
-    let edited = any_record(layers, &|layer| {
+    let edited = |layer: &PrecisionDocumentLayer| {
         layer.mask().is_some()
             || matches!(
                 layer.content,
                 crate::precision_document::Content::CmykAdjustment(_)
             )
-    });
-    if edited {
-        EDIT_VERSION
-    } else {
-        PRECISION_VERSION
-    }
+    };
+    // The ladder from its top (`LADDER` in `blood/cmyk_native.blood`).
+    let needs = [
+        needs_stacked(document),
+        needs_descriptions(document),
+        any_record(layers, &needs_effects),
+        needs_channels(document),
+        any_record(layers, &needs_structure),
+        any_record(layers, &edited),
+    ];
+    let needs = (needs.iter().rev()).fold(0, |bits, &on| bits << 1 | u32::from(on));
+    let mut version = 0;
+    blood::cmyk_version(needs, &mut version);
+    version
 }
 
 /// The body's storage tag under word 82.
 pub(crate) const STORAGE_TAG_CMYK: u32 = 3;
 
-/// The word plus the table: 4 + `"CMYK"` 4 + schema 4 + depth 1 + length 4
-/// + the profile; 0 for an RGB document.
-pub(crate) fn header_bytes(policy: Option<&CmykPolicy>) -> u64 {
-    policy.map_or(0, |p| 17 + p.profile_bytes().len() as u64)
-}
-
 /// One CMYK raster's raw payload, `w · h · 10` bytes, counted against the
 /// typed format's decoded cap.
 pub(crate) fn raster_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    let bytes = pixel_count(dimensions.0, dimensions.1)? as u64 * CMYK_BYTES_PER_PIXEL;
-    *total = total
-        .checked_add(bytes)
-        .ok_or("CMYK native raster byte overflow")?;
-    if *total > MAX_DECODED_BYTES {
-        return Err(
-            "high-depth native serialized pixels exceed the shared byte limit; remove layers or reduce dimensions"
-                .into(),
-        );
-    }
-    Ok(bytes)
+    capacity(3, dimensions, total)
 }
 
-/// Writes one CMYK raster record's payload (module doc): its dimensions,
-/// then [`put_payload`], unless the tile pool's skeleton sink takes the
+/// Writes one CMYK raster record's payload after its dimensions (module
+/// doc): [`put_payload`], unless the tile pool's skeleton sink takes the
 /// plane as keys (13C-1).
 pub(crate) fn put_raster(
     out: &mut dyn NativeSink,
@@ -264,10 +242,6 @@ pub(crate) fn put_raster(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let (width, height) = image.dimensions();
-    for value in [width, height] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
     if out.raster(crate::native_stream::RasterRef::Cmyk(image.tile_plane()))? {
         return Ok(());
     }
@@ -289,11 +263,7 @@ pub(crate) fn put_payload(
     for y in 0..height {
         row.clear();
         for (_, run) in image.row_segments(y, 0, width) {
-            for sample in run {
-                for value in sample {
-                    row.extend_from_slice(&value.to_le_bytes());
-                }
-            }
+            put_words(&mut row, run.as_flattened());
         }
         append(out, &row, bound, job)?;
     }
@@ -361,24 +331,24 @@ pub(crate) fn encode(
     let Some(policy) = policy else {
         return Ok(());
     };
-    append(out, b"CMYK", bound, job)?;
-    append(out, &1_u32.to_le_bytes(), bound, job)?;
-    append(out, &[policy.depth().bits() as u8], bound, job)?;
-    let bytes = policy.profile_bytes();
-    append(out, &(bytes.len() as u32).to_le_bytes(), bound, job)?;
-    append(out, bytes, bound, job)
+    let (depth, profile) = (policy.depth().bits(), policy.profile_bytes());
+    let table = |fields, _| blood::cmyk_table_encode(depth, profile.len(), fields);
+    append_fields(out, table, &[profile], bound, job)
 }
 
 /// Reads the table into a policy. A schema, depth or profile this build does
 /// not admit refuses before any pixel decodes.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<CmykPolicy, String> {
-    if reader.take(4)? != b"CMYK" || reader.u32()? != 1 {
-        return Err("unsupported native CMYK schema".into());
-    }
-    let depth = CmykDepth::from_bits(u32::from(reader.u8()?)).ok_or("invalid native CMYK depth")?;
-    let length = reader.u32()?;
-    if length > MAX_DRDC_BLOB_LEN {
-        return Err("native CMYK profile exceeds its byte limit".into());
-    }
-    CmykPolicy::new(reader.take(length as usize)?, depth)
+    let (depth, profile) = stated(reader)?;
+    CmykPolicy::new(profile, depth)
+}
+
+/// The depth and the profile the table states.
+pub(crate) fn stated<'a>(reader: &mut Reader<'a>) -> Result<(CmykDepth, &'a [u8]), String> {
+    let (mut depth, mut place) = (0, 0);
+    let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+        blood::cmyk_table_parse(context, cursor, &mut depth, &mut place, refusal)
+    })?;
+    let depth = CmykDepth::from_bits(depth).ok_or("invalid native CMYK depth")?;
+    Ok((depth, takes[place]))
 }

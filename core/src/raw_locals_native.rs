@@ -58,13 +58,3 @@ pub(crate) fn carries<'a>(assets: impl IntoIterator<Item = &'a SourceAsset>) -> 
     }
     claim(bytes, most)
 }
-
-/// The header bytes the word adds to a save plan: the version word alone,
-/// since there is no table.
-pub(crate) fn header_bytes(carries: bool) -> u64 {
-    if carries {
-        4
-    } else {
-        0
-    }
-}

@@ -1,0 +1,59 @@
+// The conditional table of a typed native file's global light, `LGLT`, ported from `core/src/precision_light_native.rs`, whose module
+// doc is the format. The repair of what is read is `GlobalLight::sane`'s (`core/src/style_model.rs`).
+namespace doctored.precision_light_native
+
+/// The light no file states: its angle and its altitude (`GlobalLight::default`).
+const DEFAULT: [f32; 2] = [120.0f32, 30.0f32]
+
+/// Whether `light` is written.
+fn is_stated(light: [f32]) -> bool { light[0] != DEFAULT[0] || light[1] != DEFAULT[1] }
+
+/// The table's own size, or 0 when it is not written: the version word the
+/// writer emits alongside it, then the tag, the schema word and the two
+/// f32 components.
+pub fn header_bytes(light: [f32]) -> u64 { if is_stated(light) { 20 } else { 0 } }
+
+/// The table, or nothing for the default light.
+fn encode(light: [f32]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if !is_stated(light) { return out }
+    out.raw(b"LGLT")
+    out.u32(1)
+    for v in light { out.f32(v) }
+    out
+}
+
+fn parse(mut reader: doctored.native_stream.Reader) -> [f32; 2]
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LGLT")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native global light schema")
+    }
+    let angle = reader.f32()?
+    [angle, reader.f32()?]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_light_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_light_encode")
+pub fn export_encode(light: [f32], fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(light).handed(fields)
+}
+
+@export("drb_light_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], mut light: [f32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader)?
+        reader.left(mut cursor)
+        for i in 0..2 { light[i] = made[i] }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

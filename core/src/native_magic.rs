@@ -1,5 +1,5 @@
 //! The native document format's four-byte magic, the one home of both
-//! spellings. Every writer emits [`NATIVE_MAGIC`]; every reader sniffs with
+//! spellings. Every writer emits the new one; every reader sniffs with
 //! [`is_native_magic`], which accepts the new magic and the legacy one.
 //!
 //! The format kept its layout when the product was renamed from Rasterize to
@@ -12,9 +12,6 @@
 //! conditional words read ahead of the body version (see `DRDC_VERSION`).
 //!
 //! What a magic is, the legacy spelling with it, is Blood's (`blood/native_magic.blood`); the file sniffed is here.
-
-/// The magic every native file this build writes starts with.
-pub(crate) const NATIVE_MAGIC: &[u8; 4] = b"DRDC";
 
 /// True when `head` starts with either native magic.
 pub(crate) fn is_native_magic(head: &[u8]) -> bool {

@@ -1,0 +1,138 @@
+// The table of a typed native file's channel display settings, `CHPR`, ported from `core/src/precision_channel_metadata.rs`, whose
+// module doc is the format. A channel's provenance, a JSON, is checked there, and which document has the table.
+namespace doctored.precision_channel_metadata
+
+/// The word that claims the table.
+pub const NATIVE_VERSION: u32 = 25
+pub const MAX_PROVENANCE_BYTES: u64 = 32 * 1024
+
+/// The version word and the table of channels whose provenances are `lengths` long.
+pub fn header_bytes(lengths: [u64]) -> u64 {
+    let sum: u64 = 12
+    for length in lengths { sum += 12 + length }
+    sum
+}
+
+/// What the table takes of `count` channels that are not known yet: each may carry one maximum-sized descriptor.
+pub fn most_bytes(count: u64) -> u64 { 12 + count * (12 + MAX_PROVENANCE_BYTES) }
+
+/// A channel's settings but for its provenance.
+@derive(Copy)
+struct Display {
+    color: [u8; 3]
+    opacity: f32
+    selected: bool
+}
+
+fn head(count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"CHPR")
+    out.count(count)
+    out
+}
+
+/// A channel's entry, whose provenance is the writer's buffer.
+fn entry(display: Display, provenance: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(display.color)
+    out.f32(display.opacity)
+    out.flag(display.selected)
+    out.slot(provenance)
+    out
+}
+
+/// Refuses an opacity that is none.
+fn opacity_valid(opacity: f32) fails { doctored.refusal.Refused } {
+    if !(opacity >= 0.0 && opacity <= 1.0) {
+        fail doctored.drdc_capacity.refused("channel overlay opacity must be finite and within0...1")
+    }
+}
+
+fn opened(mut reader: doctored.native_stream.Reader, count: u64)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"CHPR")? || reader.u32()?.to_u64() != count {
+        fail doctored.drdc_capacity.refused("native channel metadata count differs from channel records")
+    }
+}
+
+/// A channel's settings, and its provenance.
+fn read_entry(mut reader: doctored.native_stream.Reader) -> (Display, doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let held = reader.take(3)?
+    let color = reader.bytes(held)?
+    let opacity = reader.f32()?
+    let selected = reader.u8()?
+    if selected > 1 { fail doctored.drdc_capacity.refused("invalid native channel overlay flag") }
+    let length = reader.u32()?.to_u64()
+    if length > MAX_PROVENANCE_BYTES {
+        fail doctored.drdc_capacity.refused("native channel provenance exceeds32KiB")
+    }
+    let provenance = reader.take(length)?
+    if !std.bytes.is_valid_utf8(reader.bytes(provenance)?) {
+        fail doctored.drdc_capacity.refused("native channel provenance is not UTF-8")
+    }
+    (Display { color: [color[0], color[1], color[2]], opacity, selected: selected == 1 }, provenance)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_channel_metadata.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_channel_metadata_head")
+pub fn export_head(count: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(count).handed(fields) }
+
+@export("drb_channel_metadata_entry")
+pub fn export_entry(color: [u8], opacity: f32, selected: bool, provenance: u64, fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    entry(Display { color: [color[0], color[1], color[2]], opacity, selected }, provenance).handed(fields)
+}
+
+@export("drb_channel_opacity_valid")
+pub fn export_opacity_valid(opacity: f32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try opacity_valid(opacity), refusal)
+}
+
+@export("drb_channel_metadata_open")
+pub fn export_open(context: u64, mut cursor: [u64], count: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        opened(mut reader, count)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `place` is the provenance's among the takes of this call.
+@export("drb_channel_metadata_read")
+pub fn export_read(
+    context: u64,
+    mut cursor: [u64],
+    mut color: [u8],
+    mut opacity: f32,
+    mut selected: bool,
+    mut place: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (display, provenance) = read_entry(mut reader)?
+        reader.left(mut cursor)
+        for i in 0..3 { color[i] = display.color[i] }
+        opacity = display.opacity
+        selected = display.selected
+        place = provenance.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

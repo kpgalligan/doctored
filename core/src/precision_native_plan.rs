@@ -41,7 +41,7 @@
 //! below 5/4 (with the streamed reader it holds the tiles alone,
 //! ≈ 16 B/px, against `retained + held + whole + bookkeeping` plus the
 //! margin; re-measured below). [`reopen_scratch`] adds
-//! `FLOAT_REOPEN_MARGIN_PER_PIXEL` (9,
+//! `FLOAT_REOPEN_MARGIN_PER_PIXEL` (9, `REOPEN_MARGIN_PER_PIXEL` of `blood/float_native.blood`,
 //! fitted: the smallest integer ≥ 8 covering ⌈1.25 × max E⌉ at both sizes; 8
 //! misses by 2.7 MB at 24 MP) per float raster pixel, which the plan and the
 //! reader sum over the same raster records. Measured with `precision_render`'s
@@ -160,34 +160,69 @@
 //! the placed-master shapes (`float_master_24mp.rs`), and
 //! `float_above_cache_bound.rs`'s `O` floors are reopen32's and reopen32l's.
 //!
-//! `precision_native_plan.rs` owns hypothetical and actual raster/mask/channel capacity.
-use crate::drdc::{
-    MAX_DRDC_NAME_LEN, MAX_DRDC_PNG_LEN, MAX_DRDC_TOTAL_CHANNEL_PIXELS, MAX_DRDC_TOTAL_MASK_PIXELS,
-};
-use crate::native_stream::NATIVE_STREAM_WINDOW_BYTES;
+//! `precision_native_plan.rs` owns hypothetical and actual raster/mask/channel capacity. The sums, the caps and their refusals are
+//! Blood's (`blood/precision_native_plan.blood`, whose `checked_plan`, `finish_plan` and `reopen_scratch` are the ones named above);
+//! the document's lengths and counts are taken here.
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::native_sources::{decoder_cap, Master};
 use crate::precision_adjustment::AdjustmentAdmission;
-use crate::precision_codec::{
-    native_png_band_scratch, native_png_decode_scratch, native_png_encode_scratch,
-};
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{
-    admit, gib_text, pixel_count, process_working_limit, BOOKKEEPING_BYTES,
-};
-use crate::precision_native::{
-    plane_capacity, PrecisionNativePlan, MAX_DECODED_BYTES, MAX_NATIVE_BYTES,
-};
+use crate::precision_image::process_working_limit;
+use crate::precision_native::{capacity, record_kind, PrecisionNativePlan};
+
+/// A record by its kind and the bytes of its name and of its description (`Node` in `blood/precision_native_plan.blood`).
+#[repr(C)]
+pub(crate) struct Node {
+    pub(crate) kind: u64,
+    pub(crate) name: u64,
+    pub(crate) description: u64,
+}
+
+/// What a document has beside its records, channels and packets (`Counts` there, which says what each is).
+#[repr(C)]
+#[derive(Clone, Default)]
+pub(crate) struct Counts {
+    pub(crate) form: u32,
+    pub(crate) version: u32,
+    pub(crate) light: [f32; 2],
+    pub(crate) records: u64,
+    pub(crate) guides: u64,
+    pub(crate) locks: u64,
+    pub(crate) closed: u64,
+    pub(crate) labels: u64,
+    pub(crate) references: u64,
+    pub(crate) spots: u64,
+    pub(crate) clipped: u64,
+    pub(crate) outside: u64,
+    pub(crate) blend_ifs: u64,
+    pub(crate) blended: u64,
+    pub(crate) comps: u64,
+    pub(crate) profile: u64,
+    pub(crate) extra: u64,
+    pub(crate) cmyk: u64,
+    pub(crate) gray: u64,
+    pub(crate) overprints: u64,
+    pub(crate) colors: u64,
+    pub(crate) indices: u64,
+    pub(crate) packed: u64,
+    pub(crate) projective: u64,
+    pub(crate) refusals: u64,
+    pub(crate) refusal_bytes: u64,
+    pub(crate) samplers: u64,
+    pub(crate) variations: u64,
+    pub(crate) paths: u64,
+    pub(crate) paths_held: u64,
+    pub(crate) sources: u64,
+    pub(crate) warp: u64,
+    pub(crate) words: u64,
+}
 
 /// Serialized raster extents followed by independent mask extents.
 pub(crate) type NativeDimensions = (Vec<(u32, u32)>, Vec<(u32, u32)>);
+/// Counts a mask's or a channel's plane against `total`, and answers its pixels.
 pub(crate) fn scalar_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    let pixels = pixel_count(dimensions.0, dimensions.1)? as u64;
-    *total = total
-        .checked_add(pixels * 2)
-        .ok_or("typed native scalar byte overflow")?;
-    if *total > MAX_DECODED_BYTES {
-        return Err("high-depth native serialized pixels exceed the shared byte limit".into());
-    }
-    Ok(pixels)
+    capacity(1, dimensions, total)
 }
 impl PrecisionDocument {
     pub(crate) fn native_dimensions(&self) -> NativeDimensions {
@@ -299,9 +334,8 @@ impl PrecisionDocument {
         name: &str,
     ) -> Result<(), String> {
         crate::precision_document::scalar_and_name(name, 1.0)?;
-        if self.records >= crate::precision_render::MAX_RECORDS {
-            return Err("too many high-depth document records".into());
-        }
+        let mut extra = 0;
+        refusable(|refusal| blood::typed_addition(self.records, name.len(), &mut extra, refusal))?;
         let (mut r, m) = self.native_dimensions();
         r.push(dimensions);
         self.native_geometry_plan(
@@ -310,7 +344,7 @@ impl PrecisionDocument {
             &m,
             self.channels.len(),
             false,
-            37 + name.len() as u64,
+            extra,
             self.is_float(),
         )
         .map(|_| ())
@@ -328,374 +362,200 @@ impl PrecisionDocument {
         extra_header: u64,
         float: bool,
     ) -> Result<PrecisionNativePlan, String> {
-        pixel_count(canvas.0, canvas.1)?;
-        if rasters.len() > crate::precision_render::MAX_RECORDS
-            || masks.len() > crate::precision_render::MAX_RECORDS
-            || channel_count > crate::doc_channel::MAX_CHANNELS
-        {
-            return Err("typed native mask/channel count exceeds its limit".into());
-        }
-        let outside_count = if hypothetical {
-            masks.len()
-        } else {
-            crate::mask_outside_native::precision_indices(self).len()
-        };
-        let clipped_count = if hypothetical {
-            self.records
-        } else {
-            crate::precision_clip_native::precision_indices(self).len()
-        };
-        let blend_if_count = if hypothetical {
-            self.records
-        } else {
-            crate::precision_blend_if_native::precision_entries(self).len()
-        };
-        let label_count = if hypothetical {
-            self.records
-        } else {
-            crate::label_native::precision_entries(self).len()
-        };
-        // A hypothetical plan (geometry) may move every record, so it
-        // charges a reference point for each.
-        let reference_count = if hypothetical {
-            self.records
-        } else {
-            crate::reference_native::precision_entries(self).len()
-        };
-        // A hypothetical plan (geometry) charges the actual style entries
-        // plus 128 bytes per styled record for Scale Effects re-quantization.
-        let style_entries = crate::precision_style_native::precision_entries(self);
-        let style_header = crate::precision_style_native::header_bytes(&style_entries)
-            + if hypothetical {
-                style_entries.len() as u64 * 128
-            } else {
-                0
-            };
+        let (size, planes) = ([canvas.0, canvas.1], [rasters.len(), masks.len()]);
+        refusable(|refusal| {
+            blood::typed_counts_fit(&size, planes[0], planes[1], channel_count, refusal)
+        })?;
         // The comp payload is built ONCE, exactly as the writer builds it,
         // so the plan charges the bytes that will actually be written.
-        let comps_payload = crate::comps_native::payload(self.layer_comps(), |id| {
+        let comps = crate::comps_native::payload(self.layer_comps(), |id| {
             Some(self.layer(self.layer_index_by_id(id)?)?.name().to_string())
         })?;
-        // The guide table's payload is built ONCE, exactly as the writer
-        // builds it (the comps precedent), so the plan charges the bytes
-        // that will actually be written.
-        let guide_entries = crate::precision_guide_native::precision_entries(self);
-        let mut header = crate::identity_native::header_bytes(self.records)
-            + crate::precision_guide_native::header_bytes(guide_entries.as_ref())
-            + crate::precision_lock_native::header_bytes(
-                crate::precision_lock_native::precision_entries(self).len(),
-            )
-            + crate::precision_group_open_native::header_bytes(
-                crate::precision_group_open_native::precision_entries(self).len(),
-            )
-            + crate::precision_light_native::header_bytes(self.global_light())
-            + crate::levels_native::header_bytes(crate::levels_native::precision_carries(self))
-            + crate::curves_native::header_bytes(crate::curves_native::precision_carries(self))
-            + crate::look_native::header_bytes(crate::look_native::precision_carries(self))
-            + crate::comps_native::header_bytes(comps_payload.len() as u64)
-            + crate::label_native::header_bytes(label_count)
-            + crate::reference_native::header_bytes(reference_count)
-            + crate::spot_channel_native::header_bytes(
-                crate::spot_channel_native::precision_entries(self).len(),
-            )
-            + crate::background_native::header_bytes(
-                crate::background_native::precision_entry(self),
-            )
-            // Word 114 (`clipping_path_native`), no table.
-            + crate::clipping_path_native::header_bytes(&self.paths.entries)
-            // Word 115 (`pattern_samples_native`), no table.
-            + if crate::pattern_samples_native::styles_samples16(self) {
-                4
-            } else {
-                0
-            }
-            + crate::float_native::header_bytes(float)
-            + crate::cmyk_native::header_bytes(self.cmyk_policy().map(|p| &**p))
-            + crate::gray_native::header_bytes(self.gray_policy().map(|p| &**p))
-            + crate::duotone_native::header_bytes(
-                self.gray_policy().and_then(|p| p.duotone()).map(|d| &**d),
-            )
-            + crate::lab_native::header_bytes(self.lab_policy().map(|p| &**p))
-            + crate::indexed_native::header_bytes(self.indexed_policy().map(|p| &**p))
-            + crate::bitmap_native::header_bytes(self.bitmap_policy().map(|p| &**p))
-            // A float document is linear light by construction, so charged
-            // as one it carries the policy's table even when this one is
-            // encoded (unchanged for every caller passing `is_float()`).
-            + crate::evaluation_native::header_bytes(
-                float || self.evaluation() == crate::doc_evaluation::Evaluation::LinearLight,
-            )
-            + crate::mask_outside_native::header_bytes(outside_count)
-            + crate::precision_clip_native::header_bytes(clipped_count)
-            // Schema 2's bound when some record holds a multichannel Blend
-            // If (`blend_if_channels_native`; geometry never changes one).
-            + crate::precision_blend_if_native::header_bytes(
-                blend_if_count,
-                crate::blend_if_channels_native::styles_multichannel16(self),
-            )
-            + style_header
-            // Word 50 has NO table: four bytes for the version word, and only
-            // when some stored style carries a key (`precision_style_knockout`).
-            + if crate::precision_style_knockout::styles_carry_keys16(self) {
-                4
-            } else {
-                0
-            }
-            + crate::precision_blend_native::header_bytes(self)
-            // Word 90 has NO table (`style_pattern`).
-            + if crate::style_pattern::styles_pattern16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 93 has NO table (`pattern_angle_native`).
-            + if crate::pattern_angle_native::styles_angle16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 94 has NO table (`gradient_options_native`).
-            + if crate::gradient_options_native::styles_options16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 95 has NO table (`stroke_pattern_native`).
-            + if crate::stroke_pattern_native::styles_stroke_pattern16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 96 has NO table (`contour_native`).
-            + if crate::contour_native::styles_contour16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 97 has NO table (`noise_native`).
-            + if crate::noise_native::styles_noise16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 111 has NO table (`gradient_map_method_native`).
-            + if crate::gradient_map_method_native::precision_carries(self) {
-                4
-            } else {
-                0
-            }
-            // Word 105 has NO table (`fill_align_native`).
-            + if crate::fill_align_native::descriptions_align16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 104 has NO table (`gradient_midpoint_native`).
-            + if crate::gradient_midpoint_native::styles_midpoints16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 103 has NO table (`gradient_smoothness_native`).
-            + if crate::gradient_smoothness_native::styles_smoothness16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 102 has NO table (`large_description_native`).
-            + if crate::large_description_native::descriptions_large16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 101 has NO table of its own (`blend_if_channels_native`;
-            // its ranges are in the LBIF bound above).
-            + if crate::blend_if_channels_native::styles_multichannel16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 100 has NO table (`wide_color_native`).
-            + if crate::wide_color_native::styles_wide16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 99 has NO table (`glow_gradient_native`).
-            + if crate::glow_gradient_native::styles_glow_gradient16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 98 has NO table (`texture_native`).
-            + if crate::texture_native::styles_texture16(self) {
-                4
-            } else {
-                0
-            }
-            // Word 89 has NO table: four bytes, only for a NON-CMYK document
-            // holding a stacked style (`style_instances`; a CMYK document's
-            // rung 88 is its CMYK word, already counted).
-            + if self.cmyk_policy().is_none() && crate::style_instances::styles_stacked16(self) {
-                4
-            } else {
-                0
-            }
-            + 32
-            + 4
-            + self.profile.bytes().len() as u64
-            + 8
-            + 3
-            + extra_header
-            + 4;
-        for b in [&self.metadata.exif, &self.metadata.xmp, &self.metadata.iptc]
-            .into_iter()
-            .flatten()
-        {
-            header += 4 + b.len() as u64;
-        }
-        fn nodes(
-            layers: &[PrecisionDocumentLayer],
-            profile: &std::sync::Arc<crate::icc::IccProfile>,
-            header: &mut u64,
-            admission: &mut AdjustmentAdmission,
-        ) -> Result<(), String> {
-            for layer in layers {
-                *header += 21 + layer.name.len() as u64; // common record and mask flag
-                match &layer.content {
-                    Content::Raster { .. } | Content::CmykRaster { .. } => *header += 16,
-                    // A CMYK record's retention and its preparation, the
-                    // reader's own charge (`AdjustmentAdmission::record_bytes`).
-                    Content::CmykAdjustment(state) => {
-                        *header += 4 + state.description().len() as u64;
-                        admission.prepared = admission
-                            .prepared
-                            .checked_add(state.retained_bytes())
-                            .ok_or("native adjustment retention overflow")?;
-                        admission.peak = admission.peak.max(
-                            crate::cmyk_adjust_layer::CmykAdjustmentState::prepare_scratch_bytes(
-                                state.description(),
-                            ),
-                        );
-                    }
-                    Content::Adjustment(state) => {
-                        *header += 4 + state.description().len() as u64;
-                        admission.plan_add(state, profile)?;
-                    }
-                    Content::Group(c) | Content::PassThrough(c) => {
-                        *header += 4;
-                        nodes(c, profile, header, admission)?;
-                    }
-                }
-            }
-            Ok(())
-        }
         let mut admission = AdjustmentAdmission::default();
-        nodes(&self.layers, &self.profile, &mut header, &mut admission)?;
-        header += masks.len() as u64 * 36;
-        for index in 0..channel_count {
-            header += 12
-                + if hypothetical {
-                    u64::from(MAX_DRDC_NAME_LEN)
-                } else {
-                    self.channels[index].name.len() as u64
-                };
-        }
-        header += if hypothetical {
-            // New/imported channels may carry one maximum-sized descriptor.
-            12 + channel_count as u64
-                * (12 + crate::precision_channel_metadata::MAX_PROVENANCE_BYTES as u64)
-        } else {
-            crate::precision_channel_metadata::header_bytes(self)
-        };
+        let mut nodes = Vec::with_capacity(self.records);
+        self.plan_nodes(&self.layers, &mut nodes, &mut admission)?;
         let sources = crate::native_sources::precision_sources(self)?;
         let warp = crate::warp_native::typed_capacity(self)?;
-        let artwork = crate::artwork_native::header_bytes(self);
-        header += crate::source_transform_native::encoded_len(
-            crate::source_transform_native::entries(&sources.bindings).len(),
-        ) + if crate::source_transform_native::entries(&sources.bindings).is_empty() {
-            0
-        } else {
-            4
-        };
-        // Word 67 (`float_native`): four bytes and no table.
-        if crate::float_native::masters_present(&sources.assets) {
-            header += 4;
-        }
-        // Word 78 (`float_native`): four bytes and no table.
-        if crate::float_native::raw_masters_present(&sources.assets) {
-            header += 4;
-        }
-        // Word 79 (`raw_locals_native`): four bytes and no table.
-        header += crate::raw_locals_native::header_bytes(crate::raw_locals_native::carries(
-            sources.assets.iter().map(|a| &**a),
-        ));
-        let refusals = crate::source_refusal_native::entries(&sources.assets);
-        header += crate::source_refusal_native::encoded_len(&refusals)
-            + if refusals.is_empty() { 0 } else { 4 };
-        // Word 60 and its CSMP table (`sampler_native`). A geometry plan's
-        // hypothetical can only drop samplers, so the current list bounds it.
-        header += crate::sampler_native::encoded_len(&self.color_samplers)
-            + if self.color_samplers.is_empty() { 0 } else { 4 };
-        // Word 75 and its PATH table (`path_native`), by the table's bound,
-        // and beside it what building or parsing the table holds. Both
-        // depend only on counts and name lengths, which no geometry edit
-        // changes, so the current list bounds a geometry plan's hypothetical.
-        // The table's own bytes are charged by its JSON records alone
-        // (sample size 0): the raster-part planes are mask planes of
-        // `masks`, which `finish_plan` charges with every other. The
-        // transient is charged WITH the planes: the writer builds the whole
-        // table, planes included, beside the file.
-        // Word 92 (a CMYK document's too) and its GVAR table
-        // (`generated_native`): the table's bytes are held by the
-        // writer and by the reader, so the header charges them, which covers
-        // the encoded bound, the reopen's held and retained terms and the
-        // write scratch.
-        let variations = crate::generated_native::encoded_len(&self.generated_entries());
-        header += variations + if variations == 0 { 0 } else { 4 };
-        let vector_masks = self.vector_mask_table();
-        let path_table = crate::path_native::encoded_bound(&self.paths.entries, &vector_masks, 0);
-        header += path_table
-            + crate::path_native::transient_bound(&self.paths.entries, &vector_masks, 2)
-            + if path_table == 0 { 0 } else { 4 };
-        // Word 116 (`subpath_ops_native`), no table: the paths and live
-        // vector masks the PATH table above carries.
-        header += crate::subpath_ops_native::header_bytes(&self.paths.entries, &vector_masks);
-        header += sources.header_bytes()
-            + if matches!(
-                sources.version(),
-                crate::native_sources::PRECISION_RESOURCE_VERSION
-                    | crate::native_sources::PRECISION_FILTER_VERSION
-            ) {
-                // v22's source tail already owns its schema prefix; ADSC is present
-                // even with zero descriptions, so only its eight-byte framing remains.
-                artwork.max(12) - 4
-            } else {
-                artwork
-            };
-        header = header
-            .checked_add(warp.0)
-            .ok_or("WARP native header capacity overflow")?;
-        let originals: Vec<_> = sources
-            .assets
-            .iter()
-            .map(|a| (a.dimensions(), a.depth() as u8))
+        let counts = self.plan_counts(&sources, comps.len(), warp.0, extra_header, hypothetical);
+        // `float` charges them as a float document's even where this one is not.
+        let form = counts.form & !FLOAT | if float { FLOAT } else { 0 };
+        let counts = [Counts { form, ..counts }];
+        let channels = self.channels();
+        let names: Vec<_> = channels.iter().map(|c| c.name().len()).collect();
+        let provenances: Vec<_> = (channels.iter())
+            .map(|c| c.metadata().provenance_len())
             .collect();
+        let packets = packet_lengths(&self.metadata);
+        let styles = crate::precision_style_native::precision_entries(self);
+        let styles: Vec<_> = styles.iter().map(|(_, json, _)| json.len()).collect();
+        let descriptions: Vec<_> = (crate::artwork_native::precision_entries(self).iter())
+            .map(|(_, text)| text.len())
+            .collect();
+        let duotone = self.gray_policy().and_then(|policy| policy.duotone());
+        let inks: Vec<_> = (duotone.iter())
+            .flat_map(|inks| inks.inks())
+            .map(|ink| ink.name.len())
+            .collect();
+        let mut header = 0;
+        refusable(|refusal| {
+            blood::typed_header(
+                &counts,
+                &nodes,
+                &names,
+                &provenances,
+                &packets,
+                &styles,
+                &descriptions,
+                &inks,
+                masks.len(),
+                channel_count,
+                &mut header,
+                refusal,
+            )
+        })?;
         // Source profiles may differ from the document's profile. Header bytes
         // count their serialized blobs once; three extra copies conservatively
         // account parsed TRCs just as for the captured document profile.
-        finish_plan(
-            canvas,
-            (rasters, &originals),
-            masks,
-            channel_count,
+        let beside = [
             header,
             admission.total()? + sources.extra_nonpixel_retained(),
-            self.profile.bytes().len(),
-            float,
+            self.profile.bytes().len() as u64,
             warp.1,
-            self.is_cmyk(),
+        ];
+        let planes = (rasters, &sources.masters()[..]);
+        finish_plan(
+            canvas,
+            planes,
+            masks,
+            channel_count,
+            beside,
+            storage(float, self.is_cmyk()),
+            process_working_limit(),
         )
     }
+
+    /// Lists the records from the bottom, each group after its children, and charges what preparing its adjustments holds.
+    fn plan_nodes(
+        &self,
+        layers: &[PrecisionDocumentLayer],
+        nodes: &mut Vec<Node>,
+        admission: &mut AdjustmentAdmission,
+    ) -> Result<(), String> {
+        for layer in layers {
+            let mut node = Node {
+                kind: record_kind(&layer.content).into(),
+                name: layer.name.len() as u64,
+                description: 0,
+            };
+            match &layer.content {
+                Content::Raster { .. } | Content::CmykRaster { .. } => {}
+                // A CMYK record's retention and its preparation, the
+                // reader's own charge (`AdjustmentAdmission::record_bytes`).
+                Content::CmykAdjustment(state) => {
+                    node.description = state.description().len() as u64;
+                    admission.prepared = admission
+                        .prepared
+                        .checked_add(state.retained_bytes())
+                        .ok_or("native adjustment retention overflow")?;
+                    admission.peak = admission.peak.max(
+                        crate::cmyk_adjust_layer::CmykAdjustmentState::prepare_scratch_bytes(
+                            state.description(),
+                        ),
+                    );
+                }
+                Content::Adjustment(state) => {
+                    node.description = state.description().len() as u64;
+                    admission.plan_add(state, &self.profile)?;
+                }
+                Content::Group(children) | Content::PassThrough(children) => {
+                    self.plan_nodes(children, nodes, admission)?;
+                }
+            }
+            nodes.push(node);
+        }
+        Ok(())
+    }
+
+    /// What the document has of what a header counts: `comps` and `warp` are the bytes of those tables, `extra` a caller's.
+    fn plan_counts(
+        &self,
+        sources: &crate::native_sources::SourceTable,
+        comps: usize,
+        warp: u64,
+        extra: u64,
+        hypothetical: bool,
+    ) -> Counts {
+        let (light, gray) = (self.global_light(), self.gray_policy());
+        let settings: Vec<_> = self.channels().iter().map(|c| c.metadata()).collect();
+        let form = [
+            hypothetical,
+            self.is_float(),
+            self.evaluation() == crate::doc_evaluation::Evaluation::LinearLight,
+            crate::background_native::precision_entry(self).is_some(),
+            self.lab_policy().is_some(),
+            crate::blend_if_channels_native::styles_multichannel16(self),
+            crate::precision_channel_metadata::stated(&settings),
+        ];
+        let absent = u64::MAX;
+        let projective = crate::source_transform_native::entries(&sources.bindings);
+        let refusals = crate::source_refusal_native::entries(&sources.assets);
+        let guides = crate::precision_guide_native::precision_entries(self);
+        let (paths, masks) = (&self.paths.entries, self.vector_mask_table());
+        let indexed = self.indexed_policy();
+        let blended = crate::precision_blend_native::precision_modes(self);
+        let blended = crate::precision_blend_native::claimed(&blended);
+        Counts {
+            form: (form.iter().rev()).fold(0, |bits, &on| bits << 1 | u32::from(on)),
+            version: sources.version(),
+            light: [light.angle, light.altitude],
+            records: self.records as u64,
+            guides: guides.map_or(absent, |(_, guides)| guides.len() as u64),
+            locks: crate::precision_lock_native::precision_entries(self).len() as u64,
+            closed: crate::precision_group_open_native::precision_entries(self).len() as u64,
+            labels: crate::label_native::precision_entries(self).len() as u64,
+            references: crate::reference_native::precision_entries(self).len() as u64,
+            spots: crate::spot_channel_native::precision_entries(self).len() as u64,
+            clipped: crate::precision_clip_native::precision_indices(self).len() as u64,
+            outside: crate::mask_outside_native::precision_indices(self).len() as u64,
+            blend_ifs: crate::precision_blend_if_native::precision_entries(self).len() as u64,
+            blended: blended.map_or(0, |(_, count)| count as u64),
+            comps: comps as u64,
+            profile: self.profile.bytes().len() as u64,
+            extra,
+            cmyk: (self.cmyk_policy()).map_or(absent, |p| p.profile_bytes().len() as u64),
+            gray: gray.map_or(absent, |p| p.bytes().len() as u64),
+            overprints: (gray.and_then(|p| p.duotone()))
+                .map_or(0, |inks| inks.overprints().len() as u64),
+            colors: indexed.map_or(0, |p| p.palette().len() as u64),
+            indices: indexed.map_or(0, |p| p.indices().len() as u64),
+            packed: (self.bitmap_policy()).map_or(absent, |p| p.packed().len() as u64),
+            projective: projective.len() as u64,
+            refusals: refusals.len() as u64,
+            refusal_bytes: refusals.iter().map(|(_, text)| text.len() as u64).sum(),
+            samplers: self.color_samplers.len() as u64,
+            variations: crate::generated_native::encoded_len(&self.generated_entries()),
+            // The table's own bytes are charged by its JSON records alone
+            // (sample size 0): the raster-part planes are mask planes of
+            // `masks`, which the plan charges with every other. The
+            // transient is charged WITH the planes: the writer builds the whole
+            // table, planes included, beside the file.
+            paths: crate::path_native::encoded_bound(paths, &masks, 0),
+            paths_held: crate::path_native::transient_bound(paths, &masks, 2),
+            sources: sources.header_bytes(),
+            warp,
+            words: self.words_alone(sources).len() as u64,
+        }
+    }
+}
+
+/// [`Counts`]' bit of a float document.
+const FLOAT: u32 = 2;
+
+/// The bytes of the packets there are.
+fn packet_lengths(metadata: &crate::metadata::Metadata) -> Vec<usize> {
+    let packets = [&metadata.exif, &metadata.xmp, &metadata.iptc];
+    let packets = packets.into_iter().flatten();
+    packets.map(|packet| packet.len()).collect()
 }
 
 /// A one-raster conversion uses the SAME native plan before allocating pixels.
@@ -707,35 +567,22 @@ pub(crate) fn flattened_plan(
     metadata: &crate::metadata::Metadata,
     channel_count: usize,
 ) -> Result<PrecisionNativePlan, String> {
-    use crate::drdc::MAX_DRDC_BLOB_LEN;
-    if profile.bytes().len() > MAX_DRDC_BLOB_LEN as usize {
-        return Err("high-depth profile exceeds the native byte limit".into());
-    }
-    let mut header = 32 + 4 + profile.bytes().len() as u64 + 8 + 3 + 4 + 37 + 10;
-    for bytes in [&metadata.exif, &metadata.xmp, &metadata.iptc]
-        .into_iter()
-        .flatten()
-    {
-        if bytes.len() > MAX_DRDC_BLOB_LEN as usize {
-            return Err("high-depth metadata packet exceeds the native limit".into());
-        }
-        header += 4 + bytes.len() as u64;
-    }
+    let (packets, mut header) = (packet_lengths(metadata), 0);
+    let profile = profile.bytes().len();
+    refusable(|refusal| blood::typed_flattened(profile, &packets, &mut header, refusal))?;
     finish_plan(
         dimensions,
         (&[dimensions], &[]),
         &[],
         channel_count,
-        header,
-        0,
-        profile.bytes().len(),
-        false,
-        0,
-        false,
+        [header, 0, profile as u64, 0],
+        storage(false, false),
+        process_working_limit(),
     )
 }
 
-type NativeColorPlanes<'a> = (&'a [(u32, u32)], &'a [((u32, u32), u8)]);
+/// A file's raster planes and its embedded originals.
+type NativeColorPlanes<'a> = (&'a [(u32, u32)], &'a [Master]);
 
 /// The plan of `rasters` (layer planes, 16-bit or, with `float`, raw f32)
 /// beside embedded `originals` (extent, depth 8, 16 or 32), with no header,
@@ -749,34 +596,24 @@ pub fn native_color_plan(
     originals: &[((u32, u32), u8)],
     float: bool,
 ) -> Result<PrecisionNativePlan, String> {
+    let originals: Vec<_> = (originals.iter())
+        .map(|&(dimensions, depth)| Master::new(dimensions, depth.into()))
+        .collect();
+    let limit = process_working_limit();
+    let storage = storage(float, false);
     finish_plan(
         canvas,
-        (rasters, originals),
+        (rasters, &originals),
         &[],
         0,
-        0,
-        0,
-        0,
-        float,
-        0,
-        false,
+        [0; 4],
+        storage,
+        limit,
     )
 }
 
-/// The float reopen's margin per float raster pixel: fitted so the figure
-/// covers the measured peak (the file plus the decoded tiles, ≈ 32 B/px) at
-/// 5/4 (module doc, `# Float reopen`).
-pub(crate) const FLOAT_REOPEN_MARGIN_PER_PIXEL: u64 = 9;
-
-/// The reopen's scratch beside `retained` (`# Banded reopen`):
-/// base = `retained + held + banded + BOOKKEEPING_BYTES`, the whole-plane
-/// figure = `retained + held + whole + BOOKKEEPING_BYTES`, where `held` is
-/// what the streamed reader holds beside the decoded planes (its small takes
-/// and its window, `native_stream`; once the whole file); the figure is
-/// the whole-plane one plus `float_raster_pixels ·
-/// FLOAT_REOPEN_MARGIN_PER_PIXEL` for a float document (unbanded), else
-/// `base + ⌈base/4⌉`, with no cap at the whole-plane figure (the 16-bit arm
-/// ignores `float_raster_pixels`).
+/// The reopen's scratch beside `retained` (`# Banded reopen`; `reopen_scratch` in `blood/precision_native_plan.blood`): `held` is
+/// what the streamed reader holds beside the decoded planes, `banded` and `whole` the largest plane's decode by rows and whole.
 /// Returns figure − `retained`. Monotone in every input, so the plan's figure
 /// (built from inputs that dominate the reader's) covers the reader's.
 pub(crate) fn reopen_scratch(
@@ -788,258 +625,54 @@ pub(crate) fn reopen_scratch(
     float_raster_pixels: u64,
     cmyk: bool,
 ) -> Result<u64, String> {
-    const OVERFLOW: &str = "typed native reopen scratch overflow";
-    let figure = |decode: u64| {
-        retained
-            .checked_add(held)
-            .and_then(|v| v.checked_add(decode))
-            .and_then(|v| v.checked_add(BOOKKEEPING_BYTES))
-            .ok_or(OVERFLOW)
-    };
-    // A CMYK document's raw rasters take the float figure's shape with
-    // their own margin (`cmyk_native::REOPEN_MARGIN_PER_PIXEL`).
-    let margin = if cmyk {
-        crate::cmyk_native::REOPEN_MARGIN_PER_PIXEL
-    } else {
-        FLOAT_REOPEN_MARGIN_PER_PIXEL
-    };
-    let figure = if float || cmyk {
-        float_raster_pixels
-            .checked_mul(margin)
-            .and_then(|margin| figure(whole).ok()?.checked_add(margin))
-            .ok_or(OVERFLOW)?
-    } else {
-        let base = figure(banded)?;
-        base.checked_add(base.div_ceil(4)).ok_or(OVERFLOW)?
-    };
-    Ok(figure - retained)
+    let (held, mut out) = ([retained, held, banded, whole], 0);
+    let storage = storage(float, cmyk);
+    refusable(|refusal| {
+        blood::typed_reopen_scratch(&held, storage, float_raster_pixels, &mut out, refusal)
+    })?;
+    Ok(out)
 }
 
-/// The reopen `admit`'s refusal: the plan alone reaches the whole
-/// working limit, so closing other documents cannot help.
-pub(crate) fn too_large_to_reopen(float: bool) -> String {
-    format!(
-        "At {} bits the result needs more than the {} GB working limit to save and reopen on its own, so closing other documents will not help. Use a smaller image or fewer layers, masks or channels.",
-        if float { 32 } else { 16 },
-        gib_text(process_working_limit())
-    )
+/// What a document's rasters are stored as, for Blood.
+pub(crate) fn storage(float: bool, cmyk: bool) -> u32 {
+    u32::from(float) | u32::from(cmyk) << 1
 }
 
-/// Every fixed-cap refusal of the plan.
-pub(crate) fn too_large_to_save(float: bool) -> String {
-    format!(
-        "At {} bits the result is too large to save and reopen on its own, so closing other documents will not help. Use a smaller image or fewer layers, masks or channels.",
-        if float { 32 } else { 16 }
-    )
-}
-
-/// [`checked_plan`] with every refusal mapped to one of the two plain
-/// sentences: the reopen admit's own, else [`too_large_to_save`].
-#[allow(clippy::too_many_arguments)]
-fn finish_plan(
-    canvas: (u32, u32),
-    planes: NativeColorPlanes<'_>,
-    masks: &[(u32, u32)],
-    channel_count: usize,
-    header: u64,
-    preparation: u64,
-    profile_bytes: usize,
-    float: bool,
-    warp_originals: u64,
-    cmyk: bool,
-) -> Result<PrecisionNativePlan, String> {
-    checked_plan(
-        canvas,
-        planes,
-        masks,
-        channel_count,
-        header,
-        preparation,
-        profile_bytes,
-        float,
-        warp_originals,
-        cmyk,
-    )
-    .map_err(|e| {
-        if e == too_large_to_reopen(float) {
-            e
-        } else {
-            too_large_to_save(float)
-        }
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn checked_plan(
+/// The plan under a working `limit`, every refusal one of its two plain sentences. `beside` is the header, what preparing the
+/// adjustments and the sources holds, the profile's bytes and the WARP originals'.
+pub(crate) fn finish_plan(
     canvas: (u32, u32),
     (rasters, originals): NativeColorPlanes<'_>,
     masks: &[(u32, u32)],
     channel_count: usize,
-    header: u64,
-    preparation: u64,
-    profile_bytes: usize,
-    float: bool,
-    warp_originals: u64,
-    cmyk: bool,
+    beside: [u64; 4],
+    storage: u32,
+    limit: u64,
 ) -> Result<PrecisionNativePlan, String> {
-    let (mut decoded, mut raw, mut mask_pixels) = (0, 0, 0);
-    for dims in masks {
-        let n = scalar_capacity(*dims, &mut decoded)?;
-        raw += 2 * n;
-        mask_pixels += n;
-    }
-    if mask_pixels > MAX_DRDC_TOTAL_MASK_PIXELS {
-        return Err("typed masks exceed the shared native pixel limit".into());
-    }
-    let channel_pixels = u64::from(canvas.0) * u64::from(canvas.1) * channel_count as u64;
-    if channel_pixels > MAX_DRDC_TOTAL_CHANNEL_PIXELS {
-        return Err("typed channels exceed the shared native pixel limit".into());
-    }
-    for _ in 0..channel_count {
-        let n = scalar_capacity(canvas, &mut decoded)?;
-        raw += 2 * n;
-    }
-    let (mut encoded, mut banded, mut whole, mut transient) = (0_u64, 0_u64, 0_u64, 0_u64);
-    let mut float_raster_pixels = 0_u64;
-    // The span bodies the reader records and never holds (`native_stream`):
-    // every mask and channel body, each f32 body and each PNG bound. A
-    // vector mask's raster-part plane (in `masks`) is the one mask body the
-    // reader takes rather than spans (`path_native::parse`); `header` covers
-    // it, since it charges the PATH table's `transient_bound` at two bytes a
-    // sample, which counts every such plane twice.
-    let mut streamed = raw;
-    let rasters: &[(u32, u32)] = if float {
-        // A float raster is RAW: `w · h · 16` bytes serialized and the same
-        // again retained, with no codec bound and no codec scratch on either
-        // side (`float_native`). Only the layer rasters: an embedded 8/16-bit
-        // master is a PNG at every document depth (`native_sources_assets`),
-        // so it takes the PNG terms below, as the reader's `inspect_pixels`
-        // charges it. A 32-bit float master is raw too (below).
-        for dimensions in rasters {
-            let bytes = crate::float_native::raster_capacity(*dimensions, &mut decoded)?;
-            encoded += 16 + bytes;
-            streamed += bytes;
-            float_raster_pixels += u64::from(dimensions.0) * u64::from(dimensions.1);
-        }
-        &[]
-    } else if cmyk {
-        // A CMYK raster is RAW too: `w · h · 10` bytes serialized and
-        // retained, no codec bound or scratch (`cmyk_native`); its reopen is
-        // charged on the float figure's terms (the decode holds one row
-        // beside the tiles).
-        for dimensions in rasters {
-            let bytes = crate::cmyk_native::raster_capacity(*dimensions, &mut decoded)?;
-            encoded += 16 + bytes;
-            streamed += bytes;
-            float_raster_pixels += u64::from(dimensions.0) * u64::from(dimensions.1);
-        }
-        &[]
-    } else {
-        rasters
-    };
-    for (dimensions, depth) in rasters
-        .iter()
-        .map(|d| (*d, 16))
-        .chain(originals.iter().copied())
-    {
-        if depth == 32 {
-            // A 32-bit float master is charged as a float
-            // raster: `w · h · 16` raw bytes serialized and retained, no
-            // codec bound, transient or decode scratch. Its u64 length word
-            // is already in the source table's `header_bytes`.
-            let bytes = crate::float_native::raster_capacity(dimensions, &mut decoded)?;
-            encoded += bytes;
-            streamed += bytes;
-            float_raster_pixels += u64::from(dimensions.0) * u64::from(dimensions.1);
-            continue;
-        }
-        if depth == 16 {
-            plane_capacity(dimensions, &mut decoded)?;
-        } else {
-            crate::native_sources::source_plane_capacity(
-                dimensions,
-                depth,
-                &mut decoded,
-                MAX_DECODED_BYTES,
-            )?;
-        }
-        let bound = crate::native_sources::source_png_encoded_bound(dimensions, depth)?;
-        if bound > u64::from(MAX_DRDC_PNG_LEN) {
-            return Err("high-depth native PNG bound exceeds the record limit".into());
-        }
-        // The banded writer's row (16-bit planes) or the 8-bit original's
-        // encode, beside the file.
-        transient = transient.max(if depth == 16 {
-            native_png_encode_scratch(dimensions)?
-        } else {
-            crate::native_sources::byte_source_png_encode_scratch(dimensions)?
-        });
-        // The banded reader's rows for a 16-bit plane; an 8-bit original
-        // still decodes whole.
-        let decode = native_png_decode_scratch(dimensions)?;
-        whole = whole.max(decode);
-        banded = banded.max(if depth == 16 {
-            native_png_band_scratch(dimensions)?
-        } else {
-            decode
-        });
-        encoded += bound;
-        streamed += bound;
-    }
-    decoded = decoded
-        .checked_add(warp_originals)
-        .ok_or("WARP decoded capacity overflow")?;
-    if decoded > MAX_DECODED_BYTES {
-        return Err("WARP originals and fallback exceed native capacity".into());
-    }
-    let serialized_pixel_bytes = decoded;
-    let encoded_bound = header + raw + encoded;
-    if encoded_bound > MAX_NATIVE_BYTES {
-        return Err("high-depth native file exceeds the encoded size bound".into());
-    }
-    // Header bytes (a RAW payload among them) are charged here AND in the
-    // held term below on purpose: the reader holds them twice, its small
-    // takes and their copies (the module doc's record).
-    let reopen_retained =
-        decoded + header + 3 * profile_bytes as u64 + BOOKKEEPING_BYTES + preparation;
-    // What the streamed reader holds (`native_stream`): every byte but the
-    // span bodies, and its window. `encoded_bound − streamed` dominates the
-    // reader's small takes, since each span's planned length is at least
-    // its actual one.
-    let held = (encoded_bound - streamed)
-        .checked_add(NATIVE_STREAM_WINDOW_BYTES)
-        .ok_or("typed native reopen scratch overflow")?;
-    let decode_scratch_bytes = reopen_scratch(
-        reopen_retained,
-        held,
-        banded,
-        whole,
-        float,
-        float_raster_pixels,
-        cmyk,
-    )?;
-    admit(
-        reopen_retained,
-        decode_scratch_bytes,
-        0,
-        process_working_limit(),
-    )
-    .map_err(|_| too_large_to_reopen(float))?;
-    // The streamed save holds, beside the retained tiles, the
-    // pre-built header tables and one scratch table (each at most `header`),
-    // one writer transient (a 16-bit plane's row, an 8-bit original's encode;
-    // 0 for a float raster) and the sink's window, plus bookkeeping; a
-    // quarter above that, at both depths (the module doc's record).
-    let base = header
-        .checked_mul(2)
-        .and_then(|v| v.checked_add(transient))
-        .and_then(|v| v.checked_add(NATIVE_STREAM_WINDOW_BYTES + BOOKKEEPING_BYTES))
-        .ok_or("typed native write scratch overflow")?;
-    let write_scratch_bytes = base + base.div_ceil(4);
+    let sizes =
+        |sizes: &[(u32, u32)]| -> Vec<[u32; 2]> { sizes.iter().map(|&size| size.into()).collect() };
+    let limits = [limit, decoder_cap()];
+    let mut out = [0; 5];
+    refusable(|refusal| {
+        blood::typed_plan(
+            &[canvas.0, canvas.1],
+            &sizes(rasters),
+            originals,
+            &sizes(masks),
+            channel_count,
+            &beside,
+            storage,
+            &limits,
+            &mut out,
+            refusal,
+        )
+    })?;
+    let [encoded_bound, serialized_pixel_bytes, reopen_retained_bytes, decode_scratch_bytes, write_scratch_bytes] =
+        out;
     Ok(PrecisionNativePlan {
         encoded_bound,
         serialized_pixel_bytes,
-        reopen_retained_bytes: reopen_retained,
+        reopen_retained_bytes,
         decode_scratch_bytes,
         write_scratch_bytes,
     })

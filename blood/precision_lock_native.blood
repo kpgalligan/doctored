@@ -1,0 +1,69 @@
+// The conditional table of a typed native file's locks and links, `LLNK`, ported from `core/src/precision_lock_native.rs`, whose
+// module doc is the format.
+namespace doctored.precision_lock_native
+
+/// The version word and the table, or 0 when neither is written.
+pub fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 8 } }
+
+/// The table of every record's locks and link, or nothing for none.
+fn encode(entries: [[u32; 2]]) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    if entries.is_empty() { return out }
+    // The writer must never emit a file its own reader refuses, so the one
+    // structural claim `parse` makes about a value is checked here too.
+    for entry in entries {
+        if entry[0] & ~doctored.drdc.LOCK_ALL != 0 {
+            fail doctored.drdc_capacity.refused("native layer lock flags exceed the known bits")
+        }
+    }
+    out.table(b"LLNK", entries.len())
+    for entry in entries { for value in entry { out.u32(value) } }
+    out
+}
+
+/// Each record's locks and its link, one after the other.
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LLNK")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native layer lock schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count != records { fail doctored.drdc_capacity.refused("invalid native layer lock count") }
+    let entries: Vec<u64> = Vec.with_capacity(2 * count)
+    for _ in 0..count {
+        job.check()?
+        // Masked, never refused: bits 3..31 are reserved, and a file from a
+        // newer build loads with the locks this one understands rather than
+        // being rejected outright (`doc_lock`'s module doc).
+        entries.push((reader.u32()? & doctored.drdc.LOCK_ALL).to_u64())
+        entries.push(reader.u32()?.to_u64())
+    }
+    entries
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_lock_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_lock_encode")
+pub fn export_encode(entries: [[u32; 2]], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.native_stream.laid(try encode(entries), fields, refusal)
+}
+
+/// `entries` takes two counts a record: its locks and its link.
+@export("drb_lock_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

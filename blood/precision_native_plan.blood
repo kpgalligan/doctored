@@ -1,0 +1,612 @@
+// What a typed native file takes, what reopening it holds and what writing it does, ported from `core/src/precision_native_plan.rs`,
+// whose module doc has each figure, its measurements and why some bytes are counted twice. The document's lengths and counts are
+// taken there; what each table takes is its own module's.
+namespace doctored.precision_native_plan
+
+const MAX_RECORDS: u64 = 1024
+const NONE: u64 = doctored.native_sources.NONE
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+/// A sum of a file's figures, which wraps where the Rust's did: nothing a document has comes near 64 bits, and only a caller's own
+/// numbers could.
+fn plus(a: u64, b: u64) -> u64 { a.wrapping_add(b) }
+
+fn add(a: u64, b: u64, why: str) -> u64 fails { doctored.refusal.Refused } {
+    if b > std.u64.MAX - a { fail refused(why) }
+    a + b
+}
+
+// -------------------------------------------------------------- the header --
+
+/// A record by its kind and the bytes of its name and of its description.
+@repr(C) @derive(Copy)
+pub struct Node {
+    kind: u64
+    name: u64
+    description: u64
+}
+
+const RASTER: u64 = 0
+const ADJUSTMENT: u64 = 3
+
+/// What a document has beside its records, channels and packets: counts, and bytes where a length is named. A table that is not
+/// written counts 0, or `NONE` where 0 is a count of one that is.
+@repr(C)
+pub struct Counts {
+    /// `HYPOTHETICAL` and the bits after it.
+    form: u32
+    /// The source table's version.
+    version: u32
+    /// The global light's angle and altitude.
+    light: [f32; 2]
+    records: u64
+    guides: u64
+    locks: u64
+    closed: u64
+    labels: u64
+    references: u64
+    spots: u64
+    clipped: u64
+    outside: u64
+    blend_ifs: u64
+    blended: u64
+    /// Layer comps' JSON.
+    comps: u64
+    profile: u64
+    /// What a caller adds for a record that is not there yet.
+    extra: u64
+    /// The profiles of a CMYK and of a Gray document.
+    cmyk: u64
+    gray: u64
+    overprints: u64
+    /// An Indexed document's palette and plane.
+    colors: u64
+    indices: u64
+    /// A Bitmap document's packed plane.
+    packed: u64
+    projective: u64
+    refusals: u64
+    refusal_bytes: u64
+    samplers: u64
+    /// The GVAR table, and the PATH table with what making or reading it holds.
+    variations: u64
+    paths: u64
+    paths_held: u64
+    /// The source table, and the WARP table with its word.
+    sources: u64
+    warp: u64
+    /// The words with no table.
+    words: u64
+}
+
+const HYPOTHETICAL: u32 = 1
+const FLOAT: u32 = 2
+const LINEAR_LIGHT: u32 = 4
+const BACKGROUND: u32 = 8
+const LAB: u32 = 16
+/// Some record holds a multichannel Blend If.
+const MULTICHANNEL: u32 = 32
+/// Some channel has display settings of its own.
+const CHANNEL_METADATA: u32 = 64
+
+fn Counts.has(c: Counts, flag: u32) -> bool { c.form & flag != 0 }
+
+/// How many records a table may list: every one in a hypothetical plan.
+fn Counts.most(c: Counts, stated: u64) -> u64 { if c.has(HYPOTHETICAL) { c.records } else { stated } }
+
+/// The lengths a document's lists have, each in its own bytes: its records, its channels' names and provenances, its packets, its
+/// styles' JSON, its descriptions, and the names of a Duotone document's inks.
+struct Lengths {
+    nodes: view [Node]
+    names: view [u64]
+    provenances: view [u64]
+    packets: view [u64]
+    styles: view [u64]
+    descriptions: view [u64]
+    inks: view [u64]
+}
+
+/// A table with its word, or 0 for one that is not written.
+fn with_word(table: u64) -> u64 { if table == 0 { 0 } else { table + 4 } }
+
+fn when(written: bool, bytes: u64) -> u64 { if written { bytes } else { 0 } }
+
+/// A record but for its pixels, its mask and its channels.
+fn node_bytes(node: Node) -> u64 {
+    // The common record and mask flag.
+    21 + node.name + match node.kind {
+        RASTER => 16,
+        ADJUSTMENT => 4 + node.description,
+        _ => 4,
+    }
+}
+
+/// Every byte of the file that is no plane's, with the tables that are held beside it while it is made, for `masks` masks and
+/// `channels` channels. Lengths are of what the process holds, so no sum of them wraps.
+///
+/// A hypothetical plan (geometry) may move every record, so it charges a clipping mark, a Blend If, a label and a reference
+/// point for each, an outside mark for each mask, and 128 bytes a styled record for Scale Effects' re-quantization; its new or
+/// imported channels are charged the longest name and one maximum-sized descriptor.
+fn header(counts: Counts, lengths: Lengths, masks: u64, channels: u64) -> u64 fails { doctored.refusal.Refused } {
+    let hypothetical = counts.has(HYPOTHETICAL)
+    let float = counts.has(FLOAT)
+    let sum = doctored.identity_native.header_bytes(counts.records)
+        + doctored.precision_guide_native.header_bytes(counts.guides)
+        + doctored.precision_lock_native.header_bytes(counts.locks)
+        + doctored.mask_outside_native.header_bytes(counts.closed)
+        + doctored.precision_light_native.header_bytes(counts.light)
+        + doctored.comps_native.header_bytes(counts.comps)
+        + doctored.label_native.header_bytes(counts.most(counts.labels))
+        + doctored.reference_native.header_bytes(counts.most(counts.references))
+        + doctored.spot_channel_native.header_bytes(counts.spots)
+        + when(counts.has(BACKGROUND), doctored.background_native.WRITTEN_BYTES)
+        + doctored.float_native.header_bytes(float)
+        // A CMYK document's table is laid out as a Gray one's.
+        + doctored.gray_native.header_bytes(counts.cmyk)
+        + doctored.gray_native.header_bytes(counts.gray)
+        + doctored.duotone_native.header_bytes(lengths.inks, counts.overprints)
+        + when(counts.has(LAB), doctored.lab_native.HEADER_BYTES)
+        + doctored.indexed_native.header_bytes(counts.colors, counts.indices)
+        + doctored.bitmap_native.header_bytes(counts.packed)
+        // A float document is linear light by construction, so charged
+        // as one it carries the policy's table even when this one is
+        // encoded.
+        + when(float || counts.has(LINEAR_LIGHT), doctored.evaluation_native.WRITTEN_BYTES)
+        + doctored.mask_outside_native.header_bytes(if hypothetical { masks } else { counts.outside })
+        + doctored.mask_outside_native.header_bytes(counts.most(counts.clipped))
+        // Schema 2's bound when some record holds a multichannel Blend
+        // If (geometry never changes one).
+        + doctored.precision_blend_if_native.header_bytes(counts.most(counts.blend_ifs), counts.has(MULTICHANNEL))
+        + doctored.precision_style_native.header_bytes(lengths.styles)
+        + when(hypothetical, lengths.styles.len * 128)
+        + doctored.precision_blend_native.header_bytes(counts.blended)
+        + 4 * counts.words
+        + 32
+        + 4
+        + counts.profile
+        + 8
+        + 3
+        + counts.extra
+        + 4
+    for length in lengths.packets { sum += 4 + length }
+    for node in lengths.nodes { sum += node_bytes(node) }
+    sum += masks * 36
+    for i in 0..channels {
+        sum += 12 + (if hypothetical { doctored.drdc_capacity.MAX_NAME_LEN } else { lengths.names[i] })
+    }
+    sum += if hypothetical {
+        doctored.precision_channel_metadata.most_bytes(channels)
+    } else {
+        when(counts.has(CHANNEL_METADATA), doctored.precision_channel_metadata.header_bytes(lengths.provenances))
+    }
+    sum += with_word(doctored.source_transform_native.encoded_len(counts.projective))
+        + with_word(doctored.source_refusal_native.encoded_len(counts.refusals, counts.refusal_bytes))
+        // A geometry plan's hypothetical can only drop samplers, so the current list bounds it.
+        + with_word(doctored.sampler_native.encoded_len(counts.samplers))
+        // The GVAR table's bytes are held by the
+        // writer and by the reader, so the header charges them, which covers
+        // the encoded bound, the reopen's held and retained terms and the
+        // write scratch.
+        + with_word(counts.variations)
+        // The PATH table, by the table's bound,
+        // and beside it what building or parsing the table holds. Both
+        // depend only on counts and name lengths, which no geometry edit
+        // changes, so the current list bounds a geometry plan's hypothetical.
+        + with_word(counts.paths)
+        + counts.paths_held
+        + counts.sources
+    let artwork = doctored.artwork_native.header_bytes(lengths.descriptions)
+    sum += if doctored.precision_native_write.is_pooled(counts.version) {
+        // v22's source tail already owns its schema prefix; ADSC is present
+        // even with zero descriptions, so only its eight-byte framing remains.
+        std.num.max(artwork, 12) - 4
+    } else {
+        artwork
+    }
+    add(sum, counts.warp, "WARP native header capacity overflow")?
+}
+
+/// Refuses a document no file has room for, whatever its planes take.
+fn counts_fit(canvas: [u32], rasters: u64, masks: u64, channels: u64) fails { doctored.refusal.Refused } {
+    let _ = doctored.precision_image.pixel_count(canvas[0], canvas[1])?
+    if rasters > MAX_RECORDS || masks > MAX_RECORDS || channels > doctored.drdc_capacity.MAX_CHANNELS {
+        fail refused("typed native mask/channel count exceeds its limit")
+    }
+}
+
+/// What one more raster named in `name` bytes adds to the header of a document of `records`.
+fn addition(records: u64, name: u64) -> u64 fails { doctored.refusal.Refused } {
+    if records >= MAX_RECORDS { fail refused("too many high-depth document records") }
+    37 + name
+}
+
+/// The header of a one-raster conversion: the fixed one counts the default `Background` raster. `packets` are the bytes of the
+/// packets there are.
+fn flattened(profile: u64, packets: [u64]) -> u64 fails { doctored.refusal.Refused } {
+    let most = doctored.drdc_capacity.MAX_PACKET_LEN.to_u64()
+    if profile > most { fail refused("high-depth profile exceeds the native byte limit") }
+    let header = 32 + 4 + profile + 8 + 3 + 4 + 37 + 10
+    for length in packets {
+        if length > most { fail refused("high-depth metadata packet exceeds the native limit") }
+        header += 4 + length
+    }
+    header
+}
+
+// ---------------------------------------------------------------- the plan --
+
+/// What a raster of the document is stored as: a 16-bit PNG, raw f32 samples, or raw CMYK ones. A bit each, as they cross.
+@derive(Copy)
+struct Storage {
+    float: bool
+    cmyk: bool
+}
+
+/// The reopen's scratch beside `retained` (the module doc's `# Banded reopen`):
+/// base = `retained + held + banded + BOOKKEEPING_BYTES`, the whole-plane
+/// figure = `retained + held + whole + BOOKKEEPING_BYTES`, where `held` is
+/// what the streamed reader holds beside the decoded planes (its small takes
+/// and its window, `native_stream`; once the whole file); the figure is
+/// the whole-plane one plus `float_raster_pixels` times the margin of a float document (unbanded), else
+/// `base + ⌈base/4⌉`, with no cap at the whole-plane figure (the 16-bit arm
+/// ignores `float_raster_pixels`).
+/// Returns figure − `retained`. Monotone in every input, so the plan's figure
+/// (built from inputs that dominate the reader's) covers the reader's.
+fn reopen_scratch(
+    retained: u64,
+    held: u64,
+    banded: u64,
+    whole: u64,
+    storage: Storage,
+    float_raster_pixels: u64,
+) -> u64 fails { doctored.refusal.Refused } {
+    let overflow = "typed native reopen scratch overflow"
+    let decode = if storage.float || storage.cmyk { whole } else { banded }
+    let base = add(
+        add(add(retained, held, overflow)?, decode, overflow)?,
+        doctored.precision_image.BOOKKEEPING_BYTES,
+        overflow,
+    )?
+    let figure = if storage.float || storage.cmyk {
+        // A CMYK document's raw rasters take the float figure's shape with
+        // their own margin.
+        let margin = if storage.cmyk {
+            doctored.cmyk_native.REOPEN_MARGIN_PER_PIXEL
+        } else {
+            doctored.float_native.REOPEN_MARGIN_PER_PIXEL
+        }
+        if float_raster_pixels > std.u64.MAX / margin { fail refused(overflow) }
+        add(base, float_raster_pixels * margin, overflow)?
+    } else {
+        add(base, quarter(base), overflow)?
+    }
+    figure - retained
+}
+
+/// `⌈of/4⌉`.
+fn quarter(of: u64) -> u64 { of / 4 + (if of % 4 == 0 { 0 } else { 1 }) }
+
+fn bits(float: bool) -> u32 { if float { 32 } else { 16 } }
+
+/// `bytes` in GiB for a refusal sentence: whole GiB as `"2"`, else one
+/// decimal as `"2.7"` (`gib_text` in `core/src/precision_image.rs`).
+fn gib_text(bytes: u64) -> str {
+    let gib: u64 = 1024 * 1024 * 1024
+    if bytes % gib == 0 {
+        "${bytes / gib}"
+    } else {
+        std.text.fmt_f64_fixed_ties_even(bytes.to_f64() / gib.to_f64(), 1)
+    }
+}
+
+/// The reopen's refusal: the plan alone reaches the whole
+/// working limit, so closing other documents cannot help.
+fn too_large_to_reopen(float: bool, limit: u64) -> str {
+    "At ${bits(float)} bits the result needs more than the ${gib_text(limit)} GB working limit to save and reopen on its own, so closing other documents will not help. Use a smaller image or fewer layers, masks or channels."
+}
+
+/// Every fixed-cap refusal of the plan.
+fn too_large_to_save(float: bool) -> str {
+    "At ${bits(float)} bits the result is too large to save and reopen on its own, so closing other documents will not help. Use a smaller image or fewer layers, masks or channels."
+}
+
+/// The planes of a file: its rasters', its embedded originals', its masks', and how many channels its canvas has.
+struct Planes {
+    canvas: view [u32]
+    rasters: view [[u32; 2]]
+    originals: view [doctored.native_sources_assets.Master]
+    masks: view [[u32; 2]]
+    channels: u64
+}
+
+/// What the file has beside its planes: its header; what preparing its adjustments and its sources' descriptors holds; its
+/// profile's bytes; and its WARP originals'.
+@derive(Copy)
+struct Beside {
+    header: u64
+    preparation: u64
+    profile: u64
+    warp_originals: u64
+}
+
+/// The process's working limit, and the cap on what an 8-bit original decodes to (`image::Limits`).
+@derive(Copy)
+struct Limits {
+    working: u64
+    decoder: u64
+}
+
+/// What the planes add up to as they are walked.
+@derive(Copy)
+struct Sums {
+    /// Every serialized plane at its decoded size.
+    decoded: u64
+    /// The rasters' and the originals' bytes in the file, at most.
+    encoded: u64
+    /// The span bodies the reader records and never holds (`native_stream`).
+    streamed: u64
+    /// The largest plane's scratch: decoded in rows, decoded whole, and written.
+    banded: u64
+    whole: u64
+    transient: u64
+    float_raster_pixels: u64
+}
+
+/// A raw raster, which has no codec bound and no codec scratch on either side.
+fn Sums.raw(mut s: Sums, bytes: u64, size: [u32; 2]) {
+    s.encoded += bytes
+    s.streamed += bytes
+    s.float_raster_pixels += size[0].to_u64() * size[1].to_u64()
+}
+
+/// A raster, or an original, that is stored as a PNG.
+fn Sums.png(mut s: Sums, plane: doctored.native_sources_assets.Master, decoder: u64)
+    fails { doctored.refusal.Refused }
+{
+    let width = plane.width
+    let height = plane.height
+    if plane.depth == 16 {
+        doctored.precision_native.plane_capacity(width, height, mut s.decoded)?
+    } else {
+        doctored.native_sources_assets.source_plane_capacity(
+            plane, mut s.decoded, doctored.precision_native.MAX_DECODED_BYTES, decoder,
+        )?
+    }
+    let bound = doctored.native_sources_assets.png_bound(plane)?
+    if bound > doctored.drdc_capacity.MAX_PNG_LEN {
+        fail refused("high-depth native PNG bound exceeds the record limit")
+    }
+    // The banded writer's row (16-bit planes) or the 8-bit original's
+    // encode, beside the file.
+    s.transient = std.num.max(s.transient, if plane.depth == 16 {
+        doctored.precision_png.native_encode_scratch(width, height)?
+    } else {
+        doctored.native_sources_assets.byte_source_png_encode_scratch(width, height)?
+    })
+    // The banded reader's rows for a 16-bit plane; an 8-bit original
+    // still decodes whole.
+    let decode = doctored.precision_png.native_decode_scratch(width, height)?
+    s.whole = std.num.max(s.whole, decode)
+    s.banded = std.num.max(s.banded, if plane.depth == 16 {
+        doctored.precision_png.native_band_scratch(width, height)?
+    } else {
+        decode
+    })
+    s.encoded += bound
+    s.streamed += bound
+}
+
+/// The plan: the file's bound, its planes' decoded bytes, what its reader holds when it returns and beside that, and what its writer
+/// holds. No sum of planes wraps: each is counted against `MAX_DECODED_BYTES` before it is added.
+fn checked_plan(planes: Planes, beside: Beside, storage: Storage, limits: Limits) -> [u64; 5]
+    fails { doctored.refusal.Refused }
+{
+    let sums = Sums {
+        decoded: 0, encoded: 0, streamed: 0, banded: 0, whole: 0, transient: 0, float_raster_pixels: 0,
+    }
+    let raw: u64 = 0
+    let mask_pixels: u64 = 0
+    for size in planes.masks {
+        let n = doctored.precision_native.scalar_capacity(size[0], size[1], mut sums.decoded)?
+        raw += 2 * n
+        mask_pixels += n
+    }
+    if mask_pixels > doctored.drdc_capacity.MAX_TOTAL_MASK_PIXELS {
+        fail refused("typed masks exceed the shared native pixel limit")
+    }
+    let canvas = planes.canvas
+    let channel_pixels = (canvas[0].to_u64() * canvas[1].to_u64()).wrapping_mul(planes.channels)
+    if channel_pixels > doctored.drdc_capacity.MAX_TOTAL_CHANNEL_PIXELS {
+        fail refused("typed channels exceed the shared native pixel limit")
+    }
+    for _ in 0..planes.channels {
+        raw += 2 * doctored.precision_native.scalar_capacity(canvas[0], canvas[1], mut sums.decoded)?
+    }
+    // Every mask and channel body. A
+    // vector mask's raster-part plane (in `masks`) is the one mask body the
+    // reader takes rather than spans; `header` covers
+    // it, since it charges the PATH table's `transient_bound` at two bytes a
+    // sample, which counts every such plane twice.
+    sums.streamed = raw
+    for size in planes.rasters {
+        let width = size[0]
+        let height = size[1]
+        if storage.float {
+            // A float raster is RAW: `w · h · 16` bytes serialized and the same
+            // again retained, with no codec bound and no codec scratch on either
+            // side (`float_native`). Only the layer rasters: an embedded 8/16-bit
+            // master is a PNG at every document depth,
+            // so it takes the PNG terms below, as the reader
+            // charges it. A 32-bit float master is raw too (below).
+            sums.encoded += 16
+            let bytes = doctored.float_native.raster_capacity(width, height, mut sums.decoded)?
+            sums.raw(bytes, size)
+        } else if storage.cmyk {
+            // A CMYK raster is RAW too: `w · h · 10` bytes serialized and
+            // retained, no codec bound or scratch (`cmyk_native`); its reopen is
+            // charged on the float figure's terms (the decode holds one row
+            // beside the tiles).
+            sums.encoded += 16
+            let bytes = doctored.cmyk_native.raster_capacity(width, height, mut sums.decoded)?
+            sums.raw(bytes, size)
+        } else {
+            sums.png(doctored.native_sources_assets.Master { width, height, depth: 16 }, limits.decoder)?
+        }
+    }
+    for original in planes.originals {
+        if original.depth == 32 {
+            // A 32-bit float master is charged as a float
+            // raster: `w · h · 16` raw bytes serialized and retained, no
+            // codec bound, transient or decode scratch. Its u64 length word
+            // is already in the source table's `header_bytes`.
+            let bytes = doctored.float_native.raster_capacity(original.width, original.height, mut sums.decoded)?
+            sums.raw(bytes, [original.width, original.height])
+        } else {
+            sums.png(original, limits.decoder)?
+        }
+    }
+    let decoded = add(sums.decoded, beside.warp_originals, "WARP decoded capacity overflow")?
+    if decoded > doctored.precision_native.MAX_DECODED_BYTES {
+        fail refused("WARP originals and fallback exceed native capacity")
+    }
+    let encoded_bound = plus(plus(beside.header, raw), sums.encoded)
+    if encoded_bound > doctored.precision_native.MAX_NATIVE_BYTES {
+        fail refused("high-depth native file exceeds the encoded size bound")
+    }
+    // Header bytes (a RAW payload among them) are charged here AND in the
+    // held term below on purpose: the reader holds them twice, its small
+    // takes and their copies (the module doc's record).
+    let bookkeeping = doctored.precision_image.BOOKKEEPING_BYTES
+    let retained = plus(
+        plus(plus(plus(decoded, beside.header), beside.profile.wrapping_mul(3)), bookkeeping),
+        beside.preparation,
+    )
+    // What the streamed reader holds (`native_stream`): every byte but the
+    // span bodies, and its window. `encoded_bound − streamed` dominates the
+    // reader's small takes, since each span's planned length is at least
+    // its actual one.
+    let window = doctored.drdc_save_plan.STREAM_WINDOW_BYTES
+    let held = add(encoded_bound.wrapping_sub(sums.streamed), window, "typed native reopen scratch overflow")?
+    let scratch = reopen_scratch(retained, held, sums.banded, sums.whole, storage, sums.float_raster_pixels)?
+    if scratch > std.u64.MAX - retained || retained + scratch > limits.working {
+        fail refused(too_large_to_reopen(storage.float, limits.working))
+    }
+    // The streamed save holds, beside the retained tiles, the
+    // pre-built header tables and one scratch table (each at most `header`),
+    // one writer transient (a 16-bit plane's row, an 8-bit original's encode;
+    // 0 for a float raster) and the sink's window, plus bookkeeping; a
+    // quarter above that, at both depths (the module doc's record).
+    let overflow = "typed native write scratch overflow"
+    let base = add(
+        add(add(beside.header, beside.header, overflow)?, sums.transient, overflow)?,
+        window + bookkeeping,
+        overflow,
+    )?
+    [encoded_bound, decoded, retained, scratch, plus(base, quarter(base))]
+}
+
+/// `checked_plan` with every refusal mapped to one of the two plain
+/// sentences: the reopen's own, else `too_large_to_save`.
+fn finish_plan(planes: Planes, beside: Beside, storage: Storage, limits: Limits) -> [u64; 5]
+    fails { doctored.refusal.Refused }
+{
+    try { checked_plan(planes, beside, storage, limits)? } catch {
+        doctored.refusal.Refused { why } => {
+            let reopen = too_large_to_reopen(storage.float, limits.working)
+            fail refused(if why == reopen { reopen } else { too_large_to_save(storage.float) })
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_native_plan.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_typed_counts_fit")
+pub fn export_counts_fit(canvas: [u32], rasters: u64, masks: u64, channels: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try counts_fit(canvas, rasters, masks, channels), refusal)
+}
+
+/// `counts` holds one record; the lists are those of `Lengths`.
+@export("drb_typed_header")
+pub fn export_header(
+    counts: [Counts],
+    nodes: [Node],
+    names: [u64],
+    provenances: [u64],
+    packets: [u64],
+    styles: [u64],
+    descriptions: [u64],
+    inks: [u64],
+    masks: u64,
+    channels: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let lengths = Lengths { nodes, names, provenances, packets, styles, descriptions, inks }
+        out = header(counts[0], lengths, masks, channels)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_typed_addition")
+pub fn export_addition(records: u64, name: u64, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = addition(records, name)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_typed_flattened")
+pub fn export_flattened(profile: u64, packets: [u64], mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = flattened(profile, packets)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+fn storage_of(bits: u32) -> Storage { Storage { float: bits & 1 != 0, cmyk: bits & 2 != 0 } }
+
+/// `beside` is the header, the preparation, the profile's bytes and the WARP originals'; `storage` 1 for float, 2 for CMYK;
+/// `limits` the working limit and the decoder's cap.
+@export("drb_typed_plan")
+pub fn export_plan(
+    canvas: [u32],
+    rasters: [[u32; 2]],
+    originals: [doctored.native_sources_assets.Master],
+    masks: [[u32; 2]],
+    channels: u64,
+    beside: [u64],
+    storage: u32,
+    limits: [u64],
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let planes = Planes { canvas, rasters, originals, masks, channels }
+        let rest = Beside {
+            header: beside[0], preparation: beside[1], profile: beside[2], warp_originals: beside[3],
+        }
+        let plan = finish_plan(
+            planes, rest, storage_of(storage), Limits { working: limits[0], decoder: limits[1] },
+        )?
+        for i in 0..5 { out[i] = plan[i] }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `held` is what is retained, what the reader holds, and the largest plane's scratch in rows and whole.
+@export("drb_typed_reopen_scratch")
+pub fn export_reopen_scratch(held: [u64], storage: u32, pixels: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = reopen_scratch(held[0], held[1], held[2], held[3], storage_of(storage), pixels)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}

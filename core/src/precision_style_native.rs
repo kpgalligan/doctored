@@ -23,11 +23,13 @@
 //! writer emits reads back and no other body grows.
 use std::sync::Arc;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
-use crate::pattern_samples_native::{holds_samples, MAX_SAMPLES_STYLE_JSON_LEN};
+use crate::pattern_samples_native::holds_samples;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 use crate::style::LayerStyle;
 
 pub const PRECISION_VERSION: u32 = 36;
@@ -35,40 +37,24 @@ pub const PRECISION_VERSION: u32 = 36;
 /// 32-stop gradients are a few kilobytes, and a Pattern Overlay's custom
 /// tile is at most 512² × 4 bytes as base64, 1,398,104 bytes; 2 MiB
 /// holds that with every other effect beside it. A style holding native
-/// pattern samples takes [`MAX_SAMPLES_STYLE_JSON_LEN`] instead (module doc).
+/// pattern samples takes `MAX_SAMPLES_STYLE_JSON_LEN` instead (module doc).
 pub(crate) const MAX_STYLE_JSON_LEN: usize = 2 * 1024 * 1024;
 
-/// The cap `style`'s canonical body is held to (module doc).
-pub(crate) fn body_cap(style: &LayerStyle) -> usize {
-    if holds_samples(style) {
-        MAX_SAMPLES_STYLE_JSON_LEN
-    } else {
-        MAX_STYLE_JSON_LEN
-    }
-}
+/// A style's canonical JSON at its record's postorder index, and whether it holds native pattern samples, which says its cap
+/// (module doc).
+pub(crate) type Entry = (usize, String, bool);
 
-/// Postorder indices, canonical JSON and body cap ([`body_cap`]) of every
-/// record that carries a style, ascending.
-pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<(usize, String, usize)> {
+/// The entry of every record that carries a style, ascending.
+pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<Entry> {
     (0..document.layer_count())
         .filter_map(|i| {
             let style = document.layer(i)?.style()?;
-            Some((i, style.to_json(), body_cap(style)))
+            Some((i, style.to_json(), holds_samples(style)))
         })
         .collect()
 }
-pub(crate) fn header_bytes(entries: &[(usize, String, usize)]) -> u64 {
-    if entries.is_empty() {
-        0
-    } else {
-        16 + entries
-            .iter()
-            .map(|(_, s, _)| 8 + s.len() as u64)
-            .sum::<u64>()
-    }
-}
 pub(crate) fn encode(
-    entries: &[(usize, String, usize)],
+    entries: &[Entry],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
@@ -76,18 +62,13 @@ pub(crate) fn encode(
     if entries.is_empty() {
         return Ok(());
     }
-    append(out, b"LSTY", bound, job)?;
-    for value in [1, entries.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for (index, json, cap) in entries {
-        if json.is_empty() || json.len() > *cap {
-            return Err("native layer style body exceeds its byte limit".into());
-        }
-        for value in [*index as u32, json.len() as u32] {
-            append(out, &value.to_le_bytes(), bound, job)?;
-        }
-        append(out, json.as_bytes(), bound, job)?;
+    let head = |fields, _| blood::layer_style_head(entries.len(), fields);
+    append_fields(out, head, &[], bound, job)?;
+    for (index, json, samples) in entries {
+        let entry = |fields, refusal| {
+            blood::layer_style_entry(*index, json.len(), *samples, fields, refusal)
+        };
+        append_fields(out, entry, &[json.as_bytes()], bound, job)?;
     }
     Ok(())
 }
@@ -99,37 +80,27 @@ pub(crate) fn parse(
     samples: bool,
     job: JobContext<'_>,
 ) -> Result<Vec<(usize, Arc<LayerStyle>)>, String> {
-    let cap = if samples {
-        MAX_SAMPLES_STYLE_JSON_LEN
-    } else {
-        MAX_STYLE_JSON_LEN
-    };
-    if reader.take(4)? != b"LSTY" || reader.u32()? != 1 {
-        return Err("unsupported native layer style schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native layer style count".into());
-    }
+    let mut count = 0;
+    reader.lend(|context, cursor, [], refusal| {
+        blood::layer_style_open(context, cursor, records, &mut count, refusal)
+    })?;
     let mut out: Vec<(usize, Arc<LayerStyle>)> = Vec::with_capacity(count);
     for _ in 0..count {
         job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records || out.last().is_some_and(|&(previous, _)| previous >= index) {
-            return Err("invalid native layer style reference order or index".into());
-        }
-        let length = reader.u32()? as usize;
-        if length == 0 || length > cap {
-            return Err("invalid native layer style body length".into());
-        }
-        let bytes = reader.take(length)?;
+        let least = out.last().map_or(0, |&(previous, _)| previous + 1);
+        let (mut index, mut place) = (0, 0);
+        let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+            blood::layer_style_read(
+                context, cursor, least, records, samples, &mut index, &mut place, refusal,
+            )
+        })?;
+        let bytes = takes[place];
         let text = std::str::from_utf8(bytes)
             .map_err(|_| "native layer style body is not UTF-8".to_string())?;
         let style = LayerStyle::from_json(text)
             .map_err(|e| format!("invalid native layer style body: {e}"))?;
-        if length > body_cap(&style) {
-            return Err("invalid native layer style body length".into());
-        }
+        let held = holds_samples(&style);
+        refusable(|refusal| blood::layer_style_length(bytes.len(), held, refusal))?;
         if style.blend_if.is_some() {
             return Err("native layer style body carries a Blend If".into());
         }

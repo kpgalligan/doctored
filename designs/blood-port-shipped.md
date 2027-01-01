@@ -231,3 +231,14 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     each byte of small ones, 800,000 spoilings, every record written. Whole files: 246 fixtures and 49,000 spoilings as the commit before,
     ids too. No difference is excused.
   - Peak memory: crafted files at the caps (40 MB of comps, 64 MB of names, 3 million paths, 40 million channel names) as Rust's or less.
+
+- 4.18, the typed native file, writing: `precision_native_write` (`WORDS`, every record), `precision_native_plan`, and both ways the tables
+  `LBLD`, `LBIF`, `LCLP`, `LOPN`, `LGDE`, `LGLT`, `LLNK`, `LSTY`, `CHPR`, `ADSC`, `CMYK`, `GRAY`, `LAB `, `DUOT`, `INDX`, `BTMP`, `FLOT`, with
+  `native_modes`. The counts stay.
+  - Still Rust: what a word with no table claims (so `levels_native`, `noise_native` and their like have no Blood half), JSON, planes and
+    walks. 4.19 has `precision_native_read` alone. The refusal of an index past 32 bits is gone.
+  - Tested: `core/tests/blood_typed_{tables,layout,plan}.rs` in `suite_blood_5`: 340,000 tables written, 2.6 million read, every pair of
+    words, 3 million plans. Beside the commit before: 39,000 documents made of all that nine suites write, in every mode and depth, with
+    40 features alone, in pairs and together, each read back; 1.3 million stopped saves, 77,000 plans. No difference is excused.
+  - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 61 drives of
+    the Release app pass; Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does.

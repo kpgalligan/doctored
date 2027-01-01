@@ -19,31 +19,23 @@
 //! `DRDC_VERSION` stays 89: 110 is a conditional word like 90 to 108.
 
 use crate::bitmap_document::BitmapPolicy;
+use crate::blood;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
+use crate::native_stream::gather;
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_native::append;
 
 /// The Bitmap document word.
 pub(crate) const WORD: u32 = 110;
 
-/// The `BTMP` table (module doc): tag 4, schema 4, width 4, height 4 and
-/// the packed plane; 0 for every other document. The word itself takes the
-/// Gray word's place, which `gray_native::header_bytes` already counts.
-pub(crate) fn header_bytes(policy: Option<&BitmapPolicy>) -> u64 {
-    policy.map_or(0, |p| 16 + p.packed().len() as u64)
-}
-
 /// The `BTMP` table's bytes (module doc).
-fn table_bytes(policy: &BitmapPolicy) -> Vec<u8> {
+fn table_bytes(policy: &BitmapPolicy) -> Result<Vec<u8>, String> {
     let (width, height) = policy.dimensions();
-    let mut out = Vec::with_capacity(header_bytes(Some(policy)) as usize);
-    out.extend_from_slice(b"BTMP");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.extend_from_slice(&width.to_le_bytes());
-    out.extend_from_slice(&height.to_le_bytes());
-    out.extend_from_slice(policy.packed());
-    out
+    let mut out = Vec::with_capacity(16 + policy.packed().len());
+    let table = |fields, _| blood::bitmap_table_encode(width, height, fields);
+    gather(&mut out, table, &[policy.packed()])?;
+    Ok(out)
 }
 
 /// Writes the `BTMP` table for a Bitmap document; nothing otherwise.
@@ -54,7 +46,7 @@ pub(crate) fn encode(
     job: JobContext<'_>,
 ) -> Result<(), String> {
     match policy {
-        Some(policy) => append(out, &table_bytes(policy), bound, job),
+        Some(policy) => append(out, &table_bytes(policy)?, bound, job),
         None => Ok(()),
     }
 }
@@ -62,17 +54,13 @@ pub(crate) fn encode(
 /// Reads the table into a policy. A schema, size or pad bit this build does
 /// not admit refuses before any pixel is compared.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<BitmapPolicy, String> {
-    if reader.take(4)? != b"BTMP" || reader.u32()? != 1 {
-        return Err("unsupported native Bitmap schema".into());
-    }
-    let width = reader.u32()?;
-    let height = reader.u32()?;
-    crate::precision_image::pixel_count(width, height)?;
-    let bytes = crate::bitmap_method::stride(width)
-        .checked_mul(height as usize)
-        .ok_or("native Bitmap plane is too large")?;
-    let packed = reader.take(bytes)?.to_vec();
-    BitmapPolicy::new(packed, width, height).map_err(|e| format!("native Bitmap document: {e}"))
+    let (mut size, mut place) = ([0; 2], 0);
+    let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+        blood::bitmap_table_parse(context, cursor, &mut size, &mut place, refusal)
+    })?;
+    let [width, height] = size;
+    BitmapPolicy::new(takes[place].to_vec(), width, height)
+        .map_err(|e| format!("native Bitmap document: {e}"))
 }
 
 /// The reader's (and writer's) checks of a policy against the document
@@ -82,33 +70,30 @@ pub(crate) fn check(
     document: &PrecisionDocument,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if document.is_float() {
-        return Err("native Bitmap document storage must be 16-bit".into());
-    }
     let gray8 = document
         .gray_policy()
         .is_some_and(|p| p.depth() == crate::gray_document::GrayDepth::Eight);
-    if !gray8 {
-        return Err("native Bitmap document must be 8-bit Grayscale".into());
-    }
-    if !document.channels().is_empty() {
-        return Err("native Bitmap document holds no alpha channel".into());
-    }
-    if policy.dimensions() != document.dimensions() {
-        return Err("native Bitmap document plane does not match the canvas".into());
-    }
     let image = match document.root_layers() {
         [layer] => match &layer.content {
             Content::Raster {
                 image,
                 offset: (0, 0),
-            } => image,
-            _ => return Err("native Bitmap document must hold one raster layer".into()),
+            } => Some(image),
+            _ => None,
         },
-        _ => return Err("native Bitmap document must hold one raster layer".into()),
+        _ => None,
     };
-    if !policy.renders(image, job)? {
-        return Err("native Bitmap document pixels are not its plane's".into());
+    let mut failed = [
+        document.is_float(),
+        !gray8,
+        !document.channels().is_empty(),
+        policy.dimensions() != document.dimensions(),
+        image.is_none(),
+        false,
+    ];
+    crate::native_modes::check(WORD, &failed)?;
+    if let Some(image) = image {
+        failed[5] = !policy.renders(image, job)?;
     }
-    Ok(())
+    crate::native_modes::check(WORD, &failed)
 }

@@ -7,10 +7,11 @@
 //! A spot channel's ink (`spot`) is not CHPR's: `spot_channel_native` writes it.
 use std::sync::Arc;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
-use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 use serde::Deserialize;
 
 pub const NATIVE_VERSION: u32 = 25;
@@ -104,16 +105,16 @@ pub(crate) fn provenance(text: &str) -> Result<Arc<String>, String> {
 
 impl ChannelMetadata {
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if !self.overlay_opacity.is_finite() || !(0.0..=1.0).contains(&self.overlay_opacity) {
-            return Err("channel overlay opacity must be finite and within0...1".into());
-        }
+        let opacity = self.overlay_opacity;
+        refusable(|refusal| blood::channel_opacity_valid(opacity, refusal))?;
         if let Some(text) = &self.provenance {
             provenance(text)?;
         }
         Ok(())
     }
-    pub(crate) fn bytes(&self) -> u64 {
-        12 + self.provenance.as_ref().map_or(0, |s| s.len() as u64)
+    /// The bytes of its provenance, which an absent one has none of.
+    pub(crate) fn provenance_len(&self) -> usize {
+        self.provenance.as_ref().map_or(0, |text| text.len())
     }
 }
 
@@ -125,60 +126,43 @@ pub(crate) fn source_contract(text: &str, dimensions: (u32, u32)) -> Result<bool
     Ok(value.source_format == "one_component8")
 }
 
-pub(crate) fn present(document: &PrecisionDocument) -> bool {
+/// Whether some channel has settings of its own, which a file states for every channel.
+pub(crate) fn stated(channels: &[&ChannelMetadata]) -> bool {
     // `spot` is SPOT's, not CHPR's: a channel differing only in its ink
     // writes no CHPR.
-    document.channels().iter().any(|c| {
+    channels.iter().any(|&metadata| {
         let metadata = ChannelMetadata {
             spot: None,
-            ..c.metadata().clone()
+            ..metadata.clone()
         };
         metadata != ChannelMetadata::default()
     })
 }
 
-pub(crate) fn header_bytes(document: &PrecisionDocument) -> u64 {
-    if present(document) {
-        12 + document
-            .channels()
-            .iter()
-            .map(|c| c.metadata().bytes())
-            .sum::<u64>()
-    } else {
-        0
-    }
-}
-
 pub(crate) fn encode(
-    document: &PrecisionDocument,
+    channels: &[&ChannelMetadata],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if !present(document) {
+    if !stated(channels) {
         return Ok(());
     }
-    append(out, b"CHPR", bound, job)?;
-    append(
-        out,
-        &(document.channels().len() as u32).to_le_bytes(),
-        bound,
-        job,
-    )?;
-    for channel in document.channels() {
-        let metadata = channel.metadata();
+    let head = |fields, _| blood::channel_metadata_head(channels.len(), fields);
+    append_fields(out, head, &[], bound, job)?;
+    for metadata in channels {
         metadata.validate()?;
-        append(out, &metadata.overlay_color, bound, job)?;
-        append(out, &metadata.overlay_opacity.to_le_bytes(), bound, job)?;
-        append(
-            out,
-            &[u8::from(metadata.color_indicates_selected)],
-            bound,
-            job,
-        )?;
         let text = metadata.provenance.as_ref().map_or("", |s| s.as_str());
-        append(out, &(text.len() as u32).to_le_bytes(), bound, job)?;
-        append(out, text.as_bytes(), bound, job)?;
+        let entry = |fields, _| {
+            blood::channel_metadata_entry(
+                &metadata.overlay_color,
+                metadata.overlay_opacity,
+                metadata.color_indicates_selected,
+                text.len(),
+                fields,
+            )
+        };
+        append_fields(out, entry, &[text.as_bytes()], bound, job)?;
     }
     Ok(())
 }
@@ -188,38 +172,32 @@ pub(crate) fn parse<'a>(
     count: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<(ChannelMetadata, &'a str)>, String> {
-    if reader.take(4)? != b"CHPR" || reader.u32()? as usize != count {
-        return Err("native channel metadata count differs from channel records".into());
-    }
+    reader.lend(|context, cursor, [], refusal| {
+        blood::channel_metadata_open(context, cursor, count, refusal)
+    })?;
     let mut out = Vec::with_capacity(count);
     for _ in 0..count {
         job.check()?;
-        let color = reader.take(3)?;
-        let overlay_color = [color[0], color[1], color[2]];
-        let overlay_opacity = reader.f32()?;
-        let color_indicates_selected = match reader.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err("invalid native channel overlay flag".into()),
-        };
-        let length = reader.u32()? as usize;
-        if length > MAX_PROVENANCE_BYTES {
-            return Err("native channel provenance exceeds32KiB".into());
-        }
-        let text = std::str::from_utf8(reader.take(length)?)
-            .map_err(|_| "native channel provenance is not UTF-8")?;
+        let mut metadata = ChannelMetadata::default();
+        let mut place = 0;
+        let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+            blood::channel_metadata_read(
+                context,
+                cursor,
+                &mut metadata.overlay_color,
+                &mut metadata.overlay_opacity,
+                &mut metadata.color_indicates_selected,
+                &mut place,
+                refusal,
+            )
+        })?;
+        // Blood has found it to be UTF-8.
+        let text = std::str::from_utf8(takes[place]).unwrap_or_default();
         // Keep text borrowed until complete native memory admission. Parsing
         // transiently uses at most one bounded descriptor, not their aggregate.
         if !text.is_empty() {
             provenance(text)?;
         }
-        let metadata = ChannelMetadata {
-            overlay_color,
-            overlay_opacity,
-            color_indicates_selected,
-            provenance: None,
-            spot: None,
-        };
         metadata.validate()?;
         out.push((metadata, text));
     }

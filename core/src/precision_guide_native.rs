@@ -39,13 +39,12 @@
 //! orientation byte and the count REFUSED, and guide IDS are deliberately not persisted at either
 //! depth.
 
-use crate::doc_guide::{
-    normalized, sane_origin, sane_position, Guide, GuideOrientation, MAX_GUIDES,
-};
+use crate::blood;
+use crate::doc_guide::{normalized, sane_origin, sane_position, Guide, GuideOrientation};
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const PRECISION_VERSION: u32 = 48;
 
@@ -82,16 +81,6 @@ pub(crate) fn precision_entries(document: &PrecisionDocument) -> Option<GuideEnt
     Some((origin, guides))
 }
 
-/// The table's own size, or 0 when it is not written: the version word the
-/// writer emits alongside it, then the tag, the schema word, the two origin
-/// doubles and the count word ahead of the nine-byte guides.
-pub(crate) fn header_bytes(entries: Option<&GuideEntries>) -> u64 {
-    match entries {
-        None => 0,
-        Some((_, guides)) => 32 + guides.len() as u64 * 9,
-    }
-}
-
 pub(crate) fn encode(
     entries: &Option<GuideEntries>,
     out: &mut Vec<u8>,
@@ -101,22 +90,12 @@ pub(crate) fn encode(
     let Some((origin, guides)) = entries else {
         return Ok(());
     };
-    // The writer enforces the reader's cap, as the byte writer does.
-    let count = u32::try_from(guides.len())
-        .ok()
-        .filter(|&c| c as usize <= MAX_GUIDES)
-        .ok_or_else(|| format!("too many guides (max {MAX_GUIDES})"))?;
-    append(out, b"LGDE", bound, job)?;
-    append(out, &1u32.to_le_bytes(), bound, job)?;
-    for value in [origin.0, origin.1] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    append(out, &count.to_le_bytes(), bound, job)?;
-    for (orientation, position) in guides {
-        append(out, &[*orientation], bound, job)?;
-        append(out, &position.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let (orientations, positions): (Vec<_>, Vec<_>) = guides.iter().copied().unzip();
+    let origin = [origin.0, origin.1];
+    let layout = |fields, refusal| {
+        blood::typed_guide_encode(&origin, &orientations, &positions, fields, refusal)
+    };
+    append_fields(out, layout, &[], bound, job)
 }
 
 pub(crate) fn parse(
@@ -125,29 +104,11 @@ pub(crate) fn parse(
     height: u32,
     job: JobContext<'_>,
 ) -> Result<((f64, f64), Vec<Guide>), String> {
-    if reader.take(4)? != b"LGDE" || reader.u32()? != 1 {
-        return Err("unsupported native guide schema".into());
-    }
-    let origin = sane_origin((reader.f64()?, reader.f64()?), width, height);
-    let count = reader.u32()? as usize;
-    if count > MAX_GUIDES {
-        return Err("invalid native guide count".into());
-    }
-    let mut guides: Vec<Guide> = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let raw = reader.u8()?;
-        let orientation = GuideOrientation::from_c(i32::from(raw))
-            .ok_or("unsupported native guide orientation")?;
-        let extent = match orientation {
-            GuideOrientation::Horizontal => f64::from(height),
-            GuideOrientation::Vertical => f64::from(width),
-        };
-        // Through `Guide::new`, so a loaded guide takes a FRESH identity:
-        // the id is a session handle, never a persisted property.
-        if let Some(position) = sane_position(reader.f64()?, extent) {
-            guides.push(Guide::new(orientation, position));
-        }
-    }
-    Ok((origin, normalized(guides)))
+    let mut origin = [0.0; 2];
+    let (_, [list]) = reader.lend(|context, cursor, [list], refusal| {
+        let job = blood::host(&job);
+        let canvas = [width, height];
+        blood::typed_guide_parse(context, cursor, &canvas, &mut origin, job, list, refusal)
+    })?;
+    Ok((origin.into(), normalized(crate::drdc::guides_of(list))))
 }

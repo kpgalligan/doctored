@@ -1,0 +1,93 @@
+// The table of a typed native file's Indexed Color document, `INDX`, ported from `core/src/indexed_native.rs`, whose module doc is the
+// format. What a policy may be is `IndexedPolicy::new`'s.
+namespace doctored.indexed_native
+
+/// The colours a palette holds (`indexed_palette::MIN_COLORS` and `MAX_COLORS`).
+const MIN_COLORS: u64 = 2
+const MAX_COLORS: u64 = 256
+
+/// The version word and the table of `colors` and `pixels`, or 0 for no such document, which has no colour.
+pub fn header_bytes(colors: u64, pixels: u64) -> u64 {
+    if colors == 0 { 0 } else { 4 + 4 + 4 + 2 + 3 * colors + 2 + 4 + 4 + pixels }
+}
+
+/// The table, whose palette and whose index plane are the writer's buffers. `transparent` is an index, or -1 for none.
+fn encode(colors: u64, transparent: i32, width: u32, height: u32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"INDX")
+    out.u32(1)
+    out.u16(colors.to_u16())
+    out.own()
+    out.u16((transparent.to_u32() & 0xFFFF).to_u16())
+    out.u32(width)
+    out.u32(height)
+    out.own()
+    out
+}
+
+/// A table as it is read: the palette and the indices are takes.
+@derive(Copy)
+struct Plane {
+    palette: doctored.native_stream.Held
+    transparent: i32
+    size: [u32; 2]
+    indices: doctored.native_stream.Held
+}
+
+fn parse(mut reader: doctored.native_stream.Reader) -> Plane
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"INDX")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native Indexed Color schema")
+    }
+    let count = reader.u16()?.to_u64()
+    if count < MIN_COLORS || count > MAX_COLORS {
+        fail doctored.drdc_capacity.refused("native Indexed Color palette must hold 2 to 256 colours")
+    }
+    let palette = reader.take(count * 3)?
+    let stated = reader.u16()?
+    let transparent: i32 = if stated == 0xFFFF { -1 } else { stated.to_i32() }
+    if transparent >= 0 && stated.to_u64() >= count {
+        fail doctored.drdc_capacity.refused("native Indexed Color transparent index is outside the palette")
+    }
+    let width = reader.u32()?
+    let height = reader.u32()?
+    let pixels = doctored.precision_image.pixel_count(width, height)?
+    Plane { palette, transparent, size: [width, height], indices: reader.take(pixels)? }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_indexed_table_encode")
+pub fn export_encode(colors: u64, transparent: i32, width: u32, height: u32, fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    encode(colors, transparent, width, height).handed(fields)
+}
+
+/// `places` are the palette's and the indices' among the takes of this call.
+@export("drb_indexed_table_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    mut transparent: i32,
+    mut size: [u32],
+    mut places: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader)?
+        reader.left(mut cursor)
+        transparent = made.transparent
+        for i in 0..2 { size[i] = made.size[i] }
+        places[0] = made.palette.place
+        places[1] = made.indices.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

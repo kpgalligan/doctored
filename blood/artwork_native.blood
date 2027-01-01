@@ -1,0 +1,107 @@
+// The table of a typed native file's artwork descriptions, `ADSC`, ported from `core/src/artwork_native.rs`, whose module doc is the
+// format. What a description may be, and the records they are attached to, are there.
+namespace doctored.artwork_native
+
+/// The word of a body with the table (`artwork_document::NATIVE_VERSION`).
+pub const NATIVE_VERSION: u32 = 20
+
+/// The table of descriptions `lengths` long with the schema of the source table before it, or 0 for none.
+pub fn header_bytes(lengths: [u64]) -> u64 {
+    if lengths.is_empty() { return 0 }
+    let sum: u64 = 12
+    for length in lengths { sum += 8 + length }
+    sum
+}
+
+fn head(count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"ADSC")
+    out.count(count)
+    out
+}
+
+/// The record `index`'s entry, whose description is the writer's buffer.
+fn entry(index: u64, length: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.count(index)
+    out.slot(length)
+    out
+}
+
+/// The count of a table's entries, in a file of `records`.
+fn opened(mut reader: doctored.native_stream.Reader, records: u64) -> u64
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"ADSC")? { fail doctored.drdc_capacity.refused("missing typed artwork description table") }
+    let count = reader.u32()?.to_u64()
+    if count > records {
+        fail doctored.drdc_capacity.refused("typed artwork description count exceeds layer count")
+    }
+    count
+}
+
+/// An entry, whose record is `least` or one after it, and its description, of at most `cap` bytes.
+fn read_entry(mut reader: doctored.native_stream.Reader, least: u64, records: u64, cap: u64)
+    -> (u64, doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let index = reader.u32()?.to_u64()
+    let length = reader.u32()?.to_u64()
+    if index >= records || index < least || length > cap {
+        fail doctored.drdc_capacity.refused("invalid typed artwork description reference or size")
+    }
+    (index, reader.take(length)?)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/artwork_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_artwork_table_head")
+pub fn export_head(count: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(count).handed(fields) }
+
+@export("drb_artwork_table_entry")
+pub fn export_entry(index: u64, length: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    entry(index, length).handed(fields)
+}
+
+@export("drb_artwork_table_open")
+pub fn export_open(context: u64, mut cursor: [u64], records: u64, mut count: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        count = opened(mut reader, records)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `place` is the description's among the takes of this call.
+@export("drb_artwork_table_read")
+pub fn export_read(
+    context: u64,
+    mut cursor: [u64],
+    least: u64,
+    records: u64,
+    cap: u64,
+    mut index: u64,
+    mut place: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (at, text) = read_entry(mut reader, least, records, cap)?
+        reader.left(mut cursor)
+        index = at
+        place = text.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

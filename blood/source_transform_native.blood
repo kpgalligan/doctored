@@ -3,7 +3,7 @@
 namespace doctored.source_transform_native
 
 /// The table's encoded size; 0 when there is nothing to write.
-fn encoded_len(count: u64) -> u64 { if count == 0 { 0 } else { 12 + count * 76 } }
+pub fn encoded_len(count: u64) -> u64 { if count == 0 { 0 } else { 12 + count * 76 } }
 
 /// The table of the layers `indices`, each with its map, or nothing for none.
 fn encode(indices: [u64], matrices: [[f64; 9]]) -> Vec<u8> fails { doctored.refusal.Refused } {

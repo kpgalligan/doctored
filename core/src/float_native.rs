@@ -167,13 +167,13 @@
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::drdc::Reader;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::{NativeSink, Payload};
-use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{pixel_count, PrecisionImage};
-use crate::precision_native::{append, MAX_DECODED_BYTES};
+use crate::precision_native::{append, append_fields, capacity};
 use crate::tile_store::TilePlane;
 
 pub const PRECISION_VERSION: u32 = 40;
@@ -211,49 +211,9 @@ pub(crate) fn raw_masters_present(assets: &[Arc<crate::source_asset::SourceAsset
 /// admits.
 pub(crate) const STORAGE_TAG_FLOAT: u32 = 2;
 
-/// The version word plus the table — `precision_native`'s word 40 and
-/// `"FLOT"` + u32 schema + u32 operator + f32 white — or 0 when neither is
-/// written: the exact count the writer writes (the exact PNG bound leaves
-/// the plan no slack; `evaluation_native::header_bytes` is the same rule).
-pub(crate) fn header_bytes(present: bool) -> u64 {
-    if present {
-        20
-    } else {
-        0
-    }
-}
-
 /// The raw payload of one float raster: `w · h · 16` bytes.
 pub(crate) fn raster_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    let pixels = pixel_count(dimensions.0, dimensions.1)? as u64;
-    let bytes = pixels
-        .checked_mul(16)
-        .ok_or("float native raster byte overflow")?;
-    *total = total
-        .checked_add(bytes)
-        .ok_or("float native raster byte overflow")?;
-    if *total > MAX_DECODED_BYTES {
-        return Err(
-            "high-depth native serialized pixels exceed the shared byte limit; remove layers or reduce dimensions"
-                .into(),
-        );
-    }
-    Ok(bytes)
-}
-
-/// Writes one float raster record's payload: its dimensions, then
-/// [`put_samples`].
-pub(crate) fn put_raster(
-    out: &mut dyn NativeSink,
-    image: &PrecisionImage,
-    bound: u64,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    let (width, height) = image.dimensions();
-    for value in [width, height] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    put_samples(out, image, bound, job)
+    capacity(2, dimensions, total)
 }
 
 /// Writes a u64 LE length `w · h · 16`, then the samples as LE f32 RGBA in
@@ -396,30 +356,27 @@ pub(crate) fn decode_raster(
     PrecisionImage::from_rgba32_tiles_decoded(plane, profile)
 }
 
-/// Writes the `FLOT` table for a float document; writes nothing otherwise.
+/// Writes the `FLOT` table of a float document's tone map; writes nothing for any other.
 pub(crate) fn encode(
-    document: &PrecisionDocument,
+    map: Option<crate::float_document::ToneMap>,
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let Some(map) = document.tone_map() else {
+    let Some(map) = map else {
         return Ok(());
     };
-    append(out, b"FLOT", bound, job)?;
-    for value in [1_u32, map.code()] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    append(out, &map.white().to_le_bytes(), bound, job)
+    let (operator, white) = (map.code(), map.white());
+    let table = |fields, _| blood::float_table_encode(operator, white, fields);
+    append_fields(out, table, &[], bound, job)
 }
 
 /// Reads the table. A schema, an operator or a white point this build does
 /// not admit is a refusal, not a repair.
 pub(crate) fn parse(reader: &mut Reader<'_>) -> Result<crate::float_document::ToneMap, String> {
-    if reader.take(4)? != b"FLOT" || reader.u32()? != 1 {
-        return Err("unsupported native float schema".into());
-    }
-    let operator = reader.u32()?;
-    let white = reader.f32()?;
+    let (mut operator, mut white) = (0, 0.0);
+    reader.lend(|context, cursor, [], refusal| {
+        blood::float_table_parse(context, cursor, &mut operator, &mut white, refusal)
+    })?;
     crate::float_document::ToneMap::from_code(operator, white)
 }

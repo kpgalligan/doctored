@@ -3,7 +3,7 @@
 namespace doctored.background_native
 
 /// The word and the table's size together (4 + 16).
-const WRITTEN_BYTES: u64 = 20
+pub const WRITTEN_BYTES: u64 = 20
 
 /// The table that marks record `index`; `role` is 1 for a Background, 2 for an ordinary layer.
 fn encode(index: u64, role: u32) -> doctored.native_stream.Fields {

@@ -11,10 +11,12 @@ const FULL_RAMP: [u8; 4] = [0, 0, 255, 255]
 @repr(C) @derive(Copy)
 pub struct BlendIfRange {
     /// A `style_model.BlendIfChannel` by its place.
-    channel: u32
-    this_layer: [u8; 4]
-    underlying: [u8; 4]
+    pub channel: u32
+    pub this_layer: [u8; 4]
+    pub underlying: [u8; 4]
 }
+
+pub fn BlendIfRange.is_identity(r: BlendIfRange) -> bool { r.this_layer == FULL_RAMP && r.underlying == FULL_RAMP }
 
 fn BlendIfRange.channel_read(r: BlendIfRange) -> doctored.style_model.BlendIfChannel {
     doctored.style_model.BlendIfChannel.from_code(r.channel)
