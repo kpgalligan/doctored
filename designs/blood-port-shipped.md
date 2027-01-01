@@ -125,9 +125,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - An Indexed PSD's palette holds no spare room: since 3o a document counted up to 762 bytes too many.
   - Peak memory: as Rust's at the caps. 16 drives pass; PSD exchange and HDR Toning fail where the all-Rust app does.
 
-- 4.17a, the colour modes' files and clipboards: `indexed_{io,tiff,encode,act,export}`, `bitmap_io`, `lab_tiff_read`, `cmyk_{tiff_read,source,jpeg,io}`,
-  `duotone_{ado,files}`, `float_io`, `host_pixels`, RZCB v4 to v6, over `flat_open`. The counts stay.
-  - Still Rust: documents, profiles, pastes across modes, codecs and the refusals of their answers, JSON, the sentences a document keeps.
-  - Tested: `core/tests/blood_{indexed_files,mode_files,float_host,mode_clipboards}.rs` in the new `suite_blood_9`. Whole files, as the commit
-    before: 18,000 generated, 42,000 fixtures and spoilings, 27,000 host buffers, 60 documents in every mode. No difference is excused. DRIVES
-  - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then: level.
+- 4.17a, the modes' files and clipboards: `indexed_{io,tiff,encode,act,export}`, `bitmap_io`, `lab_tiff_read`, `cmyk_{tiff_read,source,jpeg,io}`,
+  `duotone_{ado,files}`, `float_io`, `host_pixels`, RZCB v4 to v6.
+  - Still Rust: documents, profiles, pastes, codecs with their refusals, JSON, sentences a document keeps.
+  - Tested: `suite_blood_9`. Whole files, as the commit before: 60,000, 27,000 host buffers, 90 documents in every mode. No difference is
+    excused. 31 drives pass; CMYK geometry, Duotone, 11D, v1 formats, HDR Toning, 11F (F36, F46), 12G (g23) fail where the all-Rust
+    app does.
+  - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then, is level.
