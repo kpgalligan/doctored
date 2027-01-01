@@ -1,0 +1,114 @@
+// A Photoshop descriptor's blend modes, both ways, ported from `core/src/psd_layer_effects_fx.rs` and `core/src/psd.rs`
+// (`map_psd_blend`) for the layer comps, whose recorded modes they are (`psd_comp_records`). `psd_layer_effects_fx.rs` keeps the
+// copy of the ids the layer effects read until they are ported, and `psd.rs` the one of the numbers.
+namespace doctored.psd_blend_ids
+
+/// The `BlnM` enum ids, entry `i` being
+/// `map_psd_blend(i + 1)`'s, so there is ONE blend table for the
+/// record keys and one for the descriptor ids, read in both directions here.
+const BLEND_IDS: [[u8]; 27] = [
+    b"Nrml",
+    b"Dslv",
+    b"Drkn",
+    b"Mltp",
+    b"CBrn",
+    b"linearBurn",
+    b"darkerColor",
+    b"Lghn",
+    b"Scrn",
+    b"CDdg",
+    b"linearDodge",
+    b"lighterColor",
+    b"Ovrl",
+    b"SftL",
+    b"HrdL",
+    b"vividLight",
+    b"linearLight",
+    b"pinLight",
+    b"hardMix",
+    b"Dfrn",
+    b"Xclu",
+    b"blendSubtraction",
+    b"blendDivide",
+    b"H   ",
+    b"Strt",
+    b"Clr ",
+    b"Lmns",
+]
+
+/// A group's pass-through, a string id.
+const PASS_THROUGH: [u8; 11] = b"passThrough"
+
+/// PSD blend modes at the numbers `psd_layer_records` gives them, as Doctored's.
+pub fn map_psd_blend(mode: u64) -> doctored.blend.BlendMode {
+    match mode {
+        2 => .Dissolve,
+        3 => .Darken,
+        4 => .Multiply,
+        5 => .ColorBurn,
+        6 => .LinearBurn,
+        7 => .DarkerColor,
+        8 => .Lighten,
+        9 => .Screen,
+        10 => .ColorDodge,
+        11 => .Addition, // LinearDodge
+        12 => .LighterColor,
+        13 => .Overlay,
+        14 => .SoftLight,
+        15 => .HardLight,
+        16 => .VividLight,
+        17 => .LinearLight,
+        18 => .PinLight,
+        19 => .HardMix,
+        20 => .Difference,
+        21 => .Exclusion,
+        22 => .Subtract,
+        23 => .Divide,
+        24 => .Hue,
+        25 => .Saturation,
+        26 => .Color,
+        27 => .Luminosity,
+        _ => .Normal,
+    }
+}
+
+fn unknown(key: [u8]) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "descriptor key ${doctored.refusal.signature(key)} has an unrecognized value" }
+}
+
+/// One `BlnM` key as a blend mode, a group's `passThrough` included: a
+/// layer comp's recorded mode (`psd_comp_records`).
+pub fn blend_mode(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<doctored.blend.BlendMode>
+    fails { doctored.refusal.Refused }
+{
+    let .Some(id) = d.enumeration(key)? else { return .None }
+    if doctored.tiff_layers.same(id, PASS_THROUGH) { return .Some(.PassThrough) }
+    for index in 0..BLEND_IDS.len() {
+        if doctored.tiff_layers.same(BLEND_IDS[index], id) { return .Some(map_psd_blend(index + 1)) }
+    }
+    fail unknown(key)
+}
+
+fn blend_id(mode: doctored.blend.BlendMode) -> Vec<u8> {
+    if mode == .PassThrough { return PASS_THROUGH.to_vec() }
+    for index in 0..BLEND_IDS.len() {
+        if map_psd_blend(index + 1) == mode { return BLEND_IDS[index].to_vec() }
+    }
+    BLEND_IDS[0].to_vec()
+}
+
+/// A mode as its `BlnM` item, and a group's pass-through as Photoshop writes it in a
+/// layer comp's `blendOptions`: `passThrough`, a string id.
+pub fn comp_blend_item(mode: doctored.blend.BlendMode) -> doctored.psd_descriptor.Item {
+    .Enum(b"BlnM".to_vec(), blend_id(mode))
+}
+
+/// A mode's `DrBlendMode` value.
+pub fn code(mode: doctored.blend.BlendMode) -> u64 {
+    let code: i32 = 0
+    while code < 28 {
+        if doctored.blend.BlendMode.from_c(code) == .Some(mode) { break }
+        code += 1
+    }
+    code.to_u64()
+}

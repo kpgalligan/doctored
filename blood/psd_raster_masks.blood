@@ -1,0 +1,330 @@
+// Ordinary PSD masks: what a record's mask body and channels are, the budget of those kept, and a plane's samples as typed
+// coverage, ported from `core/src/psd_raster_masks.rs`, whose module doc has what is qualified and why the rest is a loss. The
+// planes' bytes, their inflate and the layers they are attached to are there.
+namespace doctored.psd_raster_masks
+
+/// What a record's `vmsk` makes of its mask channels (`psd_group_records`).
+/// Photoshop writes, beside an ENABLED vector mask on a raster record, a `-2`
+/// channel it RENDERED from the path (mask flag bit 3), and the user's own
+/// raster mask, when the layer has one, as `-3` with the 36-byte body's
+/// "real" flags, background and rectangle (the `authored_exchange` family).
+@derive(Copy)
+pub enum VectorMaskRole {
+    /// No vector mask is weighed: the ordinary rules.
+    None
+    /// The vector mask is carried live: the rendered `-2` is dropped and the
+    /// `-3` user mask, when present, is the layer's mask (the raster part).
+    Carried
+    /// The vector mask is not carried but Photoshop's rendering of it is the
+    /// layer's mask: the rendered `-2` as an ordinary mask.
+    Rendered
+    /// The vector mask is not carried and the file holds no rendering of it
+    /// (Photoshop's 16-bit files): the import bakes the path
+    /// (`psd_vector_mask_bake::vmsk_coverage`) into the layer's mask.
+    Baked
+}
+
+fn VectorMaskRole.from_code(code: u32) -> VectorMaskRole {
+    match code {
+        0 => .None,
+        1 => .Carried,
+        2 => .Rendered,
+        _ => .Baked,
+    }
+}
+
+@derive(Copy)
+pub enum MaskRecord {
+    Absent
+    /// Its place among `LOSSES`.
+    Dropped(u64)
+    Ordinary(OrdinaryMask)
+    /// The mask the import bakes from the record's vector mask
+    /// (`VectorMaskRole.Baked`); nothing here attaches it.
+    FromPath
+}
+
+@derive(Copy)
+pub struct OrdinaryMask {
+    pub bounds: [i32; 4]
+    pub position_relative_flag: bool
+    pub outside: u8
+    pub enabled: bool
+    /// The plane is Photoshop's rendering of a vector mask the import does
+    /// not carry (`VectorMaskRole.Rendered`).
+    pub rendered: bool
+    /// The place of the channel that holds it.
+    pub channel: u64
+}
+
+/// One of a record's channels as `classify` needs it: its id, and its compression word, or `NO_WORD` for a channel without one.
+@repr(C) @derive(Copy)
+pub struct ChannelHead {
+    pub kind: i32
+    pub word: u32
+}
+
+/// Why a mask is not kept, as the report says it. A dropped mask is known by its place here.
+const LOSSES: [str; 9] = [
+    "a real user mask (-3) without its extended mask metadata is unsupported",
+    "mask metadata and ordinary -2 channel are not both present",
+    "vector, real-user (-3), or advanced mask behavior is unsupported",
+    "extended or unrecognized mask metadata length is unsupported",
+    "mask density/feather parameters are unsupported",
+    "rendered, inverted, or unknown mask flags are unsupported",
+    "mask outside default is not 0 or 255",
+    "empty mask rectangle with outside default 0 would hide the whole layer",
+    "mask compression is unsupported; only Raw, RLE and ZIP are imported",
+]
+const NO_REAL_BODY: u64 = 0
+const NOT_BOTH: u64 = 1
+const ADVANCED: u64 = 2
+const LENGTH: u64 = 3
+const PARAMETERS: u64 = 4
+const FLAGS: u64 = 5
+const OUTSIDE: u64 = 6
+const HIDES_ALL: u64 = 7
+const COMPRESSION: u64 = 8
+
+/// The place of the first channel of `kind`.
+fn first(channels: [ChannelHead], kind: i32) -> Option<u64> {
+    for i in 0..channels.len() {
+        if channels[i].kind == kind { return .Some(i) }
+    }
+    .None
+}
+
+/// The record walker has already bounded the body and every channel slice.
+/// Unsupported mask data is never fed to a pixel decoder, preserving the
+/// established loss-reporting path for arbitrary/ZIP mask payloads.
+pub fn classify(body: [u8], channels: [ChannelHead], advanced: bool, role: VectorMaskRole) -> MaskRecord {
+    let user = first(channels, -2)
+    let real = first(channels, -3)
+    match role {
+        .None => ordinary(body, channels, user, advanced || real.is_some()),
+        .Baked => .FromPath,
+        .Carried => {
+            // The `-3` user mask under the body's "real" fields, as an
+            // ordinary 20-byte body; with no `-3`, a `-2` Photoshop did
+            // not render (flag bit 3 clear, its 16-bit files) is the
+            // user's own; else no raster part.
+            if real.is_none() {
+                let own = body.len() == 20 && body[17] & 8 == 0
+                if own && user.is_some() { return ordinary(body, channels, user, false) }
+                return .Absent
+            }
+            if body.len() < 36 { return .Dropped(NO_REAL_BODY) }
+            let made: [u8; 20] = [0; 20]
+            for i in 0..16 { made[i] = body[20 + i] }
+            made[16] = body[19]
+            made[17] = body[18]
+            ordinary(made, channels, real, false)
+        }
+        .Rendered => {
+            // The rendered `-2` under the body's first 20 bytes, its
+            // "rendered" flag (bit 3) cleared; a `-3` is already in it.
+            if body.len() < 20 { return .Dropped(NOT_BOTH) }
+            let made: [u8; 20] = [0; 20]
+            for i in 0..20 { made[i] = body[i] }
+            made[17] = made[17] & 0xF7
+            match ordinary(made, channels, user, advanced) {
+                .Ordinary(mask) => {
+                    let drawn = mask
+                    drawn.rendered = true
+                    .Ordinary(drawn)
+                }
+                other => other,
+            }
+        }
+    }
+}
+
+/// A mask body by the ordinary rules, its plane the channel at `held`. `advanced` is a behavior they do not have, a `-3` beside it
+/// among them.
+fn ordinary(body: [u8], channels: [ChannelHead], held: Option<u64>, advanced: bool) -> MaskRecord {
+    if advanced { return .Dropped(ADVANCED) }
+    if body.is_empty() && held.is_none() { return .Absent }
+    let .Some(channel) = held else { return .Dropped(NOT_BOTH) }
+    if body.is_empty() { return .Dropped(NOT_BOTH) }
+    if body.len() != 20 { return .Dropped(LENGTH) }
+    let flags = body[17]
+    // Bit 0 (position relative to layer) stays inside the two flags
+    // admitted below and only chooses the report phrase: Photoshop reads
+    // the rectangle as canvas coordinates whether or not it is set.
+    if flags & 16 != 0 { return .Dropped(PARAMETERS) }
+    if flags > 3 { return .Dropped(FLAGS) }
+    let outside = body[16]
+    if !(outside is 0 | 255) { return .Dropped(OUTSIDE) }
+    let bounds: [i32; 4] = [0, 0, 0, 0]
+    for i in 0..4 { bounds[i] = doctored.tiff_directory.u32_of(true, body[4 * i..4 * i + 4]).to_i32() }
+    if doctored.psd_layer_pixels.is_empty(bounds) {
+        // Photoshop writes a full 20-byte mask body with a ZERO rectangle
+        // and a bare -2 channel on every adjustment record, whether or not
+        // the layer has a mask. With outside 255 that describes no mask at
+        // all, so it is Absent rather than a refusal on an empty
+        // rectangle; with outside 0 it would hide the whole layer, which
+        // is a real difference in appearance and is reported as a drop.
+        return if outside == 255 { .Absent } else { .Dropped(HIDES_ALL) }
+    }
+    // Only now, with a real rectangle, does the plane's compression
+    // matter: the bare comp-0 or canvas-sized comp-3 `-2` channel of a
+    // zero-rectangle body is never read at all. Raw, RLE, ZIP (2) and
+    // ZIP-with-prediction (3) are admitted at both depths.
+    if channels[channel].word > 3 { return .Dropped(COMPRESSION) }
+    // Bytes18..20 are padding, with no semantic value assigned to them.
+    .Ordinary(OrdinaryMask {
+        bounds,
+        position_relative_flag: flags & 1 != 0,
+        outside,
+        enabled: flags & 2 == 0,
+        rendered: false,
+        channel,
+    })
+}
+
+/// A mask's width and height: the raster rectangle's signed bounds, per-container side limit and
+/// 100 MP restriction, without introducing a second geometry policy.
+pub fn dimensions(bounds: [i32; 4], large: bool) -> [u32; 2] fails { doctored.refusal.Refused } {
+    doctored.psd_layer_pixels.dimensions(bounds, large) catch {
+        doctored.refusal.Refused { why } => fail doctored.refusal.Refused { why: "PSD mask rectangle: $why" },
+    }
+}
+
+/// A mask's plane framed at the container's sample width.
+fn validate(bounds: [i32; 4], bytes: [u8], sample_bytes: u64, large: bool) fails { doctored.refusal.Refused } {
+    let size = dimensions(bounds, large)?
+    doctored.psd_layer_pixels.validate_channel(bytes, size, sample_bytes, large) catch {
+        doctored.refusal.Refused { why } => fail doctored.refusal.Refused { why: "PSD mask: $why" },
+    }
+}
+
+/// What the masks kept come to: all their pixels, the largest one's and the largest encoded channel.
+@repr(C) @derive(Copy)
+pub struct MaskBudget {
+    pub pixels: u64
+    pub largest: u64
+    pub encoded: u64
+}
+
+/// Before any row validation, wrapper copy or output allocation. Count only
+/// retained masks; dropped payloads stay borrowed and are never decoded.
+pub fn MaskBudget.add(mut b: MaskBudget, pixels: u64, encoded: u64) fails { doctored.refusal.Refused } {
+    b.pixels = b.pixels.saturating_add(pixels)
+    b.largest = std.num.max(b.largest, pixels)
+    b.encoded = std.num.max(b.encoded, encoded)
+    if b.pixels > doctored.drdc_capacity.MAX_TOTAL_MASK_PIXELS {
+        fail doctored.refusal.Refused { why: "PSD aggregate mask pixels exceed the native mask limit" }
+    }
+}
+
+/// A plane's samples as u16 coverage: a
+/// 16-bit plane's big-endian samples, or an 8-bit plane's codes ×257 —
+/// the typed mask of an 8-bit CMYK file (#1 phase 3), whose document is
+/// typed at either depth — or a 32-bit plane's big-endian f32 coverage,
+/// stored as `round(clamp(v, 0, 1) · 65535)` with NaN as 0: a
+/// float document's masks are u16 coverage, and `psd_export_float`
+/// writes `v / 65535`, which this returns exactly.
+fn samples(plane: [u8], sample_bytes: u64, mut out: [u16]) {
+    for i in 0..out.len() {
+        out[i] = if sample_bytes == 4 {
+            coverage(std.f32.from_bits(doctored.tiff_directory.u32_of(true, plane[4 * i..4 * i + 4])))
+        } else if sample_bytes == 2 {
+            doctored.tiff_directory.u16_of(true, plane[2 * i..2 * i + 2])
+        } else {
+            plane[i].to_u16() * 257
+        }
+    }
+}
+
+fn coverage(v: f32) -> u16 {
+    if v.is_nan() { return 0 }
+    (v.clamp(0.0f32, 1.0f32).to_f64() * 65535.0).round().to_u16()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_raster_masks.rs`. `bounds` are four. 3 is a refusal; a trap answers 0.
+
+/// What `classify` makes of a record. `state` is 0 for no mask, 1 for a dropped one, 2 for an ordinary one and 3 for one from the
+/// path; `loss` is a dropped one's reason, by its place in the texts `drb_mask_losses` hands over, and the rest an ordinary
+/// one's, its flags 1 position-relative, 2 enabled and 4 rendered.
+@repr(C) @derive(Copy)
+pub struct Classified {
+    pub state: u32
+    pub loss: u32
+    pub bounds: [i32; 4]
+    pub outside: u32
+    pub flags: u32
+    pub channel: u64
+}
+
+@export("drb_mask_classify")
+pub fn export_classify(
+    body: [u8],
+    channels: [ChannelHead],
+    advanced: bool,
+    role: u32,
+    mut out: Classified,
+) -> i32 {
+    out = Classified { state: 0, loss: 0, bounds: [0, 0, 0, 0], outside: 0, flags: 0, channel: 0 }
+    match classify(body, channels, advanced, VectorMaskRole.from_code(role)) {
+        .Absent => {}
+        .Dropped(loss) => {
+            out.state = 1
+            out.loss = loss.to_u32()
+        }
+        .Ordinary(mask) => {
+            out.state = 2
+            out.bounds = mask.bounds
+            out.outside = mask.outside.to_u32()
+            out.flags = (if mask.position_relative_flag { 1 } else { 0 })
+                | (if mask.enabled { 2 } else { 0 })
+                | (if mask.rendered { 4 } else { 0 })
+            out.channel = mask.channel
+        }
+        .FromPath => { out.state = 3 }
+    }
+    1
+}
+
+@export("drb_mask_losses")
+pub fn export_losses(context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.texts_handed(context, LOSSES)
+}
+
+fn sides(bounds: [i32]) -> [i32; 4] { [bounds[0], bounds[1], bounds[2], bounds[3]] }
+
+/// `size` is two.
+@export("drb_mask_dimensions")
+pub fn export_dimensions(bounds: [i32], large: bool, mut size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = dimensions(sides(bounds), large)?
+        size[0] = made[0]
+        size[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_mask_validate")
+pub fn export_validate(bounds: [i32], bytes: [u8], sample_bytes: u64, large: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try validate(sides(bounds), bytes, sample_bytes, large), refusal)
+}
+
+@export("drb_mask_budget_add")
+pub fn export_budget_add(mut budget: MaskBudget, pixels: u64, encoded: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try budget.add(pixels, encoded), refusal)
+}
+
+/// `out` is one code for each sample.
+@export("drb_mask_samples")
+pub fn export_samples(plane: [u8], sample_bytes: u64, mut out: [u16]) -> i32 {
+    samples(plane, sample_bytes, mut out)
+    1
+}

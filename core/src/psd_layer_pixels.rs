@@ -18,21 +18,23 @@
 //! `psd_layer_pixels::peak_forecast` (now scaled by `sample_bytes`), evaluated again by the export
 //! preflight on the file it is about to write, so import admission and export disclosure can never
 //! drift apart.
+//!
+//! What is admitted, the framing, the forecast and where each sample goes are `blood/psd_layer_pixels.blood`'s. The planes' memory,
+//! the inflate between them and the working limit are here.
 
 use image::{Rgba, RgbaImage};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cmyk_image::CmykSample;
-use crate::doc::MAX_PIXELS;
-use crate::drdc::MAX_DRDC_TOTAL_LAYER_PIXELS;
 use crate::precision_image::{gib_text, process_working_limit};
-use crate::psd_framing::{rle_rows, unpack_packbits, validate_packbits};
 
-pub(crate) struct Channel<'a> {
+pub struct Channel<'a> {
     pub kind: i16,
     pub bytes: &'a [u8], // compression word, optional row table, encoded samples
 }
 
-pub(crate) struct LayerPixels<'a> {
+pub struct LayerPixels<'a> {
     pub bounds: [i32; 4], // top, left, exclusive bottom, exclusive right
     pub channels: Vec<Channel<'a>>,
     /// The record came from a PSB: RLE row counts are u32 and a side may
@@ -54,10 +56,10 @@ pub(crate) fn plane_bytes<'b>(
     Ok(match word {
         0 => std::borrow::Cow::Borrowed(&bytes[2..]),
         1 => {
-            let mut out = Vec::with_capacity(row_bytes * height);
-            for row in rle_rows(&bytes[2..], height, large)? {
-                out.extend_from_slice(&unpack_packbits(row, row_bytes)?);
-            }
+            let mut out = vec![0; row_bytes * height];
+            refusable(|refusal| {
+                blood::plane_unpack_rows(&bytes[2..], height, row_bytes, large, &mut out, refusal)
+            })?;
             std::borrow::Cow::Owned(out)
         }
         // One zlib stream per channel, with the per-row prediction on word 3
@@ -111,56 +113,32 @@ impl LayerPixels<'_> {
     }
 
     pub fn dimensions(&self) -> Result<(u32, u32), String> {
-        let [top, left, bottom, right] = self.bounds;
-        let w = i64::from(right) - i64::from(left);
-        let h = i64::from(bottom) - i64::from(top);
-        // The format's own side limit, the same for every compression: 30000
-        // in a classic file, 300000 in a PSB.
-        let side: i64 = if self.large { 300_000 } else { 30_000 };
-        if w <= 0 || h <= 0 || w > side || h > side {
-            return Err(format!(
-                "PSD raster rectangle is empty, reversed or exceeds {side} pixels per side"
-            ));
-        }
-        if w as u64 * h as u64 > MAX_PIXELS {
-            return Err("PSD raster rectangle exceeds the 100 MP editing limit".into());
-        }
-        Ok((w as u32, h as u32))
+        let mut size = [0; 2];
+        refusable(|refusal| {
+            blood::raster_dimensions(&self.bounds, self.large, &mut size, refusal)
+        })?;
+        Ok((size[0], size[1]))
     }
 
+    /// The rectangle, the colour channels it must have and each channel's framing. A pixel-less record has no rectangle to admit.
     pub fn validate(&self, color: u16, sample_bytes: u64) -> Result<(), String> {
-        // A pixel-less record has no rectangle to admit; its channels must
-        // still frame exactly (a Raw plane is the bare compression word, an
-        // RLE one that word and an empty row table), so stray plane bytes
-        // still refuse.
-        let (width, height) = if self.is_empty() {
-            (0, 0)
-        } else {
-            self.dimensions()?
-        };
-        let required: &[i16] = match color {
-            1 => &[0],
-            // CMYK (#1 phase 3): all four ink planes.
-            4 => &[0, 1, 2, 3],
-            _ => &[0, 1, 2],
-        };
-        if required
-            .iter()
-            .any(|kind| !self.channels.iter().any(|c| c.kind == *kind))
-        {
-            return Err("PSD raster is missing a required color channel".into());
-        }
+        let kinds: Vec<i16> = self.channels.iter().map(|c| c.kind).collect();
+        let (mut size, color) = ([0; 2], u32::from(color));
+        refusable(|refusal| {
+            blood::raster_rectangle(&self.bounds, &kinds, color, self.large, &mut size, refusal)
+        })?;
         for channel in &self.channels {
-            if channel.kind < -1 {
-                continue; // framed, disclosed mask payload; no mask interpretation
-            }
-            if color == 1 && channel.kind > 0 {
-                return Err("PSD grayscale raster has unexpected color channels".into());
-            }
-            if color == 4 && channel.kind > 3 {
-                return Err("PSD CMYK raster has unexpected color channels".into());
-            }
-            validate_channel(channel.bytes, width, height, sample_bytes, self.large)?;
+            refusable(|refusal| {
+                blood::raster_channel(
+                    channel.bytes,
+                    channel.kind,
+                    color,
+                    &size,
+                    sample_bytes,
+                    self.large,
+                    refusal,
+                )
+            })?;
         }
         Ok(())
     }
@@ -174,18 +152,6 @@ impl LayerPixels<'_> {
             if channel.kind < -1 {
                 continue;
             }
-            let component = if channel.kind == -1 {
-                3
-            } else {
-                channel.kind as usize
-            };
-            let insert = |pixel: &mut Rgba<u8>, value| {
-                pixel[component] = value;
-                if color == 1 && component == 0 {
-                    pixel[1] = value;
-                    pixel[2] = value;
-                }
-            };
             let plane = plane_bytes(
                 channel.bytes,
                 width as usize,
@@ -193,9 +159,8 @@ impl LayerPixels<'_> {
                 1,
                 self.large,
             )?;
-            for (pixel, value) in out.pixels_mut().zip(plane.iter()) {
-                insert(pixel, *value);
-            }
+            let pixels = out.as_flat_samples_mut().samples.as_chunks_mut().0;
+            blood::plane_place8(&plane, channel.kind, color == 1, pixels);
         }
         Ok(out)
     }
@@ -213,15 +178,8 @@ impl LayerPixels<'_> {
             if channel.kind < -1 {
                 continue;
             }
-            let component = if channel.kind == -1 {
-                3
-            } else {
-                channel.kind as usize
-            };
             let plane = plane_bytes(channel.bytes, row_bytes, height as usize, 2, self.large)?;
-            for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<2>().0) {
-                pixel[component] = u16::from_be_bytes([sample[0], sample[1]]);
-            }
+            blood::plane_place16(&plane, channel.kind, &mut out);
         }
         Ok(out)
     }
@@ -247,18 +205,7 @@ impl LayerPixels<'_> {
                 sample_bytes,
                 self.large,
             )?;
-            for (pixel, sample) in out.iter_mut().zip(plane.chunks_exact(sample_bytes)) {
-                let value = if sample_bytes == 2 {
-                    u16::from_be_bytes([sample[0], sample[1]])
-                } else {
-                    u16::from(sample[0]) * 257
-                };
-                if channel.kind == 0 {
-                    pixel[..3].fill(value);
-                } else {
-                    pixel[3] = value;
-                }
-            }
+            blood::plane_place_gray(&plane, sample_bytes, channel.kind, &mut out);
         }
         Ok(out)
     }
@@ -277,11 +224,6 @@ impl LayerPixels<'_> {
             if channel.kind < -1 {
                 continue;
             }
-            let (component, inverted) = if channel.kind == -1 {
-                (4, false)
-            } else {
-                (channel.kind as usize, true)
-            };
             let plane = plane_bytes(
                 channel.bytes,
                 row_bytes,
@@ -289,55 +231,20 @@ impl LayerPixels<'_> {
                 sample_bytes,
                 self.large,
             )?;
-            for (pixel, sample) in out.iter_mut().zip(plane.chunks_exact(sample_bytes)) {
-                let value = if sample_bytes == 2 {
-                    u16::from_be_bytes([sample[0], sample[1]])
-                } else {
-                    u16::from(sample[0]) * 257
-                };
-                pixel[component] = if inverted { 65535 - value } else { value };
-            }
+            blood::plane_place_ink(&plane, sample_bytes, channel.kind, &mut out);
         }
         Ok(out)
     }
 }
 
-/// Shared exact Raw/PackBits/ZIP channel framing for raster and ordinary mask
-/// planes. The caller supplies the appropriate independent rectangle
-/// dimensions, the container's bytes per sample, which scale both a Raw
-/// plane's length and an RLE row's decoded width, and whether the container
-/// is a PSB, whose RLE row counts are u32.
-pub(crate) fn validate_channel(
-    bytes: &[u8],
-    width: u32,
-    height: u32,
-    sample_bytes: u64,
-    large: bool,
-) -> Result<(), String> {
-    if bytes.len() < 2 {
-        return Err("PSD channel omits compression bytes".into());
-    }
-    let row_bytes = width as usize * sample_bytes as usize;
-    match u16::from_be_bytes(bytes[..2].try_into().unwrap()) {
-        0 if bytes.len() == 2 + row_bytes * height as usize => {}
-        0 => return Err("PSD raw layer channel length mismatch".into()),
-        1 => {
-            for row in rle_rows(&bytes[2..], height as usize, large)? {
-                validate_packbits(row, row_bytes)?;
-            }
-        }
-        // ZIP (2) and ZIP-with-prediction (3): Photoshop writes them for a
-        // 16-bit file's layer and mask planes, and other writers at 8 bits.
-        // Only the zlib header is framed here; the inflated length is checked
-        // by the one decoder (`psd_zip`), which allocates no more than this
-        // plane.
-        2 | 3 => crate::psd_zip::validate_zip_header(&bytes[2..])?,
-        _ => return Err(
-            "PSD layer channel uses unsupported compression; only Raw, RLE and ZIP are supported"
-                .into(),
-        ),
-    }
-    Ok(())
+/// What one record asks of the decode, for Blood: its rectangle, its largest channel's bytes, and `flags`, 1 from a PSB, 2 omitted and
+/// 4 a canvas raster.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Extent {
+    bounds: [i32; 4],
+    encoded: u64,
+    flags: u64,
 }
 
 /// Bound retained storage before any wrapper, codec channel copy or RGBA plane
@@ -365,63 +272,34 @@ pub(crate) fn admit(
     // encoders, `GroupRecords::fill_scratch_bytes`).
     extra_scratch: u64,
 ) -> Result<(), String> {
-    let mut pixels = groups as u64; // native group placeholders are also stored
-    let (mut largest, mut encoded) = (masks.largest, masks.encoded);
-    for (index, layer) in layers.iter().enumerate() {
-        // An omitted record becomes nothing; a canvas raster (a retained
-        // pixel-less record, a carried fill) is the canvas, and its own
-        // channels are never decoded.
-        if omitted.get(index).copied().unwrap_or(false) {
-            continue;
-        }
-        if layer.is_empty() || canvas_rasters.get(index).copied().unwrap_or(false) {
-            pixels += canvas_pixels;
-            largest = largest.max(canvas_pixels);
-            continue;
-        }
-        let (w, h) = layer.dimensions()?;
-        let count = u64::from(w) * u64::from(h);
-        pixels += count;
-        largest = largest.max(count);
-        encoded = encoded.max(
-            layer
-                .channels
-                .iter()
-                .map(|c| c.bytes.len() as u64)
-                .max()
-                .unwrap_or(0),
-        );
-    }
-    if pixels > MAX_DRDC_TOTAL_LAYER_PIXELS {
-        return Err("PSD aggregate layer pixels exceed the 400 MP native limit".into());
-    }
-    // Source + conservative metadata wrapper/name/parser copies (8x the exact
-    // framed metadata) + all output planes + one channel's wrapper/codec copy
-    // and RGBA scratch (largest raster OR mask), plus retained raw masks.
-    // Report also decodes an independent saved composite: reserve three
-    // entire input-sized encoded copies and its RGBA, even though that stage
-    // does not overlap retained layer output in this code. The composite's
-    // borrowed row list (`psd_framing::rle_rows`, 16 bytes a row) is bounded
-    // twice over: a classic file has at most 56 channels * 30000 rows of it
-    // (27 MiB), inside the fixed 64 MiB beside the bounded
-    // record/name/container overhead, and a PSB's rows each cost 4 table
-    // bytes in the file, so the list is at most the source bytes times four,
-    // which the first term already charges. This envelope applies to admitted
-    // layered import, not the
-    // independent composite choice after layered admission itself refuses.
-    // Saturation makes arithmetic overflow a refusal, never a smaller forecast.
-    let peak = peak_forecast(PeakInputs {
+    let flag = |flags: &[bool], index: usize| u64::from(flags.get(index).copied().unwrap_or(false));
+    let extent = |(index, layer): (usize, &LayerPixels<'_>)| Extent {
+        bounds: layer.bounds,
+        encoded: layer
+            .channels
+            .iter()
+            .map(|c| c.bytes.len() as u64)
+            .max()
+            .unwrap_or(0),
+        flags: u64::from(layer.large)
+            | flag(omitted, index) << 1
+            | flag(canvas_rasters, index) << 2,
+    };
+    let extents: Vec<Extent> = layers.iter().enumerate().map(extent).collect();
+    let mut inputs = PeakInputs {
         source_bytes: source_bytes as u64,
         metadata_bytes: metadata_bytes as u64,
-        pixels,
+        pixels: groups as u64, // native group placeholders are also stored
         mask_pixels: masks.pixels,
-        largest,
-        encoded,
+        largest: masks.largest,
+        encoded: masks.encoded,
         canvas_pixels,
         sample_bytes,
         planes,
-    })
-    .saturating_add(extra_scratch);
+    };
+    let mut peak = 0;
+    refusable(|refusal| blood::raster_admit(&extents, &mut inputs, &mut peak, refusal))?;
+    let peak = peak.saturating_add(extra_scratch);
     let envelope = import_envelope_bytes();
     if peak > envelope {
         return Err(format!(
@@ -443,7 +321,8 @@ pub(crate) fn import_envelope_bytes() -> u64 {
 /// The measured inputs of one layered decode: the file's own byte count, the
 /// exact framed record metadata, retained layer/mask/group plane pixels, the
 /// largest single plane, the largest encoded channel and the canvas.
-pub(crate) struct PeakInputs {
+#[repr(C)]
+pub struct PeakInputs {
     pub source_bytes: u64,
     pub metadata_bytes: u64,
     pub pixels: u64,
@@ -463,16 +342,7 @@ pub(crate) struct PeakInputs {
 /// preflight so neither can drift from the other. Saturation makes arithmetic
 /// overflow a larger forecast, never a smaller one.
 pub(crate) fn peak_forecast(inputs: PeakInputs) -> u64 {
-    let sample = inputs.sample_bytes.max(1);
-    let planes = inputs.planes.max(1);
-    inputs
-        .source_bytes
-        .saturating_mul(4)
-        .saturating_add(inputs.metadata_bytes.saturating_mul(8))
-        .saturating_add(inputs.pixels.saturating_mul(planes).saturating_mul(sample))
-        .saturating_add(inputs.mask_pixels.saturating_mul(sample))
-        .saturating_add(inputs.largest.saturating_mul(planes).saturating_mul(sample))
-        .saturating_add(inputs.encoded.saturating_mul(2))
-        .saturating_add(inputs.canvas_pixels.saturating_mul(4))
-        .saturating_add(64 * 1024 * 1024)
+    let mut peak = 0;
+    blood::raster_peak(&[inputs], &mut peak);
+    peak
 }

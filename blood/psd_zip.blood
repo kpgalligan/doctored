@@ -1,0 +1,111 @@
+// What a PSD's ZIP planes need around the inflate and the deflate, which are a crate's: the header's check, and the per-row
+// prediction of compression word 3 undone and made, ported from `core/src/psd_zip.rs`, whose module doc has the forms. The
+// crate's calls, the refusals of its answers and the buffers are there.
+namespace doctored.psd_zip
+
+/// The two-byte zlib header the compression word is followed by: RFC 1950's
+/// deflate method (CM 8) and the check that the header word is a multiple of
+/// 31. `bytes` are the channel bytes AFTER the compression word.
+pub fn validate_zip_header(bytes: [u8]) fails { doctored.refusal.Refused } {
+    let valid = bytes.len() >= 2
+        && bytes[0] & 0x0F == 8
+        && doctored.tiff_directory.u16_of(true, bytes[0..2]) % 31 == 0
+    if !valid { fail doctored.refusal.Refused { why: "PSD ZIP channel has an invalid zlib header" } }
+}
+
+/// Undo the per-row delta of compression word 3 in place: within each row of
+/// `row_bytes`, every sample after the first is its stored difference plus the
+/// previous sample, wrapping. `sample_bytes` is 1 or 2 (big-endian), or 4 for
+/// Photoshop's 32-bit byte-plane form (module doc): the delta is undone per
+/// BYTE across the whole row, then the row's four byte planes are
+/// re-interleaved into big-endian f32 samples.
+fn undo_prediction(mut out: [u8], row_bytes: u64, sample_bytes: u64) fails { doctored.refusal.Refused } {
+    if row_bytes == 0 { return }
+    let rows = out.len() / row_bytes
+    if sample_bytes == 4 {
+        if row_bytes % 4 != 0 {
+            fail doctored.refusal.Refused { why: "PSD ZIP predicted plane has a row length that is not whole samples" }
+        }
+        let width = row_bytes / 4
+        let planes: Vec<u8> = Vec.filled(row_bytes, 0)
+        for r in 0..rows {
+            let row = r * row_bytes
+            let previous: u8 = 0
+            for i in 0..row_bytes {
+                previous = previous.wrapping_add(out[row + i])
+                planes[i] = previous
+            }
+            for x in 0..width {
+                for k in 0..4 { out[row + 4 * x + k] = planes[k * width + x] }
+            }
+        }
+        return
+    }
+    if sample_bytes == 2 {
+        if row_bytes % 2 != 0 {
+            fail doctored.refusal.Refused { why: "PSD ZIP predicted plane has an odd row length" }
+        }
+        for r in 0..rows {
+            let row = r * row_bytes
+            let previous: u16 = 0
+            for x in 0..row_bytes / 2 {
+                let at = row + 2 * x
+                previous = previous.wrapping_add(doctored.tiff_directory.u16_of(true, out[at..at + 2]))
+                out[at] = (previous >> 8).to_u8()
+                out[at + 1] = (previous & 0xFF).to_u8()
+            }
+        }
+        return
+    }
+    for r in 0..rows {
+        let row = r * row_bytes
+        let previous: u8 = 0
+        for i in 0..row_bytes {
+            previous = previous.wrapping_add(out[row + i])
+            out[row + i] = previous
+        }
+    }
+}
+
+/// The encode twin of `undo_prediction`'s 32-bit arm: rows of `width`
+/// big-endian f32 (`samples_be`, a whole number of rows) as Photoshop's
+/// byte-plane form — each row's four byte planes (every sample's first byte,
+/// then every second, third and fourth), every byte after the row's first
+/// replaced by its wrapping difference from the byte before it. The byte planes are the same in either file
+/// byte order. `out` is as long as `samples_be`.
+fn predict32(samples_be: [u8], width: u64, mut out: [u8]) {
+    let row_bytes = width * 4
+    if row_bytes == 0 { return }
+    for r in 0..samples_be.len() / row_bytes {
+        let row = r * row_bytes
+        let previous: u8 = 0
+        for k in 0..4 {
+            for x in 0..width {
+                let byte = samples_be[row + 4 * x + k]
+                out[row + k * width + x] = byte.wrapping_sub(previous)
+                previous = byte
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_zip.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_zip_header")
+pub fn export_header(bytes: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try validate_zip_header(bytes), refusal)
+}
+
+@export("drb_zip_undo_prediction")
+pub fn export_undo(mut out: [u8], row_bytes: u64, sample_bytes: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try undo_prediction(mut out, row_bytes, sample_bytes), refusal)
+}
+
+@export("drb_zip_predict32")
+pub fn export_predict32(samples_be: [u8], width: u64, mut out: [u8]) -> i32 {
+    predict32(samples_be, width, mut out)
+    1
+}

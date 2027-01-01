@@ -1,0 +1,709 @@
+// The ONE reader/writer for Photoshop's descriptor structure, ported from `core/src/psd_descriptor.rs`, whose module doc has
+// the grammar, the reader's discipline and the writer's rules. It is framing only: its callers own the meaning of every class
+// and key.
+//
+// A body is read into a `Descriptor`, a tree, and written from one. Ported code keeps the tree here (`read(body)?`, then
+// `d.long(key)?` and the rest). Rust code that still reads or writes one is handed it, and hands it back, as a `Told`: the tree
+// flat, in file order.
+namespace doctored.psd_descriptor
+
+/// One descriptor: its class id and its items in file order.
+pub struct Descriptor {
+    pub class: Vec<u8>
+    pub items: Vec<Entry>
+}
+
+/// One item under its key.
+pub struct Entry {
+    pub key: Vec<u8>
+    pub item: Item
+}
+
+/// One item value.
+pub enum Item {
+    Long(i32)
+    Double(f64)
+    Bool(bool)
+    Text(str)
+    Object(Descriptor)
+    Unit([u8; 4], f64)
+    Enum(Vec<u8>, Vec<u8>)
+    /// An `enum` whose enum id is a stringID even at four bytes (`deep`,
+    /// which has no four-char code): written with its length, never as a
+    /// charID. Written only; the reader returns every `enum` as
+    /// `Item.Enum`.
+    EnumStringId(Vec<u8>, Vec<u8>)
+    List(Vec<Item>)
+    /// A walked-and-skipped value (`tdta`, `alis`, `comp`, `type`, `GlbC`).
+    Other
+    /// An `obj ` reference, read only by `read_with_references` (module
+    /// doc).
+    Reference(Vec<RefItem>)
+}
+
+/// One item of an `obj ` reference (module doc).
+pub enum RefItem {
+    /// `Enmr`: the class id, the enum's type id and its value.
+    Enumerated { class: Vec<u8>, kind: Vec<u8>, value: Vec<u8> }
+    /// Any other form, walked and skipped.
+    Other
+}
+
+const SHORT: str = "body is shorter than its layout"
+const UNSUPPORTED: str = "descriptor uses an item type this importer does not read"
+const DEEP: str = "descriptor is nested too deeply"
+const VERSION: str = "descriptor version is not 16"
+const MAX_DEPTH: u64 = 16
+const MAX_COUNT: u32 = 4096
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// ------------------------------------------------------------ what is held --
+
+pub fn entry(key: [u8], move item: Item) -> Entry { Entry { key: key.to_vec(), item } }
+
+pub fn object(class: [u8], move items: Vec<Entry>) -> Item { .Object(Descriptor { class: class.to_vec(), items }) }
+
+/// The item as the value of one type, or `None`.
+pub fn Item.as_object(item: Item) -> Option<view Descriptor> from { item } {
+    match item {
+        .Object(value) => .Some(value),
+        _ => .None,
+    }
+}
+
+pub fn Item.as_list(item: Item) -> Option<[Item]> from { item } {
+    match item {
+        .List(values) => .Some(values),
+        _ => .None,
+    }
+}
+
+pub fn Item.as_text(item: Item) -> Option<view str> from { item } {
+    match item {
+        .Text(text) => .Some(text),
+        _ => .None,
+    }
+}
+
+/// An `enum`'s enum id.
+pub fn Item.as_enumeration(item: Item) -> Option<[u8]> from { item } {
+    match item {
+        .Enum(_, value) => .Some(value),
+        _ => .None,
+    }
+}
+
+/// The place of the first item under `key`.
+pub fn Descriptor.find(d: Descriptor, key: [u8]) -> Option<u64> {
+    for i in 0..d.items.len() {
+        if doctored.tiff_layers.same(d.items[i].key, key) { return .Some(i) }
+    }
+    .None
+}
+
+fn unexpected(key: [u8]) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "descriptor key ${doctored.refusal.signature(key)} has an unexpected type" }
+}
+
+/// `None` when absent; the unexpected-type reason when present with
+/// another type.
+pub fn Descriptor.long(d: Descriptor, key: [u8]) -> Option<i32> fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    match d.items[i].item {
+        .Long(value) => .Some(value),
+        _ => fail unexpected(key),
+    }
+}
+
+pub fn Descriptor.double(d: Descriptor, key: [u8]) -> Option<f64> fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    match d.items[i].item {
+        .Double(value) => .Some(value),
+        _ => fail unexpected(key),
+    }
+}
+
+pub fn Descriptor.bool(d: Descriptor, key: [u8]) -> Option<bool> fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    match d.items[i].item {
+        .Bool(value) => .Some(value),
+        _ => fail unexpected(key),
+    }
+}
+
+pub fn Descriptor.object(d: Descriptor, key: [u8]) -> Option<view Descriptor> from { d }
+    fails { doctored.refusal.Refused }
+{
+    let .Some(i) = d.find(key) else { return .None }
+    let found = d.items[i].item.as_object()
+    if found.is_none() { fail unexpected(key) }
+    found
+}
+
+/// A `UntF` value WITHOUT its unit tag: every caller knows which unit its
+/// key carries, and Photoshop writes the same key with `#Prc`, `#Pxl` or
+/// `#Ang` interchangeably across versions.
+pub fn Descriptor.unit(d: Descriptor, key: [u8]) -> Option<f64> fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    match d.items[i].item {
+        .Unit(_, value) => .Some(value),
+        _ => fail unexpected(key),
+    }
+}
+
+/// An `enum` value's ENUM id (its type id is the key's own vocabulary).
+pub fn Descriptor.enumeration(d: Descriptor, key: [u8]) -> Option<[u8]> from { d }
+    fails { doctored.refusal.Refused }
+{
+    let .Some(i) = d.find(key) else { return .None }
+    let found = d.items[i].item.as_enumeration()
+    if found.is_none() { fail unexpected(key) }
+    found
+}
+
+pub fn Descriptor.list(d: Descriptor, key: [u8]) -> Option<[Item]> from { d } fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    let found = d.items[i].item.as_list()
+    if found.is_none() { fail unexpected(key) }
+    found
+}
+
+// --------------------------------------------------------------- reading --
+
+/// Advances `at` by `count` bytes, which `bytes` must hold, and answers where they start. `at` is inside `bytes`, and a count is
+/// at most twice a u32, so the sum does not wrap.
+fn take(bytes: [u8], mut at: u64, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = at
+    if start + count > bytes.len() { fail refused(SHORT) }
+    at = start + count
+    start
+}
+
+fn read_four(bytes: [u8], mut at: u64) -> [u8; 4] fails { doctored.refusal.Refused } {
+    let start = take(bytes, mut at, 4)?
+    [bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]]
+}
+
+fn read_u32(bytes: [u8], mut at: u64) -> u32 fails { doctored.refusal.Refused } {
+    let start = take(bytes, mut at, 4)?
+    doctored.tiff_directory.u32_of(true, bytes[start..start + 4])
+}
+
+fn read_i32(bytes: [u8], mut at: u64) -> i32 fails { doctored.refusal.Refused } { read_u32(bytes, mut at)?.to_i32() }
+
+fn read_f64(bytes: [u8], mut at: u64) -> f64 fails { doctored.refusal.Refused } {
+    let start = take(bytes, mut at, 8)?
+    std.f64.from_bits(doctored.tiff_directory.u64_of(true, bytes[start..start + 8]))
+}
+
+/// Where a unicode string's units start and end, the trailing 0 among them.
+fn read_units(bytes: [u8], mut at: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let count = read_u32(bytes, mut at)?.to_u64()
+    let start = take(bytes, mut at, 2 * count)?
+    [start, at]
+}
+
+fn read_unicode(bytes: [u8], mut at: u64) -> str fails { doctored.refusal.Refused } {
+    let units = read_units(bytes, mut at)?
+    let end = units[1]
+    if end > units[0] && bytes[end - 2] == 0 && bytes[end - 1] == 0 { end -= 2 }
+    doctored.icc.utf16_lossy(bytes[units[0]..end])
+}
+
+/// Passes over an id.
+fn skip_id(bytes: [u8], mut at: u64) -> u64 fails { doctored.refusal.Refused } {
+    let len = read_u32(bytes, mut at)?.to_u64()
+    take(bytes, mut at, if len == 0 { 4 } else { len })?
+}
+
+fn read_id(bytes: [u8], mut at: u64) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let start = skip_id(bytes, mut at)?
+    bytes[start..at].to_vec()
+}
+
+fn read_count(bytes: [u8], mut at: u64) -> u32 fails { doctored.refusal.Refused } {
+    let count = read_u32(bytes, mut at)?
+    if count > MAX_COUNT { fail refused(UNSUPPORTED) }
+    count
+}
+
+/// `references` is whether an `obj ` reference reads (`read_with_references`) or
+/// declines the body.
+fn read_descriptor(bytes: [u8], mut at: u64, references: bool, depth: u64) -> Descriptor
+    fails { doctored.refusal.Refused }
+{
+    if depth > MAX_DEPTH { fail refused(DEEP) }
+    let _name = read_units(bytes, mut at)?
+    let class = read_id(bytes, mut at)?
+    let count = read_count(bytes, mut at)?
+    let items: Vec<Entry> = []
+    for _ in 0..count {
+        let key = read_id(bytes, mut at)?
+        let kind = read_four(bytes, mut at)?
+        let item = read_value(bytes, mut at, references, kind, depth)?
+        items.push(Entry { key, item })
+    }
+    Descriptor { class, items }
+}
+
+fn read_value(bytes: [u8], mut at: u64, references: bool, kind: [u8; 4], depth: u64) -> Item
+    fails { doctored.refusal.Refused }
+{
+    if kind == b"long" { return .Long(read_i32(bytes, mut at)?) }
+    if kind == b"doub" { return .Double(read_f64(bytes, mut at)?) }
+    if kind == b"bool" { return .Bool(bytes[take(bytes, mut at, 1)?] != 0) }
+    if kind == b"TEXT" { return .Text(read_unicode(bytes, mut at)?) }
+    if kind == b"Objc" || kind == b"GlbO" { return .Object(read_descriptor(bytes, mut at, references, depth + 1)?) }
+    if kind == b"UntF" {
+        let unit = read_four(bytes, mut at)?
+        return .Unit(unit, read_f64(bytes, mut at)?)
+    }
+    if kind == b"enum" {
+        let type_id = read_id(bytes, mut at)?
+        return .Enum(type_id, read_id(bytes, mut at)?)
+    }
+    if kind == b"VlLs" {
+        if depth >= MAX_DEPTH { fail refused(DEEP) }
+        let count = read_count(bytes, mut at)?
+        let values: Vec<Item> = []
+        for _ in 0..count {
+            let each = read_four(bytes, mut at)?
+            values.push(read_value(bytes, mut at, references, each, depth + 1)?)
+        }
+        return .List(values)
+    }
+    if kind == b"tdta" || kind == b"alis" {
+        let len = read_u32(bytes, mut at)?
+        let _ = take(bytes, mut at, len.to_u64())?
+        return .Other
+    }
+    if kind == b"comp" {
+        let _ = take(bytes, mut at, 8)?
+        return .Other
+    }
+    if kind == b"type" || kind == b"GlbC" {
+        let _ = read_units(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+        return .Other
+    }
+    if kind == b"obj " && references {
+        let count = read_count(bytes, mut at)?
+        let items: Vec<RefItem> = []
+        for _ in 0..count { items.push(read_reference_item(bytes, mut at)?) }
+        return .Reference(items)
+    }
+    fail refused(UNSUPPORTED)
+}
+
+/// One `obj ` item: its form, then the form's fields.
+fn read_reference_item(bytes: [u8], mut at: u64) -> RefItem fails { doctored.refusal.Refused } {
+    let form = read_four(bytes, mut at)?
+    if form == b"Enmr" {
+        let _ = read_units(bytes, mut at)?
+        let class = read_id(bytes, mut at)?
+        let kind = read_id(bytes, mut at)?
+        let value = read_id(bytes, mut at)?
+        return .Enumerated { class, kind, value }
+    }
+    if form == b"prop" {
+        let _ = read_units(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+    } else if form == b"Clss" {
+        let _ = read_units(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+    } else if form == b"rele" {
+        let _ = read_units(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+        let _ = read_i32(bytes, mut at)?
+    } else if form == b"Idnt" || form == b"indx" {
+        let _ = read_u32(bytes, mut at)?
+    } else if form == b"name" {
+        let _ = read_units(bytes, mut at)?
+        let _ = skip_id(bytes, mut at)?
+        let _ = read_units(bytes, mut at)?
+    } else {
+        fail refused(UNSUPPORTED)
+    }
+    .Other
+}
+
+/// The version and the structure at `at`, which goes on past them.
+fn read_at(body: [u8], mut at: u64, references: bool) -> Descriptor fails { doctored.refusal.Refused } {
+    if read_u32(body, mut at)? != 16 { fail refused(VERSION) }
+    read_descriptor(body, mut at, references, 0)?
+}
+
+/// `u32 version` (must be 16) then the structure; any tail is ignored. The refusal
+/// is the decline reason, read after "whose" in the import report.
+pub fn read(body: [u8]) -> Descriptor fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    read_at(body, mut at, false)?
+}
+
+/// `read` that also says how many bytes of `body` the version and the
+/// structure took — for a caller whose descriptors follow one another (an
+/// `.asl` style record's two, `asl`).
+pub fn read_prefix(body: [u8], mut used: u64) -> Descriptor fails { doctored.refusal.Refused } {
+    used = 0
+    read_at(body, mut used, false)?
+}
+
+/// `read` that also reads `obj ` references (module doc): an `.asl`
+/// style's `Styl`, whose Blend If entries name their channel by one.
+pub fn read_with_references(body: [u8]) -> Descriptor fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    read_at(body, mut at, true)?
+}
+
+// --------------------------------------------------------------- writing --
+
+/// `string_ids` are the four-byte ids written as STRING ids (an explicit
+/// length) rather than as char ids (length 0), `write_with_string_ids`.
+fn push_id(mut out: Vec<u8>, id: [u8], string_ids: [[u8; 4]]) {
+    let char_id = id.len() == 4 && !std.slice.any(string_ids, { s => doctored.tiff_layers.same(s, id) })
+    out.push_u32_be(if char_id { 0 } else { id.len().to_u32() })
+    out.push_bytes(id)
+}
+
+fn push_unicode(mut out: Vec<u8>, text: str) {
+    let counted = out.len()
+    out.push_u32_be(0)
+    for c in text.chars() {
+        if c < 0x1_0000 {
+            out.push_u16_be(c.to_u16())
+        } else {
+            out.push_u16_be((0xD800 + ((c - 0x1_0000) >> 10)).to_u16())
+            out.push_u16_be((0xDC00 + ((c - 0x1_0000) & 0x3FF)).to_u16())
+        }
+    }
+    let units = (out.len() - counted - 4) / 2
+    out.put_u32_be(counted, (units + 1).to_u32())
+    out.push_u16_be(0)
+}
+
+fn written(item: Item) -> bool { !(item is .Other) }
+
+fn push_count(mut out: Vec<u8>, count: u64) { out.push_u32_be(count.to_u32()) }
+
+fn write_descriptor(mut out: Vec<u8>, descriptor: Descriptor, ids: [[u8; 4]]) {
+    push_unicode(mut out, "")
+    push_id(mut out, descriptor.class, ids)
+    let count: u64 = 0
+    for entry in descriptor.items {
+        if written(entry.item) { count += 1 }
+    }
+    push_count(mut out, count)
+    for entry in descriptor.items {
+        if written(entry.item) {
+            push_id(mut out, entry.key, ids)
+            write_item(mut out, entry.item, ids)
+        }
+    }
+}
+
+fn write_item(mut out: Vec<u8>, item: Item, ids: [[u8; 4]]) {
+    match item {
+        .Long(value) => {
+            out.push_bytes(b"long")
+            out.push_u32_be(value.to_u32())
+        }
+        .Double(value) => {
+            out.push_bytes(b"doub")
+            out.push_u64_be(value.to_bits())
+        }
+        .Bool(value) => {
+            out.push_bytes(b"bool")
+            out.push(if value { 1 } else { 0 })
+        }
+        .Text(text) => {
+            out.push_bytes(b"TEXT")
+            push_unicode(mut out, text)
+        }
+        .Object(descriptor) => {
+            out.push_bytes(b"Objc")
+            write_descriptor(mut out, descriptor, ids)
+        }
+        .Unit(unit, value) => {
+            out.push_bytes(b"UntF")
+            out.push_bytes(unit)
+            out.push_u64_be(value.to_bits())
+        }
+        .Enum(type_id, enum_id) => {
+            out.push_bytes(b"enum")
+            push_id(mut out, type_id, ids)
+            push_id(mut out, enum_id, ids)
+        }
+        .EnumStringId(type_id, enum_id) => {
+            out.push_bytes(b"enum")
+            push_id(mut out, type_id, ids)
+            push_count(mut out, enum_id.len())
+            out.push_bytes(enum_id)
+        }
+        .List(values) => {
+            out.push_bytes(b"VlLs")
+            let count: u64 = 0
+            for value in values {
+                if written(value) { count += 1 }
+            }
+            push_count(mut out, count)
+            for value in values {
+                if written(value) { write_item(mut out, value, ids) }
+            }
+        }
+        .Reference(items) => {
+            out.push_bytes(b"obj ")
+            let count: u64 = 0
+            for named in items {
+                if !(named is .Other) { count += 1 }
+            }
+            push_count(mut out, count)
+            for named in items {
+                if named is .Enumerated { class, kind, value } {
+                    out.push_bytes(b"Enmr")
+                    push_unicode(mut out, "")
+                    push_id(mut out, class, ids)
+                    push_id(mut out, kind, ids)
+                    push_id(mut out, value, ids)
+                }
+            }
+        }
+        .Other => {}
+    }
+}
+
+/// Version 16 then the structure, name "" on every descriptor. Never fails.
+pub fn write(descriptor: Descriptor) -> Vec<u8> { write_with_string_ids(descriptor, []) }
+
+/// `write`, with each four-byte id in `string_ids` written as a STRING
+/// id (explicit length 4) wherever it appears as a class or key: Photoshop
+/// writes `list` and `Comp` that way in resource 1065 (`psd_comp_records`),
+/// where a char id would be a different id.
+pub fn write_with_string_ids(descriptor: Descriptor, string_ids: [[u8; 4]]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u32_be(16)
+    write_descriptor(mut out, descriptor, string_ids)
+    out
+}
+
+// ------------------------------------------------------- between languages --
+
+/// Trees flat, for the other language: their bytes (classes, keys, ids, units and texts, in UTF-8) one after another, and their
+/// numbers the same way. A descriptor is its class's length, its count and its items; an item its key's length and its value;
+/// a value its kind (`code`) and then its number, its lengths, or its count and what it counts. An f64 is its bits.
+/// `core/src/psd_descriptor.rs` has the same `Told`.
+pub struct Told {
+    pub bytes: Vec<u8>
+    pub words: Vec<u64>
+}
+
+pub fn Told.new() -> Told { Told { bytes: [], words: [] } }
+
+/// A list's place among the kinds of a value, which both languages number so.
+fn Item.code(item: Item) -> u64 {
+    match item {
+        .Long(_) => 0,
+        .Double(_) => 1,
+        .Bool(_) => 2,
+        .Text(_) => 3,
+        .Object(_) => 4,
+        .Unit(_, _) => 5,
+        .Enum(_, _) => 6,
+        .EnumStringId(_, _) => 7,
+        .List(_) => 8,
+        .Other => 9,
+        .Reference(_) => 10,
+    }
+}
+
+/// Bytes of a length the other side does not know.
+pub fn Told.piece(mut told: Told, bytes: [u8]) {
+    told.words.push(bytes.len())
+    told.bytes.push_bytes(bytes)
+}
+
+pub fn Told.text(mut told: Told, text: str) { told.piece(std.bytes.of_str(text)) }
+
+pub fn Told.flag(mut told: Told, value: bool) { told.words.push(if value { 1 } else { 0 }) }
+
+pub fn Told.number(mut told: Told, value: f64) { told.words.push(value.to_bits()) }
+
+/// Its bits, as a u32's.
+pub fn Told.long(mut told: Told, value: i32) { told.words.push(value.to_u32().to_u64()) }
+
+pub fn Told.descriptor(mut told: Told, d: Descriptor) {
+    told.piece(d.class)
+    told.entries(d.items)
+}
+
+pub fn Told.entries(mut told: Told, items: [Entry]) {
+    told.words.push(items.len())
+    for entry in items {
+        told.piece(entry.key)
+        told.item(entry.item)
+    }
+}
+
+fn Told.item(mut told: Told, item: Item) {
+    told.words.push(item.code())
+    match item {
+        .Long(value) => told.long(value),
+        .Double(value) => told.number(value),
+        .Bool(value) => told.flag(value),
+        .Text(text) => told.text(text),
+        .Object(d) => told.descriptor(d),
+        .Unit(unit, value) => {
+            told.bytes.push_bytes(unit)
+            told.number(value)
+        }
+        .Enum(type_id, enum_id) => {
+            told.piece(type_id)
+            told.piece(enum_id)
+        }
+        .EnumStringId(type_id, enum_id) => {
+            told.piece(type_id)
+            told.piece(enum_id)
+        }
+        .List(values) => {
+            told.words.push(values.len())
+            for value in values { told.item(value) }
+        }
+        .Other => {}
+        .Reference(items) => {
+            told.words.push(items.len())
+            for named in items {
+                told.flag(!(named is .Other))
+                if named is .Enumerated { class, kind, value } {
+                    told.piece(class)
+                    told.piece(kind)
+                    told.piece(value)
+                }
+            }
+        }
+    }
+}
+
+/// Hands the host what is told (`psd_descriptor::Told::taken`). The export answers what this answers.
+pub fn Told.handed(told: Told, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.pieces_handed(context, told.bytes, told.words)
+}
+
+/// How far what the other language told is read.
+@derive(Copy)
+pub struct Place {
+    word: u64
+    byte: u64
+}
+
+pub fn start() -> Place { Place { word: 0, byte: 0 } }
+
+pub fn hear_word(words: [u64], mut at: Place) -> u64 {
+    let word = words[at.word]
+    at.word += 1
+    word
+}
+
+pub fn hear_flag(words: [u64], mut at: Place) -> bool { hear_word(words, mut at) != 0 }
+
+pub fn hear_number(words: [u64], mut at: Place) -> f64 { std.f64.from_bits(hear_word(words, mut at)) }
+
+pub fn hear_long(words: [u64], mut at: Place) -> i32 { hear_word(words, mut at).to_u32().to_i32() }
+
+pub fn hear_piece(bytes: [u8], words: [u64], mut at: Place) -> Vec<u8> {
+    let start = at.byte
+    at.byte += hear_word(words, mut at)
+    bytes[start..at.byte].to_vec()
+}
+
+/// A text, which is UTF-8 in either language.
+pub fn hear_text(bytes: [u8], words: [u64], mut at: Place) -> str {
+    std.text.from_utf8_lossy(hear_piece(bytes, words, mut at))
+}
+
+pub fn hear_descriptor(bytes: [u8], words: [u64], mut at: Place) -> Descriptor {
+    let class = hear_piece(bytes, words, mut at)
+    Descriptor { class, items: hear_entries(bytes, words, mut at) }
+}
+
+pub fn hear_entries(bytes: [u8], words: [u64], mut at: Place) -> Vec<Entry> {
+    let items: Vec<Entry> = []
+    for _ in 0..hear_word(words, mut at) {
+        let key = hear_piece(bytes, words, mut at)
+        items.push(Entry { key, item: hear_item(bytes, words, mut at) })
+    }
+    items
+}
+
+fn hear_item(bytes: [u8], words: [u64], mut at: Place) -> Item {
+    match hear_word(words, mut at) {
+        0 => .Long(hear_long(words, mut at)),
+        1 => .Double(hear_number(words, mut at)),
+        2 => .Bool(hear_flag(words, mut at)),
+        3 => .Text(hear_text(bytes, words, mut at)),
+        4 => .Object(hear_descriptor(bytes, words, mut at)),
+        5 => {
+            let unit = at.byte
+            at.byte += 4
+            .Unit([bytes[unit], bytes[unit + 1], bytes[unit + 2], bytes[unit + 3]], hear_number(words, mut at))
+        }
+        6 => {
+            let type_id = hear_piece(bytes, words, mut at)
+            .Enum(type_id, hear_piece(bytes, words, mut at))
+        }
+        7 => {
+            let type_id = hear_piece(bytes, words, mut at)
+            .EnumStringId(type_id, hear_piece(bytes, words, mut at))
+        }
+        8 => {
+            let values: Vec<Item> = []
+            for _ in 0..hear_word(words, mut at) { values.push(hear_item(bytes, words, mut at)) }
+            .List(values)
+        }
+        9 => .Other,
+        _ => {
+            let items: Vec<RefItem> = []
+            for _ in 0..hear_word(words, mut at) { items.push(hear_reference_item(bytes, words, mut at)) }
+            .Reference(items)
+        }
+    }
+}
+
+fn hear_reference_item(bytes: [u8], words: [u64], mut at: Place) -> RefItem {
+    if !hear_flag(words, mut at) { return .Other }
+    let class = hear_piece(bytes, words, mut at)
+    let kind = hear_piece(bytes, words, mut at)
+    let value = hear_piece(bytes, words, mut at)
+    .Enumerated { class, kind, value }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_descriptor.rs`. 3 is a refusal; a trap answers 0.
+
+/// A descriptor told, freed before the host makes its own of it.
+fn told_of(move d: Descriptor) -> Told {
+    let told = Told.new()
+    told.descriptor(d)
+    told
+}
+
+@export("drb_descriptor_read")
+pub fn export_read(body: [u8], references: bool, mut used: u64, context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        used = 0
+        told_of(read_at(body, mut used, references)?).handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_descriptor_write")
+pub fn export_write(bytes: [u8], words: [u64], string_ids: [[u8; 4]], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let at = start()
+    let out = write_with_string_ids(hear_descriptor(bytes, words, mut at), string_ids)
+    doctored.refusal.bytes_handed(context, out)
+}

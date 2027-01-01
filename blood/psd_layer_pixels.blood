@@ -1,0 +1,344 @@
+// Full-rectangle PSD raster storage at 8 and 16 bits, and the framing of a plane at all three depths, ported from
+// `core/src/psd_layer_pixels.rs`, whose module doc has what is admitted and what the decode envelope is for. A channel's bytes, its
+// inflate and the decoded planes are there, with the process's working limit.
+namespace doctored.psd_layer_pixels
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// ----------------------------------------------------------- what is admitted --
+
+/// Photoshop's pixel-less record: the rectangle (top, left, exclusive bottom, exclusive right) is zero on BOTH sides
+/// (`right == left` and `bottom == top`), which is what an adjustment,
+/// fill or empty layer writes. Any other zero, negative or oversized side
+/// stays malformed and refuses through `dimensions`.
+pub fn is_empty(bounds: [i32; 4]) -> bool { bounds[3] == bounds[1] && bounds[2] == bounds[0] }
+
+/// The rectangle's width and height.
+pub fn dimensions(bounds: [i32; 4], large: bool) -> [u32; 2] fails { doctored.refusal.Refused } {
+    let w = bounds[3].to_i64() - bounds[1].to_i64()
+    let h = bounds[2].to_i64() - bounds[0].to_i64()
+    // The format's own side limit, the same for every compression: 30000
+    // in a classic file, 300000 in a PSB.
+    let side = doctored.psd_framing.side_limit(large).to_i64()
+    if w <= 0 || h <= 0 || w > side || h > side {
+        fail refused("PSD raster rectangle is empty, reversed or exceeds $side pixels per side")
+    }
+    if w * h > doctored.precision_image.MAX_PIXELS.to_i64() {
+        fail refused("PSD raster rectangle exceeds the 100 MP editing limit")
+    }
+    [w.to_u32(), h.to_u32()]
+}
+
+/// The rectangle of a record whose channels are `kinds`, in a file of colour mode `color`, as its width and height, both 0 for a
+/// pixel-less one.
+fn rectangle(bounds: [i32; 4], kinds: [i16], color: u32, large: bool) -> [u32; 2] fails { doctored.refusal.Refused } {
+    // A pixel-less record has no rectangle to admit; its channels must
+    // still frame exactly (a Raw plane is the bare compression word, an
+    // RLE one that word and an empty row table), so stray plane bytes
+    // still refuse.
+    let size: [u32; 2] = [0, 0]
+    if !is_empty(bounds) { size = dimensions(bounds, large)? }
+    // CMYK (#1 phase 3): all four ink planes.
+    let required: i16 = if color == 1 { 1 } else if color == 4 { 4 } else { 3 }
+    for kind in 0..required {
+        if !std.slice.any(kinds, { k => k == kind }) { fail refused("PSD raster is missing a required color channel") }
+    }
+    size
+}
+
+/// One channel of such a record framed, when it is a colour's or the transparency's.
+fn channel(bytes: [u8], kind: i16, color: u32, size: [u32; 2], sample_bytes: u64, large: bool)
+    fails { doctored.refusal.Refused }
+{
+    if kind < -1 { return } // framed, disclosed mask payload; no mask interpretation
+    if color == 1 && kind > 0 { fail refused("PSD grayscale raster has unexpected color channels") }
+    if color == 4 && kind > 3 { fail refused("PSD CMYK raster has unexpected color channels") }
+    validate_channel(bytes, size, sample_bytes, large)?
+}
+
+/// Shared exact Raw/PackBits/ZIP channel framing for raster and ordinary mask
+/// planes. The caller supplies the appropriate independent rectangle
+/// dimensions, the container's bytes per sample, which scale both a Raw
+/// plane's length and an RLE row's decoded width, and whether the container
+/// is a PSB, whose RLE row counts are u32.
+pub fn validate_channel(bytes: [u8], size: [u32; 2], sample_bytes: u64, large: bool)
+    fails { doctored.refusal.Refused }
+{
+    if bytes.len() < 2 { fail refused("PSD channel omits compression bytes") }
+    let row_bytes = size[0].to_u64() * sample_bytes
+    let rows = size[1].to_u64()
+    let plane = bytes[2..bytes.len()]
+    match doctored.tiff_directory.u16_of(true, bytes[0..2]) {
+        0 => {
+            if plane.len() != row_bytes * rows { fail refused("PSD raw layer channel length mismatch") }
+        }
+        1 => {
+            let next = doctored.psd_framing.rle_framed(plane, rows, large)?
+            for index in 0..rows {
+                let row = doctored.psd_framing.rle_row(plane, large, index, mut next)
+                doctored.psd_framing.validate_packbits(plane[row[0]..row[1]], row_bytes)?
+            }
+        }
+        // ZIP (2) and ZIP-with-prediction (3): Photoshop writes them for a
+        // 16-bit file's layer and mask planes, and other writers at 8 bits.
+        // Only the zlib header is framed here; the inflated length is checked
+        // by the one decoder (`psd_zip`), which allocates no more than this
+        // plane.
+        2 | 3 => doctored.psd_zip.validate_zip_header(plane)?,
+        _ => fail refused("PSD layer channel uses unsupported compression; only Raw, RLE and ZIP are supported"),
+    }
+}
+
+/// What one record asks of the decode: its rectangle, `flags` (1 from a PSB; 2 one Import Layers drops entirely
+/// (`GroupRecords::omitted`), which retains nothing at all; 4 a retained record that imports as a canvas-sized
+/// raster (`GroupRecords::canvas_raster`), charged as the canvas whatever
+/// its rectangle) and its largest channel's bytes.
+@repr(C) @derive(Copy)
+pub struct Extent {
+    pub bounds: [i32; 4]
+    pub encoded: u64
+    pub flags: u64
+}
+
+/// The measured inputs of one layered decode: the file's own byte count, the
+/// exact framed record metadata, retained layer/mask/group plane pixels, the
+/// largest single plane, the largest encoded channel and the canvas.
+@repr(C)
+pub struct PeakInputs {
+    pub source_bytes: u64
+    pub metadata_bytes: u64
+    pub pixels: u64
+    pub mask_pixels: u64
+    pub largest: u64
+    pub encoded: u64
+    pub canvas_pixels: u64
+    /// 1 for an 8-bit container, 2 for a 16-bit one: every retained plane and
+    /// decode copy is that many times larger.
+    pub sample_bytes: u64
+    /// The planes one decoded pixel holds: 4 for RGB or gray (RGBA), 5 for
+    /// CMYK (four inks and alpha, #1 phase 3).
+    pub planes: u64
+}
+
+/// Bound retained storage before any wrapper, codec channel copy or RGBA plane
+/// is allocated. Source bytes have already been read by the FFI; this is not an
+/// admission of that read or of unrelated documents retained by the host. It answers
+/// the peak the host holds to its envelope.
+///
+/// `inputs` comes with the groups as its `pixels` and the masks' largest plane and largest encoded channel.
+fn admit(layers: [Extent], mut inputs: PeakInputs) -> u64 fails { doctored.refusal.Refused } {
+    // `pixels` starts at the groups: native group placeholders are also stored
+    for layer in layers {
+        // An omitted record becomes nothing; a canvas raster (a retained
+        // pixel-less record, a carried fill) is the canvas, and its own
+        // channels are never decoded.
+        if layer.flags & 2 != 0 { continue }
+        let count = inputs.canvas_pixels
+        if !is_empty(layer.bounds) && layer.flags & 4 == 0 {
+            let size = dimensions(layer.bounds, layer.flags & 1 != 0)?
+            count = size[0].to_u64() * size[1].to_u64()
+            inputs.encoded = std.num.max(inputs.encoded, layer.encoded)
+        }
+        inputs.pixels += count
+        inputs.largest = std.num.max(inputs.largest, count)
+    }
+    if inputs.pixels > doctored.drdc_capacity.MAX_TOTAL_LAYER_PIXELS {
+        fail refused("PSD aggregate layer pixels exceed the 400 MP native limit")
+    }
+    // Source + conservative metadata wrapper/name/parser copies (8x the exact
+    // framed metadata) + all output planes + one channel's wrapper/codec copy
+    // and RGBA scratch (largest raster OR mask), plus retained raw masks.
+    // Report also decodes an independent saved composite: reserve three
+    // entire input-sized encoded copies and its RGBA, even though that stage
+    // does not overlap retained layer output in this code. The composite's
+    // borrowed row list (`psd_framing::rle_rows`, 16 bytes a row) is bounded
+    // twice over: a classic file has at most 56 channels * 30000 rows of it
+    // (27 MiB), inside the fixed 64 MiB beside the bounded
+    // record/name/container overhead, and a PSB's rows each cost 4 table
+    // bytes in the file, so the list is at most the source bytes times four,
+    // which the first term already charges. This envelope applies to admitted
+    // layered import, not the
+    // independent composite choice after layered admission itself refuses.
+    // Saturation makes arithmetic overflow a refusal, never a smaller forecast.
+    peak_forecast(inputs)
+}
+
+/// The ONE peak-memory forecast, shared by import admission and the export
+/// preflight so neither can drift from the other. Saturation makes arithmetic
+/// overflow a larger forecast, never a smaller one.
+pub fn peak_forecast(inputs: PeakInputs) -> u64 {
+    let sample = std.num.max(inputs.sample_bytes, 1)
+    let planes = std.num.max(inputs.planes, 1)
+    inputs.source_bytes
+        .saturating_mul(4)
+        .saturating_add(inputs.metadata_bytes.saturating_mul(8))
+        .saturating_add(inputs.pixels.saturating_mul(planes).saturating_mul(sample))
+        .saturating_add(inputs.mask_pixels.saturating_mul(sample))
+        .saturating_add(inputs.largest.saturating_mul(planes).saturating_mul(sample))
+        .saturating_add(inputs.encoded.saturating_mul(2))
+        .saturating_add(inputs.canvas_pixels.saturating_mul(4))
+        .saturating_add(64 * 1024 * 1024)
+}
+
+// ------------------------------------------------------------- the planes --
+
+/// An RLE plane's rows decoded, `plane` the bytes after the compression word and `out` its `rows` of `row_bytes`.
+fn unpack_rows(plane: [u8], rows: u64, row_bytes: u64, large: bool, mut out: [u8]) fails { doctored.refusal.Refused } {
+    let next = doctored.psd_framing.rle_framed(plane, rows, large)?
+    for index in 0..rows {
+        let row = doctored.psd_framing.rle_row(plane, large, index, mut next)
+        doctored.psd_framing.validate_packbits(plane[row[0]..row[1]], row_bytes)?
+        doctored.psd_framing.unpack_packbits(
+            plane[row[0]..row[1]],
+            mut out[index * row_bytes..(index + 1) * row_bytes],
+        )
+    }
+}
+
+/// Where a channel's samples go in a pixel whose transparency is its last component.
+fn component(kind: i16, last: u64) -> u64 { if kind == -1 { last } else { kind.to_u64() } }
+
+/// A plane's samples into straight RGBA8, without alpha multiplication or clipping. A gray file's channel 0 is all three colours.
+fn place8(plane: [u8], kind: i16, gray: bool, mut out: [[u8; 4]]) {
+    let at = component(kind, 3)
+    for i in 0..std.num.min(out.len(), plane.len()) {
+        let value = plane[i]
+        out[i][at] = value
+        if gray && at == 0 {
+            out[i][1] = value
+            out[i][2] = value
+        }
+    }
+}
+
+/// The 16-bit twin of `place8`: samples are big-endian pairs.
+fn place16(plane: [u8], kind: i16, mut out: [[u16; 4]]) {
+    let at = component(kind, 3)
+    for i in 0..std.num.min(out.len(), plane.len() / 2) { out[i][at] = sample(plane, i, 2) }
+}
+
+/// Sample `i` of a plane as a u16 code: an 8-bit sample is its code ×257.
+fn sample(plane: [u8], i: u64, sample_bytes: u64) -> u16 {
+    if sample_bytes == 2 { doctored.tiff_directory.u16_of(true, plane[2 * i..2 * i + 2]) } else { plane[i].to_u16() * 257 }
+}
+
+/// A gray raster's straight samples as RGBA16 with R = G = B (#1 phase
+/// 3a): channel 0 is the gray plane, `-1` the transparency.
+fn place_gray(plane: [u8], sample_bytes: u64, kind: i16, mut out: [[u16; 4]]) {
+    for i in 0..std.num.min(out.len(), plane.len() / sample_bytes) {
+        let value = sample(plane, i, sample_bytes)
+        if kind == 0 {
+            out[i] = [value, value, value, out[i][3]]
+        } else {
+            out[i][3] = value
+        }
+    }
+}
+
+/// A CMYK raster's straight CMYKA16 INK (#1 phase 3): a PSD stores each ink
+/// plane as `max − ink`, flipped here; channel `-1` is the transparency.
+fn place_ink(plane: [u8], sample_bytes: u64, kind: i16, mut out: [[u16; 5]]) {
+    let at = component(kind, 4)
+    for i in 0..std.num.min(out.len(), plane.len() / sample_bytes) {
+        let value = sample(plane, i, sample_bytes)
+        out[i][at] = if kind == -1 { value } else { 65535 - value }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_layer_pixels.rs`, each of its functions by name. `bounds` are four and `size` two. 3 is a refusal; a trap
+// answers 0.
+
+fn sides(bounds: [i32]) -> [i32; 4] { [bounds[0], bounds[1], bounds[2], bounds[3]] }
+
+@export("drb_raster_dimensions")
+pub fn export_dimensions(bounds: [i32], large: bool, mut size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = dimensions(sides(bounds), large)?
+        size[0] = made[0]
+        size[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_raster_rectangle")
+pub fn export_rectangle(bounds: [i32], kinds: [i16], color: u32, large: bool, mut size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let made = rectangle(sides(bounds), kinds, color, large)?
+        size[0] = made[0]
+        size[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_raster_channel")
+pub fn export_channel(
+    bytes: [u8],
+    kind: i16,
+    color: u32,
+    size: [u32],
+    sample_bytes: u64,
+    large: bool,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try channel(bytes, kind, color, [size[0], size[1]], sample_bytes, large), refusal)
+}
+
+@export("drb_raster_admit")
+pub fn export_admit(layers: [Extent], mut inputs: PeakInputs, mut peak: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        peak = admit(layers, mut inputs)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `inputs` is one record.
+@export("drb_raster_peak")
+pub fn export_peak(inputs: [PeakInputs], mut peak: u64) -> i32 {
+    peak = peak_forecast(inputs[0])
+    1
+}
+
+/// `out` is `rows` rows of `row_bytes`.
+@export("drb_plane_unpack_rows")
+pub fn export_unpack_rows(plane: [u8], rows: u64, row_bytes: u64, large: bool, mut out: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try unpack_rows(plane, rows, row_bytes, large, mut out), refusal)
+}
+
+@export("drb_plane_place8")
+pub fn export_place8(plane: [u8], kind: i16, gray: bool, mut out: [[u8; 4]]) -> i32 {
+    place8(plane, kind, gray, mut out)
+    1
+}
+
+@export("drb_plane_place16")
+pub fn export_place16(plane: [u8], kind: i16, mut out: [[u16; 4]]) -> i32 {
+    place16(plane, kind, mut out)
+    1
+}
+
+@export("drb_plane_place_gray")
+pub fn export_place_gray(plane: [u8], sample_bytes: u64, kind: i16, mut out: [[u16; 4]]) -> i32 {
+    place_gray(plane, sample_bytes, kind, mut out)
+    1
+}
+
+@export("drb_plane_place_ink")
+pub fn export_place_ink(plane: [u8], sample_bytes: u64, kind: i16, mut out: [[u16; 5]]) -> i32 {
+    place_ink(plane, sample_bytes, kind, mut out)
+    1
+}

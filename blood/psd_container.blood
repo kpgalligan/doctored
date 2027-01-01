@@ -1,0 +1,739 @@
+// Bounded layered-container framing, and the stored composite's planes as pixels, ported from `core/src/psd_container.rs`, whose
+// module doc has what each container holds, which files each choice admits and where the records are. Everything is a place in the
+// file, which the host has in memory. The documents, the profiles and the ZIP composite's inflate are there.
+namespace doctored.psd_container
+
+/// What a container's header says, `kind` at its `LayeredContainer` code. `core/src/psd_container.rs` has the same record, and
+/// `merged_alpha` as 0 or 1.
+@repr(C) @derive(Copy)
+pub struct Head {
+    pub kind: u32
+    pub width: u32
+    pub height: u32
+    pub depth: u32
+    pub color: u32
+    pub channels: u32
+    pub merged_alpha: u32
+}
+
+/// A container read: its header, and where in the file each section starts and ends. Those of a layered TIFF are nowhere for a
+/// PSD or a PSB, and the other way about.
+@repr(C)
+pub struct Container {
+    pub layer_section: [u64; 2]
+    pub resources: [u64; 2]
+    pub composite: [u64; 2]
+    /// The colour-mode data section, verbatim (a Duotone file's duotone
+    /// specification, `duotone_ado`); empty for a TIFF.
+    pub color_mode_data: [u64; 2]
+    /// A layered TIFF's layer-information body (the `Layr`/`Lr16` block), its IFD ICC tag when `has_icc`, and
+    /// its whole tagged-block list.
+    pub tiff_info: [u64; 2]
+    pub tiff_icc: [u64; 2]
+    pub tiff_blocks: [u64; 2]
+    pub head: Head
+    pub has_icc: u32
+}
+
+pub fn Head.container(h: Head) -> doctored.psd_framing.LayeredContainer {
+    doctored.psd_framing.LayeredContainer.from_code(h.kind)
+}
+
+pub fn Head.large(h: Head) -> bool { h.container().large() }
+
+pub fn Head.pixels(h: Head) -> u64 { h.width.to_u64() * h.height.to_u64() }
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// --------------------------------------------------------------- the file --
+
+fn u16_at(bytes: [u8], offset: u64) -> u16 fails { doctored.refusal.Refused } {
+    if offset + 2 > bytes.len() { fail refused("truncated PSD header") }
+    doctored.tiff_directory.u16_of(true, bytes[offset..offset + 2])
+}
+
+fn u32_at(bytes: [u8], offset: u64) -> u32 fails { doctored.refusal.Refused } {
+    if offset + 4 > bytes.len() { fail refused("truncated PSD section") }
+    doctored.tiff_directory.u32_of(true, bytes[offset..offset + 4])
+}
+
+/// One length-prefixed section: a u32 length, or a u64 one when `wide`. It answers where its body starts and ends, and `cursor`
+/// goes on to its end.
+fn section_of(bytes: [u8], mut cursor: u64, wide: bool) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let len: u64 = 0
+    if wide {
+        if cursor + 8 > bytes.len() { fail refused("truncated PSD section") }
+        len = doctored.tiff_directory.u64_of(true, bytes[cursor..cursor + 8])
+        cursor += 8
+        if len > std.u64.MAX - cursor { fail refused("PSD section overflow") }
+    } else {
+        len = u32_at(bytes, cursor)?.to_u64()
+        cursor += 4
+    }
+    let start = cursor
+    let end = start + len
+    if end > bytes.len() { fail refused("truncated PSD section") }
+    cursor = end
+    [start, end]
+}
+
+fn section(bytes: [u8], mut cursor: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    section_of(bytes, mut cursor, false)?
+}
+
+/// Whether the four bytes at `at`, which `bytes` holds, are `code`.
+fn is_code(bytes: [u8], at: u64, code: [u8; 4]) -> bool { doctored.tiff_layers.same(bytes[at..at + 4], code) }
+
+/// The tagged-block walk from `cursor` (signature, key, length, body, then
+/// the next multiple of four): the body of the first block keyed `key`.
+fn walk_tail(bytes: [u8], from: u64, key: [u8; 4], large: bool) -> Option<[u64; 2]> {
+    let cursor = from
+    while cursor + 12 <= bytes.len() {
+        if !is_code(bytes, cursor, b"8BIM") && !(large && is_code(bytes, cursor, b"8B64")) { return .None }
+        let start = cursor + 8
+        let wide = large && doctored.psd_framing.long_length(bytes[cursor + 4..cursor + 8])
+        let .Ok(body) = try section_of(bytes, mut start, wide) else { return .None }
+        if is_code(bytes, cursor + 4, key) { return .Some(body) }
+        cursor = start + doctored.tiff_layers.padding(body[1] - body[0])
+    }
+    .None
+}
+
+/// One image resource: its id, its Pascal name's bytes and its body.
+@derive(Copy)
+pub struct ResourceEntry {
+    pub id: u16
+    pub name: [u64; 2]
+    pub body: [u64; 2]
+}
+
+/// The resource at `cursor`, which goes on past it. With `named` its name must lie in the run on its own.
+fn resource_entry(resources: [u8], mut cursor: u64, named: bool) -> ResourceEntry fails { doctored.refusal.Refused } {
+    if cursor + 4 > resources.len() || !is_code(resources, cursor, b"8BIM") {
+        fail refused("invalid PSD image resource signature")
+    }
+    let id = u16_at(resources, cursor + 4)?
+    cursor += 6
+    if cursor >= resources.len() { fail refused("truncated PSD resource name") }
+    let name_len = resources[cursor].to_u64()
+    let name = [cursor + 1, cursor + 1 + name_len]
+    if named && name[1] > resources.len() { fail refused("truncated PSD resource name") }
+    cursor += (name_len + 2) / 2 * 2
+    let body = section(resources, mut cursor)?
+    if (body[1] - body[0]) % 2 != 0 { cursor += 1 }
+    if cursor > resources.len() { fail refused("truncated PSD resource padding") }
+    ResourceEntry { id, name, body }
+}
+
+/// Every image resource of an 8BIM run as its id, its Pascal name's bytes and its body,
+/// in file order — the walk `resource_in` makes, for the resources whose
+/// NAME is data (a saved path's, `psd_paths`).
+pub fn resource_entries(resources: [u8]) -> Vec<ResourceEntry> fails { doctored.refusal.Refused } {
+    let cursor: u64 = 0
+    let out: Vec<ResourceEntry> = []
+    while cursor < resources.len() { out.push(resource_entry(resources, mut cursor, true)?) }
+    out
+}
+
+/// Image resource `wanted`'s body in an 8BIM run (a PSD's resource section,
+/// a TIFF's tag 34377): `None` when absent, a refusal for a malformed run or a
+/// duplicate. `Container::resource` and `tiff_spot` both walk through it.
+pub fn resource_in(resources: [u8], wanted: u16) -> Option<[u64; 2]> fails { doctored.refusal.Refused } {
+    let cursor: u64 = 0
+    let found: Option<[u64; 2]> = .None
+    while cursor < resources.len() {
+        let entry = resource_entry(resources, mut cursor, false)?
+        if entry.id == wanted {
+            if found.is_some() { fail refused("duplicate PSD image resource $wanted") }
+            found = .Some(entry.body)
+        }
+    }
+    found
+}
+
+/// The container of a file's bytes.
+pub fn read(bytes: [u8]) -> Container fails { doctored.refusal.Refused } {
+    if bytes.len() >= 2 {
+        let order = bytes[0..2]
+        if doctored.tiff_layers.same(order, b"MM") || doctored.tiff_layers.same(order, b"II") {
+            return read_tiff(bytes)?
+        }
+    }
+    if bytes.len() < 4 || !is_code(bytes, 0, b"8BPS") { fail refused("not a PSD file") }
+    let version = u16_at(bytes, 4)?
+    if !(version is 1 | 2) { fail refused("unknown PSD version; only PSD (1) and PSB (2) are read") }
+    let kind: doctored.psd_framing.LayeredContainer = if version == 1 { .Psd } else { .Psb }
+    if bytes.len() < 12 || !doctored.tiff_layers.same(bytes[6..12], [0, 0, 0, 0, 0, 0]) {
+        fail refused("invalid PSD reserved header bytes")
+    }
+    let channels = u16_at(bytes, 12)?
+    let height = u32_at(bytes, 14)?
+    let width = u32_at(bytes, 18)?
+    if width == 0 || height == 0 || width.to_u64() * height.to_u64() > doctored.precision_image.MAX_PIXELS {
+        fail refused("PSD canvas exceeds the 100 MP editing limit or is empty")
+    }
+    if channels == 0 || channels.to_u64() > doctored.psd_framing.MAX_PSD_CHANNELS {
+        fail refused("invalid PSD channel count")
+    }
+    let cursor: u64 = 26
+    let color_mode_data = section(bytes, mut cursor)?
+    let resources = section(bytes, mut cursor)?
+    let layer_section = section_of(bytes, mut cursor, kind.large())?
+    let head = Head {
+        kind: if version == 1 { 0 } else { 1 },
+        width,
+        height,
+        depth: u16_at(bytes, 22)?.to_u32(),
+        color: u16_at(bytes, 24)?.to_u32(),
+        channels: channels.to_u32(),
+        merged_alpha: 0,
+    }
+    if declares_merged_alpha(bytes[layer_section[0]..layer_section[1]], head) { head.merged_alpha = 1 }
+    Container {
+        layer_section,
+        resources,
+        composite: [cursor, bytes.len()],
+        color_mode_data,
+        tiff_info: [0, 0],
+        tiff_icc: [0, 0],
+        tiff_blocks: [0, 0],
+        head,
+        has_icc: 0,
+    }
+}
+
+/// A range of a TIFF as its start and its end, or `None` outside the file.
+fn held(range: [u64; 2], size: u64) -> Option<[u64; 2]> {
+    if range[0] > size || range[1] > size - range[0] { return .None }
+    .Some([range[0], range[0] + range[1]])
+}
+
+/// A TIFF whose tag 37724 holds a Photoshop layer block, as the same
+/// container a PSD is. Only what `tiff_layers.scan` admits arrives
+/// here — a classic big-endian unsigned RGB, CMYK, gray or Lab TIFF at 8
+/// or 16 bits, or a big-endian 32-bit float RGB one (a little-endian one,
+/// RGB at any of the three depths or CMYK, gray or Lab at 8 or 16, arrives
+/// as `tiff_layers_order::big_endian_form`'s big-endian form) — and the
+/// colour mode is the one it located (3, 4, 1 or 9). The channel count
+/// is that model's colour planes plus the block's own merged-alpha
+/// declaration: a TIFF block carries no saved channels.
+fn read_tiff(bytes: [u8]) -> Container fails { doctored.refusal.Refused } {
+    let why = "this TIFF has no readable Photoshop layer block"
+    let scanned = doctored.tiff_layers.scan({ offset, length => doctored.source.held_span(bytes, offset, length) })
+    let located = doctored.refusal.given(scanned, why)?
+    let tiff_info = doctored.refusal.given(held(located.info, bytes.len()), why)?
+    let tiff_blocks = doctored.refusal.given(held(located.blocks, bytes.len()), why)?
+    let resources: [u64; 2] = [0, 0]
+    if located.has & 1 != 0 { resources = doctored.refusal.given(held(located.resources, bytes.len()), why)? }
+    let tiff_icc: [u64; 2] = [0, 0]
+    let has_icc = located.has & 2 != 0
+    if has_icc { tiff_icc = doctored.refusal.given(held(located.icc, bytes.len()), why)? }
+    if located.little != 0 { fail refused(why) }
+    if located.width == 0 || located.height == 0
+        || located.width.to_u64() * located.height.to_u64() > doctored.precision_image.MAX_PIXELS
+    {
+        fail refused("TIFF canvas exceeds the 100 MP editing limit or is empty")
+    }
+    let head = Head {
+        kind: 2,
+        width: located.width,
+        height: located.height,
+        depth: located.depth,
+        color: located.color,
+        channels: if located.color is 4 | 1 { located.color } else { 3 },
+        merged_alpha: 0,
+    }
+    let signed = negative_count(bytes[tiff_info[0]..tiff_info[1]])
+    let blocks = bytes[tiff_blocks[0]..tiff_blocks[1]]
+    if signed || (head.depth == 32 && walk_tail(blocks, 0, b"Mt32", false).is_some()) {
+        head.merged_alpha = 1
+        head.channels += 1
+    }
+    Container {
+        layer_section: [0, 0],
+        resources,
+        composite: [0, 0],
+        color_mode_data: [0, 0],
+        tiff_info,
+        tiff_icc,
+        tiff_blocks,
+        head,
+        has_icc: if has_icc { 1 } else { 0 },
+    }
+}
+
+/// Whether a layer-information body's record count is negative.
+fn negative_count(info: [u8]) -> bool { info.len() >= 2 && info[0] >= 0x80 }
+
+/// The sign alone describes merged transparency; no layer record is
+/// parsed. Additional channels otherwise remain saved alpha channels.
+/// The count lives wherever the records do — the ordinary section at
+/// 8 bits, the `Lr16` tail at 16, a TIFF's block — and a file whose
+/// records cannot be located at all simply has no merged alpha to declare.
+/// A 32-bit file may instead declare it the way Photoshop 26.10.0 writes
+/// its own: a POSITIVE count and an empty `Mt32` tail block,
+/// whose presence alone is the declaration (Adobe's "Saving Merged
+/// Transparency" keys). Read at depth 32 only, so 8- and 16-bit files
+/// answer exactly as before.
+fn declares_merged_alpha(layer_section: [u8], head: Head) -> bool {
+    let large = head.large()
+    if (try layer_info(layer_section, head.depth, large)) is .Ok(info) {
+        if negative_count(layer_section[info[0]..info[1]]) { return true }
+    }
+    head.depth == 32 && tail_block(layer_section, b"Mt32", large).is_some()
+}
+
+/// The body `GroupRecords::read` consumes — the record count, the records
+/// themselves and their channel data — wherever this file keeps it in its layer and mask section.
+///
+/// Photoshop writes 8-bit records into the ordinary layer-information
+/// sub-section, but a 16-bit file's section is EMPTY and its records live
+/// in an `Lr16` tagged block in the tail of the layer-and-mask section,
+/// after the global layer mask. The tail walk is Adobe's: signature,
+/// four-byte key, length, body, then advance to the next multiple of
+/// four. In a PSB the section length is a u64, the signature may be
+/// `8B64`, and a `LONG_LENGTH_KEYS` block's length is a u64 (`Lr16` is one
+/// of them). In a classic file `8B64`, or in either a bad
+/// signature/truncation, refuses the LAYERED choice only; the stored
+/// composite is unaffected. A TIFF's block IS this body, and is not read here.
+pub fn layer_info(layer_section: [u8], depth: u32, large: bool) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let cursor: u64 = 0
+    // This sub-section used to be framed by the record walk's own cursor,
+    // whose sentence for an overrunning length this keeps byte-for-byte.
+    let .Ok(info) = try section_of(layer_section, mut cursor, large) else {
+        fail refused("truncated PSD layer record")
+    }
+    if info[1] > info[0] || !(depth is 16 | 32) { return info }
+    // Photoshop's own high-depth form: `Lr16` at 16 bits, `Lr32` at 32.
+    let wanted: [u8; 4] = if depth == 32 { b"Lr32" } else { b"Lr16" }
+    // The global layer mask section, then the tagged blocks.
+    if cursor + 4 > layer_section.len() { return [0, 0] }
+    let _ = section(layer_section, mut cursor)?
+    while cursor + 12 <= layer_section.len() {
+        if is_code(layer_section, cursor, b"8B64") {
+            if !large {
+                fail refused("PSD 64-bit tagged layer blocks (8B64) are unsupported by the layer decoder")
+            }
+        } else if !is_code(layer_section, cursor, b"8BIM") {
+            fail refused("invalid PSD tagged layer block signature")
+        }
+        let start = cursor + 8
+        let wide = large && doctored.psd_framing.long_length(layer_section[cursor + 4..cursor + 8])
+        let .Ok(body) = try section_of(layer_section, mut start, wide) else {
+            fail refused("truncated PSD tagged layer block")
+        }
+        if is_code(layer_section, cursor + 4, wanted) { return body }
+        // Photoshop pads every tail block to a MULTIPLE OF 4 (its own
+        // `Lr16` body of 9413 bytes is followed by the next block at
+        // +9416), not to an even count.
+        cursor = start + doctored.tiff_layers.padding(body[1] - body[0])
+    }
+    [0, 0]
+}
+
+/// The FIRST document-level tail block keyed `key` — the walk
+/// `layer_info` runs for `Lr16`, generalised: the
+/// tagged blocks after the global layer mask in a PSD or PSB (a layered TIFF's tag-37724 list is `walk_tail`'s
+/// as it is). `None` when absent or when the walk
+/// cannot frame a block (a pattern reference then declines by name).
+pub fn tail_block(layer_section: [u8], key: [u8; 4], large: bool) -> Option<[u64; 2]> {
+    let cursor: u64 = 0
+    if (try section_of(layer_section, mut cursor, large)).is_err() { return .None }
+    if cursor + 4 > layer_section.len() { return .None }
+    if (try section(layer_section, mut cursor)).is_err() { return .None }
+    walk_tail(layer_section, cursor, key, large)
+}
+
+// ------------------------------------------------------- what is admitted --
+
+/// The sentence every PSD/PSB open and the compatibility report give for colour mode 7.
+const MULTICHANNEL_REFUSAL: str = "Multichannel files are not supported"
+
+/// `support_refusal`'s sentence for colour mode 8 (#1 Duotone phase 1b).
+const DUOTONE_ONLY: str = "a Duotone file opens only as a Duotone document"
+
+/// `support_refusal`'s sentence for colour mode 2 (#1 Indexed Color PSD).
+const INDEXED_ONLY: str = "an Indexed Color file opens only as an Indexed Color document"
+
+pub fn support(h: Head) fails { doctored.refusal.Refused } {
+    // Multichannel (#1, `designs/multichannel-mode.md`) is refused by name
+    // at every depth and size, before any other check: it is not built.
+    if h.color == 7 { fail refused(MULTICHANNEL_REFUSAL) }
+    let side = h.container().max_side()
+    if h.width > side || h.height > side {
+        if h.container() == .Psd {
+            fail refused("PSD canvas exceeds the classic format's 30000-pixel dimension limit")
+        }
+        fail side_refusal(h)
+    }
+    // A Lab file (#1 Lab phase 3a) is `psd_import_lab::lab_admission`'s:
+    // the RGB and gray opens, and every composite here, refuse it.
+    if h.color == 9 && h.depth is 8 | 16 { fail refused("a Lab Color file opens only as a Lab Color document") }
+    // A Duotone file (#1 Duotone phase 1b) opens through
+    // `Container::duotone_gray`: the RGB opens and every composite
+    // here refuse it.
+    if h.color == 8 && h.depth is 8 | 16 { fail refused(DUOTONE_ONLY) }
+    // An Indexed Color file (#1) opens through `indexed_psd`: the RGB
+    // opens and every composite here refuse it.
+    if h.color == 2 { fail refused(INDEXED_ONLY) }
+    if !(h.depth is 8 | 16 | 32) || !(h.color is 1 | 3) {
+        fail refused("${h.depth}-bit ${color_name(h.color)} PSD cannot be imported without an explicit color/depth conversion; only 8- and 16-bit RGB and grayscale and 32-bit RGB and grayscale are supported")
+    }
+    if h.channels.to_u64() < h.base() { fail refused("PSD has too few color channels") }
+}
+
+fn side_refusal(h: Head) -> doctored.refusal.Refused {
+    let side = h.container().max_side()
+    doctored.refusal.Refused { why: "${h.container().name()} canvas exceeds the format's $side-pixel dimension limit" }
+}
+
+/// The color planes of an RGB or gray file.
+fn Head.base(h: Head) -> u64 { if h.color == 3 { 3 } else { 1 } }
+
+/// Whether an RGB or gray composite has a merged alpha past them.
+fn Head.alpha(h: Head) -> bool { h.merged_alpha != 0 && h.channels.to_u64() > h.base() }
+
+pub fn color_name(color: u32) -> str {
+    match color {
+        0 => "Bitmap",
+        1 => "Grayscale",
+        2 => "Indexed",
+        3 => "RGB",
+        4 => "CMYK",
+        7 => "Multichannel",
+        8 => "Duotone",
+        9 => "Lab",
+        _ => "Unknown",
+    }
+}
+
+/// The LAYERED choice's admission of a CMYK file (#1 phase 3), and with `composite` its saved composite's: the
+/// container's side limit, colour mode 4, 8 or 16 bits and the four ink
+/// channels. A layered CMYK TIFF is admitted (its records are the
+/// layers); only its stored composite is the ordinary TIFF open's.
+pub fn cmyk_admission(h: Head, composite: bool) fails { doctored.refusal.Refused } {
+    let side = h.container().max_side()
+    if h.width > side || h.height > side { fail side_refusal(h) }
+    if h.color != 4 { fail refused("a ${color_name(h.color)} PSD is not CMYK") }
+    if !(h.depth is 8 | 16) {
+        let read = if composite { "composites" } else { "files" }
+        fail refused("${h.depth}-bit CMYK PSD cannot be opened; only 8- and 16-bit CMYK $read are read")
+    }
+    if h.channels < 4 { fail refused("CMYK PSD has too few ink channels") }
+}
+
+// ---------------------------------------------------------- the resources --
+
+/// Resource 1005's print resolution, both axes.
+fn resolution(body: [u8]) -> [f32; 2] fails { doctored.refusal.Refused } {
+    if body.len() != 16 { fail refused("invalid PSD resolution resource") }
+    // ResolutionInfo stores 16.16 pixels/inch independently of the UI
+    // unit selectors that follow each value (Adobe's resource 1005).
+    let x = u32_at(body, 0)?.to_f32() / 65536.0f32
+    let y = u32_at(body, 8)?.to_f32() / 65536.0f32
+    if x < 1.0f32 || x > 30000.0f32 || y < 1.0f32 || y > 30000.0f32 {
+        fail refused("PSD resolution is outside the supported 1–30000 PPI range")
+    }
+    [doctored.metadata.sane_ppi(x), doctored.metadata.sane_ppi(y)]
+}
+
+/// One of the document's shared light direction's two numbers, from image resource 1037
+/// (global angle) or 1049 (global altitude), each a big-endian i32; a shorter body is none.
+fn light(body: [u8]) -> Option<f32> {
+    if body.len() < 4 { return .None }
+    .Some(doctored.tiff_directory.u32_of(true, body[0..4]).to_i32().to_f32())
+}
+
+/// The file's colour samplers: image resource 1073 decoded by
+/// `psd_samplers`, with its report sentences. Never a refusal of its
+/// own — only the resource walk's, which every other resource
+/// read shares. Photoshop also writes the OBSOLETE resource 1038; a file
+/// carrying it WITHOUT 1073 gets one observation, and it is never read.
+fn color_samplers(resources: [u8], width: u32, height: u32) -> doctored.psd_samplers.SamplerImport
+    fails { doctored.refusal.Refused }
+{
+    if resource_in(resources, 1073)? is .Some(body) {
+        return doctored.psd_samplers.decode(resources[body[0]..body[1]], width, height)
+    }
+    doctored.psd_samplers.without(resource_in(resources, 1038)?.is_some())
+}
+
+// ---------------------------------------------------- the stored composite --
+
+/// The stored composite's compression word, its Raw length or its RLE rows checked, saved channels' rows too.
+fn composite_form(composite: [u8], h: Head, sample_bytes: u64) -> u16 fails { doctored.refusal.Refused } {
+    let word = u16_at(composite, 0)?
+    match word {
+        0 => {
+            // At most 56 channels of 100 million pixels of 4 bytes.
+            if composite.len() != 2 + h.pixels() * h.channels.to_u64() * sample_bytes {
+                fail refused("PSD raw composite length mismatch")
+            }
+        }
+        1 => {
+            let rows = h.channels.to_u64() * h.height.to_u64()
+            let _ = doctored.psd_framing.rle_framed(composite[2..composite.len()], rows, h.large())?
+        }
+        // ONE zlib stream of `channels * height` rows, which the host inflates
+        // the kept planes' rows of (`psd_zip::unpack_zip_rows`).
+        2 | 3 => {}
+        _ => fail refused("PSD stored composite uses unsupported compression"),
+    }
+    word
+}
+
+/// The kept planes of a Raw or an RLE composite `composite_form` has checked, plane-major: as many as `out` holds of
+/// `row_bytes` rows. Saved channels past them are framed and never decoded.
+fn composite_rows(composite: [u8], h: Head, row_bytes: u64, mut out: [u8]) fails { doctored.refusal.Refused } {
+    let plane = composite[2..composite.len()]
+    if u16_at(composite, 0)? == 0 {
+        let _ = std.slice.copy_bytes(mut out, plane[0..out.len()])
+        return
+    }
+    let rows = h.channels.to_u64() * h.height.to_u64()
+    let next = doctored.psd_framing.rle_framed(plane, rows, h.large())?
+    let kept = out.len() / row_bytes
+    for index in 0..rows {
+        let row = doctored.psd_framing.rle_row(plane, h.large(), index, mut next)
+        doctored.psd_framing.validate_packbits(plane[row[0]..row[1]], row_bytes)?
+        if index < kept {
+            doctored.psd_framing.unpack_packbits(
+                plane[row[0]..row[1]],
+                mut out[index * row_bytes..(index + 1) * row_bytes],
+            )
+        }
+    }
+}
+
+/// The kept planes of an 8-bit RGB or gray composite as straight RGBA. Merged transparency colors are white-matted,
+/// unlike straight layer samples. Their reconstruction belongs here, never in the shared codec.
+fn composite8(planes: [u8], h: Head, mut image: [[u8; 4]]) {
+    let pixels = image.len()
+    let kept = h.base() + (if h.alpha() { 1 } else { 0 })
+    for index in 0..pixels {
+        let pixel: [u8; 4] = [0, 0, 0, 255]
+        if h.color == 3 {
+            for component in 0..kept { pixel[component] = planes[component * pixels + index] }
+        } else {
+            let gray = planes[index]
+            pixel = [gray, gray, gray, if h.alpha() { planes[pixels + index] } else { 255 }]
+        }
+        if h.alpha() {
+            // GIMP 3.2.6 psd-export.c/create_merged_image writes colors blended
+            // against white; psd-load.c/add_merged_image removes that matte:
+            // https://github.com/GNOME/gimp/tree/GIMP_3_2_6/plug-ins/file-psd
+            // In byte codes the inverse is (stored + alpha - 255) * 255 / alpha.
+            // Use exact widened arithmetic, nearest rounding (ties upward),
+            // and saturation. Alpha0 has no recoverable color; canonicalize it.
+            // Low-alpha source color was already quantized by the PSD writer
+            // and cannot be recovered exactly. Raw layers/masks never enter
+            // this branch, and every opaque sample remains byte-identical.
+            for c in 0..3 { pixel[c] = unmatted(pixel[c].to_i64(), pixel[3].to_i64(), 255).to_u8() }
+        }
+        image[index] = pixel
+    }
+}
+
+/// A code blended against white under `a`, of `max`, without the white.
+fn unmatted(color: i64, a: i64, max: i64) -> i64 {
+    if a == 0 { return 0 }
+    if a == max { return color }
+    let numerator = (color + a - max) * max
+    std.num.min((std.num.max(numerator, 0) + a / 2) / a, max)
+}
+
+/// The 16-bit twin of `composite8`: the same planes' big-endian samples as straight RGBA16;
+/// nothing else changes, including the reconstruction from white.
+/// A gray file's one plane fills R = G = B and its merged alpha is channel 1
+/// (#1 phase 3a), as the byte composite reads it.
+fn composite16(planes: [u8], h: Head, mut image: [[u16; 4]]) {
+    let pixels = image.len()
+    for index in 0..pixels {
+        let pixel: [u16; 4] = [0, 0, 0, 65535]
+        for component in 0..h.base() { pixel[component] = code16(planes, component * pixels + index) }
+        // A gray file's plane 0 is R = G = B, and its alpha is plane 1.
+        if h.base() == 1 { pixel = [pixel[0], pixel[0], pixel[0], pixel[3]] }
+        if h.alpha() {
+            pixel[3] = code16(planes, h.base() * pixels + index)
+            for c in 0..3 { pixel[c] = unmatted(pixel[c].to_i64(), pixel[3].to_i64(), 65535).to_u16() }
+        }
+        image[index] = pixel
+    }
+}
+
+/// Big-endian sample `i`.
+fn code16(planes: [u8], i: u64) -> u16 { doctored.tiff_directory.u16_of(true, planes[2 * i..2 * i + 2]) }
+
+/// A CMYK composite's four
+/// ink planes as straight CMYKA16 INK (PSD stores `max − ink`; flipped here,
+/// an 8-bit code ×257, alpha opaque). Merged alpha is not read. This is the one
+/// place a CMYK saved composite is decoded (a CMYK layer's planes are
+/// `psd_layer_pixels`').
+fn cmyk_composite(planes: [u8], bytes: u64, mut out: [[u16; 5]]) {
+    let pixels = out.len()
+    for index in 0..pixels {
+        let pixel: [u16; 5] = [0, 0, 0, 0, 65535]
+        for component in 0..4 {
+            let i = component * pixels + index
+            pixel[component] = if bytes == 2 { 65535 - code16(planes, i) } else { (255 - planes[i].to_u16()) * 257 }
+        }
+        out[index] = pixel
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_container.rs`, each of its functions by name. A `head` and an `out` of a record are one of them, a `span` a
+// start and an end. 3 is a refusal; a trap answers 0.
+
+fn put(mut span: [u64], held: [u64; 2]) {
+    span[0] = held[0]
+    span[1] = held[1]
+}
+
+@export("drb_container_read")
+pub fn export_read(bytes: [u8], mut out: [Container], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out[0] = read(bytes)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_container_layer_info")
+pub fn export_layer_info(layer_section: [u8], depth: u32, large: bool, mut span: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        put(mut span, layer_info(layer_section, depth, large)?)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `blocks` is a TIFF's tagged-block list, and for the other two kinds the layer and mask section. `key` is four bytes.
+@export("drb_container_tail_block")
+pub fn export_tail_block(blocks: [u8], kind: u32, key: [u8], mut span: [u64], mut found: bool) -> i32 {
+    let wanted: [u8; 4] = [key[0], key[1], key[2], key[3]]
+    let form = doctored.psd_framing.LayeredContainer.from_code(kind)
+    let held = if form == .Tiff { walk_tail(blocks, 0, wanted, false) } else { tail_block(blocks, wanted, form.large()) }
+    found = held.is_some()
+    if held is .Some(body) { put(mut span, body) }
+    1
+}
+
+/// Each resource as five counts: its id, and where its name and its body start and end.
+@export("drb_container_resource_entries")
+pub fn export_resource_entries(resources: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let counts: Vec<u64> = []
+        for entry in resource_entries(resources)? {
+            counts.push(entry.id.to_u64())
+            for end in entry.name { counts.push(end) }
+            for end in entry.body { counts.push(end) }
+        }
+        doctored.refusal.pieces_handed(context, [], counts)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_container_resource")
+pub fn export_resource(resources: [u8], wanted: u16, mut span: [u64], mut found: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let held = resource_in(resources, wanted)?
+        found = held.is_some()
+        if held is .Some(body) { put(mut span, body) }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_container_support")
+pub fn export_support(head: [Head], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try support(head[0]), refusal)
+}
+
+@export("drb_container_cmyk_admission")
+pub fn export_cmyk_admission(head: [Head], composite: bool, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try cmyk_admission(head[0], composite), refusal)
+}
+
+@export("drb_container_color_name")
+pub fn export_color_name(color: u32, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, color_name(color))
+}
+
+@export("drb_container_resolution")
+pub fn export_resolution(body: [u8], mut out: [f32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = resolution(body)?
+        out[0] = made[0]
+        out[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_container_light")
+pub fn export_light(body: [u8], mut out: f32, mut found: bool) -> i32 {
+    let held = light(body)
+    found = held.is_some()
+    if held is .Some(number) { out = number }
+    1
+}
+
+/// `side` is the canvas's width and height, `contexts` `psd_samplers`'.
+@export("drb_container_samplers")
+pub fn export_samplers(resources: [u8], side: [u32], contexts: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        color_samplers(resources, side[0], side[1])?.handed(contexts)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_composite_form")
+pub fn export_composite_form(composite: [u8], head: [Head], sample_bytes: u64, mut word: u16, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        word = composite_form(composite, head[0], sample_bytes)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_composite_rows")
+pub fn export_composite_rows(composite: [u8], head: [Head], row_bytes: u64, mut out: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try composite_rows(composite, head[0], row_bytes, mut out), refusal)
+}
+
+@export("drb_composite_pixels8")
+pub fn export_composite8(planes: [u8], head: [Head], mut image: [[u8; 4]]) -> i32 {
+    composite8(planes, head[0], mut image)
+    1
+}
+
+@export("drb_composite_pixels16")
+pub fn export_composite16(planes: [u8], head: [Head], mut image: [[u16; 4]]) -> i32 {
+    composite16(planes, head[0], mut image)
+    1
+}
+
+/// `bytes` is a sample's, 1 or 2.
+@export("drb_composite_inks")
+pub fn export_cmyk_composite(planes: [u8], bytes: u64, mut out: [[u16; 5]]) -> i32 {
+    cmyk_composite(planes, bytes, mut out)
+    1
+}

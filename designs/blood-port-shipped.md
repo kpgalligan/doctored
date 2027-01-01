@@ -239,3 +239,14 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Tested: `core/tests/blood_psd_layers.rs` in `suite_blood_4`: every PSD, PSB and layered TIFF fixture, files of every mode, channel id,
     compression, divider order and UTF-16 unit, cut at every length, each length and count at its edges, and about 450,000 spoilt. The
     reports and opens of 246 fixtures and 72,000 spoilings of them are the same as the commit before. No difference is excused.
+
+- 4.10, the PSD containers: `psd_descriptor`, `psd_comp_records` whole, over the blend ids of `psd_blend_ids`; `psd_container`, `psd_zip`,
+  `psd_layer_pixels`, `psd_raster_masks`, `psd_samplers`, `psd_locks`, `psd_feature_markers`, `psd_framing`'s limits. The counts stay.
+  - Still Rust: inflate, deflate, planes' memory, profiles, layers. In both languages until their readers move: the descriptor tree, the
+    blend ids, `MAX_PSD_CHANNELS`.
+  - Tested: `core/tests/blood_psd_{descriptors,containers,planes}.rs` in `suite_blood_4`: every cut, each length, count and cap at its
+    edges, 2 million spoilings. 250 whole files and 72,000 spoilings report, open and save as the commit before; 17 native saves of
+    layer comps differ in layer ids alone, a counter's. No difference is excused.
+  - Peak memory: as Rust's at 24 megapixels. A style library (`.asl`) crafted to be all items takes twice Rust's while its tree crosses,
+    which 4.12 removes. No charge covers it: an `.asl` has a 64 MiB cap and no plan. A PSD's charge, 8 times its metadata, comes after its
+    descriptors are read and was under the Rust tree's 8 to 12 times already.

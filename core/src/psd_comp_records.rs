@@ -53,12 +53,12 @@
 //! fill among them) is an `Err` reason the caller states as one loss
 //! sentence and imports no setting of that record from.
 //!
-//! The `shmd` block's framing is Blood's both ways (`blood/psd_comp_records.blood`); the descriptors, and so the chain, are
-//! read and written here, over `psd_descriptor`.
+//! Both directions are `blood/psd_comp_records.blood`'s. A chain's styles come back as descriptors, which the caller's codec decodes here.
 
 use crate::blend::BlendMode;
 use crate::blood;
-use crate::psd_descriptor::{self, Descriptor, Item};
+use crate::blood_host::{refusable, Lists};
+use crate::psd_descriptor::{listed, Descriptor, Hear, Item, Told};
 
 /// `capturedInfo`'s bits.
 pub(crate) const CAPTURES_VISIBILITY: i32 = 1;
@@ -67,7 +67,7 @@ pub(crate) const CAPTURES_APPEARANCE: i32 = 4;
 
 /// One comp of resource 1065.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct FileComp {
+pub struct FileComp {
     pub name: String,
     pub comment: String,
     pub id: i32,
@@ -76,7 +76,7 @@ pub(crate) struct FileComp {
 
 /// One entry of a record's `layerSettings` as the writer writes it: every
 /// key the entry sets.
-pub(crate) struct Setting {
+pub struct Setting {
     /// The compIDs it applies to.
     pub comps: Vec<i32>,
     pub enabled: bool,
@@ -91,7 +91,7 @@ pub(crate) struct Setting {
 
 /// The state after one `layerSettings` entry ([`chain`]).
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct ChainState<S> {
+pub struct ChainState<S> {
     pub comps: Vec<i32>,
     pub visible: bool,
     pub offset: (f64, f64),
@@ -108,90 +108,44 @@ pub(crate) struct ChainState<S> {
 
 /// Resource 1065's comps, in file order.
 pub(crate) fn read_comps(body: &[u8]) -> Result<Vec<FileComp>, String> {
-    let descriptor = psd_descriptor::read(body)?;
-    let list = descriptor
-        .list(b"list")?
-        .ok_or("layer comp list has no list")?;
-    list.iter()
-        .map(|item| {
-            let Item::Object(comp) = item else {
-                return Err("layer comp list holds a non-object".to_string());
-            };
-            let name = match comp.items.iter().find(|(key, _)| key == b"Nm  ") {
-                Some((_, Item::Text(name))) => name.clone(),
-                _ => return Err("layer comp has no name".to_string()),
-            };
-            let comment = comp
-                .items
-                .iter()
-                .find_map(|(key, item)| match item {
-                    Item::Text(text) if key == b"comment" => Some(text.clone()),
-                    _ => None,
-                })
-                .unwrap_or_default();
-            Ok(FileComp {
-                name,
-                comment,
-                id: comp.long(b"compID")?.ok_or("layer comp has no compID")?,
-                captured: comp
-                    .long(b"capturedInfo")?
-                    .ok_or("layer comp has no capturedInfo")?,
-            })
+    let lists = listed(|context, refusal| blood::comps_read(body, context, refusal))?;
+    let mut hear = Hear::new(&lists);
+    let count = hear.word();
+    Ok((0..count)
+        .map(|_| FileComp {
+            name: hear.text(),
+            comment: hear.text(),
+            id: hear.long(),
+            captured: hear.long(),
         })
-        .collect()
+        .collect())
 }
 
 /// Resource 1065's body for `comps`, in Photoshop's key order (module doc).
 pub(crate) fn write_comps(comps: &[FileComp]) -> Vec<u8> {
-    let list = comps
-        .iter()
-        .map(|comp| {
-            let mut items = vec![(b"Nm  ".to_vec(), Item::Text(comp.name.clone()))];
-            if !comp.comment.is_empty() {
-                items.push((b"comment".to_vec(), Item::Text(comp.comment.clone())));
-            }
-            items.push((b"compID".to_vec(), Item::Long(comp.id)));
-            items.push((b"capturedInfo".to_vec(), Item::Long(comp.captured)));
-            Item::Object(Descriptor {
-                class: b"Comp".to_vec(),
-                items,
-            })
-        })
-        .collect();
-    psd_descriptor::write_with_string_ids(
-        &Descriptor {
-            class: b"CompList".to_vec(),
-            items: vec![(b"list".to_vec(), Item::List(list))],
-        },
-        &[*b"list", *b"Comp"],
-    )
+    let mut told = Told::default();
+    told.words.push(comps.len() as u64);
+    for comp in comps {
+        told.piece(comp.name.as_bytes());
+        told.piece(comp.comment.as_bytes());
+        told.long(comp.id);
+        told.long(comp.captured);
+    }
+    Lists::bytes(|context| blood::comps_write(&told.bytes, &told.words, context))
 }
 
 /// The `cmls` item's data of a record's `shmd` body, or `None` when the body
 /// holds no `cmls` item.
 pub(crate) fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
     let (mut span, mut found) = ([0; 2], false);
-    match blood::comp_cmls(shmd, &mut span, &mut found) {
-        3 => Err("layer metadata is shorter than its layout".into()),
-        4 => Err("layer metadata item has no 8BIM signature".into()),
-        _ => Ok(found.then(|| &shmd[span[0]..span[1]])),
-    }
+    refusable(|refusal| blood::comp_cmls(shmd, &mut span, &mut found, refusal))?;
+    Ok(found.then(|| &shmd[span[0]..span[1]]))
 }
 
 /// Whether a record's `shmd` body carries `cmls` settings that do not
 /// decode: what the import report counts.
 pub(crate) fn settings_unreadable(shmd: &[u8]) -> bool {
     chain(shmd, |_, _| ()).is_err()
-}
-
-/// A point's `Hrzn`/`Vrtc` doubles.
-fn point(d: &Descriptor, key: &[u8]) -> Result<Option<(f64, f64)>, String> {
-    let Some(object) = d.object(key)? else {
-        return Ok(None);
-    };
-    let h = object.double(b"Hrzn")?.unwrap_or(0.0);
-    let v = object.double(b"Vrtc")?.unwrap_or(0.0);
-    Ok(Some((h, v)))
 }
 
 /// The `cmls` settings of a record's `shmd` body read as the CHAIN (module
@@ -203,163 +157,79 @@ pub(crate) fn chain<S>(
     shmd: &[u8],
     mut style: impl FnMut(Option<&Descriptor>, f64) -> S,
 ) -> Result<Option<Vec<ChainState<S>>>, String> {
-    let Some(data) = cmls(shmd)? else {
+    let lists = listed(|context, refusal| blood::comp_chain(shmd, context, refusal))?;
+    let mut hear = Hear::new(&lists);
+    if !hear.flag() {
         return Ok(None);
-    };
-    let descriptor = psd_descriptor::read(data)?;
-    let list = descriptor
-        .list(b"layerSettings")?
-        .ok_or("layer comp settings have no layerSettings")?;
-    let mut visible = true;
-    let mut offset = (0.0, 0.0);
-    let (mut opacity, mut fill) = (100.0, 100.0);
-    let mut blend = BlendMode::Normal;
-    let mut effects: Option<&Descriptor> = None;
-    let mut unread = false;
-    let mut out = Vec::with_capacity(list.len());
-    for item in list {
-        let Item::Object(setting) = item else {
-            return Err("layer comp setting is not an object".to_string());
-        };
-        let comps = setting
-            .list(b"compList")?
-            .ok_or("layer comp setting has no compList")?
-            .iter()
-            .map(|id| match id {
-                Item::Long(id) => Ok(*id),
-                _ => Err("layer comp setting names a non-integer comp".to_string()),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(enabled) = setting.bool(b"enab")? {
-            visible = enabled;
-        }
-        if let Some(at) = point(setting, b"FXRefPoint")? {
-            offset = at;
-        }
-        if let Some(options) = setting.object(b"blendOptions")? {
-            // A percentage that is no number is no setting: kept, it would
-            // be an opacity the native comp table cannot hold.
-            for (key, slot) in [(&b"Opct"[..], &mut opacity), (b"fillOpacity", &mut fill)] {
-                if let Some(value) = options.unit(key)? {
-                    if !value.is_finite() {
-                        return Err("layer comp setting has a non-finite opacity".to_string());
-                    }
-                    *slot = value;
-                }
-            }
-            if let Some(mode) = crate::psd_layer_effects_fx::blend_mode(options, b"Md  ")? {
-                blend = mode;
-            }
-            unread |= options
-                .items
-                .iter()
-                .any(|(key, _)| !matches!(key.as_slice(), b"Opct" | b"fillOpacity" | b"Md  "));
-        }
-        if let Some(lefx) = setting.object(b"Lefx")? {
-            effects = Some(lefx);
-        }
-        unread |= setting.items.iter().any(|(key, _)| {
-            !matches!(
-                key.as_slice(),
-                b"compList" | b"enab" | b"FXRefPoint" | b"blendOptions" | b"Lefx" | b"vectorMask"
-            )
-        });
-        out.push(ChainState {
-            comps,
-            visible,
-            offset,
-            opacity,
-            fill,
-            blend,
-            style: style(effects, fill),
-            unread,
-        });
     }
-    Ok(Some(out))
-}
-
-/// A point object of `Hrzn`/`Vrtc` doubles.
-fn point_item((h, v): (f64, f64)) -> Item {
-    Item::Object(Descriptor {
-        class: b"null".to_vec(),
-        items: vec![
-            (b"Hrzn".to_vec(), Item::Double(h)),
-            (b"Vrtc".to_vec(), Item::Double(v)),
-        ],
-    })
+    let mut named = 0;
+    let states: Vec<(usize, ChainState<()>)> = (0..hear.word())
+        .map(|_| {
+            let count = hear.word();
+            let comps = (0..count).map(|_| hear.long()).collect();
+            let visible = hear.flag();
+            let offset = (hear.number(), hear.number());
+            let (opacity, fill) = (hear.number(), hear.number());
+            let blend = BlendMode::from_c(hear.word() as i32).unwrap_or(BlendMode::Normal);
+            named = hear.word();
+            let state = ChainState {
+                comps,
+                visible,
+                offset,
+                opacity,
+                fill,
+                blend,
+                style: (),
+                unread: hear.flag(),
+            };
+            (named, state)
+        })
+        .collect();
+    let styles: Vec<Descriptor> = (0..named).map(|_| hear.descriptor()).collect();
+    let styled = |(of, state): (usize, ChainState<()>)| ChainState {
+        style: style(of.checked_sub(1).map(|i| &styles[i]), state.fill),
+        comps: state.comps,
+        visible: state.visible,
+        offset: state.offset,
+        opacity: state.opacity,
+        fill: state.fill,
+        blend: state.blend,
+        unread: state.unread,
+    };
+    Ok(Some(states.into_iter().map(styled).collect()))
 }
 
 /// A `shmd` body holding one `cmls` item: record `layer` (its `lyid`),
 /// `origin` its `origFXRefPoint`, and `settings` in order (module doc).
 pub(crate) fn write_shmd(layer: i32, origin: (f64, f64), settings: Vec<Setting>) -> Vec<u8> {
-    let list = settings
-        .into_iter()
-        .map(|setting| {
-            let mut items = vec![(b"enab".to_vec(), Item::Bool(setting.enabled))];
-            if let Some((opacity, fill, mode)) = setting.blend {
-                items.push((
-                    b"blendOptions".to_vec(),
-                    Item::Object(Descriptor {
-                        class: b"null".to_vec(),
-                        items: vec![
-                            (b"Opct".to_vec(), Item::Unit(*b"#Prc", opacity)),
-                            (b"fillOpacity".to_vec(), Item::Unit(*b"#Prc", fill)),
-                            (
-                                b"Md  ".to_vec(),
-                                crate::psd_layer_effects_fx::comp_blend_item(mode),
-                            ),
-                        ],
-                    }),
-                ));
-            }
-            if let Some(effects) = setting.effects {
-                let items_of = if effects.is_empty() {
-                    vec![
-                        (b"Scl ".to_vec(), Item::Unit(*b"#Prc", 100.0)),
-                        (b"masterFXSwitch".to_vec(), Item::Bool(false)),
-                    ]
-                } else {
-                    effects
-                };
-                items.push((
-                    b"Lefx".to_vec(),
-                    Item::Object(Descriptor {
-                        class: b"null".to_vec(),
-                        items: items_of,
-                    }),
-                ));
-            }
-            if let Some(offset) = setting.offset {
-                items.push((b"FXRefPoint".to_vec(), point_item(offset)));
-            }
-            items.push((
-                b"compList".to_vec(),
-                Item::List(setting.comps.iter().map(|id| Item::Long(*id)).collect()),
-            ));
-            Item::Object(Descriptor {
-                class: b"null".to_vec(),
-                items,
-            })
-        })
-        .collect();
-    let data = psd_descriptor::write(&Descriptor {
-        class: b"null".to_vec(),
-        items: vec![
-            (b"origFXRefPoint".to_vec(), point_item(origin)),
-            (b"LyrI".to_vec(), Item::Long(layer)),
-            (b"layerSettings".to_vec(), Item::List(list)),
-        ],
-    });
-    framed(&data)
-}
-
-/// The `shmd` body whose one item is `cmls`, its data `data` padded to a multiple of four.
-pub(crate) fn framed(data: &[u8]) -> Vec<u8> {
-    let mut length = 0;
-    blood::comp_framed(data.len(), &mut length);
-    let mut out = vec![0; length];
-    blood::comp_frame(data, &mut out);
-    out
+    let mut told = Told::default();
+    told.long(layer);
+    told.number(origin.0);
+    told.number(origin.1);
+    told.words.push(settings.len() as u64);
+    for setting in settings {
+        told.words.push(setting.comps.len() as u64);
+        for id in setting.comps {
+            told.long(id);
+        }
+        told.flag(setting.enabled);
+        told.flag(setting.offset.is_some());
+        if let Some((h, v)) = setting.offset {
+            told.number(h);
+            told.number(v);
+        }
+        told.flag(setting.blend.is_some());
+        if let Some((opacity, fill, mode)) = setting.blend {
+            told.number(opacity);
+            told.number(fill);
+            told.words.push(mode.to_c() as u64);
+        }
+        told.flag(setting.effects.is_some());
+        if let Some(effects) = setting.effects {
+            told.entries(&effects);
+        }
+    }
+    Lists::bytes(|context| blood::comp_shmd_write(&told.bytes, &told.words, context))
 }
 
 /// `read_comps` then `write_comps`: the codec-identity seam a black-box test

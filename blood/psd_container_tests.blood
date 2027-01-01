@@ -1,0 +1,17 @@
+namespace doctored.psd_container
+
+test "a code comes off the white it was blended against, rounded to the nearest" {
+    assert unmatted(255, 128, 255) == 255
+    assert unmatted(127, 128, 255) == 0
+    assert unmatted(128, 128, 255) == 2
+    assert unmatted(9, 0, 255) == 0
+    assert unmatted(9, 255, 255) == 9
+}
+
+test "a section of 64 bits overflows or is short" {
+    let bytes: [u8; 9] = [255, 255, 255, 255, 255, 255, 255, 255, 1]
+    let at: u64 = 0
+    assert (try section_of(bytes, mut at, true)).is_err()
+    at = 0
+    assert (try section_of([0, 0, 0, 1, 7], mut at, false)) is .Ok(held) && held == [4, 5]
+}

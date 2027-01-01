@@ -176,7 +176,7 @@ fn same_cmls(body: &[u8]) -> bool {
 }
 
 #[test]
-fn a_records_comp_item_is_found_and_framed_the_same() {
+fn a_records_comp_item_is_found_the_same() {
     let mut random = Random(3703);
     let mut found = 0;
     for _ in 0..1500 {
@@ -202,10 +202,6 @@ fn a_records_comp_item_is_found_and_framed_the_same() {
             let got = same_cmls(&shmd(count, &items));
             assert_eq!(got, before < 4096 && count as usize > before);
         }
-    }
-    for len in 0..300 {
-        let data = bytes(&mut random, len);
-        assert_eq!(live::framed(&data), comps::framed(data.clone()));
     }
 }
 

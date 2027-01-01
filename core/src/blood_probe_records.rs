@@ -29,10 +29,6 @@ pub fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
     comps::cmls(shmd)
 }
 
-pub fn framed(data: &[u8]) -> Vec<u8> {
-    comps::framed(data)
-}
-
 /// A decoded path: its shape, whether it starts from all pixels, whether a word is unknown, and its words.
 pub type Path = (PathShape, bool, bool, Vec<i16>);
 

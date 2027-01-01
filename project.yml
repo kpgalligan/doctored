@@ -57,6 +57,12 @@ targets:
         # cargo-build both targets and lipo them, then widen this.
         ARCHS: arm64
         SWIFT_VERSION: "5.0"
+        # Every configuration compiles in batches of files, not as one whole module. As one
+        # module the app needs 9.6 GB in one compiler process, past the publish runner's 7 GB;
+        # in batches the largest takes 1.4 GB and three jobs finish in 126 s, not 172 s. A
+        # generic function is then specialized only for callers in its own file, so a generic
+        # loop over pixels names its types with @_specialize (`PlaneAlgebra.combine`).
+        SWIFT_COMPILATION_MODE: singlefile
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_OBJC_BRIDGING_HEADER: app/Bridging/Doctored-Bridging-Header.h
         LIBRARY_SEARCH_PATHS:

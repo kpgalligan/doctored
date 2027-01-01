@@ -10,8 +10,8 @@ pub const MAX_META_LEN: u32 = 16 * 1024 * 1024
 /// Each of a document's four packets: its profile, EXIF, XMP and IPTC.
 pub const MAX_PACKET_LEN: u32 = 16 * 1024 * 1024
 const MAX_GROUP_CANVAS_PIXELS: u64 = 64 * doctored.precision_image.MAX_PIXELS
-const MAX_TOTAL_LAYER_PIXELS: u64 = 4 * doctored.precision_image.MAX_PIXELS
-const MAX_TOTAL_MASK_PIXELS: u64 = MAX_GROUP_CANVAS_PIXELS + MAX_TOTAL_LAYER_PIXELS
+pub const MAX_TOTAL_LAYER_PIXELS: u64 = 4 * doctored.precision_image.MAX_PIXELS
+pub const MAX_TOTAL_MASK_PIXELS: u64 = MAX_GROUP_CANVAS_PIXELS + MAX_TOTAL_LAYER_PIXELS
 const MAX_TOTAL_CHANNEL_PIXELS: u64 = 9 * doctored.precision_image.MAX_PIXELS
 /// The byte format's cap on decoded bytes.
 pub const MAX_DECODED_BYTES: u64 = MAX_TOTAL_LAYER_PIXELS * 4
