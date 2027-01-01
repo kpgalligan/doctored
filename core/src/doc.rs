@@ -2487,6 +2487,8 @@ impl DrDocument {
         }
         let mut bytes = crate::cancel_io::read_file(path, job.range(0.0, 0.2))?;
         let job = job.range(0.2, 1.0);
+        // An 8-bit PNG an earlier release wrote with a short IDAT length.
+        crate::png_rows8_read::mend_flat_png(&mut bytes, job)?;
         let doc = if bytes.len() >= 4 && &bytes[..4] == b"8BPS" {
             settle(job, crate::psd::open_psd(&bytes, path, job))?
         } else {

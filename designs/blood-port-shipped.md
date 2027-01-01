@@ -165,3 +165,7 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     nine suites' records, whole files, documents in every mode, and 1,350 random stacks turned, cropped, resized, filtered, saved and
     exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
   - Drives: 34 pass; PSD exchange (AUTHORED) and 12F-1b (e3, e7) fail as the all-Rust app does; 8C lacks its camera files.
+- **The fix of a stored PNG's length, from `main` (465422bf).** The recognition of the damage, the mending of a flat PNG, the
+  stored size and the step through full blocks are `blood/png_rows8_read.blood` and `precision_png.blood`; the rows' read into tiles
+  stays in `png_rows8_read.rs` for 4b-3. Tested: `blood_png_stored.rs`, `stored_png_length.rs`; 4,000 random documents and flat PNGs
+  as the commit before.

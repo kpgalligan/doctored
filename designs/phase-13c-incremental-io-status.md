@@ -72,6 +72,15 @@ line links here.
   source's decode answers exactly `operation cancelled`. Check: `native_open_stream8` (131,069 trailing empty
   chunks add 32 checkpoints and a cancel parked at the walk's last poll returns, red with no poll; a typed file
   with an 8-bit source cancels exactly at every checkpoint, red on `failed to decode embedded source: …`).
+- **The stored PNG's length.** `png_rows8` writes the IDAT length of the stream it has; fdeflate's
+  `compressed_size` only decides between the compressed and the stored form, because it is 65,535 short when the
+  filtered rows fill whole stored blocks. Releases 0.4.5 to 0.4.10 wrote it as the length, so an 8-bit file with
+  such a layer, channel or 8-bit source did not open. Only the IDAT length was wrong (a file's record length is
+  patched from what was written), so nothing after it moved. `png_rows8_read::writer_form` recognises exactly that
+  damage and reads the rows out of the stored blocks; a sound plane costs no further read. Recovery skeletons hold
+  tiles, so a rebuild writes sound records. The same releases' flat PNGs have the short length too: the core
+  refused them and the system decoder then opened them with most of the pixels missing, so the two flat opens
+  put the true length back in the bytes they read (`mend_flat_png`). Check: `stored_png_length`.
 
 ## What each path holds at peak now (read 2026-11-15)
 

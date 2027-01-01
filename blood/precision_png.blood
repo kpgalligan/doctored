@@ -132,9 +132,9 @@ const IHDR_DATA_BYTES: u64 = 13
 /// The zlib stream's 2-byte header plus its Adler-32.
 const ZLIB_FRAMING_BYTES: u64 = 6
 /// A stored deflate block's BFINAL/BTYPE byte plus LEN and NLEN.
-const STORED_BLOCK_HEADER_BYTES: u64 = 5
+pub const STORED_BLOCK_HEADER_BYTES: u64 = 5
 /// The most data one stored deflate block carries.
-const STORED_BLOCK_MAX_BYTES: u64 = 65_535
+pub const STORED_BLOCK_MAX_BYTES: u64 = 65_535
 /// png's `MAX_IDAT_CHUNK_LEN` (`u32::MAX >> 1`).
 const IDAT_CHUNK_MAX_BYTES: u64 = 0x7FFF_FFFF
 /// The bytes of a native PNG around its zlib stream: the signature, IHDR,
@@ -143,21 +143,33 @@ const FRAMING_BYTES: u64 = 57
 /// The longest PNG a native file's record holds (`drdc::MAX_DRDC_PNG_LEN`).
 const MAX_RECORD_BYTES: u64 = 1024 * 1024 * 1024
 
+/// The exact length of the zlib stream fdeflate's `StoredOnlyCompressor`
+/// writes for `raw` bytes (at least one): stored blocks of at most 65,535
+/// bytes inside the zlib framing. `None` when it overflows. Never
+/// `StoredOnlyCompressor::compressed_size` (`drc_stored_size`), which for a whole number of full
+/// blocks counts the last one as empty, 65,535 bytes short.
+pub fn stored_zlib_bytes(raw: u64) -> Option<u64> {
+    let around = pieces(raw, STORED_BLOCK_MAX_BYTES) * STORED_BLOCK_HEADER_BYTES + ZLIB_FRAMING_BYTES
+    if raw > std.u64.MAX - around { .None } else { .Some(raw + around) }
+}
+
 /// The exact stored length of a native RGBA16 PNG of these dimensions (derived
 /// in the module doc's `# Encoded bound`). No sum here wraps: the pixels are at most `pixel_count`'s.
 pub fn native_encoded_bound(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
     let _ = doctored.precision_image.pixel_count(width, height)?
     // R: per row, filter byte 0 then 8 bytes per RGBA16 pixel.
     let rows = (width.to_u64() * 8 + 1) * height.to_u64()
-    // Z: stored blocks of at most 65,535 bytes inside the zlib framing.
-    let zlib = pieces(rows, STORED_BLOCK_MAX_BYTES) * STORED_BLOCK_HEADER_BYTES + rows + ZLIB_FRAMING_BYTES
+    // Z: the stored zlib stream.
+    let .Some(zlib) = stored_zlib_bytes(rows) else {
+        fail doctored.refusal.Refused { why: "high-depth native PNG bound overflow" }
+    }
     // L: signature, IHDR, the IDAT chunks, IEND.
     pieces(zlib, IDAT_CHUNK_MAX_BYTES) * CHUNK_FRAMING_BYTES + zlib + SIGNATURE_BYTES
         + CHUNK_FRAMING_BYTES + IHDR_DATA_BYTES + CHUNK_FRAMING_BYTES
 }
 
 /// How many pieces of at most `most` bytes `bytes` make.
-fn pieces(bytes: u64, most: u64) -> u64 { (bytes + most - 1) / most }
+fn pieces(bytes: u64, most: u64) -> u64 { bytes / most + (if bytes % most == 0 { 0 } else { 1 }) }
 
 /// What a codec holds beside a native plane's rows (`precision_codec::NATIVE_FIXED`).
 const NATIVE_FIXED: u64 = 4 * 1024 * 1024
@@ -287,6 +299,14 @@ pub fn export_bound(width: u32, height: u32, mut out: u64, refusal: u64) -> i32 
         out = native_encoded_bound(width, height)?
         1
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `stored_zlib_bytes` for `core/src/png_rows8.rs`: answers 1, or 3 when it overflows.
+@export("drb_stored_zlib_bytes")
+pub fn export_stored_zlib_bytes(raw: u64, mut out: u64) -> i32 {
+    let .Some(length) = stored_zlib_bytes(raw) else { return 3 }
+    out = length
+    1
 }
 
 /// What is held beside a native PNG of these dimensions that is decoded whole.

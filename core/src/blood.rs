@@ -3292,7 +3292,10 @@ exports! {
     fn png_head = drb_png_head(val width: u32, val height: u32, val channels: u8, edit out: u8);
     fn png_band_scratch = drb_png_band_scratch(val width: u32, val channels: u64, out out: u64);
     fn png_writer_form = drb_png_writer_form(
-        val length: u64, val channels: u8, out out: bool, val context: u64, val job: u64);
+        val length: u64, val channels: u8, out out: u32, val context: u64, val job: u64);
+    fn png_mend_flat = drb_png_mend_flat(
+        val length: u64, out at: u64, out size: u32, val context: u64, val job: u64);
+    fn png_stored_step = drb_png_stored_step(out left: usize, val wanted: usize, out header: usize, out take: usize);
     fn png_around = drb_png_around(slice probe: u8, edit out: usize, out found: bool);
 
     // `blood/precision_png.blood`, `blood/precision_png_rows.blood`, `blood/precision_codec.blood`, `blood/gray16_import.blood`,
@@ -3309,6 +3312,7 @@ exports! {
     fn native_png_pixels_only = drb_native_png_pixels_only(
         val length: u64, val context: u64, val job: u64, val refusal: u64);
     fn native_png_bound = drb_native_png_bound(val width: u32, val height: u32, out out: u64, val refusal: u64);
+    fn stored_zlib_bytes = drb_stored_zlib_bytes(val raw: u64, out out: u64);
     fn native_png_scratch = drb_native_png_scratch(
         val width: u32, val height: u32, edit out: u64, val refusal: u64);
     fn native_png_admitted = drb_native_png_admitted(

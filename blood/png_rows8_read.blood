@@ -1,5 +1,6 @@
 // Whether a stored PNG is in the 8-bit writer's form, ported from `core/src/png_rows8_read.rs`, whose module doc has the
-// form. The decode through `png`'s row reader into tiles is there.
+// form and the damage of a short IDAT length. The decode into tiles, through `png`'s row reader or out of the stored blocks, is
+// there.
 namespace doctored.png_rows8_read
 
 /// The signature, then IHDR's length and type as the first chunk spells them.
@@ -8,6 +9,27 @@ pub const START: [u8; 16] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR"
 const HEAD_BYTES: u64 = 8 + 8 + 13
 /// A chunk's length, type and CRC around its data.
 const CHUNK_FRAMING_BYTES: u64 = 12
+/// Where the writer's IDAT starts: the signature and the whole IHDR chunk.
+const IDAT_AT: u64 = 33
+/// A chunk's length and type, before its data.
+const CHUNK_HEAD_BYTES: u64 = 8
+/// IEND: zero length, the type and its fixed CRC.
+const IEND: [u8; 12] = b"\0\0\0\0IEND\xaeB`\x82"
+/// A stored block's header, and the whole of a full block.
+const HEADER: u64 = doctored.precision_png.STORED_BLOCK_HEADER_BYTES
+const FULL: u64 = HEADER + doctored.precision_png.STORED_BLOCK_MAX_BYTES
+/// Where the short length ends in the last block: it counts that block's
+/// header and, as four bytes of its data, the checksum.
+const STATED_END: u64 = HEADER + 4
+
+/// How a PNG in the writer's form is stored: a sound one, decoded by `png`, or stored blocks behind an IDAT length one block
+/// short. `core/src/png_rows8_read.rs`'s `Form` in the same order, from 1.
+@derive(Copy)
+enum Form { Sound, ShortIdat }
+
+/// The filtered rows a PNG's header states: a row's bytes, the filter byte included, and how many there are.
+@derive(Copy)
+struct Rows { row: u64, height: u64 }
 
 /// The banded reader's transient for one plane `width` pixels wide with
 /// `channels` samples a pixel: the 16-bit reader's rows (`channels·w + 1`
@@ -15,12 +37,12 @@ const CHUNK_FRAMING_BYTES: u64 = 12
 /// limit for the decode.
 pub fn band_scratch(width: u32, channels: u64) -> u64 { doctored.precision_png.band_rows(channels * width.to_u64()) }
 
-/// Whether the PNG of `length` bytes that `read(offset, out)` reads is in the writer's form for `channels` (4: RGBA, colour
+/// The writer's form the PNG of `length` bytes that `context` reads is in for `channels` (4: RGBA, colour
 /// type 6; 1: gray, colour type 0): the PNG signature, an IHDR of bit depth
 /// 8, that colour type, compression 0, filter 0 and interlace 0, and a chunk
 /// walk that meets nothing but IHDR, IDAT and IEND and ends at the span's
-/// end. Anything else, a malformed head or chunk walk included, is
-/// false, and the caller decodes the PNG whole.
+/// end, or an IDAT the walk finds `short_idat`. Anything else, a malformed head or chunk walk included, is
+/// `None`, and the caller decodes the PNG whole.
 ///
 /// The walk reads one chunk head at a time, and a span of very many empty
 /// chunks (only a hand-made file holds one: the writer emits three) would
@@ -30,16 +52,16 @@ pub fn band_scratch(width: u32, channels: u64) -> u64 { doctored.precision_png.b
 /// interval, so a native open of the writer's planes keeps its checkpoint
 /// count. (The 16-bit reader's walk, `precision_png_rows::decode_native_png`
 /// over `payload_chunks`, polls at every chunk.)
-fn writer_form(length: u64, channels: u8, job: doctored.job.JobContext, context: u64) -> bool
-    needs { doctored.job.Host, doctored.source.Source }
+fn writer_form(length: u64, channels: u8, job: doctored.job.JobContext, context: u64) -> Option<Form>
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     let colour: u8 = match channels {
         4 => 6,
         1 => 0,
-        _ => return false,
+        _ => return .None,
     }
-    if length < HEAD_BYTES { return false }
+    if length < HEAD_BYTES { return .None }
     let head: Vec<u8> = Vec.filled(HEAD_BYTES, 0)
     doctored.source.span(context, 0, mut head)?
     let ihdr = head[16..HEAD_BYTES]
@@ -50,26 +72,152 @@ fn writer_form(length: u64, channels: u8, job: doctored.job.JobContext, context:
         || ihdr[11] != 0
         || ihdr[12] != 0
     {
-        return false
+        return .None
     }
+    let rows = rows_of(ihdr, channels)
     let at: u64 = 8
     let read: u64 = 0
     let chunk: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
     while at < length {
-        if length - at < CHUNK_FRAMING_BYTES { return false }
+        if length - at < CHUNK_FRAMING_BYTES { return .None }
         read += 1
         job.every(read)?
         doctored.source.span(context, at, mut chunk)?
         let kind = chunk[4..8]
-        if !doctored.tiff_layers.same(kind, b"IHDR")
-            && !doctored.tiff_layers.same(kind, b"IDAT")
-            && !doctored.tiff_layers.same(kind, b"IEND")
-        {
-            return false
+        let is_data = doctored.tiff_layers.same(kind, b"IDAT")
+        if !doctored.tiff_layers.same(kind, b"IHDR") && !is_data && !doctored.tiff_layers.same(kind, b"IEND") {
+            return .None
         }
-        at += doctored.tiff_directory.u32_of(true, chunk[0..4]).to_u64() + CHUNK_FRAMING_BYTES
+        let size = doctored.tiff_directory.u32_of(true, chunk[0..4]).to_u64()
+        if at == IDAT_AT && is_data {
+            if short_idat(context, length, Stated { at, size }, rows, job)? is .Some(_) { return .Some(.ShortIdat) }
+        }
+        at += size + CHUNK_FRAMING_BYTES
     }
-    at == length
+    if at == length { .Some(.Sound) } else { .None }
+}
+
+/// The filtered rows of a PNG of `channels` whose IHDR starts with these bytes.
+fn rows_of(ihdr: [u8], channels: u8) -> Rows {
+    Rows {
+        row: channels.to_u64() * doctored.tiff_directory.u32_of(true, ihdr[0..4]).to_u64() + 1,
+        height: doctored.tiff_directory.u32_of(true, ihdr[4..8]).to_u64(),
+    }
+}
+
+/// An IDAT as its chunk's head states it: where it is, and the bytes of its data.
+@derive(Copy)
+struct Stated { at: u64, size: u64 }
+
+/// Where a flat 8-bit PNG's IDAT written with a short length is, and the length it has: the host puts the one over the other
+/// (`size` fits the four bytes, since a longer one is refused here). The PNG is the `length` bytes
+/// that `context` reads. RGBA8 is the one form the flat writer has, its IDAT the
+/// first after the profile, metadata and resolution chunks, and IEND follows
+/// it. Any other file is `None`, and left as it is. Polled as `writer_form`'s walk.
+fn mend_flat(length: u64, job: doctored.job.JobContext, context: u64) -> Option<Stated>
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
+    fails { doctored.job.Cancelled }
+{
+    if length < HEAD_BYTES { return .None }
+    let head: Vec<u8> = Vec.filled(HEAD_BYTES, 0)
+    doctored.source.span(context, 0, mut head)?
+    if !doctored.tiff_layers.same(head[0..16], START) || !doctored.tiff_layers.same(head[24..29], [8, 6, 0, 0, 0]) {
+        return .None
+    }
+    let rows = rows_of(head[16..HEAD_BYTES], 4)
+    let at = IDAT_AT
+    let read: u64 = 0
+    let chunk: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0]
+    while at + CHUNK_FRAMING_BYTES <= length {
+        read += 1
+        job.every(read)?
+        doctored.source.span(context, at, mut chunk)?
+        let size = doctored.tiff_directory.u32_of(true, chunk[0..4]).to_u64()
+        if doctored.tiff_layers.same(chunk[4..8], b"IDAT") {
+            let .Some(zlib) = short_idat(context, length, Stated { at, size }, rows, job)? else { return .None }
+            return if zlib > std.u32.MAX.to_u64() { .None } else { .Some(Stated { at, size: zlib }) }
+        }
+        if doctored.tiff_layers.same(chunk[4..8], b"IEND") { return .None }
+        at += size + CHUNK_FRAMING_BYTES
+    }
+    .None
+}
+
+/// The true length of the IDAT `idat`, when it is the writer's stored stream of `rows`
+/// behind a length one block short (`core/src/png_rows8_read.rs`'s module
+/// doc); `None` for any other. The numbers
+/// decide first, from what the walk already read: the rows fill whole
+/// blocks, the stated length is 65,535 under their stream's true one, and the span of `length` bytes
+/// holds exactly that stream and IEND. Only then is the stream read, a block
+/// at a time (within `band_scratch`'s fixed part), polling `job` at each:
+/// every block header, filter byte 0 at each row, a CRC that fails where
+/// the stated length puts it and matches 65,535 bytes further on, and IEND after it.
+fn short_idat(context: u64, length: u64, idat: Stated, rows: Rows, job: doctored.job.JobContext) -> Option<u64>
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
+    fails { doctored.job.Cancelled }
+{
+    let most = doctored.precision_png.STORED_BLOCK_MAX_BYTES
+    // Two u32s of a header that no check has bounded yet.
+    if rows.height == 0 || rows.row > std.u64.MAX / rows.height { return .None }
+    let filtered = rows.row * rows.height
+    let .Some(zlib) = doctored.precision_png.stored_zlib_bytes(filtered) else { return .None }
+    // Past the second test `zlib` is under a u32 and a block, so the third's sum cannot wrap.
+    if filtered % most != 0
+        || idat.size + most != zlib
+        || zlib + idat.at + CHUNK_FRAMING_BYTES + IEND.len() != length
+    {
+        return .None
+    }
+    let head: [u8; 2] = [0, 0]
+    let zlib_at = idat.at + CHUNK_HEAD_BYTES
+    doctored.source.span(context, zlib_at, mut head)?
+    if head[0] != 0x78 || head[1] != 0x01 { return .None }
+    let crc = doctored.codecs.Codecs.crc32(0, b"IDAT")
+    crc = doctored.codecs.Codecs.crc32(crc, head)
+    let block: Vec<u8> = Vec.filled(FULL, 0)
+    let blocks = filtered / most
+    let at = zlib_at + head.len()
+    // The filter byte's place in the block at hand, or past it.
+    let filter: u64 = 0
+    for index in 0..blocks {
+        job.check()?
+        doctored.source.span(context, at, mut block)?
+        at += FULL
+        let last = index + 1 == blocks
+        let final_bit: u8 = if last { 1 } else { 0 }
+        if !doctored.tiff_layers.same(block[0..HEADER], [final_bit, 0xFF, 0xFF, 0, 0]) { return .None }
+        while filter < most {
+            if block[HEADER + filter] != 0 { return .None }
+            filter += rows.row
+        }
+        filter -= most
+        if last {
+            crc = doctored.codecs.Codecs.crc32(crc, block[0..STATED_END])
+            if crc == doctored.tiff_directory.u32_of(true, block[STATED_END..STATED_END + 4]) { return .None }
+            crc = doctored.codecs.Codecs.crc32(crc, block[STATED_END..FULL])
+        } else {
+            crc = doctored.codecs.Codecs.crc32(crc, block)
+        }
+    }
+    // The checksum, the chunk's CRC and IEND.
+    let tail: Vec<u8> = Vec.filled(4 + 4 + IEND.len(), 0)
+    doctored.source.span(context, at, mut tail)?
+    crc = doctored.codecs.Codecs.crc32(crc, tail[0..4])
+    let whole = crc == doctored.tiff_directory.u32_of(true, tail[4..8]) && doctored.tiff_layers.same(tail[8..], IEND)
+    if whole { .Some(zlib) } else { .None }
+}
+
+/// What a reader of full stored blocks reads next for a row that wants `wanted` bytes more, `left` of the block at hand being
+/// unread: the bytes of a block's header to step over, then the row's, which `left` is without from then on.
+fn stored_step(mut left: u64, wanted: u64) -> (u64, u64) {
+    let header: u64 = 0
+    if left == 0 {
+        header = HEADER
+        left = doctored.precision_png.STORED_BLOCK_MAX_BYTES
+    }
+    let take = std.num.min(left, wanted)
+    left -= take
+    (header, take)
 }
 
 /// For `core/src/png_rows8_read.rs`. Answers 1, or 2 when the host stopped it; a trap answers 0.
@@ -79,14 +227,45 @@ pub fn export_band_scratch(width: u32, channels: u64, mut out: u64) -> i32 {
     1
 }
 
+/// `out` is 0 for a PNG in no form of the writer's, then the place in `Form`, from 1.
 @export("drb_png_writer_form")
-pub fn export_writer_form(length: u64, channels: u8, mut out: bool, context: u64, job: u64) -> i32
-    needs { doctored.job.Host, doctored.source.Source }
+pub fn export_writer_form(length: u64, channels: u8, mut out: u32, context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
 {
     try {
-        out = writer_form(length, channels, doctored.job.JobContext { host: job }, context)?
+        out = match writer_form(length, channels, doctored.job.JobContext { host: job }, context)? {
+            .None => 0,
+            .Some(.Sound) => 1,
+            .Some(.ShortIdat) => 2,
+        }
         1
     } catch {
         doctored.job.Cancelled { .. } => 2,
     }
+}
+
+/// `at` is where the four bytes of the length are, and `size` the true one; both 0 when the file is left as it is.
+@export("drb_png_mend_flat")
+pub fn export_mend_flat(length: u64, mut at: u64, mut size: u32, context: u64, job: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
+{
+    at = 0
+    size = 0
+    try {
+        if mend_flat(length, doctored.job.JobContext { host: job }, context)? is .Some(idat) {
+            at = idat.at
+            size = idat.size.to_u32()
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_png_stored_step")
+pub fn export_stored_step(mut left: u64, wanted: u64, mut header: u64, mut take: u64) -> i32 {
+    let (skipped, taken) = stored_step(mut left, wanted)
+    header = skipped
+    take = taken
+    1
 }
