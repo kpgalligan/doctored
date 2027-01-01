@@ -293,7 +293,7 @@ impl<'a, T: ?Sized> Hosted<'a, T> {
 ///
 /// # Safety
 /// `at` is NULL or `len` readable values that outlive the call.
-unsafe fn lent<'a, T>(at: *const T, len: usize) -> &'a [T] {
+pub(crate) unsafe fn lent<'a, T>(at: *const T, len: usize) -> &'a [T] {
     if len == 0 {
         &[]
     } else {
@@ -305,7 +305,7 @@ unsafe fn lent<'a, T>(at: *const T, len: usize) -> &'a [T] {
 ///
 /// # Safety
 /// As [`lent`]'s, and nothing else reaches the values during the call.
-unsafe fn lent_mut<'a, T>(at: *mut T, len: usize) -> &'a mut [T] {
+pub(crate) unsafe fn lent_mut<'a, T>(at: *mut T, len: usize) -> &'a mut [T] {
     if len == 0 {
         &mut []
     } else {

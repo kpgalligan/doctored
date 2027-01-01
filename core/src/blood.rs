@@ -51,6 +51,7 @@ use crate::hdr_toning::Statistics;
 use crate::icc_lut::{Facts as ProfileFacts, StageRecord, TableRecord};
 use crate::icc_transform::{CurveRecord, ModelRecord};
 use crate::job_control::JobContext;
+use crate::json_value::Held;
 use crate::landmark_region::{LoopRecord, RegionRecord};
 use crate::lens_db::Met;
 use crate::lens_interp::Between;
@@ -2715,7 +2716,7 @@ exports! {
         slice key: u8, slice body: u8, slice companion: u8, val form: u32, slice rows: [f64; 3],
         val context: u64, val refusal: u64);
     fn psd_adjustment_encode = drb_psd_adjustment_encode(
-        slice op: u8, val cmyk: bool, slice bytes: u8, slice words: u64, val context: u64);
+        slice op: u8, val cmyk: bool, slice root: Held, val context: u64);
     fn psd_levels_stage = drb_psd_levels_stage(slice record: u16, val context: u64);
     fn mixer_losses = drb_mixer_losses(val context: u64);
     fn parse_color = drb_parse_color(slice text: u8, edit out: u8);

@@ -228,7 +228,7 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   counts stay.
   - Still Rust: what a word with no table claims (a `LayerStyle`, `serde_json`'s tree), the JSON, binding comps, PNG, layers; `warp`'s
     inverse, a pixel at a time.
-  - Tested: `core/tests/blood_drdc_{read,readers}.rs`. Beside the commit before, over 165 files with every version and word: cut at EVERY
+  - Tested: `core/tests/blood_drdc_{read,readers}.rs`, now in `suite_blood_5`. Beside the commit before, over 165 files with every version and word: cut at EVERY
     length (1.8 million cuts), all but two shrunk once open at each too. Sampled: 336,000 chains of words, 994,000 random spoilings; in the
     159 up to 15 KB each byte made 6 values, in the 152 up to 6 KB the u32 at each byte 28. 12.4 million cases: the same documents, plans,
     sentences and reads, no trap. Peak memory as Rust's. What nine suites write and read is the same too, and 60 of 64 drives pass;
@@ -264,9 +264,9 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
 
 - 4.11, the PSD adjustments: `psd_adjustment` and its halves `_cmyk`, `_extra`, `_grdm`, `_mixr` (their Rust files gone), with what they call:
   a colour's spelling (`style_names`), `lab_to_srgb8`. The counts stay.
-  - An op's `params` cross as an object (`json_value`): Blood names and reads the numbers. Still Rust: the kinds' names, the meta's text, the
+  - Blood reads an op's `params` in the host's tree, and tells those it builds (`json_value`). Still Rust: the kinds' names, the meta's text, the
     parsers with the last word on a range (so `adjust_parse` and `parse_map` are in both), a photo filter's colour through a profile.
   - Tested: `core/tests/blood_psd_adjustments.rs` in `suite_blood_3`: every record of the fixtures; of each kind 20,000 whole, 40 cut at every
     length, four with every byte at every value, 30,000 spoilt; every value of each word of eight kinds; 360,000 layers written and read
     back. Whole files: 6,000 made of random records, 270 others, 1,900 spoilt, as 4.8's. No difference is excused.
-  - Peak memory: a crafted 40 MB record as Rust's or less. Writing a crafted 16 MB meta takes up to 1.6 times Rust's (743 MB for 453).
+  - Peak memory: as Rust's for a crafted 40 MB record and for a crafted 16 MB meta (a huge curve 467 MB for 453: the body is handed over whole).

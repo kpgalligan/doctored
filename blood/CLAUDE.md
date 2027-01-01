@@ -132,11 +132,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   what it is made of: a colour as the file's numbers, a pattern as its place in the file's table. A refusal Rust met after that parse is
   told beside the settings, not refused. A style to write is told field by field and heard as a record (`psd_style_records`), its
   colours already the document's. A list a lenient reader fills is told as an effect's type and a reason, in its order.
-- **An op's `params` cross as an object** (`json_value`, both ways, flat in the same words): a kernel asks `params.number(key, default)?`,
-  `flag`, `nested`, `list`, and puts what it read; `None` is a malformed layer, answered as 3. No number is written as text in Blood: an
-  f64 goes as its bits, a whole one apart, since JSON shows which it was. A colour that only a profile can finish goes as `Authored`.
-  Rust's object is freed as it is told. The parser that has the last word on a range stays Rust's, so tests hold the params themselves
-  to the oracle's: a CMYK photo filter's parser alone takes half a millisecond.
+- **An op's `params` are read where the host has them** (`json_value.Held`): a kernel asks `params.number(key, default)?`, `flag`,
+  `nested`, `list` and `item(i)`, each a call for that one value, so a large object is never held twice; `None` is a malformed layer,
+  answered as 3. What a kernel builds is a tree (`Params`), told flat. No number is written as text in Blood: an f64 goes as its bits,
+  a whole one apart, since JSON shows which it was. A colour that only a profile can finish goes as `Authored`. The parser that
+  has the last word on a range stays Rust's, so tests hold the params themselves to the oracle's: a CMYK photo filter's parser alone
+  takes half a millisecond.
 - **A file's tree is freed before its answer is handed over**: the export returns what is told from a function that took the tree, and a
   library is read a style at a time. A list of a known count is given `with_capacity`, bounded by what is left of the file (`psd_descriptor.room`).
 - **The smallest buffer is 24 bytes, 32 with the allocator's rounding**, where Rust's `Vec` of four takes 16: of what a file may hold by the
@@ -159,7 +160,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
-  `suite_blood_3.rs` (4.4 on) and `suite_blood_4.rs` (the PSD batches, 4.9 on).
+  `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 on) and `suite_blood_5.rs` (the native file's reader, and
+  what comes after it in lane A). A suite's limit is 600 s. Another program that flushes the
+  disk holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`

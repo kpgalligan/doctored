@@ -1,54 +1,84 @@
-//! A JSON object between the core's `serde_json` and the ported code that reads an op's `params` by key or builds them
-//! (`blood/json_value.blood`): it crosses flat, in the words of a `psd_descriptor::Told`. The text and its parser stay here.
+//! An op's JSON `params` between the core's `serde_json` and the ported code that reads them by key or builds them
+//! (`blood/json_value.blood`). The text and its parser stay here.
+//!
+//! What Blood reads is never copied: it holds a [`Held`] of a value in the tree here and asks for a member or an item of it as it goes.
+//! What Blood builds crosses flat, in the words of a `psd_descriptor::Told` ([`hear`]).
 
 use serde_json::{Map, Value};
 
-use crate::blood_host::Lists;
-use crate::psd_descriptor::{Hear, Told};
+use crate::blood_host::{lent, lent_mut, Lists};
+use crate::psd_descriptor::Hear;
 
-/// An object for Blood: its count, and each member's key and value. It is taken, and freed as it is told.
-pub(crate) fn tell(params: Map<String, Value>) -> Told {
-    let mut told = Told::default();
-    tell_object(&mut told, params);
-    told
+/// A value of the tree as Blood holds it (`json_value.Held`): where it is, its length, its number or its flag, and its kind.
+#[repr(C)]
+pub struct Held {
+    place: u64,
+    len: u64,
+    number: f64,
+    kind: u64,
 }
 
-fn tell_object(told: &mut Told, params: Map<String, Value>) {
-    told.words.push(params.len() as u64);
-    for (key, value) in params {
-        told.piece(key.as_bytes());
-        tell_value(told, value);
+impl Held {
+    /// The value as Blood may hold it while `value` is borrowed: for the one call it is lent for.
+    pub(crate) fn of(value: &Value) -> Held {
+        let (kind, len, number) = match value {
+            Value::Null => (0, 0, 0.0),
+            Value::Bool(held) => (1, 0, f64::from(u8::from(*held))),
+            // `None` of an arbitrary-precision number alone, which this crate does not build.
+            Value::Number(held) => (2, 0, held.as_f64().unwrap_or(f64::NAN)),
+            Value::String(held) => (3, held.len(), 0.0),
+            Value::Array(held) => (4, held.len(), 0.0),
+            Value::Object(held) => (5, held.len(), 0.0),
+        };
+        Held {
+            place: std::ptr::from_ref(value) as usize as u64,
+            len: len as u64,
+            number,
+            kind,
+        }
     }
 }
 
-/// A value: its kind, which both languages number in the order of Blood's `Json`, and what it holds. Every number goes as the
-/// `as_f64` its readers ask for.
-fn tell_value(told: &mut Told, value: Value) {
-    match value {
-        Value::Null => told.words.push(0),
-        Value::Bool(held) => {
-            told.words.push(1);
-            told.flag(held);
+/// The value at a place.
+///
+/// # Safety
+/// `place` is a [`Held`]'s whose value is still borrowed.
+unsafe fn at<'a>(place: u64) -> &'a Value {
+    unsafe { &*(place as usize as *const Value) }
+}
+
+/// Puts what was found, and answers whether anything was.
+fn found(value: Option<&Value>, out: &mut Held) -> i32 {
+    let Some(value) = value else { return 0 };
+    *out = Held::of(value);
+    1
+}
+
+#[no_mangle]
+extern "C" fn drb_host_json_member(place: u64, key: *const u8, len: usize, out: &mut Held) -> i32 {
+    // SAFETY: Blood hands back the place of a value lent for this call, and lends the key.
+    let (value, key) = unsafe { (at(place), lent(key, len)) };
+    let key = std::str::from_utf8(key).ok();
+    found(key.and_then(|key| value.get(key)), out)
+}
+
+#[no_mangle]
+extern "C" fn drb_host_json_item(place: u64, i: u64, out: &mut Held) -> i32 {
+    // SAFETY: as in `drb_host_json_member`.
+    let value = unsafe { at(place) };
+    found(value.get(i as usize), out)
+}
+
+#[no_mangle]
+extern "C" fn drb_host_json_text(place: u64, out: *mut u8, len: usize) -> i32 {
+    // SAFETY: as in `drb_host_json_member`; the bytes are Blood's to fill.
+    let (value, out) = unsafe { (at(place), lent_mut(out, len)) };
+    match value.as_str().and_then(|text| text.as_bytes().get(..len)) {
+        Some(bytes) => {
+            out.copy_from_slice(bytes);
+            1
         }
-        Value::Number(held) => {
-            told.words.push(3);
-            // `None` of an arbitrary-precision number alone, which this crate does not build.
-            told.number(held.as_f64().unwrap_or(f64::NAN));
-        }
-        Value::String(held) => {
-            told.words.push(4);
-            told.piece(held.as_bytes());
-        }
-        Value::Array(held) => {
-            told.words.extend([5, held.len() as u64]);
-            for each in held {
-                tell_value(told, each);
-            }
-        }
-        Value::Object(held) => {
-            told.words.push(6);
-            tell_object(told, held);
-        }
+        None => 0,
     }
 }
 

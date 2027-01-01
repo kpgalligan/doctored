@@ -222,12 +222,11 @@ struct Written {
     midpoints: [f64; 2]
 }
 
-fn written_stop(value: doctored.json_value.Json) -> Option<Written> {
-    let .Some(stop) = value.as_object() else { return .None }
+fn written_stop(stop: doctored.json_value.Held) -> Option<Written> needs { doctored.json_value.Host } {
     let position = stop.number("position", 0.0)?
     let opacity = stop.number("opacity", 1.0)?
     let midpoints: [f64; 2] = [stop.number("midpoint", 0.5)?, stop.number("opacity_midpoint", 0.5)?]
-    let .Some(ink) = stop.list("ink") else { return .None }
+    let ink = stop.list("ink")?
     .Some(Written {
         location: (std.f64.clamp(position, 0.0, 1.0) * LOCATION).round().to_u32(),
         ink: doctored.psd_adjustment_cmyk.inks_of(ink)?,
@@ -251,24 +250,24 @@ fn push_opacity(mut out: Vec<u8>, location: u32, midpoint: u32, opacity: u16) {
     out.push_u16_be(opacity)
 }
 
-fn is_classic(params: doctored.json_value.Params) -> bool {
-    let .Some(i) = params.find("method") else { return false }
-    let .Some(method) = params.items[i].value.as_text() else { return false }
-    method == "classic"
+fn is_classic(params: doctored.json_value.Held) -> bool needs { doctored.json_value.Host } {
+    let .Some(value) = params.member("method") else { return false }
+    let .Some(method) = value.as_text(7) else { return false }
+    doctored.tiff_layers.same(method, b"classic")
 }
 
 /// The `grdm` body for CMYK `gradient_map` params (the head of this file), always a
 /// multiple of 4 long; `None` when the stops do not parse.
-pub fn encode(params: doctored.json_value.Params) -> Option<Vec<u8>> {
-    let .Some(gradient) = params.nested("gradient") else { return .None }
+pub fn encode(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
+    let gradient = params.nested("gradient")?
     let reverse = gradient.flag("reverse", false)?
     let dither = params.flag("dither", false)?
     let classic = is_classic(params)
     let smoothness = gradient.number("smoothness", 1.0)?
-    let .Some(listed) = gradient.list("stops") else { return .None }
-    if listed.len() < 2 || listed.len() > 32 { return .None }
-    let stops: Vec<Written> = Vec.with_capacity(listed.len())
-    for stop in listed { stops.push(written_stop(stop)?) }
+    let listed = gradient.list("stops")?
+    if listed.len < 2 || listed.len > 32 { return .None }
+    let stops: Vec<Written> = Vec.with_capacity(listed.len)
+    for i in 0..listed.len { stops.push(written_stop(listed.item(i))?) }
     // A stable sort by position, as the map itself orders its stops; each
     // stop carries its own midpoints through it.
     stops.sort_by_key { s => s.location }

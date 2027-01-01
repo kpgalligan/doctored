@@ -407,31 +407,30 @@ fn long_hundredths(value: f64) -> doctored.psd_descriptor.Item {
 }
 
 /// A curve's point as `(input, output)` codes; `None` when it is not two numbers.
-fn point_codes(entry: doctored.json_value.Json) -> Option<[u16; 2]> {
-    let .Some(pair) = entry.as_list() else { return .None }
-    if pair.len() != 2 { return .None }
-    .Some([code(pair[0].as_f64()?), code(pair[1].as_f64()?)])
+fn point_codes(entry: doctored.json_value.Held) -> Option<[u16; 2]> needs { doctored.json_value.Host } {
+    if entry.items()? != 2 { return .None }
+    .Some([code(entry.item(0).as_f64()?), code(entry.item(1).as_f64()?)])
 }
 
 fn code(v: f64) -> u16 { std.f64.clamp(v.round(), 0.0, 255.0).to_u16() }
 
 /// One channel's curve points as `(input, output)` pairs, or the identity
 /// when the channel is absent.
-pub fn curve_points(params: doctored.json_value.Params, key: str) -> Option<Vec<[u16; 2]>> {
+pub fn curve_points(params: doctored.json_value.Held, key: str) -> Option<Vec<[u16; 2]>> needs { doctored.json_value.Host } {
     if !params.holds(key) { return .Some([[0, 0], [255, 255]]) }
-    let .Some(list) = params.list(key) else { return .None }
-    let points: Vec<[u16; 2]> = Vec.with_capacity(list.len())
-    for entry in list { points.push(point_codes(entry)?) }
+    let list = params.list(key)?
+    let points: Vec<[u16; 2]> = Vec.with_capacity(list.len)
+    for i in 0..list.len { points.push(point_codes(list.item(i))?) }
     .Some(points)
 }
 
 /// The point-form `curv` body of `channels`, the first of them always there, unpadded: is_map 0, version 1, the channels' bits, then
-/// each one's points, as `(input, output)` pairs, by `points`.
+/// each one's points, `inked` ones turned back from a CMYK document's ink axes.
 pub fn curve_body(
-    params: doctored.json_value.Params,
+    params: doctored.json_value.Held,
     channels: [str],
-    points: (doctored.json_value.Params, str) -> Option<Vec<[u16; 2]>>,
-) -> Option<Vec<u8>> {
+    inked: bool,
+) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = [0]
     out.push_u16_be(1)
     let bits: u32 = 1
@@ -441,7 +440,8 @@ pub fn curve_body(
     out.push_u32_be(bits)
     for bit in 0..channels.len() {
         if bits & (1 << bit.to_u32()) == 0 { continue }
-        let list = points(params, channels[bit])?
+        let list = curve_points(params, channels[bit])?
+        if inked { list = doctored.psd_adjustment_cmyk.reflected(list) }
         out.push_u16_be(list.len().to_u16())
         for point in list {
             out.push_u16_be(point[1])
@@ -454,12 +454,11 @@ pub fn curve_body(
 /// Parses one map-form channel: exactly 256 numbers, each an integer
 /// 0…255 (a float with a zero fraction is accepted). Anything else is
 /// `None` (`adjust_curves::parse_map`, which the op's own parser reads through).
-fn parse_map(value: doctored.json_value.Json) -> Option<Vec<u8>> {
-    let .Some(list) = value.as_list() else { return .None }
-    if list.len() != 256 { return .None }
+fn parse_map(list: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
+    if list.items()? != 256 { return .None }
     let table: Vec<u8> = Vec.with_capacity(256)
-    for entry in list {
-        let v = entry.as_f64()?
+    for i in 0..256 {
+        let v = list.item(i).as_f64()?
         if v != v.trunc() || v < 0.0 || v > 255.0 { return .None }
         table.push(v.to_u8())
     }
@@ -468,13 +467,13 @@ fn parse_map(value: doctored.json_value.Json) -> Option<Vec<u8>> {
 
 /// The map-form `curv` body (the Rust's module doc): `None` when a present map is not
 /// 256 integers 0…255. The caller pads it to an even length.
-fn curve_map_body(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn curve_map_body(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let maps: Vec<Vec<u8>> = []
     let named: Vec<u16> = []
     let bits: u32 = 0
     for bit in 0..4 {
-        if params.find(MAP_KEYS[bit]) is .Some(i) {
-            maps.push(parse_map(params.items[i].value)?)
+        if params.member(MAP_KEYS[bit]) is .Some(map) {
+            maps.push(parse_map(map)?)
         } else if bit == 0 {
             // The composite bit is always written, as for points.
             let identity: Vec<u8> = Vec.with_capacity(256)
@@ -502,7 +501,7 @@ fn curve_map_body(params: doctored.json_value.Params) -> Option<Vec<u8>> {
 
 /// One stage's `levl` record; absent keys are the identity, so an absent
 /// channel object writes the identity record.
-fn levels_record(stage: doctored.json_value.Params) -> Option<[u16; 5]> {
+fn levels_record(stage: doctored.json_value.Held) -> Option<[u16; 5]> needs { doctored.json_value.Host } {
     let black = stage.number("black", 0.0)?
     let white = stage.number("white", 1.0)?
     let gamma = stage.number("gamma", 1.0)?
@@ -518,14 +517,13 @@ fn push_record(mut out: Vec<u8>, record: [u16; 5]) { for field in record { out.p
 
 /// The `levl` body: the first record from the top-level stage, one for each of `channels` from the object under that key (the identity
 /// when absent), and the rest of the 29 identity. `None` when a present stage is not an object of numbers.
-pub fn encode_levels(params: doctored.json_value.Params, channels: [str]) -> Option<Vec<u8>> {
+pub fn encode_levels(params: doctored.json_value.Held, channels: [str]) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = Vec.with_capacity(292)
     out.push_u16_be(2)
     push_record(mut out, levels_record(params)?)
     for name in channels {
         if params.holds(name) {
-            let .Some(stage) = params.nested(name) else { return .None }
-            push_record(mut out, levels_record(stage)?)
+            push_record(mut out, levels_record(params.nested(name)?)?)
         } else {
             push_record(mut out, LEVELS_IDENTITY)
         }
@@ -534,15 +532,10 @@ pub fn encode_levels(params: doctored.json_value.Params, channels: [str]) -> Opt
     .Some(out)
 }
 
-fn encode_color_balance(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_color_balance(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = []
-    let empty = doctored.json_value.Params.new()
     for tone in TONES {
-        let written = match params.nested(tone) {
-            .Some(object) => push_tone(mut out, object),
-            .None => push_tone(mut out, empty),
-        }
-        if !written { return .None }
+        if !push_tone(mut out, params.nested(tone) ?? doctored.json_value.nothing()) { return .None }
     }
     push_flag(mut out, params.flag("preserve_luminosity", true)?)
     out.push(0)
@@ -550,7 +543,7 @@ fn encode_color_balance(params: doctored.json_value.Params) -> Option<Vec<u8>> {
 }
 
 /// False when one of the three is no number.
-fn push_tone(mut out: Vec<u8>, object: doctored.json_value.Params) -> bool {
+fn push_tone(mut out: Vec<u8>, object: doctored.json_value.Held) -> bool needs { doctored.json_value.Host } {
     for component in TONE_KEYS {
         let .Some(value) = object.number(component, 0.0) else { return false }
         push_i16(mut out, hundredths(value))
@@ -558,7 +551,7 @@ fn push_tone(mut out: Vec<u8>, object: doctored.json_value.Params) -> bool {
     true
 }
 
-fn encode_hue_saturation(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_hue_saturation(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = Vec.with_capacity(100)
     out.push_u16_be(2)
     push_flag(mut out, params.flag("colorize", false)?)
@@ -569,22 +562,16 @@ fn encode_hue_saturation(params: doctored.json_value.Params) -> Option<Vec<u8>> 
     push_i16(mut out, hue(params.number("hue", 0.0)?))
     push_i16(mut out, hundredths(params.number("saturation", 0.0)?))
     push_i16(mut out, hundredths(params.number("lightness", 0.0)?))
-    let empty = doctored.json_value.Params.new()
+    let bands = params.nested("bands") ?? doctored.json_value.nothing()
     for index in 0..6 {
-        let range = match params.nested("bands") {
-            .Some(bands) => match bands.nested(HUE_WHEEL[index]) {
-                .Some(band) => hue_range(band, index)?,
-                .None => hue_range(empty, index)?,
-            },
-            .None => hue_range(empty, index)?,
-        }
-        for value in range { push_i16(mut out, value) }
+        let band = bands.nested(HUE_WHEEL[index]) ?? doctored.json_value.nothing()
+        for value in hue_range(band, index)? { push_i16(mut out, value) }
     }
     .Some(out)
 }
 
 /// One band's four edges, hue, saturation and lightness.
-fn hue_range(band: doctored.json_value.Params, index: u64) -> Option<[i16; 7]> {
+fn hue_range(band: doctored.json_value.Held, index: u64) -> Option<[i16; 7]> needs { doctored.json_value.Host } {
     let center = band.number("center", 60.0 * index.to_f64())?
     let inner = band.number("inner", 15.0)?
     let falloff = band.number("falloff", 30.0)?
@@ -600,13 +587,12 @@ fn hue_range(band: doctored.json_value.Params, index: u64) -> Option<[i16; 7]> {
 }
 
 /// The colour under `key`, `default` when there is none, or `None` when it is no colour.
-fn color_of(params: doctored.json_value.Params, key: str, default: [u8; 3]) -> Option<[u8; 3]> {
-    let .Some(i) = params.find(key) else { return .Some(default) }
-    let .Some(text) = params.items[i].value.as_text() else { return .None }
-    doctored.style_names.parse_color(std.bytes.of_str(text))
+fn color_of(params: doctored.json_value.Held, key: str, default: [u8; 3]) -> Option<[u8; 3]> needs { doctored.json_value.Host } {
+    let .Some(value) = params.member(key) else { return .Some(default) }
+    doctored.style_names.parse_color(value.as_text(9)?)
 }
 
-fn encode_photo_filter(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_photo_filter(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let color = color_of(params, "color", [0xEC, 0x8A, 0x00])?
     let density = params.number("density", 0.25)?
     let out: Vec<u8> = []
@@ -625,7 +611,7 @@ pub fn push_filter_tail(mut out: Vec<u8>, density: f64, preserve: bool) {
     out.push_bytes([0, 0, 0])
 }
 
-fn encode_exposure(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_exposure(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = []
     out.push_u16_be(1)
     push_f32(mut out, params.number("exposure", 0.0)?)
@@ -635,7 +621,7 @@ fn encode_exposure(params: doctored.json_value.Params) -> Option<Vec<u8>> {
     .Some(out)
 }
 
-fn encode_vibrance(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_vibrance(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let items: Vec<doctored.psd_descriptor.Entry> = []
     items.push(doctored.psd_descriptor.entry(b"vibrance", long_hundredths(params.number("vibrance", 0.0)?)))
     items.push(doctored.psd_descriptor.entry(b"Strt", long_hundredths(params.number("saturation", 0.0)?)))
@@ -647,7 +633,7 @@ pub fn null_body(move items: Vec<doctored.psd_descriptor.Entry>) -> Vec<u8> {
     doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor { class: doctored.psd_descriptor.id(b"null"), items })
 }
 
-fn encode_black_and_white(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_black_and_white(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let color = color_of(params, "tint_color", [0x99, 0x8A, 0x66])?
     let items: Vec<doctored.psd_descriptor.Entry> = Vec.with_capacity(10)
     for i in 0..6 {
@@ -664,7 +650,7 @@ fn encode_black_and_white(params: doctored.json_value.Params) -> Option<Vec<u8>>
 }
 
 /// The body of one of the fourteen ops but `bcs`, as it is written but for its pad.
-fn encode_params(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_params(op: str, params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let out: Vec<u8> = []
     if op == "invert" { return .Some(out) }
     if op == "threshold" {
@@ -683,7 +669,7 @@ fn encode_params(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>>
     if op == "levels" { return encode_levels(params, LEVELS_CHANNELS) }
     if op == "curves" {
         for key in MAP_KEYS { if params.holds(key) { return curve_map_body(params) } }
-        return curve_body(params, CURVE_CHANNELS, { given, key => curve_points(given, key) })
+        return curve_body(params, CURVE_CHANNELS, false)
     }
     if op == "hue_saturation" { return encode_hue_saturation(params) }
     if op == "photo_filter" { return encode_photo_filter(params) }
@@ -696,7 +682,7 @@ fn encode_params(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>>
 }
 
 /// The same of a CMYK document's op.
-fn encode_cmyk(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>> {
+fn encode_cmyk(op: str, params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     if op == "levels" { return encode_levels(params, doctored.psd_adjustment_cmyk.INKS) }
     if op == "curves" { return doctored.psd_adjustment_cmyk.encode_curves(params) }
     if op == "photo_filter" { return doctored.psd_adjustment_cmyk.encode_photo_filter(params) }
@@ -737,14 +723,14 @@ pub fn export_decode(
     }
 }
 
-/// Hands over the record's even-length body and a companion, each as where it ends, and before them which of `drb_mixer_losses` the
+/// `root` is the params, one value of the host's. Hands over the record's even-length body and a companion, each as where it ends, and before them which of `drb_mixer_losses` the
 /// record leaves behind, counted from 1.
 @export("drb_psd_adjustment_encode")
-pub fn export_encode(op: [u8], cmyk: bool, bytes: [u8], words: [u64], context: u64) -> i32
-    needs { doctored.source.Source }
+pub fn export_encode(op: [u8], cmyk: bool, root: [doctored.json_value.Held], context: u64) -> i32
+    needs { doctored.json_value.Host, doctored.source.Source }
 {
     let name = std.text.from_utf8_lossy(op)
-    let params = doctored.json_value.hear(bytes, words)
+    let params = root[0]
     if name == "bcs" {
         let .Some(pair) = doctored.psd_adjustment_extra.encode_brightness(params) else { return 3 }
         let ends: [u64; 3] = [0, pair.brit.len(), pair.brit.len() + pair.cged.len()]

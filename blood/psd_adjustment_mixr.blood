@@ -152,7 +152,7 @@ struct Rows {
     gray: [i16; 4]
 }
 
-fn rows(params: doctored.json_value.Params) -> Option<Rows> {
+fn rows(params: doctored.json_value.Held) -> Option<Rows> needs { doctored.json_value.Host } {
     let monochrome = params.flag("monochrome", false)?
     let colour: [[i16; 4]; 3] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
     for r in 0..3 {
@@ -172,7 +172,7 @@ fn write(monochrome: bool, records: [[i16; 5]; 4]) -> Vec<u8> {
 
 /// Exactly `BODY_LEN` bytes; `None` when a row or the flag is the wrong JSON
 /// type or outside the schema range.
-pub fn encode(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+pub fn encode(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let parsed = rows(params)?
     let records: [[i16; 5]; 4] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
     if parsed.monochrome {
@@ -188,7 +188,7 @@ fn record_of(row: [i16; 4]) -> [i16; 5] { [row[0], row[1], row[2], 0, row[3]] }
 /// The clause (of `LOSSES`, from 1) for a hidden row `encode` drops whose whole-percent values
 /// differ from its schema default; 0 when nothing hidden differs (or the
 /// params do not parse).
-pub fn hidden_row_loss(params: doctored.json_value.Params) -> u64 {
+pub fn hidden_row_loss(params: doctored.json_value.Held) -> u64 needs { doctored.json_value.Host } {
     let .Some(parsed) = rows(params) else { return 0 }
     if !parsed.monochrome { return if parsed.gray != default_percents(GRAY) { 2 } else { 0 } }
     for r in 0..3 { if parsed.colour[r] != default_percents(DEFAULTS[r]) { return 1 } }
@@ -235,7 +235,7 @@ pub fn decode_cmyk_body(body: [u8]) -> doctored.json_value.Params fails { doctor
     params
 }
 
-fn cmyk_record(params: doctored.json_value.Params, name: str, defaults: [f64; 5]) -> Option<[i16; 5]> {
+fn cmyk_record(params: doctored.json_value.Held, name: str, defaults: [f64; 5]) -> Option<[i16; 5]> needs { doctored.json_value.Host } {
     let values = doctored.adjust_parse.nested_f64(params, name, CMYK_KEYS, SCHEMA_RANGE, defaults)?
     let out: [i16; 5] = [0, 0, 0, 0, 0]
     for i in 0..5 { out[i] = (values[i] * 100.0).round().to_i16() }
@@ -245,7 +245,7 @@ fn cmyk_record(params: doctored.json_value.Params, name: str, defaults: [f64; 5]
 /// CMYK `channel_mixer` params as the 44-byte body (`decode_cmyk_body`'s
 /// layout): Monochrome writes Gray into record 0 and zeros elsewhere, else
 /// the four outputs. `None` when a row or the flag does not parse.
-pub fn encode_cmyk_body(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+pub fn encode_cmyk_body(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let monochrome = params.flag("monochrome", false)?
     let records: [[i16; 5]; 4] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
     if monochrome {

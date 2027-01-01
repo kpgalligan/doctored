@@ -21,17 +21,8 @@ mod doc_perspective_oracle;
 #[path = "common/drdc_capacity_oracle.rs"]
 mod drdc_capacity_oracle;
 #[allow(dead_code)]
-#[path = "common/drdc_inputs.rs"]
-mod drdc_inputs;
-#[allow(dead_code)]
 #[path = "common/drdc_oracle.rs"]
 mod drdc_oracle;
-#[allow(dead_code)]
-#[path = "common/drdc_read_oracle.rs"]
-mod drdc_read_oracle;
-#[allow(dead_code)]
-#[path = "common/drdc_reopen_plan_oracle.rs"]
-mod drdc_reopen_plan_oracle;
 #[allow(dead_code)]
 #[path = "common/drdc_save_plan_oracle.rs"]
 mod drdc_save_plan_oracle;
@@ -47,9 +38,6 @@ mod file_info_replaced_oracle;
 #[allow(dead_code)]
 #[path = "common/file_info_write_oracle.rs"]
 mod file_info_write_oracle;
-#[allow(dead_code)]
-#[path = "common/gen_variations_oracle.rs"]
-mod gen_variations_oracle;
 #[allow(dead_code)]
 #[path = "common/gray16_import_oracle.rs"]
 mod gray16_import_oracle;
@@ -103,9 +91,6 @@ mod native_framing_oracle;
 #[allow(dead_code)]
 #[path = "common/native_inputs.rs"]
 mod native_inputs;
-#[allow(dead_code)]
-#[path = "common/native_readers_oracle.rs"]
-mod native_readers_oracle;
 #[allow(dead_code)]
 #[path = "common/native_sources_oracle.rs"]
 mod native_sources_oracle;
@@ -178,9 +163,6 @@ mod tiff_view_replaced_oracle;
 #[path = "common/unpremultiply_oracle.rs"]
 mod unpremultiply_oracle;
 #[allow(dead_code)]
-#[path = "common/warp_field_oracle.rs"]
-mod warp_field_oracle;
-#[allow(dead_code)]
 #[path = "common/writing_sink.rs"]
 mod writing_sink;
 #[allow(dead_code)]
@@ -194,10 +176,6 @@ mod xmp_rdf_oracle;
 mod blood_clipboard;
 #[path = "blood_drdc_layout.rs"]
 mod blood_drdc_layout;
-#[path = "blood_drdc_read.rs"]
-mod blood_drdc_read;
-#[path = "blood_drdc_readers.rs"]
-mod blood_drdc_readers;
 #[path = "blood_drdc_tables.rs"]
 mod blood_drdc_tables;
 #[path = "blood_file_info.rs"]

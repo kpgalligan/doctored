@@ -3,7 +3,10 @@
 //! and number spoilt, what each says and every refusal; then the checks of a word, of a last table and of sums, by themselves.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::os::unix::fs::FileExt;
+use std::panic::resume_unwind;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
 
 use doctored_core::blood::probe_drdc_read as live;
 use doctored_core::doc::{DrDocument, LayerKind};
@@ -171,6 +174,8 @@ fn same(made: &DrDocument, said: &FileRead, case: &dyn Fn() -> String) {
 struct Opened {
     _folder: tempfile::TempDir,
     path: String,
+    file: std::fs::File,
+    len: usize,
     heard: Heard,
     opened: usize,
     beyond: usize,
@@ -188,6 +193,8 @@ impl Opened {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a file");
         Opened {
+            file: std::fs::File::create(&path).unwrap(),
+            len: 0,
             path: path.to_str().unwrap().into(),
             _folder: folder,
             heard: Heard::default(),
@@ -196,8 +203,18 @@ impl Opened {
         }
     }
 
+    /// Makes `bytes` the whole file, in place: to cut it to nothing and make it again each time is most of a test's time, and another
+    /// program busy on the disk makes that ten times as long.
+    fn put(&mut self, bytes: &[u8]) {
+        self.file.write_all_at(bytes, 0).unwrap();
+        if bytes.len() < self.len {
+            self.file.set_len(bytes.len() as u64).unwrap();
+        }
+        self.len = bytes.len();
+    }
+
     fn both(&mut self, bytes: &[u8]) {
-        std::fs::write(&self.path, bytes).unwrap();
+        self.put(bytes);
         let (made, _) = live::open(&self.path, None, &DrJobControl::default());
         let said = oracle::parse(bytes);
         let case = || bytes.escape_ascii().to_string();
@@ -219,6 +236,55 @@ impl Opened {
             }
         }
         self.heard.note(&said);
+    }
+}
+
+/// Several [`Opened`] at once, each with a file of its own, that take the files they are handed as they come: another program that
+/// flushes the disk holds up every write, and a thread that only waits leaves the processor to the others.
+struct Openers {
+    files: mpsc::SyncSender<Vec<u8>>,
+    at_work: Vec<JoinHandle<Opened>>,
+}
+
+impl Openers {
+    fn new() -> Self {
+        let (files, waiting) = mpsc::sync_channel::<Vec<u8>>(64);
+        let waiting = Arc::new(Mutex::new(waiting));
+        let work = || {
+            let waiting = waiting.clone();
+            std::thread::spawn(move || {
+                let mut opened = Opened::new();
+                loop {
+                    let next = waiting.lock().unwrap().recv();
+                    let Ok(bytes) = next else { return opened };
+                    opened.both(&bytes);
+                }
+            })
+        };
+        Openers {
+            files,
+            at_work: (0..6).map(|_| work()).collect(),
+        }
+    }
+
+    /// Every one of them gone is a failure, which [`Openers::done`] tells.
+    fn both(&mut self, bytes: &[u8]) {
+        let _ = self.files.send(bytes.to_vec());
+    }
+
+    /// What they opened and heard, all together; what one of them failed with fails the test.
+    fn done(self) -> Opened {
+        drop(self.files);
+        let mut all = Opened::new();
+        for each in self.at_work {
+            let each = each.join().unwrap_or_else(|why| resume_unwind(why));
+            all.opened += each.opened;
+            all.beyond += each.beyond;
+            for (why, count) in each.heard.0 {
+                *all.heard.0.entry(why).or_default() += count;
+            }
+        }
+        all
     }
 }
 
@@ -252,12 +318,13 @@ fn files(random: &mut Random) -> Vec<Table> {
 
 #[test]
 fn whole_files_are_read_the_same() {
-    let (mut random, mut opened) = (Random(4800), Opened::new());
+    let (mut random, mut opened) = (Random(4800), Openers::new());
     for _ in 0..60 {
         for made in files(&mut random) {
             opened.both(&made.bytes);
         }
     }
+    let opened = opened.done();
     assert!(
         opened.opened > 6000 && opened.beyond == 0,
         "{} {:#?}",
@@ -268,7 +335,7 @@ fn whole_files_are_read_the_same() {
 
 #[test]
 fn whole_files_cut_at_every_length_are_refused_the_same() {
-    let (mut random, mut opened) = (Random(4801), Opened::new());
+    let (mut random, mut opened) = (Random(4801), Openers::new());
     let mut cuts = 0;
     for made in files(&mut random) {
         for end in 0..made.bytes.len() {
@@ -276,12 +343,13 @@ fn whole_files_cut_at_every_length_are_refused_the_same() {
             cuts += 1;
         }
     }
+    opened.done();
     assert!(cuts > 100_000, "{cuts}");
 }
 
 #[test]
 fn whole_files_spoilt_at_every_byte_are_refused_the_same() {
-    let (mut random, mut opened) = (Random(4802), Opened::new());
+    let (mut random, mut opened) = (Random(4802), Openers::new());
     let made = files(&mut random);
     // Every file's words and header, and every byte of each version's file with the most in it.
     for (i, made) in made.iter().enumerate() {
@@ -295,12 +363,13 @@ fn whole_files_spoilt_at_every_byte_are_refused_the_same() {
             }
         }
     }
+    let opened = opened.done();
     assert!(opened.opened > 20_000, "{}", opened.opened);
 }
 
 #[test]
 fn whole_files_spoilt_at_random_are_refused_the_same() {
-    let (mut random, mut opened) = (Random(4803), Opened::new());
+    let (mut random, mut opened) = (Random(4803), Openers::new());
     for _ in 0..8 {
         for made in files(&mut random) {
             for _ in 0..120 {
@@ -308,7 +377,7 @@ fn whole_files_spoilt_at_random_are_refused_the_same() {
             }
         }
     }
-    opened.heard.each(
+    opened.done().heard.each(
         &[
             "opened",
             "unexpected end of file",
@@ -351,7 +420,7 @@ const WORDS: [u32; 48] = [
 
 #[test]
 fn a_files_words_are_followed_the_same() {
-    let (mut random, mut opened) = (Random(4804), Opened::new());
+    let (mut random, mut opened) = (Random(4804), Openers::new());
     let body = file(&mut random, 10, &[]).bytes[8..].to_vec();
     let mut of = |words: &[u32]| {
         let words = words.iter().flat_map(|w| w.to_le_bytes());
@@ -381,7 +450,7 @@ fn a_files_words_are_followed_the_same() {
         words.push(any(&mut random, &[10, 10, 4, 14, 89, 90]));
         of(&words);
     }
-    opened.heard.each(
+    opened.done().heard.each(
         &[
             "invalid native smart object contents word",
             "invalid native mask outside byte body version",
@@ -398,10 +467,10 @@ fn a_files_words_are_followed_the_same() {
 
 #[test]
 fn a_file_that_shrinks_once_open_is_refused() {
-    let (mut random, opened) = (Random(4805), Opened::new());
+    let (mut random, mut opened) = (Random(4805), Opened::new());
     for made in files(&mut random) {
         for cut in (0..made.bytes.len()).step_by(41) {
-            std::fs::write(&opened.path, &made.bytes).unwrap();
+            opened.put(&made.bytes);
             let (made, reads) =
                 live::open(&opened.path, Some(cut as u64), &DrJobControl::default());
             let why = made.err().expect("the file is not all there");

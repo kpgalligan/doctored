@@ -5,7 +5,9 @@ namespace doctored.adjust_parse
 
 /// The JSON number under `key` inside `range`, or `default` when the key is
 /// absent. `None` for a present non-number or a value outside `range`.
-fn num_in_f64(params: doctored.json_value.Params, key: str, range: [f64; 2], default: f64) -> Option<f64> {
+fn num_in_f64(params: doctored.json_value.Held, key: str, range: [f64; 2], default: f64) -> Option<f64>
+    needs { doctored.json_value.Host }
+{
     let value = params.number(key, default)?
     if range[0] <= value && value <= range[1] { .Some(value) } else { .None }
 }
@@ -15,14 +17,14 @@ fn num_in_f64(params: doctored.json_value.Params, key: str, range: [f64; 2], def
 /// missing key inside it still takes its default and a wrong type or an
 /// out-of-range value still makes the whole meta malformed.
 pub fn nested_f64(
-    params: doctored.json_value.Params,
+    params: doctored.json_value.Held,
     key: str,
     keys: [str],
     range: [f64; 2],
     defaults: [f64],
-) -> Option<Vec<f64>> {
-    let .Some(i) = params.find(key) else { return .Some(defaults.to_vec()) }
-    let .Some(sub) = params.items[i].value.as_object() else { return .None }
+) -> Option<Vec<f64>> needs { doctored.json_value.Host } {
+    if !params.holds(key) { return .Some(defaults.to_vec()) }
+    let sub = params.nested(key)?
     let out: Vec<f64> = []
     for k in 0..keys.len() { out.push(num_in_f64(sub, keys[k], range, defaults[k])?) }
     .Some(out)
@@ -30,12 +32,12 @@ pub fn nested_f64(
 
 /// `nested_f64`, each value narrowed.
 pub fn nested(
-    params: doctored.json_value.Params,
+    params: doctored.json_value.Held,
     key: str,
     keys: [str],
     range: [f64; 2],
     defaults: [f64],
-) -> Option<Vec<f32>> {
+) -> Option<Vec<f32>> needs { doctored.json_value.Host } {
     // Every caller's range is bounded, so the narrowing of an in-range
     // value is always finite; the check is the Rust's, kept.
     let wide = nested_f64(params, key, keys, range, defaults)?

@@ -1,12 +1,15 @@
-// A JSON object as the core's `serde_json` has read it, or is to write it. The text and its parser are Rust's, so an object crosses
-// flat, as a `Told`, and `core/src/json_value.rs` is the other half. Here it is a tree, for ported code that reads an op's `params` by
-// key and builds them.
+// An op's JSON `params` between the core's `serde_json` and the code here, which reads them by key and builds them. The text and its
+// parser are Rust's, and `core/src/json_value.rs` is the other half.
+//
+// What is read stays the host's: a `Held` is a value of its tree, and a member or an item is asked for when it is wanted, so a large
+// object is never held twice. What is built is a tree here (`Params`), which crosses flat, as a `Told`.
 namespace doctored.json_value
 
+/// A value to write.
 pub enum Json {
     Null
     Flag(bool)
-    /// A whole number, which JSON writes without a point. Written only: what is read is a `Number`, as `as_f64` has it.
+    /// A whole number, which JSON writes without a point.
     Whole(u64)
     /// A number; one that is not finite is written as `null`.
     Number(f64)
@@ -14,7 +17,6 @@ pub enum Json {
     List(Vec<Json>)
     Object(Params)
     /// An sRGB colour that the document's own profile has yet to convert, which Rust does and writes in the document's form.
-    /// Written only.
     Authored([u8; 3])
 }
 
@@ -34,71 +36,91 @@ pub fn Params.put(mut params: Params, key: str, move value: Json) {
     params.items.push(Param { key: key.clone(), value })
 }
 
-pub fn Params.find(params: Params, key: str) -> Option<u64> {
-    for i in 0..params.items.len() {
-        if params.items[i].key == key { return .Some(i) }
-    }
-    .None
+// ------------------------------------------------------------ what is read --
+
+/// A value in the host's tree: its kind (`FLAG` and the rest; any other is null), the number or the flag it is, how many bytes, items or
+/// members it has, and where the host holds it, which is good for the call the root was lent for.
+@repr(C) @derive(Copy)
+pub struct Held {
+    place: u64
+    pub len: u64
+    number: f64
+    kind: u64
 }
 
-pub fn Params.holds(params: Params, key: str) -> bool { params.find(key).is_some() }
+const FLAG: u64 = 1
+const NUMBER: u64 = 2
+const TEXT: u64 = 3
+const LIST: u64 = 4
+const OBJECT: u64 = 5
 
-pub fn Json.as_f64(value: Json) -> Option<f64> {
-    match value {
-        .Number(held) => .Some(held),
-        .Whole(held) => .Some(held.to_f64()),
-        _ => .None,
-    }
+/// The host's side of a `Held`. Each answers 1, or 0 when there is no such value.
+pub extern service Host {
+    /// The member under `key` of the object at `place`.
+    fn member(place: u64, key: [u8], mut out: Held) -> i32 = "drb_host_json_member";
+    /// An item of the list at `place`.
+    fn item(place: u64, i: u64, mut out: Held) -> i32 = "drb_host_json_item";
+    /// The bytes of the text at `place`, as many as `out` holds.
+    fn text(place: u64, mut out: [u8]) -> i32 = "drb_host_json_text";
 }
 
-pub fn Json.as_bool(value: Json) -> Option<bool> { if value is .Flag(held) { .Some(held) } else { .None } }
+/// No value: as an object, one without members.
+pub fn nothing() -> Held { Held { place: 0, len: 0, number: 0.0, kind: 0 } }
 
-pub fn Json.as_text(value: Json) -> Option<view str> from { value } {
-    match value {
-        .Text(held) => .Some(held),
-        _ => .None,
-    }
+pub fn Held.member(held: Held, key: str) -> Option<Held> needs { Host } {
+    if held.kind != OBJECT { return .None }
+    let out = nothing()
+    if Host.member(held.place, std.bytes.of_str(key), mut out) == 1 { .Some(out) } else { .None }
 }
 
-pub fn Json.as_list(value: Json) -> Option<[Json]> from { value } {
-    match value {
-        .List(held) => .Some(held),
-        _ => .None,
-    }
+pub fn Held.holds(held: Held, key: str) -> bool needs { Host } { held.member(key).is_some() }
+
+/// The items' number when it is a list.
+pub fn Held.items(held: Held) -> Option<u64> { if held.kind == LIST { .Some(held.len) } else { .None } }
+
+/// A list's item, or no value past its end.
+pub fn Held.item(held: Held, i: u64) -> Held needs { Host } {
+    let out = nothing()
+    if held.kind == LIST { let _ = Host.item(held.place, i, mut out) }
+    out
 }
 
-pub fn Json.as_object(value: Json) -> Option<view Params> from { value } {
-    match value {
-        .Object(held) => .Some(held),
-        _ => .None,
-    }
+pub fn Held.as_f64(held: Held) -> Option<f64> { if held.kind == NUMBER { .Some(held.number) } else { .None } }
+
+pub fn Held.as_bool(held: Held) -> Option<bool> { if held.kind == FLAG { .Some(held.number != 0.0) } else { .None } }
+
+/// A text's bytes, when it is one of no more than `most`: no text a reader knows is longer.
+pub fn Held.as_text(held: Held, most: u64) -> Option<Vec<u8>> needs { Host } {
+    if held.kind != TEXT || held.len > most { return .None }
+    let bytes = Vec.filled<u8>(held.len, 0)
+    if Host.text(held.place, mut bytes) == 1 { .Some(bytes) } else { .None }
 }
 
 /// The number under `key`, `default` when there is none, or `None` when it is no number.
-pub fn Params.number(params: Params, key: str, default: f64) -> Option<f64> {
-    let .Some(i) = params.find(key) else { return .Some(default) }
-    params.items[i].value.as_f64()
+pub fn Held.number(held: Held, key: str, default: f64) -> Option<f64> needs { Host } {
+    let .Some(value) = held.member(key) else { return .Some(default) }
+    value.as_f64()
 }
 
 /// The same of a flag.
-pub fn Params.flag(params: Params, key: str, default: bool) -> Option<bool> {
-    let .Some(i) = params.find(key) else { return .Some(default) }
-    params.items[i].value.as_bool()
+pub fn Held.flag(held: Held, key: str, default: bool) -> Option<bool> needs { Host } {
+    let .Some(value) = held.member(key) else { return .Some(default) }
+    value.as_bool()
 }
 
 /// The object under `key`, or `None` when there is none or it is another value.
-pub fn Params.nested(params: Params, key: str) -> Option<view Params> from { params } {
-    let .Some(i) = params.find(key) else { return .None }
-    params.items[i].value.as_object()
+pub fn Held.nested(held: Held, key: str) -> Option<Held> needs { Host } {
+    let value = held.member(key)?
+    if value.kind == OBJECT { .Some(value) } else { .None }
 }
 
 /// The list under `key`, on the same terms.
-pub fn Params.list(params: Params, key: str) -> Option<[Json]> from { params } {
-    let .Some(i) = params.find(key) else { return .None }
-    params.items[i].value.as_list()
+pub fn Held.list(held: Held, key: str) -> Option<Held> needs { Host } {
+    let value = held.member(key)?
+    if value.kind == LIST { .Some(value) } else { .None }
 }
 
-// ------------------------------------------------------- between languages --
+// ----------------------------------------------------- what is built, told --
 
 /// An object: its count, and each member's key and value.
 pub fn Params.tell(params: Params, mut told: doctored.psd_descriptor.Told) {
@@ -153,36 +175,4 @@ fn told_of(move params: Params) -> doctored.psd_descriptor.Told {
     let told = doctored.psd_descriptor.Told.new()
     params.tell(mut told)
     told
-}
-
-/// An object the host told (`json_value::tell`).
-pub fn hear(bytes: [u8], words: [u64]) -> Params {
-    let at = doctored.psd_descriptor.start()
-    hear_params(bytes, words, mut at)
-}
-
-fn hear_params(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Params {
-    let count = doctored.psd_descriptor.hear_word(words, mut at)
-    let items: Vec<Param> = Vec.with_capacity(count)
-    for _ in 0..count {
-        let key = doctored.psd_descriptor.hear_text(bytes, words, mut at)
-        items.push(Param { key, value: hear_value(bytes, words, mut at) })
-    }
-    Params { items }
-}
-
-fn hear_value(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Json {
-    match doctored.psd_descriptor.hear_word(words, mut at) {
-        0 => .Null,
-        1 => .Flag(doctored.psd_descriptor.hear_flag(words, mut at)),
-        3 => .Number(doctored.psd_descriptor.hear_number(words, mut at)),
-        4 => .Text(doctored.psd_descriptor.hear_text(bytes, words, mut at)),
-        5 => {
-            let count = doctored.psd_descriptor.hear_word(words, mut at)
-            let values: Vec<Json> = Vec.with_capacity(count)
-            for _ in 0..count { values.push(hear_value(bytes, words, mut at)) }
-            .List(values)
-        }
-        _ => .Object(hear_params(bytes, words, mut at)),
-    }
 }

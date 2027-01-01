@@ -93,8 +93,8 @@
 //!
 //! Both directions are `blood/psd_adjustment.blood`'s, with `mixr` in `blood/psd_adjustment_mixr.blood`, `brit` and `selc` in
 //! `psd_adjustment_extra.blood`, a CMYK document's own in `psd_adjustment_cmyk.blood` and `grdm` in `psd_adjustment_grdm.blood`. The
-//! params cross as an object (`json_value`). Here are the kinds' names, the meta's text, the parsers that have the last word on a
-//! value, and a `phfl` colour through a document's profile.
+//! params to write are read where they lie here, and those read cross flat (`json_value`). Here are the kinds' names, the meta's text,
+//! the parsers that have the last word on a value, and a `phfl` colour through a document's profile.
 
 use std::sync::OnceLock;
 
@@ -104,7 +104,7 @@ use crate::adjust::Adjustment;
 use crate::authored_color::AuthoredColors;
 use crate::blood;
 use crate::blood_host::Lists;
-use crate::json_value::{self, Authored};
+use crate::json_value::{self, Authored, Held};
 use crate::psd_descriptor::listed;
 use crate::style_json::q4_f64;
 use crate::style_names::color_hex;
@@ -364,21 +364,20 @@ fn unwritten(loss: usize) -> Option<&'static str> {
 
 /// A layer's record from its root object, of which only `params` is read; `None` when it has none.
 fn encoded(
-    root: &mut Map<String, Value>,
+    root: &Map<String, Value>,
     (key, kind, op): ([u8; 4], &'static str, &str),
     cmyk: bool,
 ) -> Option<Encoded> {
-    let params = match root.remove("params") {
-        None => Map::new(),
-        Some(Value::Object(params)) => params,
-        Some(_) => return None,
-    };
-    let told = json_value::tell(params);
+    let empty = Value::Object(Map::new());
+    let params = root.get("params").unwrap_or(&empty);
+    if !params.is_object() {
+        return None;
+    }
+    let held = [Held::of(params)];
     // Taking lists refuses nothing.
-    let (answer, lists) = Lists::taken(|context| {
-        blood::psd_adjustment_encode(op.as_bytes(), cmyk, &told.bytes, &told.words, context)
-    })
-    .ok()?;
+    let (answer, lists) =
+        Lists::taken(|context| blood::psd_adjustment_encode(op.as_bytes(), cmyk, &held, context))
+            .ok()?;
     if answer != blood::DONE {
         return None;
     }
@@ -398,8 +397,8 @@ fn encoded(
 /// Photoshop record (module doc), or `None` for an op with none. Reads only
 /// `op` and `params`; the body is always even-length.
 pub(crate) fn encode_cmyk(description: &str) -> Option<Encoded> {
-    let mut value: Value = serde_json::from_str(description).ok()?;
-    let root = value.as_object_mut()?;
+    let value: Value = serde_json::from_str(description).ok()?;
+    let root = value.as_object()?;
     let op = root.get("op")?.as_str()?;
     let named = if op == GRADIENT_MAP.2 {
         GRADIENT_MAP
@@ -414,8 +413,8 @@ pub(crate) fn encode_cmyk(description: &str) -> Option<Encoded> {
 /// Brightness/Contrast record cannot hold. Reads ONLY `op` and `params`; every other root key (the typed
 /// `evaluation`, host versioning) is ignored. The body is always even-length.
 pub(crate) fn encode(meta: &str) -> Option<Encoded> {
-    let mut value: Value = serde_json::from_str(meta).ok()?;
-    let root = value.as_object_mut()?;
+    let value: Value = serde_json::from_str(meta).ok()?;
+    let root = value.as_object()?;
     if root.get("type")?.as_str()? != "adjust" {
         return None;
     }

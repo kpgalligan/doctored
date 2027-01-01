@@ -92,6 +92,8 @@ name = "suite_blood_3"
 [[test]]
 name = "suite_blood_4"
 [[test]]
+name = "suite_blood_5"
+[[test]]
 name = "suite_color_formats"
 [[test]]
 name = "suite_document"

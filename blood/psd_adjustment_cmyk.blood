@@ -57,8 +57,8 @@ pub fn decode_curves(body: [u8]) -> doctored.json_value.Params fails { doctored.
     params
 }
 
-/// The point reflection between the `L` domain and the ink axes, ascending again.
-fn reflected(points: [[u16; 2]]) -> Vec<[u16; 2]> {
+/// The point reflection between the `L` domain and the ink axes, either way, ascending again; the identity's is itself.
+pub fn reflected(points: [[u16; 2]]) -> Vec<[u16; 2]> {
     let out: Vec<[u16; 2]> = Vec.with_capacity(points.len())
     for i in 0..points.len() {
         let point = points[points.len() - 1 - i]
@@ -67,16 +67,10 @@ fn reflected(points: [[u16; 2]]) -> Vec<[u16; 2]> {
     out
 }
 
-/// One ink curve stored back in the `L` domain, ascending: the inverse of
-/// `decode_curves`' reflection; the identity when the key is absent.
-fn stored_points(params: doctored.json_value.Params, key: str) -> Option<Vec<[u16; 2]>> {
-    .Some(reflected(doctored.psd_adjustment.curve_points(params, key)?))
-}
-
 /// The CMYK point-form `curv` body (the head of this file), unpadded: is_map 0,
 /// version 1, the composite bit always, then each present ink.
-pub fn encode_curves(params: doctored.json_value.Params) -> Option<Vec<u8>> {
-    doctored.psd_adjustment.curve_body(params, CURVES, { given, key => stored_points(given, key) })
+pub fn encode_curves(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
+    doctored.psd_adjustment.curve_body(params, CURVES, true)
 }
 
 /// The CMYK kernel's colour with no `ink`: the RGB default `#ec8a00` read as
@@ -115,18 +109,17 @@ pub fn decode_photo_filter(body: [u8], rows: [[f64; 3]]) -> doctored.json_value.
 }
 
 /// The four inks of a list of four numbers.
-pub fn inks_of(list: [doctored.json_value.Json]) -> Option<[f64; 4]> {
-    if list.len() != 4 { return .None }
-    .Some([list[0].as_f64()?, list[1].as_f64()?, list[2].as_f64()?, list[3].as_f64()?])
+pub fn inks_of(list: doctored.json_value.Held) -> Option<[f64; 4]> needs { doctored.json_value.Host } {
+    if list.len != 4 { return .None }
+    .Some([list.item(0).as_f64()?, list.item(1).as_f64()?, list.item(2).as_f64()?, list.item(3).as_f64()?])
 }
 
 /// CMYK `photo_filter` params as a version-2, space-2 `phfl` body (the head of this
 /// file), 20 bytes; `None` when a param is the wrong JSON type.
-pub fn encode_photo_filter(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+pub fn encode_photo_filter(params: doctored.json_value.Held) -> Option<Vec<u8>> needs { doctored.json_value.Host } {
     let ink = DEFAULT_FILTER_INK
     if params.holds("ink") {
-        let .Some(list) = params.list("ink") else { return .None }
-        ink = inks_of(list)?
+        ink = inks_of(params.list("ink")?)?
     }
     let density = params.number("density", 0.25)?
     let preserve = params.flag("preserve_luminosity", true)?
