@@ -232,7 +232,7 @@ pub fn pool_unshuffle(planes: &[u8], element: usize) -> Vec<u8> {
 }
 
 pub fn deflate_zlib(bytes: &[u8], level: u8) -> Vec<u8> {
-    crate::psd_zip::deflate_zlib(bytes, level)
+    crate::codecs::deflate(bytes, level, crate::codecs::ZLIB)
 }
 
 pub fn inflate_zlib_exact(encoded: &[u8], expected: usize) -> Result<Vec<u8>, String> {

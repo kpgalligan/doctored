@@ -1,8 +1,10 @@
 //! `core/src/tile_pool_codec.rs` as it was before Blood took the key, the layout and the shuffle (`blood/tile_pool_codec.blood`): the parity tests' oracle.
 
-use doctored_core::blood::probe_records::{deflate_zlib, inflate_zlib_exact};
-
 use crate::sha256_oracle::Sha256;
+
+#[path = "inflate_oracle.rs"]
+mod inflate_oracle;
+use inflate_oracle::{deflate_zlib, inflate_zlib_exact};
 
 /// A payload's content key.
 pub type Key = [u8; 32];

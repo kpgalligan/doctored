@@ -4,7 +4,6 @@ use std::io::{Cursor, Read, Seek};
 
 use doctored_core::blood::probe_codecs as live;
 use doctored_core::blood::probe_files::declared_profile;
-use doctored_core::blood::probe_metadata::inflate_zlib_bounded;
 use image::{ColorType, ImageDecoder};
 use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
 use tiff::tags::Tag;
@@ -14,6 +13,10 @@ use crate::pixel_orientation_oracle as pixel_orientation;
 use crate::precision_codec_oracle::png_limits;
 use crate::precision_png_oracle::{pixel_count, png_profile_contract};
 use crate::unpremultiply_oracle as unpremultiply;
+
+#[path = "inflate_oracle.rs"]
+mod inflate_oracle;
+use inflate_oracle::inflate_zlib_bounded;
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const MAX_DRDC_BLOB_LEN: u32 = 16 * 1024 * 1024;

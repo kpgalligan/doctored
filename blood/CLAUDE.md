@@ -102,8 +102,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
   out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
   (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
-- **A crate's call in the middle of a walk** is asked of the host as a `find_span` whose bytes stay there (`metadata.scan_png`'s
-  inflate), or cuts the walk in two: what Blood says last waits for what the crate answered (`metadata_tiff.closing`).
+- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered
+  (`metadata_tiff.closing`).
   Tags only the crate's decoder reads are asked for as spans too, one at a time, so each check stays between the reads it stood between
   (`tiff_float.asked`; `asked` and `numbers` in `tiff_float.rs` are the other half, for any header, and a number that is no tag may
   ask what else only Rust knows; `open_profile.asked` for wider numbers, a list of which the host holds and hands on in parts); the host keeps the crate's error, and the kernel stops at `None`.
@@ -194,6 +194,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
+- **A third-party codec** is called through `codecs.blood`, the crate `codecs/`'s `drc_*` calls (`designs/blood-port-codecs.md`), by a kernel
+  itself: `known` turns the crate's 0, a library's panic, into a trap, and a buffer it hands over (`Handed`) is freed with `bytes_free` or goes
+  out through a `mut` argument to the host (`metadata_scan`, `iccp_profile`). Neither the interpreter nor `blood test` is linked with it.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
   starts from −0.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust

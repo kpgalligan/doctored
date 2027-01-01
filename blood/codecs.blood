@@ -1,0 +1,64 @@
+// The third-party codecs, which the crate `codecs/` at the root of the repository wraps: its head has the contract, and
+// `designs/blood-port-codecs.md` the decisions. The interpreter cannot call them, nor can a test, which is not linked with them: the
+// core's tests run what calls them.
+namespace doctored.codecs
+
+/// A buffer the crate hands over (its `DrcBytes`), all 0 when there is none. Who takes it gives it back with `bytes_free`, or passes
+/// it on to the host, which takes it (`core/src/codecs.rs`, `taken`).
+@repr(C) @derive(Copy)
+pub struct Handed {
+    pub data: u64 = 0
+    pub len: u64 = 0
+    pub room: u64 = 0
+}
+
+pub extern service Codecs {
+    fn inflate(input: [u8], mut out: [u8], framing: u32, mut read: u64, mut written: u64) -> u32 = "drc_inflate";
+    fn inflate_grown(input: [u8], limit: u64, framing: u32, mut read: u64, mut out: Handed) -> u32 = "drc_inflate_grown";
+    fn bytes_free(mut bytes: Handed) = "drc_bytes_free";
+    fn crc32(crc: u32, bytes: [u8]) -> u32 = "drc_crc32";
+}
+
+/// A stream's framing: deflate alone, or inside zlib's header and checksum.
+pub const RAW: u32 = 0
+pub const ZLIB: u32 = 1
+
+/// What a call answers. 0 is a panic of the library's, which `known` turns into a trap, so an export answers it as its own.
+pub const DONE: u32 = 1
+pub const MORE: u32 = 5
+
+pub fn known(status: u32) -> u32 {
+    assert status != 0
+    status
+}
+
+/// How a stream ended: past what it took of the input and gave, whether it did end, or had more to give.
+@derive(Copy)
+pub enum Inflated {
+    Ended { read: u64, written: u64 },
+    More { written: u64 },
+    Failed,
+}
+
+pub fn inflate(input: [u8], mut out: [u8], framing: u32) -> Inflated needs { Codecs } {
+    let read: u64 = 0
+    let written: u64 = 0
+    match known(Codecs.inflate(input, mut out, framing, mut read, mut written)) {
+        DONE => Inflated.Ended { read, written },
+        MORE => Inflated.More { written },
+        _ => Inflated.Failed,
+    }
+}
+
+/// ONE complete zlib stream whose output may not exceed `limit` bytes, and no memory for more: none for a malformed or cut stream, a
+/// wrong checksum, output past `limit`, or any byte after the stream ends.
+pub fn inflate_bounded(stream: [u8], limit: u64) -> Option<Handed> needs { Codecs } {
+    let read: u64 = 0
+    let text = Handed {}
+    if known(Codecs.inflate_grown(stream, limit, ZLIB, mut read, mut text)) != DONE { return .None }
+    if read != stream.len() {
+        Codecs.bytes_free(mut text)
+        return .None
+    }
+    .Some(text)
+}

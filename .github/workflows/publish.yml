@@ -118,7 +118,7 @@ jobs:
 
       # The keys (the header above). The helper's is the digest its build script compares; it is
       # taken with the DEVELOPER_DIR xcodebuild gives the script phase, a resolved path. The
-      # core's covers every tracked file cargo could read to build the library, blood/ among them, project.yml (its
+      # core's covers every tracked file cargo could read to build the library, codecs/ and blood/ among them, project.yml (its
       # deployment target reaches rustc), the compiler and the Xcode.
       - name: Compute cache keys
         id: keys
@@ -128,8 +128,8 @@ jobs:
           DEVELOPER_DIR="$(cd "$(xcode-select -p)" && pwd -P)"
           export DEVELOPER_DIR
           HELPER="$(bash scripts/build_agent_helper.sh --digest)"
-          SOURCES="$(git ls-tree -r HEAD -- core blood rust-toolchain.toml project.yml \
-            | grep -v -E $'\t''(core/(tests|examples)/|(core|blood)/.*[.]md$)')"
+          SOURCES="$(git ls-tree -r HEAD -- core codecs blood rust-toolchain.toml project.yml \
+            | grep -v -E $'\t''(core/(tests|examples)/|(core|codecs|blood)/.*[.]md$)')"
           RUSTC="$(rustc -vV)"
           XCODE="$(xcodebuild -version)"
           CORE="$(printf '%s\n' "$SOURCES" "$RUSTC" "$XCODE" | shasum -a 256 | cut -d' ' -f1)"
@@ -160,7 +160,7 @@ jobs:
       # are the ones the restored build was made from, so they are dated before it.
       - name: Date the core's sources before its restored build
         if: steps.core.outputs.cache-hit == 'true'
-        run: git ls-files -z core | xargs -0 touch -t 200001010000
+        run: git ls-files -z core codecs blood | xargs -0 touch -t 200001010000
 
       - name: Import signing certificate
         env:

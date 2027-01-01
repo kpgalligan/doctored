@@ -6,8 +6,11 @@ use crate::metadata_xmp_extended_oracle::{
     extension_chunk, merged, ExtensionChunk, MAX_EXTENSION_CHUNKS,
 };
 use crate::tiff_view_replaced_oracle::resolution_from_exif;
-use doctored_core::blood::probe_metadata::inflate_zlib_bounded;
 use doctored_core::metadata::{Metadata, Resolution};
+
+#[path = "inflate_oracle.rs"]
+mod inflate_oracle;
+use inflate_oracle::inflate_zlib_bounded;
 
 /// `drdc.rs`' cap of one blob.
 pub const MAX_DRDC_BLOB_LEN: u32 = 16 * 1024 * 1024;

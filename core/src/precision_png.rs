@@ -233,6 +233,7 @@
 
 use crate::blood;
 use crate::blood_host::{refusable, Hosted, Stored};
+use crate::codecs::{self, Lent};
 use crate::job_control::JobContext;
 use crate::native_stream::{NativeSink, Payload};
 use crate::precision_image::{filled, PrecisionImage, PrecisionRun};
@@ -357,8 +358,9 @@ pub(crate) fn put_native_png(
     }
     job.report(0.1, 1)?;
     let mut row = filled(8 * width as usize, 0)?;
-    let mut compressor = fdeflate::StoredOnlyCompressor::new(IdatWindow::new(&mut *out)?)
-        .map_err(|e| format!("{ENCODING}: {e}"))?;
+    let mut window = IdatWindow::new(&mut *out)?;
+    let lent = Lent::new(&mut window);
+    let mut compressor = codecs::Stored::new(&lent).map_err(|e| format!("{ENCODING}: {e}"))?;
     let (mut i, host) = (0, blood::host(&job));
     for y in 0..height {
         let mut at = 0;
@@ -375,11 +377,11 @@ pub(crate) fn put_native_png(
             return Err(format!("{ENCODING}: row {y} is short"));
         }
         compressor
-            .write_data(&[0])
-            .and_then(|()| compressor.write_data(&row))
+            .write(&[0])
+            .and_then(|()| compressor.write(&row))
             .map_err(|e| format!("{ENCODING}: {e}"))?;
     }
-    let window = compressor
+    compressor
         .finish()
         .map_err(|e| format!("{ENCODING}: {e}"))?;
     let crc = window.close()?;
@@ -395,7 +397,7 @@ pub(crate) fn put_native_png(
 
 /// The IDAT's zlib bytes on their way to the sink: a `Write + Seek`
 /// window that keeps at least the last two stored blocks
-/// uncommitted, because `StoredOnlyCompressor` seeks back over the stored
+/// uncommitted, because fdeflate's `StoredOnlyCompressor` (`codecs::Stored`) seeks back over the stored
 /// block it just filled (65,535 bytes and its 5-byte header) to patch the
 /// header. Older bytes are final: they go to the sink and into the IDAT CRC,
 /// which starts over the chunk type. A seek outside the window is an error
@@ -405,7 +407,7 @@ pub(crate) fn put_native_png(
 /// (`png_rows8`) writes through it too.
 pub(crate) struct IdatWindow<'s> {
     sink: &'s mut dyn NativeSink,
-    crc: crc32fast::Hasher,
+    crc: u32,
     buffer: Vec<u8>,
     /// The stream offset of `buffer[0]`.
     base: u64,
@@ -420,15 +422,13 @@ const IDAT_WINDOW_BYTES: usize = 256 * 1024;
 
 impl<'s> IdatWindow<'s> {
     pub(crate) fn new(sink: &'s mut dyn NativeSink) -> Result<Self, String> {
-        let mut crc = crc32fast::Hasher::new();
-        crc.update(b"IDAT");
         let mut buffer = Vec::new();
         buffer
             .try_reserve_exact(IDAT_WINDOW_BYTES)
             .map_err(|_| "could not allocate high-depth native output")?;
         Ok(Self {
             sink,
-            crc,
+            crc: codecs::crc32(0, b"IDAT"),
             buffer,
             base: 0,
             pos: 0,
@@ -439,7 +439,7 @@ impl<'s> IdatWindow<'s> {
     /// Commits the first `count` buffered bytes.
     fn commit(&mut self, count: usize) {
         let bytes = &self.buffer[..count];
-        self.crc.update(bytes);
+        self.crc = codecs::crc32(self.crc, bytes);
         if self.error.is_none() {
             if let Err(e) = self.sink.put(bytes) {
                 self.error = Some(e);
@@ -455,7 +455,7 @@ impl<'s> IdatWindow<'s> {
         self.commit(rest);
         match self.error {
             Some(e) => Err(e),
-            None => Ok(self.crc.finalize()),
+            None => Ok(self.crc),
         }
     }
 }

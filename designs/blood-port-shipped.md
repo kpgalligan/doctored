@@ -140,3 +140,13 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     PSD's report asks once if an adjustment builds). No pixel, file or figure is excused.
   - Tested: `core/tests/blood_{flat_files,local_shapes,kept_room}.rs` in `suite_blood_10`, `blood_float_host.rs`.
   - 27 drives pass. PSD exchange (AUTHORED) and phase 2 fail where the all-Rust app does; two RAW local drives lack their camera files.
+
+- 4b-1, the codec crate (`codecs/`, [blood-port-codecs.md](blood-port-codecs.md)): `miniz_oxide`, `fdeflate`, `crc32fast`, `gif`, `zune-jpeg` and
+  `zune-jpegxl` are behind its C interface. Blood calls it for a PSD's ZIP planes, the pool's and a bundle's inflate, a PNG's deflated XMP,
+  profile and IHDR; `core/src/codecs.rs` is Rust's one way to it. The counts stay.
+  - Tested: `core/tests/blood_codecs.rs` in the new `suite_blood_12`, each library called directly beside the crate. Whole files, as the commit
+    before: 14,000 with spoilings, 1,500 documents saved, pooled and rebuilt, 600 bundles, 69,000 small streams, 20 MP ones. No
+    difference is excused.
+  - Peak memory: as before, but that a JPEG decoder's 29 KB are on the heap, not the stack.
+  - Found, in the all-Rust core as well and left: an 8-bit PNG stored uncompressed has a wrong IDAT length when its filtered rows come to a
+    multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document does not reopen.

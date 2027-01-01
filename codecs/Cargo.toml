@@ -1,0 +1,28 @@
+[package]
+name = "doctored-codecs"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+# One lock file, one target folder and one `cargo clippy` with the core (`core/Cargo.toml`).
+workspace = "../core"
+
+[lib]
+# No tests of its own: `core/tests/blood_codecs.rs` calls it as the core does.
+test = false
+doctest = false
+
+# Every third-party codec the core uses, pure Rust all of them. They move here from `core/Cargo.toml` group by group
+# (`designs/blood-port-codecs.md`), with the same features, so `core/Cargo.lock` keeps its versions.
+[dependencies]
+# Inflate and deflate, zlib and raw: PSD ZIP planes, compressed PNG XMP and profiles, a 32-bit layered TIFF's channels,
+# the tile pool's payloads, a zipped Action bundle.
+miniz_oxide = "0.8"
+# The PNG writers' streams: png's own fast compressor, and the stored-block one.
+fdeflate = "0.3.7"
+crc32fast = "1.5"
+# An indexed GIF's index plane, verbatim, both ways.
+gif = "0.14"
+# A CMYK or YCCK JPEG's raw planes; `image` converts them to RGB.
+zune-jpeg = "0.5"
+# The lossless JPEG XL encoder; its only dependency, `zune-core`, is `zune-jpeg`'s too.
+zune-jpegxl = "0.5.2"

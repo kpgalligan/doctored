@@ -121,6 +121,7 @@ mod cmyk_tiff_read;
 mod cmyk_tone_analysis;
 mod cmyk_trim;
 mod cmyk_warp;
+mod codecs;
 mod color_range_band;
 mod color_range_gamut;
 mod comps_geometry;

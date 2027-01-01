@@ -10,9 +10,9 @@ release-check` (the release tools' selftests: `scripts/appcast.py` and
 is `make rust project`: the release core, whose hash the Swift and probe legs
 fold in, and the generated `app/Info.plist` the probe runs embed, made before
 any leg reads it (the `app` step's own `make project` then leaves the unchanged
-file alone). `fmt` checks both crates (`core/` and the `doctored-mcp` helper's
-tests in `mcp-proxy/`). `clippy` is `make lint`: `scripts/check_layers.py`, then cargo
-clippy on both crates. `mcp-tests` is `make mcp-test`, the helper's own suite: its Blood checks and
+file alone). `fmt` checks the three crates (`core/`, `codecs/` and the `doctored-mcp`
+helper's tests in `mcp-proxy/`). `clippy` is `make lint`: `scripts/check_layers.py`, then cargo
+clippy on all three (the codec crate is in the core's workspace). `mcp-tests` is `make mcp-test`, the helper's own suite: its Blood checks and
 tests, then the black-box tests of the built helper.
 `blood-tests` is `make blood-test`: the Blood half of the core (`blood/`) checked, linted and tested in the
 VM and as release code.
@@ -124,7 +124,7 @@ LIBRARY = CORE / "target/release/libdoctored_core.a"
 # The probe runs' copy of the core library (`probe_build.copy_core_libraries`).
 CORE_COPY = BUILD / "gate-core"
 
-RUST_INPUTS = ("core/", "blood/", "mcp-proxy/", "scripts/build_mcp_helper.sh", "scripts/run_tests.py",
+RUST_INPUTS = ("core/", "codecs/", "blood/", "mcp-proxy/", "scripts/build_mcp_helper.sh", "scripts/run_tests.py",
                "scripts/gate.py", "Makefile", "scripts/check_layers.py")
 # The app bundle carries the assistant's helper, so its package and build script are Swift inputs, with the
 # module cache check the script runs first (`scripts/agent_module_cache.py` and the rule it imports from
@@ -791,6 +791,7 @@ def gate() -> int:
     fmt_code: int | str
     if run_rust:
         fmt_code = run("fmt", ["sh", "-c", "cargo fmt --check --manifest-path core/Cargo.toml && "
+                                       "cargo fmt --check --manifest-path codecs/Cargo.toml && "
                                        "cargo fmt --check --manifest-path mcp-proxy/Cargo.toml"], ROOT)
     else:
         skip("fmt", "the Rust inputs are unchanged since the last pass")

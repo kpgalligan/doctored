@@ -284,23 +284,14 @@ fn gif_indices(bytes: &[u8], facts: &Facts, path: &str) -> Result<Vec<u8>, Strin
     let fail = |what: String| format!("failed to decode {path}: {what}");
     let (w, h) = (facts.file.width, facts.file.height);
     let pixels = pixel_count(w, h)? as u64;
-    let mut options = gif::DecodeOptions::new();
-    options.set_color_output(gif::ColorOutput::Indexed);
-    let limit = std::num::NonZeroU64::new(pixels.max(1)).ok_or("empty GIF")?;
-    options.set_memory_limit(gif::MemoryLimit::Bytes(limit));
-    let mut decoder = options
-        .read_info(Cursor::new(bytes))
-        .map_err(|e| fail(e.to_string()))?;
-    let frame = decoder
-        .read_next_frame()
-        .map_err(|e| fail(e.to_string()))?
+    let gif = crate::codecs::Gif::open(bytes, pixels.max(1)).map_err(fail)?;
+    let (width, height, indices) = gif
+        .frame()
         .ok_or_else(|| fail("the GIF holds no image".into()))?;
-    if (u32::from(frame.width), u32::from(frame.height)) != (w, h)
-        || frame.buffer.len() as u64 != pixels
-    {
+    if (u32::from(width), u32::from(height)) != (w, h) || indices.len() as u64 != pixels {
         return Err(fail("the frame differs from the logical screen".into()));
     }
-    Ok(frame.buffer.to_vec())
+    Ok(indices.to_vec())
 }
 
 impl PrecisionDocument {

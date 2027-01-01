@@ -24,6 +24,7 @@
 //! The key, the little-endian layout and the shuffle are Blood's (`blood/tile_pool_codec.blood`).
 
 use crate::blood;
+use crate::codecs::{deflate, ZLIB};
 use crate::tile_store::Sample;
 
 /// A payload's content key.
@@ -176,9 +177,9 @@ pub(crate) fn unshuffle(planes: &[u8], element: usize) -> Vec<u8> {
 
 /// The stored form of `bytes` and its codec (module doc).
 pub(crate) fn encode(bytes: &[u8], element: usize) -> (u8, Vec<u8>) {
-    let mut best = (DEFLATE, crate::psd_zip::deflate_zlib(bytes, LEVEL));
+    let mut best = (DEFLATE, deflate(bytes, LEVEL, ZLIB));
     if element > 1 {
-        let shuffled = crate::psd_zip::deflate_zlib(&shuffle(bytes, element), LEVEL);
+        let shuffled = deflate(&shuffle(bytes, element), LEVEL, ZLIB);
         if shuffled.len() < best.1.len() {
             best = (SHUFFLE, shuffled);
         }

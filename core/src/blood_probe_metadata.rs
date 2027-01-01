@@ -10,10 +10,6 @@ use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_tiff as tiff;
 use crate::{metadata_xmp, metadata_xmp_split, tiff_view};
 
-pub fn inflate_zlib_bounded(encoded: &[u8], limit: usize) -> Result<Vec<u8>, String> {
-    crate::psd_zip::inflate_zlib_bounded(encoded, limit)
-}
-
 pub use super::probe_records::deflate_zlib;
 
 /// What the RDF scanner found, as `drb_xmp_scan` lays it out.

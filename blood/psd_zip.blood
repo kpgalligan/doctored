@@ -1,6 +1,6 @@
-// What a PSD's ZIP planes need around the inflate and the deflate, which are a crate's: the header's check, and the per-row
-// prediction of compression word 3 undone and made, ported from `core/src/psd_zip.rs`, whose module doc has the forms. The
-// crate's calls, the refusals of its answers and the buffers are there.
+// A PSD's ZIP planes: the header's check, the inflate, which is the codec crate's (`codecs.blood`), the refusals of its answers, and
+// the per-row prediction of compression word 3 undone and made, ported from `core/src/psd_zip.rs`, whose module doc has the forms. The
+// buffers are made there.
 namespace doctored.psd_zip
 
 /// The two-byte zlib header the compression word is followed by: RFC 1950's
@@ -67,6 +67,57 @@ fn undo_prediction(mut out: [u8], row_bytes: u64, sample_bytes: u64) fails { doc
     }
 }
 
+/// What one whole stream is refused with: a malformed one, one of another length than `out`, and one with bytes after it.
+const PLANE: [str; 3] = [
+    "PSD ZIP channel could not be decompressed",
+    "PSD ZIP channel decompressed to the wrong plane length",
+    "PSD ZIP channel has trailing data",
+]
+const STREAM: [str; 3] = [
+    "zlib stream could not be decompressed",
+    "zlib stream inflated to the wrong length",
+    "zlib stream has trailing data",
+]
+const ENTRY: [str; 3] = [
+    "the deflate stream could not be decompressed",
+    "the deflate stream inflated to another size than declared",
+    "the deflate stream has trailing data",
+]
+
+/// ONE stream inflated into `out`, which is as long as what it has to
+/// hold: a malformed stream, any other length or bytes after the stream refuse.
+fn inflate_exact(encoded: [u8], mut out: [u8], framing: u32, words: [str])
+    needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused }
+{
+    let expected = out.len()
+    match doctored.codecs.inflate(encoded, mut out, framing) {
+        .Ended { read, written } => {
+            if written != expected { fail doctored.refusal.Refused { why: words[1].clone() } }
+            if read != encoded.len() { fail doctored.refusal.Refused { why: words[2].clone() } }
+        }
+        _ => fail doctored.refusal.Refused { why: words[0].clone() },
+    }
+}
+
+/// The first rows of a stream that may hold more — the stored
+/// composite, whose one stream runs through every channel of the file. Inflation stops
+/// when `out` is full, so rows past the kept ones are never inflated and the
+/// bytes that encode them are NOT read or checked. A stream that ends, or
+/// fails, before the kept rows are complete refuses.
+fn inflate_first(encoded: [u8], mut out: [u8]) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let expected = out.len()
+    let produced = match doctored.codecs.inflate(encoded, mut out, doctored.codecs.ZLIB) {
+        .Ended { written, .. } => written,
+        // The full buffer with stream left over: the rows this
+        // caller does not keep.
+        .More { written } => written,
+        .Failed => fail doctored.refusal.Refused { why: "PSD ZIP composite could not be decompressed" },
+    }
+    if produced != expected {
+        fail doctored.refusal.Refused { why: "PSD ZIP composite ends before its color planes" }
+    }
+}
+
 /// The encode twin of `undo_prediction`'s 32-bit arm: rows of `width`
 /// big-endian f32 (`samples_be`, a whole number of rows) as Photoshop's
 /// byte-plane form — each row's four byte planes (every sample's first byte,
@@ -97,11 +148,40 @@ pub fn export_header(bytes: [u8], refusal: u64) -> i32 needs { doctored.source.S
     doctored.refusal.checked(try validate_zip_header(bytes), refusal)
 }
 
-@export("drb_zip_undo_prediction")
-pub fn export_undo(mut out: [u8], row_bytes: u64, sample_bytes: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
+/// Bits of `form`: compression word 3's prediction is to be undone; only the first rows of the stream are wanted.
+const PREDICTED: u32 = 1
+const FIRST: u32 = 2
+
+/// Inflates a plane, or with `FIRST` the first rows of several, into `out`, and undoes the prediction when `PREDICTED`. The header is
+/// already checked.
+@export("drb_zip_unpack")
+pub fn export_unpack(encoded: [u8], mut out: [u8], row_bytes: u64, sample_bytes: u64, form: u32, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
 {
-    doctored.refusal.checked(try undo_prediction(mut out, row_bytes, sample_bytes), refusal)
+    doctored.refusal.checked(
+        try {
+            if form & FIRST != 0 {
+                inflate_first(encoded, mut out)?
+            } else {
+                inflate_exact(encoded, mut out, doctored.codecs.ZLIB, PLANE)?
+            }
+            if form & PREDICTED != 0 { undo_prediction(mut out, row_bytes, sample_bytes)? }
+        },
+        refusal,
+    )
+}
+
+/// A stream of the tile pool's, or with `entry` a ZIP entry's, which has no zlib framing, to exactly `out`.
+@export("drb_zip_inflate")
+pub fn export_inflate(encoded: [u8], mut out: [u8], entry: bool, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    let made = if entry {
+        try inflate_exact(encoded, mut out, doctored.codecs.RAW, ENTRY)
+    } else {
+        try inflate_exact(encoded, mut out, doctored.codecs.ZLIB, STREAM)
+    }
+    doctored.refusal.checked(made, refusal)
 }
 
 @export("drb_zip_predict32")

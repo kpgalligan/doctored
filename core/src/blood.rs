@@ -10,6 +10,8 @@
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+use doctored_codecs::DrcBytes;
+
 use crate::adjust_color::Vibrance;
 use crate::adjust_color_balance::{ColorBalance, Toe};
 use crate::adjust_guide::Grid;
@@ -3010,8 +3012,10 @@ exports! {
         edit mask: u8, slice runs: u8, out valid: bool);
 
     fn zip_header = drb_zip_header(slice bytes: u8, val refusal: u64);
-    fn zip_undo_prediction = drb_zip_undo_prediction(
-        edit out: u8, val row_bytes: usize, val sample_bytes: usize, val refusal: u64);
+    fn zip_unpack = drb_zip_unpack(
+        slice encoded: u8, edit out: u8, val row_bytes: usize, val sample_bytes: usize, val form: u32,
+        val refusal: u64);
+    fn zip_inflate = drb_zip_inflate(slice encoded: u8, edit out: u8, val entry: bool, val refusal: u64);
     fn zip_predict32 = drb_zip_predict32(slice samples_be: u8, val width: usize, edit out: u8);
     fn samplers_encode = drb_samplers_encode(slice samplers: [u32; 2], val context: u64);
     fn raster_dimensions = drb_raster_dimensions(
@@ -3148,7 +3152,7 @@ exports! {
     // (`metadata::Record`), one that was made as a context's lists.
     fn metadata_container = drb_metadata_container(slice bytes: u8, out out: u32);
     fn metadata_scan = drb_metadata_scan(
-        slice bytes: u8, val png: bool, edit out: PacketRecord, val inflater: u64, val iptc: u64, val xmp: u64,
+        slice bytes: u8, val png: bool, edit out: PacketRecord, out inflated: DrcBytes, val iptc: u64, val xmp: u64,
         val warnings: u64);
     fn metadata_sane_ppi = drb_metadata_sane_ppi(val v: f32, out out: f32);
     fn metadata_crc32 = drb_metadata_crc32(slice bytes: u8, out out: u32);
@@ -3267,7 +3271,7 @@ exports! {
     fn png_head_end = drb_png_head_end(slice bytes: u8, out end: usize, out found: bool);
     fn png_head_step = drb_png_head_step(slice first: u8, val held: usize, out count: usize, out found: bool);
     fn gray_png_facts = drb_gray_png_facts(slice head: u8, edit out: usize, out found: bool);
-    fn iccp_stream = drb_iccp_stream(slice data: u8, out at: usize, out found: bool);
+    fn iccp_profile = drb_iccp_profile(slice data: u8, out profile: DrcBytes, out found: bool);
     fn jpeg_frame = drb_jpeg_frame(slice bytes: u8, edit out: u8, out found: bool);
     fn gray_tiff = drb_gray_tiff(out found: bool, val context: u64);
     fn gray_open_scratch = drb_gray_open_scratch(
