@@ -1,0 +1,83 @@
+// The table of a native file's layer identities, `LIDS`, ported from `core/src/identity_native.rs`, whose module doc is the format.
+// Every file has it. What an identity is, and the counter a reader raises past those it reads, are there.
+namespace doctored.identity_native
+
+/// The byte file's outermost word.
+pub const BYTE_VERSION: u32 = 45
+
+/// The table's own size: the outermost version word the writer emits
+/// alongside it, then the tag, the schema word and the count word ahead of
+/// the ids. Unconditional, because the table is.
+fn header_bytes(count: u64) -> u64 { 16 + 8 * count }
+
+fn encode(ids: [u64]) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    // The writer must never emit a file its own reader refuses, so the two
+    // structural claims `parse` makes are checked here too.
+    for index in 0..ids.len() {
+        if ids[index] == 0 || std.slice.any(ids[0..index], { id => id == ids[index] }) {
+            fail doctored.drdc_capacity.refused("layer identities must be unique and non-zero")
+        }
+    }
+    let out = doctored.native_stream.Fields.new()
+    out.table(b"LIDS", ids.len())
+    for id in ids { out.u64(id) }
+    out
+}
+
+/// Reads the table of a file with `expected` records.
+fn parse(mut reader: doctored.native_stream.Reader, expected: u64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LIDS")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native layer identity schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count != expected { fail doctored.drdc_capacity.refused("invalid native layer identity count") }
+    let ids: Vec<u64> = Vec.with_capacity(count)
+    for _ in 0..count {
+        job.check()?
+        let id = reader.u64()?
+        // 0 means "no layer" everywhere this crate carries an id, and a
+        // repeated id would make `layer_index_by_id` answer the wrong record
+        // — both are structural claims, so both refuse rather than repair.
+        if id == 0 || ids.contains(id) {
+            fail doctored.drdc_capacity.refused("invalid native layer identity value")
+        }
+        ids.push(id)
+    }
+    ids
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/identity_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_identity_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = header_bytes(count)
+    1
+}
+
+@export("drb_identity_encode")
+pub fn export_encode(ids: [u64], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try { encode(ids)?.handed(fields) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}
+
+/// `entries` takes the ids.
+@export("drb_identity_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], expected: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, expected, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

@@ -30,7 +30,7 @@ pub fn bounds(width: u32, height: u32, transform: Transform) -> doctored.doc_tra
 }
 
 /// Refuses a homography that has no inverse (`SourceTransform::inverse` there answers it).
-fn invertible(matrix: [f64; 9]) fails { doctored.refusal.Refused } {
+pub fn invertible(matrix: [f64; 9]) fails { doctored.refusal.Refused } {
     let determinant = doctored.doc_perspective.determinant(matrix)
     if doctored.doc_perspective.visible_inverse(matrix).is_none()
         || !(determinant.abs() >= doctored.doc_transform.MIN_DETERMINANT)

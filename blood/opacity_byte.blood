@@ -13,7 +13,7 @@ const TIE_SLACK: f64 = 1e-3f64
 /// Clamps to [0, 1], mapping non-finite values to 1. Restates
 /// `doc::sane_opacity`, the master copy, so this leaf module imports nothing
 /// from the crate.
-fn sane(unit: f32) -> f32 { if unit.is_finite() { std.f32.clamp(unit, 0.0, 1.0) } else { 1.0 } }
+pub fn sane(unit: f32) -> f32 { if unit.is_finite() { std.f32.clamp(unit, 0.0, 1.0) } else { 1.0 } }
 
 /// The byte for a unit opacity or Fill: `floor(v·255 + 0.5 +
 /// TIE_SLACK)` on the sanitized value widened to f64. Idempotent on `n/255`.

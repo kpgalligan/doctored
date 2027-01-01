@@ -7,10 +7,12 @@
 //!
 //! Conditional byte28/typed29 MOUT wrappers retain outside255 after compatible prior tails,
 //! preflight before pixels and restore exact prior writers for default-only masks.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/mask_outside_native.blood`); what a document has is found here.
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const BYTE_VERSION: u32 = 28;
 pub const PRECISION_VERSION: u32 = 29;
@@ -36,11 +38,9 @@ pub(crate) fn precision_indices(document: &PrecisionDocument) -> Vec<usize> {
         .collect()
 }
 pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * 4
-    }
+    let mut out = 0;
+    crate::blood::mask_outside_size(count, &mut out);
+    out
 }
 pub(crate) fn encode(
     indices: &[usize],
@@ -48,38 +48,17 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if indices.is_empty() {
-        return Ok(());
-    }
-    append(out, b"MOUT", bound, job)?;
-    for value in [1, indices.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &index in indices {
-        append(out, &(index as u32).to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let layout = |fields, _| crate::blood::mask_outside_encode(indices, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 pub(crate) fn parse(
     reader: &mut Reader<'_>,
     records: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<usize>, String> {
-    if reader.take(4)? != b"MOUT" || reader.u32()? != 1 {
-        return Err("unsupported native mask outside schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native mask outside count".into());
-    }
-    let mut indices = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records || indices.last().is_some_and(|&previous| previous >= index) {
-            return Err("invalid native mask outside reference order or index".into());
-        }
-        indices.push(index);
-    }
-    Ok(indices)
+    let (_, [indices]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = crate::blood::host(&job);
+        crate::blood::mask_outside_parse(context, cursor, records, job, entries, refusal)
+    })?;
+    Ok(indices.counts)
 }

@@ -1034,6 +1034,19 @@ pub(crate) fn append(
     Ok(())
 }
 
+/// Puts a record laid out in Blood through [`append`].
+pub(crate) fn append_fields(
+    out: &mut dyn NativeSink,
+    layout: impl FnOnce(u64, u64) -> i32,
+    own: &[&[u8]],
+    bound: u64,
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    crate::native_stream::put_fields(out, layout, own, |out, bytes| {
+        append(out, bytes, bound, job)
+    })
+}
+
 /// One small table: encoded into `scratch` under the room left before
 /// `bound`, then appended to `out`. `scratch` is cleared first and reused,
 /// so the writer holds at most the largest table (≤ the plan's header).

@@ -1,0 +1,45 @@
+// What frames a native file's layer comps, `LCMP`, ported from `core/src/comps_native.rs`, whose module doc is the format. The JSON in
+// it, both ways, and what an entry is bound to are there.
+namespace doctored.comps_native
+
+/// The schema every file this build writes carries.
+const SCHEMA: u32 = 2
+
+/// The largest `LCMP` payload this build writes or reads: 8 MiB of JSON, far
+/// beyond 64 comps over any realistic layer stack, and small enough that a
+/// crafted length can never ask for an allocation worth refusing over.
+const MAX_COMPS_JSON_LEN: u64 = 8 << 20
+
+/// The table's own size, or 0 when it is not written: the outermost version
+/// word the writer emits alongside the table, then the tag, the schema word
+/// and the length word ahead of the payload.
+pub fn header_bytes(payload: u64) -> u64 { if payload == 0 { 0 } else { 16 + payload } }
+
+/// The table of a payload of `length` bytes, which is the writer's buffer, or nothing for none.
+fn encode(length: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    if length == 0 { return out }
+    if length > MAX_COMPS_JSON_LEN {
+        fail doctored.drdc_capacity.refused("layer comps exceed the .doctored payload cap")
+    }
+    out.raw(b"LCMP")
+    out.u32(SCHEMA)
+    out.slot(length)
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/comps_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_comps_size")
+pub fn export_size(payload: u64, mut out: u64) -> i32 {
+    out = header_bytes(payload)
+    1
+}
+
+@export("drb_comps_encode")
+pub fn export_encode(length: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try { encode(length)?.handed(fields) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}

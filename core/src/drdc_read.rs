@@ -15,8 +15,9 @@ use image::codecs::png::PngDecoder;
 use image::{GrayImage, ImageDecoder, RgbaImage};
 
 use super::*;
+use crate::blend::BlendMode;
 use crate::cancel_io::Polled;
-use crate::doc::{GrayRaster, LayerRaster};
+use crate::doc::{sane_opacity, GrayRaster, LayerRaster};
 use crate::doc_channel::Channel;
 use crate::doc_group::MAX_GROUP_DEPTH;
 use crate::doc_guide::{normalized, Guide};

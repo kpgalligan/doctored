@@ -17,12 +17,14 @@
 //! role refuses before any pixel decodes, as every other conditional table
 //! does; the reader binds the entry to the record's final id once LIDS is
 //! read.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/background_native.blood`); what a document has is found here.
 use crate::doc::DrDocument;
 use crate::doc_background::BackgroundRole;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 /// The conditional `.doctored` word at both depths (module doc).
 pub(crate) const WORD: u32 = 113;
@@ -48,11 +50,9 @@ pub(crate) fn precision_entry(document: &PrecisionDocument) -> Option<Entry> {
 /// The word and the table's size together (4 + 16), or 0 when neither is
 /// written.
 pub(crate) fn header_bytes(entry: Option<Entry>) -> u64 {
-    if entry.is_some() {
-        20
-    } else {
-        0
-    }
+    let mut out = 0;
+    crate::blood::background_size(entry.is_some(), &mut out);
+    out
 }
 
 pub(crate) fn encode(
@@ -64,23 +64,16 @@ pub(crate) fn encode(
     let Some((index, role)) = entry else {
         return Ok(());
     };
-    append(out, b"LBKG", bound, job)?;
-    for value in [1, index as u32, role.code()] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let layout = |fields, _| crate::blood::background_encode(index, role.code(), fields);
+    append_fields(out, layout, &[], bound, job)
 }
 
 /// The table's entry; `records` is the file's record count.
 pub(crate) fn parse(reader: &mut Reader<'_>, records: usize) -> Result<Entry, String> {
-    if reader.take(4)? != b"LBKG" || reader.u32()? != 1 {
-        return Err("unsupported native background mark schema".into());
-    }
-    let index = reader.u32()? as usize;
-    if index >= records {
-        return Err("invalid native background mark index".into());
-    }
-    let role =
-        BackgroundRole::from_code(reader.u32()?).ok_or("invalid native background mark role")?;
+    let (mut index, mut role) = (0, 0);
+    reader.lend(|context, cursor, [], refusal| {
+        crate::blood::background_parse(context, cursor, records, &mut index, &mut role, refusal)
+    })?;
+    let role = BackgroundRole::from_code(role).ok_or("invalid native background mark role")?;
     Ok((index, role))
 }

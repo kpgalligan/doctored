@@ -19,11 +19,13 @@
 //! file. A pre-91 reader refuses the word by its number (`DRDC_VERSION` stays
 //! 89, as with word 90). A bad schema, count, order, index or a (0, 0) point
 //! refuses before any pixel decodes, as every other conditional table does.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/reference_native.blood`); what a document has is found here.
 use crate::doc::DrDocument;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const BYTE_VERSION: u32 = 91;
 pub const PRECISION_VERSION: u32 = 91;
@@ -55,11 +57,9 @@ pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<Entry> {
 /// The word and the table's size together (4 + 12 + 12 · count), or 0 when
 /// neither is written.
 pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * 12
-    }
+    let mut out = 0;
+    crate::blood::reference_size(count, &mut out);
+    out
 }
 
 pub(crate) fn encode(
@@ -68,19 +68,10 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    append(out, b"LREF", bound, job)?;
-    for value in [1, entries.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &(index, (x, y)) in entries {
-        append(out, &(index as u32).to_le_bytes(), bound, job)?;
-        append(out, &x.to_le_bytes(), bound, job)?;
-        append(out, &y.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let (indices, points): (Vec<_>, Vec<_>) =
+        (entries.iter().map(|&(index, (x, y))| (index, [x, y]))).unzip();
+    let layout = |fields, _| crate::blood::reference_encode(&indices, &points, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 
 pub(crate) fn parse(
@@ -88,29 +79,11 @@ pub(crate) fn parse(
     records: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<Entry>, String> {
-    if reader.take(4)? != b"LREF" || reader.u32()? != 1 {
-        return Err("unsupported native layer reference schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native layer reference count".into());
-    }
-    let mut entries: Vec<Entry> = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records
-            || entries
-                .last()
-                .is_some_and(|&(previous, _)| previous >= index)
-        {
-            return Err("invalid native layer reference order or index".into());
-        }
-        let point = (reader.i32()?, reader.i32()?);
-        if point == (0, 0) {
-            return Err("invalid native layer reference point".into());
-        }
-        entries.push((index, point));
-    }
-    Ok(entries)
+    let (_, [entries]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = crate::blood::host(&job);
+        crate::blood::reference_parse(context, cursor, records, job, entries, refusal)
+    })?;
+    // Each coordinate is an i32, which an f64 holds as it is.
+    let points = entries.points.iter().map(|&[x, y]| (x as i32, y as i32));
+    Ok(entries.counts.iter().copied().zip(points).collect())
 }

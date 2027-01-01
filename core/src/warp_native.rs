@@ -4,11 +4,16 @@
 //! words 53/54 sit inside identity45/46, with borrowed WARP preflight before fallback PNG decode
 //! and the table before final LIDS; a warp-free file is pinned against stored 51/52-writer files
 //! (`tests/fixtures/rz_byte_51/`, `rz_typed_52/`).
+//!
+//! What the table takes and all in it but the originals' samples are laid out in Blood (`blood/warp_native.blood`) as it is written.
 use std::sync::Arc;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster, MAX_PIXELS};
 use crate::drdc::Reader;
 use crate::icc::IccProfile;
+use crate::native_stream::{gather, put_words};
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::PrecisionImage;
 use crate::precision_mask::PrecisionPlane;
@@ -42,31 +47,49 @@ pub(crate) struct PendingWarp<'a> {
 fn rect(p: RawPlane<'_>) -> (i32, i32, u32, u32) {
     (p.offset.0, p.offset.1, p.dimensions.0, p.dimensions.1)
 }
-/// One raw original's header: the present flag, offset, dimensions and the
-/// payload's byte length.
-fn put_raw_header(out: &mut Vec<u8>, offset: (i32, i32), dims: (u32, u32), len: u64) {
-    out.push(1);
-    out.extend_from_slice(&offset.0.to_le_bytes());
-    out.extend_from_slice(&offset.1.to_le_bytes());
-    out.extend_from_slice(&dims.0.to_le_bytes());
-    out.extend_from_slice(&dims.1.to_le_bytes());
-    out.extend_from_slice(&len.to_le_bytes());
+/// An entry by its sizes (`EntrySize` in `blood/warp_native.blood`).
+#[repr(C)]
+pub(crate) struct EntrySize {
+    pub(crate) columns: u32,
+    pub(crate) rows: u32,
+    pub(crate) pixels: [u32; 2],
+    pub(crate) mask: [u32; 2],
+    pub(crate) held: u32,
 }
-/// [`put_raw_header`] with `len = w·h·4`, then the raster's runs' bytes in
-/// plane order — the same bytes, no view.
-fn put_raw_raster(out: &mut Vec<u8>, offset: (i32, i32), raster: &LayerRaster) {
-    put_raw_header(out, offset, raster.dimensions(), raster.byte_len());
-    for run in raster.runs() {
-        out.extend_from_slice(run.as_flattened());
+fn entry_size(
+    field: &WarpField,
+    pixels: Option<(u32, u32)>,
+    mask: Option<(u32, u32)>,
+) -> EntrySize {
+    EntrySize {
+        columns: field.columns,
+        rows: field.rows,
+        pixels: pixels.unwrap_or_default().into(),
+        mask: mask.unwrap_or_default().into(),
+        held: u32::from(pixels.is_some()) | u32::from(mask.is_some()) << 1,
     }
 }
-/// [`put_raw_header`] with `len = w·h`, then the mask's runs' bytes in plane
-/// order — the bytes its contiguous plane wrote (13B-4), no copy.
-fn put_raw_gray(out: &mut Vec<u8>, offset: (i32, i32), plane: &crate::doc::GrayRaster) {
-    put_raw_header(out, offset, plane.dimensions(), plane.byte_len());
-    for run in plane.runs() {
-        out.extend_from_slice(run);
-    }
+/// The table's bytes with its version word's, and its originals'.
+fn capacity(entries: &[EntrySize], sample_bytes: u64) -> Result<(u64, u64), String> {
+    let mut out = [0; 2];
+    refusable(|refusal| blood::warp_capacity(entries, sample_bytes, &mut out, refusal))?;
+    Ok(out.into())
+}
+/// One raw original's header at `bytes` a pixel, or the flag of one that is absent.
+pub(crate) fn put_plane(
+    out: &mut Vec<u8>,
+    plane: Option<((i32, i32), (u32, u32))>,
+    bytes: u64,
+) -> Result<(), String> {
+    let (offset, size) = plane.unzip();
+    let offset: [i32; 2] = offset.unwrap_or_default().into();
+    let size = size.map(<[u32; 2]>::from);
+    let size = size.as_ref().map_or(&[][..], |size| size);
+    gather(
+        out,
+        |fields, _| blood::warp_plane(&offset, size, bytes, fields),
+        &[],
+    )
 }
 fn put_header(
     out: &mut Vec<u8>,
@@ -76,39 +99,16 @@ fn put_header(
     linked: bool,
     outside: u8,
 ) -> Result<(), String> {
-    out.extend_from_slice(
-        &u32::try_from(index)
-            .map_err(|_| "warp layer index overflow")?
-            .to_le_bytes(),
-    );
-    out.push(if target == WarpTarget::Pixels { 0 } else { 1 });
-    out.push(if field.filter == WarpFilter::Bilinear {
-        0
-    } else {
-        1
-    });
-    out.push(u8::from(linked));
-    out.push(outside);
-    out.extend_from_slice(&field.columns.to_le_bytes());
-    out.extend_from_slice(&field.rows.to_le_bytes());
-    for d in field.displacements.iter() {
-        out.extend_from_slice(&d[0].to_le_bytes());
-        out.extend_from_slice(&d[1].to_le_bytes());
-    }
-    Ok(())
+    let form = u32::from(target != WarpTarget::Pixels)
+        | u32::from(field.filter != WarpFilter::Bilinear) << 1
+        | u32::from(linked) << 2;
+    let lattice = [field.columns, field.rows];
+    let layout =
+        |fields, _| blood::warp_field(index, form, outside, &lattice, &field.displacements, fields);
+    gather(out, layout, &[])
 }
 fn begin(out: &mut Vec<u8>, count: usize) -> Result<(), String> {
-    if count == 0 {
-        return Ok(());
-    }
-    out.extend_from_slice(b"WARP");
-    out.extend_from_slice(&1u32.to_le_bytes());
-    out.extend_from_slice(
-        &u32::try_from(count)
-            .map_err(|_| "too many warp entries")?
-            .to_le_bytes(),
-    );
-    Ok(())
+    gather(out, |fields, _| blood::warp_head(count, fields), &[])
 }
 pub(crate) fn byte_entries(doc: &DrDocument) -> Vec<(usize, WarpBinding8)> {
     doc.layers
@@ -124,63 +124,24 @@ pub(crate) fn typed_entries(doc: &PrecisionDocument) -> Vec<(usize, WarpBinding1
 }
 pub(crate) fn typed_capacity(doc: &PrecisionDocument) -> Result<(u64, u64), String> {
     let entries = typed_entries(doc);
-    if entries.is_empty() {
-        return Ok((0, 0));
-    }
-    if doc.is_float() {
+    if !entries.is_empty() && doc.is_float() {
         return Err("warp is unavailable at 32-bit float".into());
     }
-    let mut encoded = 16u64; // version word, tag, schema, count
-    let mut originals = 0u64;
-    for (_, b) in entries {
-        encoded = encoded
-            .checked_add(18 + u64::from(b.field.columns) * u64::from(b.field.rows) * 16)
-            .ok_or("WARP capacity overflow")?;
-        for (dims, channels) in [
-            b.source_pixels.as_ref().map(|p| (p.dimensions(), 4)),
-            b.source_mask.as_ref().map(|m| (m.dimensions(), 1)),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let n = u64::from(dims.0) * u64::from(dims.1) * channels * 2;
-            originals = originals
-                .checked_add(n)
-                .ok_or("WARP original capacity overflow")?;
-            encoded = encoded
-                .checked_add(24 + n)
-                .ok_or("WARP encoded capacity overflow")?;
-        }
-    }
-    Ok((encoded, originals))
+    let sizes = entries.iter().map(|(_, b)| {
+        let pixels = b.source_pixels.as_ref().map(|p| p.dimensions());
+        let mask = b.source_mask.as_ref().map(|m| m.dimensions());
+        entry_size(&b.field, pixels, mask)
+    });
+    capacity(&sizes.collect::<Vec<_>>(), 2)
 }
 pub(crate) fn byte_capacity(doc: &DrDocument) -> Result<(u64, u64), String> {
     let entries = byte_entries(doc);
-    if entries.is_empty() {
-        return Ok((0, 0));
-    }
-    let mut encoded = 16u64;
-    let mut originals = 0u64;
-    for (_, b) in entries {
-        encoded = encoded
-            .checked_add(18 + u64::from(b.field.columns) * u64::from(b.field.rows) * 16)
-            .ok_or("WARP capacity overflow")?;
-        for bytes in [
-            b.source_pixels.as_ref().map(|p| p.byte_len() as usize),
-            b.source_mask.as_ref().map(|m| m.byte_len() as usize),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            originals = originals
-                .checked_add(bytes as u64)
-                .ok_or("WARP original capacity overflow")?;
-            encoded = encoded
-                .checked_add(24 + bytes as u64)
-                .ok_or("WARP encoded capacity overflow")?;
-        }
-    }
-    Ok((encoded, originals))
+    let sizes = entries.iter().map(|(_, b)| {
+        let pixels = b.source_pixels.as_ref().map(|p| p.dimensions());
+        let mask = b.source_mask.as_ref().map(|m| m.dimensions());
+        entry_size(&b.field, pixels, mask)
+    });
+    capacity(&sizes.collect::<Vec<_>>(), 1)
 }
 pub(crate) fn encode_byte(doc: &DrDocument) -> Result<Vec<u8>, String> {
     let entries = byte_entries(doc);
@@ -195,15 +156,18 @@ pub(crate) fn encode_byte(doc: &DrDocument) -> Result<Vec<u8>, String> {
             b.linked_mask,
             b.mask_outside,
         )?;
-        if let Some(p) = b.source_pixels {
-            put_raw_raster(&mut out, b.source_offset, &p);
-        } else {
-            out.push(0);
+        // Each original's runs' bytes in plane order, no view.
+        let pixels = b.source_pixels.as_ref();
+        let plane = pixels.map(|p| (b.source_offset, p.dimensions()));
+        put_plane(&mut out, plane, 4)?;
+        for run in pixels.iter().flat_map(|p| p.runs()) {
+            out.extend_from_slice(run.as_flattened());
         }
-        if let Some(m) = b.source_mask {
-            put_raw_gray(&mut out, b.source_mask_offset, &m);
-        } else {
-            out.push(0);
+        let mask = b.source_mask.as_ref();
+        let plane = mask.map(|m| (b.source_mask_offset, m.dimensions()));
+        put_plane(&mut out, plane, 1)?;
+        for run in mask.iter().flat_map(|m| m.runs()) {
+            out.extend_from_slice(run);
         }
     }
     Ok(out)
@@ -221,45 +185,20 @@ pub(crate) fn encode_typed(doc: &PrecisionDocument) -> Result<Vec<u8>, String> {
             b.linked_mask,
             b.mask_outside,
         )?;
-        if let Some(p) = b.source_pixels {
-            let runs = p.runs_rgba16().ok_or("warp native requires RGBA16")?;
-            out.push(1);
-            out.extend_from_slice(&b.source_offset.0.to_le_bytes());
-            out.extend_from_slice(&b.source_offset.1.to_le_bytes());
-            let dims = p.dimensions();
-            out.extend_from_slice(&dims.0.to_le_bytes());
-            out.extend_from_slice(&dims.1.to_le_bytes());
-            out.extend_from_slice(&(u64::from(dims.0) * u64::from(dims.1) * 8).to_le_bytes());
-            // Row-major, each run's samples written LE into its grown span
-            // (HEAD's byte stream; one resize per run, not per code).
-            for run in runs {
-                let start = out.len();
-                out.resize(start + run.len() * 8, 0);
-                for (dst, c) in out[start..]
-                    .as_chunks_mut::<2>()
-                    .0
-                    .iter_mut()
-                    .zip(run.as_flattened())
-                {
-                    dst.copy_from_slice(&c.to_le_bytes());
-                }
-            }
-        } else {
-            out.push(0);
+        let pixels = b.source_pixels.as_ref();
+        let runs = pixels
+            .map(|p| p.runs_rgba16().ok_or("warp native requires RGBA16"))
+            .transpose()?;
+        let plane = pixels.map(|p| (b.source_offset, p.dimensions()));
+        put_plane(&mut out, plane, 8)?;
+        for run in runs.into_iter().flatten() {
+            put_words(&mut out, run.as_flattened());
         }
-        if let Some(m) = b.source_mask {
-            out.push(1);
-            out.extend_from_slice(&b.source_mask_offset.0.to_le_bytes());
-            out.extend_from_slice(&b.source_mask_offset.1.to_le_bytes());
-            let dims = m.dimensions();
-            out.extend_from_slice(&dims.0.to_le_bytes());
-            out.extend_from_slice(&dims.1.to_le_bytes());
-            out.extend_from_slice(&m.storage_bytes().to_le_bytes());
-            for c in m.runs().flatten() {
-                out.extend_from_slice(&c.to_le_bytes());
-            }
-        } else {
-            out.push(0);
+        let mask = b.source_mask.as_ref();
+        let plane = mask.map(|m| (b.source_mask_offset, m.dimensions()));
+        put_plane(&mut out, plane, 2)?;
+        for run in mask.iter().flat_map(|m| m.runs()) {
+            put_words(&mut out, run);
         }
     }
     Ok(out)

@@ -1,0 +1,58 @@
+// The conditional linear-light table of a native file, `EVAL`, ported from `core/src/evaluation_native.rs`, whose module doc has why
+// it is there and what an unknown policy is.
+namespace doctored.evaluation_native
+
+const SCHEMA: u32 = 1
+/// `linear_light`, the one policy a file states.
+const LINEAR_LIGHT: u32 = 1
+
+/// The version word plus the table: the exact
+/// count the writer writes (`precision_native`'s word 39 and `encode`'s 12
+/// bytes), since the exact PNG bound leaves the plan no slack to hide a
+/// short count in.
+const WRITTEN_BYTES: u64 = 16
+
+/// The table of a linear-light document.
+fn encode() -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"EVAL")
+    for value in [SCHEMA, LINEAR_LIGHT] { out.u32(value) }
+    out
+}
+
+/// Reads the table. The only admitted contents are schema 1 and policy 1
+/// (`linear_light`); everything else is a refusal, not a repair.
+fn parse(mut reader: doctored.native_stream.Reader)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"EVAL")? || reader.u32()? != SCHEMA {
+        fail doctored.drdc_capacity.refused("unsupported native evaluation schema")
+    }
+    if reader.u32()? != LINEAR_LIGHT { fail doctored.drdc_capacity.refused("invalid native evaluation policy") }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/evaluation_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_evaluation_size")
+pub fn export_size(present: bool, mut out: u64) -> i32 {
+    out = if present { WRITTEN_BYTES } else { 0 }
+    1
+}
+
+@export("drb_evaluation_encode")
+pub fn export_encode(fields: u64) -> i32 needs { doctored.source.Source } { encode().handed(fields) }
+
+@export("drb_evaluation_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        parse(mut reader)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

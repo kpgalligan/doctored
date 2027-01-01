@@ -1,0 +1,77 @@
+// The conditional table of a native file's colour labels, `LLBL`, ported from `core/src/label_native.rs`, whose module doc is the
+// format.
+namespace doctored.label_native
+
+/// The largest label code (`doc_label::MAX_LABEL`).
+const MAX_LABEL: u32 = 7
+
+/// The version word and the table, or 0 when neither is written.
+fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 8 } }
+
+/// The table of `entries`, each a record's index and its label's code, or nothing for none.
+fn encode(entries: [[u64; 2]]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if entries.is_empty() { return out }
+    out.table(b"LLBL", entries.len())
+    for entry in entries { for value in entry { out.count(value) } }
+    out
+}
+
+/// The entries' indices and codes, one after the other.
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LLBL")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native layer label schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native layer label count") }
+    let entries: Vec<u64> = Vec.with_capacity(2 * count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid native layer label reference order or index")
+        }
+        let code = reader.u32()?
+        if code == 0 || code > MAX_LABEL { fail doctored.drdc_capacity.refused("invalid native layer label code") }
+        least = index + 1
+        entries.push(index)
+        entries.push(code.to_u64())
+    }
+    entries
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/label_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_label_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = header_bytes(count)
+    1
+}
+
+@export("drb_label_encode")
+pub fn export_encode(entries: [[u64; 2]], fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(entries).handed(fields)
+}
+
+/// `entries` takes two counts an entry: its index and its code.
+@export("drb_label_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

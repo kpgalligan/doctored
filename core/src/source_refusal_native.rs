@@ -36,12 +36,16 @@
 //! tag/schema/count/index/length/text; the writer re-checks the same caps, and the typed plan
 //! forecasts `encoded_len` + 4. A refusal-free file is pinned against stored 53/55-writer files
 //! (`tests/fixtures/rz_byte_53/`, `rz_typed_55/`).
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/source_refusal_native.blood`); what a document has is found here.
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::drdc::Reader;
 use crate::native_sources::PendingSources;
-use crate::source_asset::{validate_profile_refusal, SourceAsset, MAX_PROFILE_REFUSAL_BYTES};
+use crate::native_stream::gather;
+use crate::source_asset::SourceAsset;
 
 pub(crate) const BYTE_VERSION: u32 = 56;
 pub(crate) const PRECISION_VERSION: u32 = 57;
@@ -63,14 +67,9 @@ pub(crate) fn entries(assets: &[Arc<SourceAsset>]) -> Vec<(u32, &str)> {
 
 /// The table's encoded size; 0 when there is nothing to write.
 pub(crate) fn encoded_len(entries: &[(u32, &str)]) -> u64 {
-    if entries.is_empty() {
-        0
-    } else {
-        12 + entries
-            .iter()
-            .map(|(_, text)| 8 + text.len() as u64)
-            .sum::<u64>()
-    }
+    let (bytes, mut out) = (entries.iter().map(|(_, text)| text.len()).sum(), 0);
+    blood::source_refusal_size(entries.len(), bytes, &mut out);
+    out
 }
 
 /// The table, or an empty Vec when there is nothing to write. It re-checks
@@ -79,21 +78,16 @@ pub(crate) fn encode(entries: &[(u32, &str)]) -> Result<Vec<u8>, String> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
-    let count = u32::try_from(entries.len()).map_err(|_| "too many source profile refusals")?;
     let mut output = Vec::with_capacity(encoded_len(entries) as usize);
-    output.extend_from_slice(b"RSPR");
-    output.extend_from_slice(&1_u32.to_le_bytes());
-    output.extend_from_slice(&count.to_le_bytes());
-    let mut previous = None;
+    let head = |fields, _| blood::source_refusal_head(entries.len(), fields);
+    gather(&mut output, head, &[])?;
+    let mut least = 0;
     for &(index, text) in entries {
-        if previous.is_some_and(|last| index <= last) {
-            return Err("source profile refusal indices must be unique and sorted".into());
-        }
-        validate_profile_refusal(text)?;
-        output.extend_from_slice(&index.to_le_bytes());
-        output.extend_from_slice(&(text.len() as u32).to_le_bytes());
-        output.extend_from_slice(text.as_bytes());
-        previous = Some(index);
+        let (index, text) = (index as usize, text.as_bytes());
+        let entry =
+            |fields, refusal| blood::source_refusal_entry(index, least, text, fields, refusal);
+        gather(&mut output, entry, &[text])?;
+        least = index + 1;
     }
     Ok(output)
 }
@@ -104,28 +98,13 @@ pub(crate) fn parse<'a>(
     reader: &mut Reader<'a>,
     sources: &mut PendingSources<'a>,
 ) -> Result<(), String> {
-    if reader.take(4)? != b"RSPR" || reader.u32()? != 1 {
-        return Err("invalid source profile refusal table tag or schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > sources.assets.len() {
-        return Err("invalid source profile refusal table count".into());
-    }
-    let mut last = None;
-    for _ in 0..count {
-        let index = reader.u32()? as usize;
-        if index >= sources.assets.len() || last.is_some_and(|prior| index <= prior) {
-            return Err("invalid or duplicate source profile refusal asset".into());
-        }
-        let length = reader.u32()? as usize;
-        if length == 0 || length > MAX_PROFILE_REFUSAL_BYTES {
-            return Err("source profile refusal length is out of range".into());
-        }
-        let text = std::str::from_utf8(reader.take(length)?)
-            .map_err(|_| "source profile refusal is not UTF-8")?;
-        validate_profile_refusal(text)?;
-        sources.assets[index].profile_refusal = Some(text);
-        last = Some(index);
+    let assets = sources.assets.len();
+    let (takes, [entries]) = reader.lend(|context, cursor, [entries], refusal| {
+        blood::source_refusal_parse(context, cursor, assets, entries, refusal)
+    })?;
+    for &[asset, place] in entries.counts.as_chunks::<2>().0 {
+        // Blood has found it to be UTF-8.
+        sources.assets[asset].profile_refusal = std::str::from_utf8(takes[place]).ok();
     }
     Ok(())
 }

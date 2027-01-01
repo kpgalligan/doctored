@@ -1,6 +1,38 @@
-// A stored picture's size, ported from `core/src/gen_variations.rs`: the table, its caps and the PNG codec are
-// there.
+// What a Generative Layer's table of pictures may hold, and a stored picture's size, ported from `core/src/gen_variations.rs`: the
+// table and the PNG codec are there.
 namespace doctored.gen_variations
+
+/// The caps of one layer's table, each picture's and all of them together, and of a document's tables.
+const MAX_VARIATIONS: u64 = 24
+const MAX_VARIATION_PNG_BYTES: u64 = 80 << 20
+const MAX_LAYER_VARIATION_BYTES: u64 = 256 << 20
+const MAX_DOCUMENT_VARIATION_BYTES: u64 = 1 << 30
+
+/// The caps one layer's table must meet, from its pictures' PNG lengths:
+/// at most `MAX_VARIATIONS`, none over `MAX_VARIATION_PNG_BYTES`, all
+/// together at most `MAX_LAYER_VARIATION_BYTES`. The writer,
+/// the reader and every op that grows a table call it.
+pub fn check_caps(png_lengths: [u64]) fails { doctored.refusal.Refused } {
+    if png_lengths.len() > MAX_VARIATIONS {
+        fail doctored.drdc_capacity.refused("a generative layer keeps at most $MAX_VARIATIONS variations")
+    }
+    if std.slice.any(png_lengths, { n => n > MAX_VARIATION_PNG_BYTES }) {
+        fail doctored.drdc_capacity.refused("a generative variation is over 80 MiB")
+    }
+    // 24 of at most 80 MiB cannot overflow.
+    let total: u64 = 0
+    for n in png_lengths { total += n }
+    if total > MAX_LAYER_VARIATION_BYTES {
+        fail doctored.drdc_capacity.refused("a generative layer keeps at most 256 MiB of variations")
+    }
+}
+
+/// The document cap over every live table's PNG bytes.
+pub fn check_document(total: u64) fails { doctored.refusal.Refused } {
+    if total > MAX_DOCUMENT_VARIATION_BYTES {
+        fail doctored.drdc_capacity.refused("a document keeps at most 1 GiB of generative variations")
+    }
+}
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 /// `IHDR`.
@@ -22,7 +54,20 @@ fn word(png: [u8], at: u64) -> u32 {
         | png[at + 3].to_u32()
 }
 
-/// For `core/src/gen_variations.rs`; `found` says whether `out` was written. Answers 1.
+// ------------------------------------------------------------- the exports --
+// For `core/src/gen_variations.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_variation_caps")
+pub fn export_caps(png_lengths: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_caps(png_lengths), refusal)
+}
+
+@export("drb_variation_document")
+pub fn export_document(total: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_document(total), refusal)
+}
+
+/// `found` says whether `out` was written.
 @export("drb_png_size")
 pub fn export_png_size(png: [u8], mut out: [u32], mut found: bool) -> i32 {
     found = false

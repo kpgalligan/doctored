@@ -56,45 +56,23 @@
 //! An older BYTE build refuses a 74 file as "unsupported DRDC version 74";
 //! an older TYPED build refuses a `46, 75` file with its generic "not a
 //! supported … high-depth DRDC document" sentence.
+//!
+//! What a list and its planes take, the framing around the JSON and the checks of a plane's size are Blood's
+//! (`blood/path_native.blood`) as the table is written; the JSON, both ways, the samples and the reader are here.
 
 use std::collections::HashSet;
 
 use serde_json::{json, Map, Value};
 
-use crate::doc::MAX_PIXELS;
+use crate::blood;
 use crate::doc_mask::MaskProperties;
 use crate::doc_path::{entries_from_value, entry_value, list_refusal, normalized, PathEntry};
 use crate::drdc::{Reader, MAX_DRDC_META_LEN};
+use crate::native_stream::{gather, laid, put_laid, put_words};
 use crate::path_geometry::PathShape;
 
 pub(crate) const BYTE_VERSION: u32 = 74;
 pub(crate) const PRECISION_VERSION: u32 = 75;
-
-/// The tag, the schema, the JSON length and the plane count.
-const FRAMING_BYTES: u64 = 16;
-/// `{"paths":[],"vector_masks":[]}` is 30 bytes.
-const WRAPPER_BYTES: u64 = 64;
-/// One entry's keys, quotes and separators around its name and subpaths
-/// (63 bytes with the longest kind and fill rule).
-const ENTRY_BYTES: u64 = 96;
-/// `{"anchors":[],"closed":false},` is 30 bytes.
-const SUBPATH_BYTES: u64 = 30;
-/// A subpath's operation key, `,"op":"intersect"` at its longest (17 bytes),
-/// charged per subpath only when some shape holds operations.
-const OP_BYTES: u64 = 20;
-/// One anchor with every coordinate at its twelve-character longest
-/// (`-999999.9999`), its keys and its separator.
-const ANCHOR_BYTES: u64 = 118;
-/// One vector-mask record around its subpaths: its own keys (about 90
-/// bytes) and a raster part with two eleven-character offsets and two f32s
-/// printed as f64 (about 190).
-const MASK_BYTES: u64 = 400;
-/// A plane's width and height.
-const PLANE_FRAMING_BYTES: u64 = 8;
-/// The clipping path's key, `,"clipping":{"tail":""}` (24 bytes) and its
-/// tail at two hex digits a byte, charged once: a list holds at most one
-/// (`doc_path::list_refusal`).
-const CLIPPING_BYTES: u64 = 32 + 2 * crate::doc_path::MAX_CLIPPING_TAIL_BYTES as u64;
 
 const INVALID_MASKS: &str = "invalid native path table vector mask section";
 
@@ -167,85 +145,73 @@ impl ParsedTable<'_> {
     }
 }
 
-/// The shape counts of a list and its masks: `(shapes, subpaths, anchors)`.
-fn counts(list: &[PathEntry], masks: &[TableMask<'_>]) -> (u64, u64, u64) {
+/// A list and its masks by what they hold (`Outline` in `blood/path_native.blood`).
+#[repr(C)]
+pub(crate) struct Outline {
+    pub(crate) entries: u64,
+    pub(crate) masks: u64,
+    pub(crate) names: u64,
+    pub(crate) subpaths: u64,
+    pub(crate) anchors: u64,
+    pub(crate) clipping: u64,
+    pub(crate) ops: u64,
+}
+
+fn outline(list: &[PathEntry], masks: &[TableMask<'_>]) -> Outline {
     let shapes = list
         .iter()
         .map(|e| &e.shape)
         .chain(masks.iter().map(|m| &m.shape));
-    shapes.fold((0, 0, 0), |(n, s, a), shape| {
+    let (subpaths, anchors) = shapes.fold((0, 0), |(s, a), shape| {
         (
-            n + 1,
             s + shape.subpaths.len() as u64,
             a + shape.anchor_count() as u64,
         )
-    })
+    });
+    Outline {
+        entries: list.len() as u64,
+        masks: masks.len() as u64,
+        names: list.iter().map(|e| e.name.len() as u64).sum(),
+        subpaths,
+        anchors,
+        clipping: crate::clipping_path_native::carries(list).into(),
+        ops: crate::subpath_ops_native::carries(list, masks).into(),
+    }
 }
 
-/// The raw bytes of the planes `masks` carry at `sample_bytes` a sample,
-/// with each plane's framing.
-fn plane_bytes(masks: &[TableMask<'_>], sample_bytes: u64) -> u64 {
+/// The sizes of the planes `masks` carry.
+fn plane_sizes(masks: &[TableMask<'_>]) -> Vec<[u32; 2]> {
     masks
         .iter()
-        .filter_map(|mask| Some(mask.raster.as_ref()?.plane.as_ref()?.0))
-        .fold(0u64, |n, (w, h)| {
-            n.saturating_add(PLANE_FRAMING_BYTES)
-                .saturating_add(u64::from(w) * u64::from(h) * sample_bytes)
-        })
+        .filter_map(|mask| Some(mask.raster.as_ref()?.plane.as_ref()?.0.into()))
+        .collect()
+}
+
+/// [`encoded_bound`] and [`transient_bound`].
+fn sizes(list: &[PathEntry], masks: &[TableMask<'_>], sample_bytes: u64) -> [u64; 2] {
+    let mut out = [0; 2];
+    let (outline, planes) = ([outline(list, masks)], plane_sizes(masks));
+    blood::path_sizes(&outline, &planes, sample_bytes, &mut out);
+    out
 }
 
 /// An upper bound on the table's encoded size; 0 when there is nothing to
 /// write. It depends only on counts, name lengths and plane dimensions —
 /// never on a coordinate's digits — so it also bounds the table of the same
 /// list after any geometry op, which is what lets a geometry plan charge the
-/// current list. A name is charged six bytes per byte, JSON's longest
-/// escape.
+/// current list.
 pub(crate) fn encoded_bound(list: &[PathEntry], masks: &[TableMask<'_>], sample_bytes: u64) -> u64 {
-    if list.is_empty() && masks.is_empty() {
-        return 0;
-    }
-    let (_, subpaths, anchors) = counts(list, masks);
-    let names = list.iter().fold(0u64, |n, e| n + 6 * e.name.len() as u64);
-    let clipping = if crate::clipping_path_native::carries(list) {
-        CLIPPING_BYTES
-    } else {
-        0
-    };
-    let ops = if crate::subpath_ops_native::carries(list, masks) {
-        OP_BYTES * subpaths
-    } else {
-        0
-    };
-    FRAMING_BYTES
-        + WRAPPER_BYTES
-        + ENTRY_BYTES * list.len() as u64
-        + names
-        + clipping
-        + ops
-        + MASK_BYTES * masks.len() as u64
-        + SUBPATH_BYTES * subpaths
-        + ANCHOR_BYTES * anchors
-        + plane_bytes(masks, sample_bytes)
+    sizes(list, masks, sample_bytes)[0]
 }
 
 /// What writing or reading the table holds beside the file's own bytes; 0
-/// when there is nothing to write. The writer holds the JSON text and the
-/// table Vec (each within [`encoded_bound`], planes included, which
-/// over-counts the text) and, like the reader, one `serde_json::Value` tree:
-/// per anchor an object node of five entries (a 632-byte B-tree leaf), five
-/// key strings and two two-element arrays, about 950 bytes, charged as 1024;
-/// a subpath's or a shape's own object is one more leaf with its keys,
-/// charged as 1024.
+/// when there is nothing to write.
 pub(crate) fn transient_bound(
     list: &[PathEntry],
     masks: &[TableMask<'_>],
     sample_bytes: u64,
 ) -> u64 {
-    if list.is_empty() && masks.is_empty() {
-        return 0;
-    }
-    let (shapes, subpaths, anchors) = counts(list, masks);
-    2 * encoded_bound(list, masks, sample_bytes) + 1024 * (2 * shapes + subpaths + anchors)
+    sizes(list, masks, sample_bytes)[1]
 }
 
 /// One mask's JSON record; `plane` is the index its raster part's own plane
@@ -278,7 +244,9 @@ fn mask_value(mask: &TableMask<'_>, plane: Option<usize>) -> Value {
 
 /// Whether `dimensions` can be a mask plane.
 fn plane_fits((w, h): (u32, u32)) -> bool {
-    w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS
+    let mut fits = false;
+    blood::path_plane_fits(w, h, &mut fits);
+    fits
 }
 
 /// The table, or an empty Vec when there is nothing to write. It re-checks
@@ -323,39 +291,33 @@ pub(crate) fn encode(
         }
     }
     let text = json!({ "paths": paths, "vector_masks": records }).to_string();
-    let length = u32::try_from(text.len())
-        .ok()
-        .filter(|&length| length <= MAX_DRDC_META_LEN)
-        .ok_or("the document's paths exceed the native path table limit")?;
-    let bound = text.len() as u64 + FRAMING_BYTES + plane_bytes(masks, sample_bytes);
+    let (sizes, mut bound) = (plane_sizes(masks), 0);
+    let head = laid(|fields, refusal| {
+        blood::path_head(
+            text.len(),
+            &sizes,
+            sample_bytes,
+            &mut bound,
+            fields,
+            refusal,
+        )
+    })?;
     let mut output = crate::drdc_save_plan::reserved(bound)?;
-    output.extend_from_slice(b"PATH");
-    output.extend_from_slice(&1_u32.to_le_bytes());
-    output.extend_from_slice(&length.to_le_bytes());
-    output.extend_from_slice(text.as_bytes());
-    output.extend_from_slice(&(planes.len() as u32).to_le_bytes());
+    put_laid(&mut output, &head, &[text.as_bytes()])?;
     for ((w, h), plane) in planes {
-        let samples = *w as usize * *h as usize;
-        output.extend_from_slice(&w.to_le_bytes());
-        output.extend_from_slice(&h.to_le_bytes());
-        let wrong = || "a vector mask's raster part does not match its dimensions".to_string();
+        let (held, held_sample) = match plane {
+            TablePlane::Raw(bytes) => (bytes.len() as u64, sample_bytes),
+            TablePlane::Bytes(plane) => (plane.byte_len(), 1),
+            TablePlane::Words(plane) => (plane.storage_bytes(), 2),
+        };
+        let layout = |fields, refusal| {
+            blood::path_plane(&[*w, *h], sample_bytes, held, held_sample, fields, refusal)
+        };
+        gather(&mut output, layout, &[])?;
         match plane {
-            TablePlane::Raw(bytes) if bytes.len() as u64 == samples as u64 * sample_bytes => {
-                output.extend_from_slice(bytes);
-            }
-            TablePlane::Bytes(plane) if sample_bytes == 1 && plane.byte_len() == samples as u64 => {
-                for run in plane.runs() {
-                    output.extend_from_slice(run);
-                }
-            }
-            TablePlane::Words(plane)
-                if sample_bytes == 2 && plane.storage_bytes() == samples as u64 * 2 =>
-            {
-                for word in plane.runs().flatten() {
-                    output.extend_from_slice(&word.to_le_bytes());
-                }
-            }
-            _ => return Err(wrong()),
+            TablePlane::Raw(bytes) => output.extend_from_slice(bytes),
+            TablePlane::Bytes(plane) => plane.runs().for_each(|run| output.extend_from_slice(run)),
+            TablePlane::Words(plane) => plane.runs().for_each(|run| put_words(&mut output, run)),
         }
     }
     Ok(output)

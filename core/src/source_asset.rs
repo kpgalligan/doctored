@@ -59,16 +59,11 @@ pub struct SourceAsset {
     /// sets it from the new file.
     pub profile_refusal: Option<String>,
 }
-/// The cap on [`SourceAsset::profile_refusal`]. Core open sentences stay
+/// The check of [`SourceAsset::profile_refusal`]. Core open sentences stay
 /// under 1 KiB because ICC names are capped at 128 characters; the native
-/// `RSPR` reader enforces the same cap.
-pub const MAX_PROFILE_REFUSAL_BYTES: usize = 4096;
-
+/// `RSPR` reader makes the same check (`blood/source_asset.blood`).
 pub(crate) fn validate_profile_refusal(text: &str) -> Result<(), String> {
-    if text.is_empty() || text.len() > MAX_PROFILE_REFUSAL_BYTES || text.contains('\0') {
-        return Err("source profile refusal requires 1–4096 bytes of UTF-8 without NUL".into());
-    }
-    Ok(())
+    refusable(|refusal| blood::profile_refusal(text.as_bytes(), refusal)).map(|_| ())
 }
 impl SourceAsset {
     pub fn dimensions(&self) -> (u32, u32) {

@@ -450,6 +450,7 @@ fn put(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
+    let layout = |fields, _| layout(fields);
     put_fields(out, layout, own, |out, bytes| {
         append(out, bytes, bound, job)
     })

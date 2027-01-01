@@ -1,0 +1,114 @@
+// The conditional table of the sentences a native file's masters were refused their profile with, `RSPR`, ported from
+// `core/src/source_refusal_native.rs`, whose module doc is the format.
+namespace doctored.source_refusal_native
+
+/// The table's encoded size, of `count` sentences that are `bytes` together; 0 when there is nothing to write.
+fn encoded_len(count: u64, bytes: u64) -> u64 { if count == 0 { 0 } else { 12 + 8 * count + bytes } }
+
+fn head(count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.table(b"RSPR", count)
+    out
+}
+
+/// The record of asset `index`, whose sentence is the writer's buffer; `least` is the least index it may have. It re-checks
+/// the reader's caps so the writer never emits a file its reader refuses.
+fn entry(index: u64, least: u64, text: [u8]) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    if index < least {
+        fail doctored.drdc_capacity.refused("source profile refusal indices must be unique and sorted")
+    }
+    doctored.source_asset.validate_profile_refusal(text)?
+    let out = doctored.native_stream.Fields.new()
+    out.count(index)
+    out.slot(text.len())
+    out
+}
+
+/// A sentence, by its take, and the asset it is of.
+@derive(Copy)
+struct Sentence {
+    asset: u64
+    text: doctored.native_stream.Held
+}
+
+/// Borrow each sentence for its pending asset, one of `assets`. Nothing here allocates
+/// beyond the reader's own slices, and no pixel has been decoded yet.
+fn parse(mut reader: doctored.native_stream.Reader, assets: u64) -> Vec<Sentence>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"RSPR")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("invalid source profile refusal table tag or schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > assets {
+        fail doctored.drdc_capacity.refused("invalid source profile refusal table count")
+    }
+    let out: Vec<Sentence> = Vec.with_capacity(count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        let asset = reader.u32()?.to_u64()
+        if asset >= assets || asset < least {
+            fail doctored.drdc_capacity.refused("invalid or duplicate source profile refusal asset")
+        }
+        let length = reader.u32()?.to_u64()
+        if length == 0 || length > doctored.source_asset.MAX_PROFILE_REFUSAL_BYTES {
+            fail doctored.drdc_capacity.refused("source profile refusal length is out of range")
+        }
+        let text = reader.take(length)?
+        let bytes = reader.bytes(text)?
+        if !std.bytes.is_valid_utf8(bytes) {
+            fail doctored.drdc_capacity.refused("source profile refusal is not UTF-8")
+        }
+        doctored.source_asset.validate_profile_refusal(bytes)?
+        least = asset + 1
+        out.push(Sentence { asset, text })
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/source_refusal_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_source_refusal_size")
+pub fn export_size(count: u64, bytes: u64, mut out: u64) -> i32 {
+    out = encoded_len(count, bytes)
+    1
+}
+
+@export("drb_source_refusal_head")
+pub fn export_head(count: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(count).handed(fields) }
+
+@export("drb_source_refusal_entry")
+pub fn export_entry(index: u64, least: u64, text: [u8], fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try { entry(index, least, text)?.handed(fields) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}
+
+/// `entries` takes two counts a sentence: its asset and its take's place.
+@export("drb_source_refusal_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], assets: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, assets)?
+        reader.left(mut cursor)
+        let words: Vec<u64> = Vec.with_capacity(2 * made.len())
+        for s in made {
+            words.push(s.asset)
+            words.push(s.text.place)
+        }
+        doctored.source.lists(entries, [], words, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

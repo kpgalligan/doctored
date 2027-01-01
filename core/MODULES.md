@@ -81,7 +81,7 @@ Detail belongs in the source file's own header comment.
 - `gradient_smoothness_native.rs` — the GRADIENT SMOOTHNESS word: native word 103 for a Smoothness below 100 % in a style or a Gradient Fill description; no table.
 - `fill_align_native.rs` — the GRADIENT FILL ALIGNMENT word: native word 105 for a Gradient Fill description aligned with the layer, first inside 45; no table.
 - `gradient_map_method_native.rs` — the GRADIENT MAP METHOD word: native word 111 for a Gradient Map with a `method`, first inside 45, ahead of 105; no table.
-- `drdc.rs` / `drdc_capacity.rs` / `drdc_read.rs` / `drdc_save_plan.rs` / `drdc_reopen_plan.rs` — native DRDC (`.doctored`, `.rz` read): writer, reader, plans; caps in `blood/drdc_capacity.blood`.
+- `drdc.rs` / `drdc_capacity.rs` / `drdc_read.rs` / `drdc_save_plan.rs` / `drdc_reopen_plan.rs` — native DRDC (`.doctored`, `.rz` read): writer, reader, plans; layout, caps, sums: `blood/drdc*`.
 - `drdc_planes.rs` — 13C-2a: the byte writer's layer, channel and mask fields, offered as tiles or streamed (PNG rows, mask runs); shared with the pool's rebuild.
 - `psd.rs` / `psd_import.rs` / `psd_import16.rs` / `psd_container.rs` — PSD, PSB and layered-TIFF layer import (16-bit typed, 32-bit float), preflight/choice, framing, composites.
 - `ffi_psd.rs` — the layered-file exports: PSD/PSB/layered-TIFF import report, opens (byte, typed, Gray, Lab), export report and save at both depths, `dr_tiff_has_layers`.
@@ -433,7 +433,7 @@ Detail belongs in the source file's own header comment.
 - `precision_document.rs` / `precision_native.rs` / `precision_native_read.rs` — immutable typed documents and their native records (v11+ reads); open and save stream the file (`native_stream`).
 - `precision_native_write.rs` — the typed native writer: admission, then the format in order to a `NativeSink` (the temp file or a Vec); small tables via one scratch Vec.
 - `precision_native_plan.rs` — the ONE metadata-only typed native capacity plan: construction, writing, the banded reopen and hypothetical geometry/mask edits.
-- `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (lent to Blood by `lend`), `NativeSink`, `put_fields` for a record Blood laid out, `FileSink`, the window.
+- `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (lent to Blood by `lend`), `NativeSink`, `put_fields` and `gather` for a record Blood laid out, `FileSink`, the window.
 - `native_magic.rs` — leaf: the native magic, written `DRDC` (`NATIVE_MAGIC`), read `DRDC` or legacy `RZDC` (`is_native_magic`, told in `blood/`); every writer and reader sniff uses it.
 - `precision_clip_native.rs` — the typed `clipped` flag's conditional native v32 wrapper: the outermost version word, then the `LCLP` table after MOUT.
 - `precision_blend_if.rs` / `precision_blend_if_native.rs` — typed `Option<BlendIf>` on rasters, RGB adjustments and isolated groups: `validate`, `with_blend_if`, `layer_blend_if`; LBIF 1/2.

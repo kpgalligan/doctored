@@ -1,0 +1,62 @@
+// The conditional table of a native file's Background mark, `LBKG`, ported from `core/src/background_native.rs`, whose module doc is
+// the format.
+namespace doctored.background_native
+
+/// The word and the table's size together (4 + 16).
+const WRITTEN_BYTES: u64 = 20
+
+/// The table that marks record `index`; `role` is 1 for a Background, 2 for an ordinary layer.
+fn encode(index: u64, role: u32) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"LBKG")
+    out.u32(1)
+    out.count(index)
+    out.u32(role)
+    out
+}
+
+/// The table's entry; `records` is the file's record count.
+fn parse(mut reader: doctored.native_stream.Reader, records: u64) -> (u64, u32)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LBKG")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native background mark schema")
+    }
+    let index = reader.u32()?.to_u64()
+    if index >= records { fail doctored.drdc_capacity.refused("invalid native background mark index") }
+    let role = reader.u32()?
+    if !(role is 1 | 2) { fail doctored.drdc_capacity.refused("invalid native background mark role") }
+    (index, role)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/background_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_background_size")
+pub fn export_size(present: bool, mut out: u64) -> i32 {
+    out = if present { WRITTEN_BYTES } else { 0 }
+    1
+}
+
+@export("drb_background_encode")
+pub fn export_encode(index: u64, role: u32, fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(index, role).handed(fields)
+}
+
+@export("drb_background_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, mut index: u64, mut role: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (at, code) = parse(mut reader, records)?
+        reader.left(mut cursor)
+        index = at
+        role = code
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

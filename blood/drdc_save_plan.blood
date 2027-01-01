@@ -1,0 +1,210 @@
+// The 8-bit native writer's capacity plan, ported from `core/src/drdc_save_plan.rs`, whose module doc has the formula. The document's
+// lengths and counts are taken there; what each table takes is its own module's.
+namespace doctored.drdc_save_plan
+
+const OVERFLOW: str = "native save plan overflow"
+
+/// The unattributed footprint of a byte save beside its buffers. Gate S
+/// measured 16.5–20.6 MB.
+const SAVE_OVERHEAD_BYTES: u64 = 32 * 1024 * 1024
+/// `native_stream::NATIVE_STREAM_WINDOW_BYTES`.
+const STREAM_WINDOW_BYTES: u64 = 4 * 1024 * 1024
+
+/// The fixed fields of the body (the module doc there).
+const FIXED_BYTES: u64 = 256
+/// A conditional version word.
+const WORD_BYTES: u64 = 4
+/// 13 of the words, all counted.
+const VERSION_WORD_BYTES: u64 = 13 * WORD_BYTES
+/// The two 64 KiB descriptor JSON transients.
+const DESCRIPTOR_TRANSIENT_BYTES: u64 = 128 * 1024
+
+/// What `byte_plane_transient` charges beside the rows: the 64 KiB output block,
+/// the stored pass's IDAT window and the compressor, rounded up.
+const ROW_ENCODER_BYTES: u64 = 1024 * 1024
+/// The rows it charges: three held, two for the output block's
+/// overshoot by one row's compressed bytes (at most ⌈3/2⌉ of it, fdeflate's
+/// longest literal code being 12 bits).
+const ROWS_HELD: u64 = 5
+
+const NONE: u64 = doctored.native_sources.NONE
+
+fn overflow() -> doctored.refusal.Refused { doctored.drdc_capacity.refused(OVERFLOW) }
+
+fn add(a: u64, b: u64) -> u64 fails { doctored.refusal.Refused } {
+    if b > std.u64.MAX - a { fail overflow() }
+    a + b
+}
+
+fn mul(a: u64, b: u64) -> u64 fails { doctored.refusal.Refused } {
+    if a != 0 && b > std.u64.MAX / a { fail overflow() }
+    a * b
+}
+
+/// A layer (channels 4) or channel (channels 1) PNG: px·(channels + 1) + 4096.
+/// Bounds the written PNG (≤ stored-only size + framing); the spare byte per
+/// pixel is file-length slack only.
+fn byte_png_bound(width: u32, height: u32, channels: u32) -> u64 fails { doctored.refusal.Refused } {
+    add(mul(width.to_u64() * height.to_u64(), channels.to_u64() + 1)?, 4096)?
+}
+
+/// `T_k` of one 8-bit plane `width` wide (the module doc's streamed model): what `png_rows8` holds to encode it row by row.
+fn byte_plane_transient(width: u32, channels: u64) -> u64 { ROWS_HELD * (channels * width.to_u64() + 1) + ROW_ENCODER_BYTES }
+
+fn name_len(length: u64) -> u64 { std.num.min(length, doctored.drdc_capacity.MAX_NAME_LEN) }
+
+/// A table with its conditional word, or 0 for one that is not written.
+fn with_word(table: u64) -> u64 fails { doctored.refusal.Refused } {
+    if table == 0 { 0 } else { add(table, WORD_BYTES)? }
+}
+
+/// A layer's size and the bytes of its name, mask, meta and style, `NONE` for one it lacks.
+@repr(C) @derive(Copy)
+pub struct LayerSize {
+    width: u32
+    height: u32
+    name: u64
+    mask: u64
+    meta: u64
+    style: u64
+}
+
+/// What the document has beside its layers, its channels and its masters. The tables are whole, each with its word where its
+/// module counts it; a table held beside the file while it is written counts there too.
+@repr(C)
+pub struct Counts {
+    width: u32
+    height: u32
+    /// The profile's bytes that are written.
+    profile: u64
+    guides: u64
+    /// The source table but for its pixels, 0 without one, and what it holds past the file.
+    sources: u64
+    sources_held: u64
+    /// Layer comps' JSON.
+    comps: u64
+    projective: u64
+    refusals: u64
+    samplers: u64
+    warp: u64
+    /// The PATH and the GVAR tables without their words, and what the first holds while it is made.
+    paths: u64
+    paths_held: u64
+    variations: u64
+    /// The tables that nothing holds: LIDS, MOUT, EVAL, LLBL, LREF, SPOT and LBKG.
+    streamed: u64
+    /// The words with no table.
+    words: u64
+}
+
+/// The file's bound, its streamed part, and the peak scratch beside the document (the module doc's formula). `channels` are the
+/// bytes of the channels' names, `packets` those of the EXIF, XMP and IPTC packets there are.
+fn save_plan(
+    layers: [LayerSize],
+    channels: [u64],
+    packets: [u64],
+    masters: [doctored.native_sources_assets.Master],
+    counts: Counts,
+) -> [u64; 3] fails { doctored.refusal.Refused } {
+    let encoded = FIXED_BYTES + VERSION_WORD_BYTES
+    let streamed: u64 = 0
+    let transient: u64 = 0
+    let largest_style: u64 = 0
+    for layer in layers {
+        let g = byte_png_bound(layer.width, layer.height, 4)?
+        encoded = add(encoded, add(64 + name_len(layer.name), g)?)?
+        streamed = add(streamed, g)?
+        if layer.mask != NONE {
+            encoded = add(encoded, add(64, layer.mask)?)?
+            streamed = add(streamed, layer.mask)?
+        }
+        if layer.meta != NONE { encoded = add(encoded, add(5, layer.meta)?)? }
+        if layer.style != NONE {
+            largest_style = std.num.max(largest_style, layer.style)
+            encoded = add(encoded, add(5, layer.style)?)?
+        }
+        transient = std.num.max(transient, byte_plane_transient(layer.width, 4))
+    }
+    if !channels.is_empty() {
+        let g = byte_png_bound(counts.width, counts.height, 1)?
+        for name in channels {
+            encoded = add(encoded, add(32 + name_len(name), g)?)?
+            streamed = add(streamed, g)?
+        }
+        transient = std.num.max(transient, byte_plane_transient(counts.width, 1))
+    }
+    encoded = add(encoded, counts.profile)?
+    for length in packets { encoded = add(encoded, add(5, length)?)? }
+    encoded = add(encoded, mul(9, counts.guides)?)?
+
+    if !masters.is_empty() { encoded = add(encoded, add(counts.sources, 16)?)? }
+    for master in masters {
+        let g = doctored.native_sources_assets.png_bound(master)?
+        encoded = add(encoded, g)?
+        streamed = add(streamed, g)?
+        let t = match master.depth {
+            // A float master's raw payload has no codec: `g` is
+            // its exact `w · h · 16` bytes.
+            32 => 0,
+            16 => doctored.precision_png.native_encode_scratch(master.width, master.height)?,
+            _ => byte_plane_transient(master.width, 4),
+        }
+        transient = std.num.max(transient, t)
+    }
+    let paths = with_word(counts.paths)?
+    let variations = with_word(counts.variations)?
+    for table in [paths, variations, counts.projective, counts.warp, counts.refusals, counts.samplers, counts.streamed] {
+        encoded = add(encoded, table)?
+    }
+    encoded = add(encoded, doctored.comps_native.header_bytes(counts.comps))?
+    encoded = add(encoded, mul(WORD_BYTES, counts.words)?)?
+
+    // The GVAR table's Vec is built before the body is assembled.
+    let held: u64 = 0
+    for table in [counts.warp, counts.samplers, variations, counts.comps] { held = add(held, table)? }
+    held = add(held, mul(add(counts.refusals, counts.projective)?, 2)?)?
+    held = add(held, mul(32, layers.len())?)?
+    held = add(held, largest_style)?
+    held = add(held, DESCRIPTOR_TRANSIENT_BYTES)?
+    held = add(held, counts.sources_held)?
+    held = add(held, counts.paths_held)?
+
+    // The writer's scratch `Vec` holds at most the bytes that are not a
+    // plane (the module doc's `W − S`), and every plane is in both sums.
+    let base = add(encoded - streamed, held)?
+    for term in [transient, STREAM_WINDOW_BYTES, doctored.precision_image.BOOKKEEPING_BYTES, SAVE_OVERHEAD_BYTES] {
+        base = add(base, term)?
+    }
+    [encoded, streamed, base]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/drdc_save_plan.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+/// `counts` holds one record.
+@export("drb_drdc_save_plan")
+pub fn export_save_plan(
+    layers: [LayerSize],
+    channels: [u64],
+    packets: [u64],
+    masters: [doctored.native_sources_assets.Master],
+    counts: [Counts],
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let plan = save_plan(layers, channels, packets, masters, counts[0])?
+        for i in 0..3 { out[i] = plan[i] }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_byte_png_bound")
+pub fn export_png_bound(width: u32, height: u32, channels: u32, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = byte_png_bound(width, height, channels)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}

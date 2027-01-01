@@ -33,69 +33,45 @@
 //! (byte after RSPR, typed after LGLT; the typed plan charges it); written only for a non-empty
 //! list, a bad tag/schema/count/size refuses before any PNG decodes, an off-canvas entry is
 //! dropped.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/sampler_native.blood`); what a document has is found here.
 
-use crate::doc_sampler::{valid_size, ColorSampler, MAX_COLOR_SAMPLERS};
+use crate::blood;
+use crate::doc_sampler::ColorSampler;
 use crate::drdc::Reader;
+use crate::native_stream::laid;
 
 pub(crate) const BYTE_VERSION: u32 = 59;
 pub(crate) const PRECISION_VERSION: u32 = 60;
 
 /// The table's encoded size; 0 when there is nothing to write.
 pub(crate) fn encoded_len(s: &[ColorSampler]) -> u64 {
-    if s.is_empty() {
-        0
-    } else {
-        12 + 9 * s.len() as u64
-    }
+    let mut out = 0;
+    blood::sampler_size(s.len(), &mut out);
+    out
 }
 
 /// The table, or an empty Vec when there is nothing to write. It re-checks
 /// the reader's caps so the writer never emits a file its reader refuses.
 pub(crate) fn encode(s: &[ColorSampler]) -> Result<Vec<u8>, String> {
-    if s.is_empty() {
-        return Ok(Vec::new());
-    }
-    if s.len() > MAX_COLOR_SAMPLERS {
-        return Err(format!(
-            "too many color samplers (max {MAX_COLOR_SAMPLERS})"
-        ));
-    }
-    let mut output = Vec::with_capacity(encoded_len(s) as usize);
-    output.extend_from_slice(b"CSMP");
-    output.extend_from_slice(&1_u32.to_le_bytes());
-    output.extend_from_slice(&(s.len() as u32).to_le_bytes());
-    for sampler in s {
-        if !valid_size(sampler.sample_size) {
-            return Err("color sampler sample size must be 1, 3 or 5".into());
-        }
-        output.extend_from_slice(&sampler.x.to_le_bytes());
-        output.extend_from_slice(&sampler.y.to_le_bytes());
-        output.push(sampler.sample_size);
-    }
-    Ok(output)
+    let samplers: Vec<_> = (s.iter())
+        .map(|s| [s.x, s.y, s.sample_size.into()])
+        .collect();
+    Ok(laid(|table, refusal| blood::sampler_encode(&samplers, table, refusal))?.bytes)
 }
 
 /// Reads the table for a `w × h` canvas. Allocates at most ten entries and
 /// decodes no pixel.
 pub(crate) fn parse(r: &mut Reader<'_>, w: u32, h: u32) -> Result<Vec<ColorSampler>, String> {
-    if r.take(4)? != b"CSMP" || r.u32()? != 1 {
-        return Err("invalid native color sampler table tag or schema".into());
-    }
-    let count = r.u32()? as usize;
-    if count == 0 || count > MAX_COLOR_SAMPLERS {
-        return Err("invalid native color sampler count".into());
-    }
-    let mut out = Vec::with_capacity(count);
-    for _ in 0..count {
-        let x = r.u32()?;
-        let y = r.u32()?;
-        let sample_size = r.u8()?;
-        if !valid_size(sample_size) {
-            return Err("invalid native color sampler sample size".into());
-        }
-        if x < w && y < h {
-            out.push(ColorSampler { x, y, sample_size });
-        }
-    }
-    Ok(out)
+    let (_, [entries]) = r.lend(|context, cursor, [entries], refusal| {
+        blood::sampler_parse(context, cursor, w, h, entries, refusal)
+    })?;
+    let entries = entries.counts.as_chunks::<3>().0.iter();
+    Ok(entries
+        .map(|&[x, y, size]| ColorSampler {
+            x: x as u32,
+            y: y as u32,
+            sample_size: size as u8,
+        })
+        .collect())
 }

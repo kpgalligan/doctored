@@ -23,12 +23,13 @@
 //! carries a label, so an unlabelled document's bytes are exactly the prior writer's and releasing
 //! the last label restores them; code 0, an empty or noncanonical table, a code above 7 and a
 //! trailing word refuse before any PNG decodes.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/label_native.blood`); what a document has is found here.
 use crate::doc::DrDocument;
-use crate::doc_label::MAX_LABEL;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const BYTE_VERSION: u32 = 41;
 pub const PRECISION_VERSION: u32 = 42;
@@ -56,11 +57,9 @@ pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<(usize, u8)
 
 /// The table's own size, or 0 when it is not written.
 pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * 8
-    }
+    let mut out = 0;
+    crate::blood::label_size(count, &mut out);
+    out
 }
 
 pub(crate) fn encode(
@@ -69,18 +68,11 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    append(out, b"LLBL", bound, job)?;
-    for value in [1, entries.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &(index, label) in entries {
-        append(out, &(index as u32).to_le_bytes(), bound, job)?;
-        append(out, &u32::from(label).to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let entries: Vec<_> = (entries.iter())
+        .map(|&(index, label)| [index, label.into()])
+        .collect();
+    let layout = |fields, _| crate::blood::label_encode(&entries, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 
 pub(crate) fn parse(
@@ -88,29 +80,10 @@ pub(crate) fn parse(
     records: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<(usize, u8)>, String> {
-    if reader.take(4)? != b"LLBL" || reader.u32()? != 1 {
-        return Err("unsupported native layer label schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > records {
-        return Err("invalid native layer label count".into());
-    }
-    let mut entries: Vec<(usize, u8)> = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= records
-            || entries
-                .last()
-                .is_some_and(|&(previous, _)| previous >= index)
-        {
-            return Err("invalid native layer label reference order or index".into());
-        }
-        let code = reader.u32()?;
-        if code == 0 || code > u32::from(MAX_LABEL) {
-            return Err("invalid native layer label code".into());
-        }
-        entries.push((index, code as u8));
-    }
-    Ok(entries)
+    let (_, [entries]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = crate::blood::host(&job);
+        crate::blood::label_parse(context, cursor, records, job, entries, refusal)
+    })?;
+    let entries = entries.counts.as_chunks::<2>().0.iter();
+    Ok(entries.map(|&[index, code]| (index, code as u8)).collect())
 }

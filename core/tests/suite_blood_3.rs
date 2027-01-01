@@ -15,6 +15,12 @@ mod doc_perspective_oracle;
 #[path = "common/drdc_capacity_oracle.rs"]
 mod drdc_capacity_oracle;
 #[allow(dead_code)]
+#[path = "common/drdc_oracle.rs"]
+mod drdc_oracle;
+#[allow(dead_code)]
+#[path = "common/drdc_save_plan_oracle.rs"]
+mod drdc_save_plan_oracle;
+#[allow(dead_code)]
 #[path = "common/file_info_legacy_oracle.rs"]
 mod file_info_legacy_oracle;
 #[allow(dead_code)]
@@ -71,6 +77,9 @@ mod metadata_xmp_replaced_oracle;
 #[path = "common/metadata_xmp_split_oracle.rs"]
 mod metadata_xmp_split_oracle;
 #[allow(dead_code)]
+#[path = "common/native_framing_oracle.rs"]
+mod native_framing_oracle;
+#[allow(dead_code)]
 #[path = "common/native_inputs.rs"]
 mod native_inputs;
 #[allow(dead_code)]
@@ -79,6 +88,9 @@ mod native_sources_oracle;
 #[allow(dead_code)]
 #[path = "common/native_stream_oracle.rs"]
 mod native_stream_oracle;
+#[allow(dead_code)]
+#[path = "common/native_tables_oracle.rs"]
+mod native_tables_oracle;
 #[allow(dead_code)]
 #[path = "common/pixel_orientation_oracle.rs"]
 mod pixel_orientation_oracle;
@@ -127,6 +139,10 @@ mod xmp_rdf_oracle;
 
 #[path = "blood_clipboard.rs"]
 mod blood_clipboard;
+#[path = "blood_drdc_layout.rs"]
+mod blood_drdc_layout;
+#[path = "blood_drdc_tables.rs"]
+mod blood_drdc_tables;
 #[path = "blood_file_info.rs"]
 mod blood_file_info;
 #[path = "blood_file_info_write.rs"]

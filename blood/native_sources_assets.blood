@@ -73,7 +73,7 @@ fn single_image_capacity(master: Master, decoder: u64) fails { doctored.refusal.
 }
 
 /// The most bytes a master's pixels take in the file.
-fn png_bound(master: Master) -> u64 fails { doctored.refusal.Refused } {
+pub fn png_bound(master: Master) -> u64 fails { doctored.refusal.Refused } {
     let width = master.width
     let height = master.height
     match master.depth {

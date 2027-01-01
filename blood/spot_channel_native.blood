@@ -1,0 +1,108 @@
+// The conditional table of a native file's spot channels, `SPOT`, ported from `core/src/spot_channel_native.rs`, whose module doc is
+// the format. The check of an ink is `SpotInk::new`'s (`core/src/spot_channel.rs`).
+namespace doctored.spot_channel_native
+
+/// Bytes an entry takes: index, three f64 and the solidity byte.
+const ENTRY_BYTES: u64 = 4 + 3 * 8 + 1
+
+/// The word and the table's size together (4 + 12 + 29 · count), or 0 when
+/// neither is written.
+fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * ENTRY_BYTES } }
+
+/// The table of the channels `indices`, each with its ink, or nothing for none.
+fn encode(indices: [u64], labs: [[f64; 3]], solidities: [u8]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if indices.is_empty() { return out }
+    out.table(b"SPOT", indices.len())
+    for i in 0..indices.len() {
+        out.count(indices[i])
+        for v in labs[i] { out.f64(v) }
+        out.raw([solidities[i]])
+    }
+    out
+}
+
+/// A channel's index and its ink: D50 Lab and a percent.
+@derive(Copy)
+struct Entry {
+    index: u64
+    lab: [f64; 3]
+    solidity: u8
+}
+
+/// Whether D50 Lab is an ink's (L 0..=100, a and b -128..=127, finite) and `solidity` a percent of at most 100.
+fn is_ink(lab: [f64; 3], solidity: u8) -> bool {
+    lab[0] >= 0.0 && lab[0] <= 100.0
+        && lab[1] >= -128.0 && lab[1] <= 127.0
+        && lab[2] >= -128.0 && lab[2] <= 127.0
+        && solidity <= 100
+}
+
+fn parse(mut reader: doctored.native_stream.Reader, channels: u64, job: doctored.job.JobContext) -> Vec<Entry>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"SPOT")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native spot channel schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > channels { fail doctored.drdc_capacity.refused("invalid native spot channel count") }
+    let entries: Vec<Entry> = Vec.with_capacity(count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        if index >= channels || index < least {
+            fail doctored.drdc_capacity.refused("invalid native spot channel order or index")
+        }
+        let lab: [f64; 3] = [0.0; 3]
+        for i in 0..3 { lab[i] = reader.f64()? }
+        let solidity = reader.u8()?
+        if !is_ink(lab, solidity) { fail doctored.drdc_capacity.refused("invalid native spot channel ink") }
+        least = index + 1
+        entries.push(Entry { index, lab, solidity })
+    }
+    entries
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/spot_channel_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_spot_channel_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = header_bytes(count)
+    1
+}
+
+@export("drb_spot_channel_encode")
+pub fn export_encode(indices: [u64], labs: [[f64; 3]], solidities: [u8], fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    encode(indices, labs, solidities).handed(fields)
+}
+
+/// `entries` takes the indices as counts, three numbers an ink, and the solidities as bytes.
+@export("drb_spot_channel_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], channels: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, channels, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        let indices: Vec<u64> = Vec.with_capacity(made.len())
+        let numbers: Vec<f64> = Vec.with_capacity(3 * made.len())
+        let solidities: Vec<u8> = Vec.with_capacity(made.len())
+        for e in made {
+            indices.push(e.index)
+            for v in e.lab { numbers.push(v) }
+            solidities.push(e.solidity)
+        }
+        doctored.source.lists(entries, solidities, indices, numbers, [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

@@ -1,0 +1,125 @@
+// The conditional table of a native file's projective master maps, `RSPJ`, ported from `core/src/source_transform_native.rs`, whose
+// module doc has why it is a table of its own.
+namespace doctored.source_transform_native
+
+/// The table's encoded size; 0 when there is nothing to write.
+fn encoded_len(count: u64) -> u64 { if count == 0 { 0 } else { 12 + count * 76 } }
+
+/// The table of the layers `indices`, each with its map, or nothing for none.
+fn encode(indices: [u64], matrices: [[f64; 9]]) -> Vec<u8> fails { doctored.refusal.Refused } {
+    if indices.is_empty() { return [] }
+    let out = doctored.native_stream.Fields.new()
+    out.table(b"RSPJ", indices.len())
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for i in 0..indices.len() {
+        if indices[i] < least {
+            fail doctored.drdc_capacity.refused("projective source binding indices must be unique and sorted")
+        }
+        doctored.source_transform.invertible(matrices[i])?
+        out.count(indices[i])
+        for coefficient in matrices[i] { out.f64(coefficient) }
+        least = indices[i] + 1
+    }
+    out.bytes
+}
+
+/// A binding as the sources' table left it.
+@repr(C) @derive(Copy)
+pub struct Bound {
+    layer: u64
+    /// Its master's width and height.
+    width: u32
+    height: u32
+    /// 1 when its map in that table is the identity.
+    identity: u64
+}
+
+/// A projective map, and the binding it is of.
+struct Map {
+    binding: u64
+    matrix: [f64; 9]
+}
+
+fn parse(mut reader: doctored.native_stream.Reader, bindings: [Bound], records: u64) -> Vec<Map>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"RSPJ")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("invalid projective source table tag or schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records || count > bindings.len() {
+        fail doctored.drdc_capacity.refused("invalid projective source table count")
+    }
+    let out: Vec<Map> = Vec.with_capacity(count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid or duplicate projective source target")
+        }
+        let binding = doctored.refusal.given(
+            std.slice.find_index(bindings, { b => b.layer == index }),
+            "projective source target has no retained binding",
+        )?
+        let bound = bindings[binding]
+        if bound.identity == 0 {
+            fail doctored.drdc_capacity.refused("projective source legacy slot is not identity")
+        }
+        let matrix: [f64; 9] = [0.0; 9]
+        for i in 0..9 { matrix[i] = reader.f64()? }
+        doctored.source_transform.bounds(bound.width, bound.height, .Projective { matrix })?
+        least = index + 1
+        out.push(Map { binding, matrix })
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/source_transform_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_source_map_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = encoded_len(count)
+    1
+}
+
+/// Hands the table's bytes over.
+@export("drb_source_map_encode")
+pub fn export_encode(indices: [u64], matrices: [[f64; 9]], table: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try { doctored.refusal.bytes_handed(table, encode(indices, matrices)?) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}
+
+/// `maps` takes each map's binding as a count, and its nine numbers.
+@export("drb_source_map_parse")
+pub fn export_parse(
+    context: u64,
+    mut cursor: [u64],
+    bindings: [Bound],
+    records: u64,
+    maps: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, bindings, records)?
+        reader.left(mut cursor)
+        let places: Vec<u64> = Vec.with_capacity(made.len())
+        let numbers: Vec<f64> = Vec.with_capacity(9 * made.len())
+        for map in made {
+            places.push(map.binding)
+            for v in map.matrix { numbers.push(v) }
+        }
+        doctored.source.lists(maps, [], places, numbers, [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

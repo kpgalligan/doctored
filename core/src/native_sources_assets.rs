@@ -219,16 +219,20 @@ impl SourceTable {
         }
         Ok(())
     }
+    /// The masters by their sizes.
+    pub(crate) fn masters(&self) -> Vec<Master> {
+        self.assets.iter().map(|a| Master::of(a)).collect()
+    }
     /// RGBA8-equivalent pixels, preserving the existing byte capacity API while
     /// charging u16 masters for both bytes of each component.
     pub fn pixel_count(&self) -> u64 {
-        pixels(self.assets.iter().map(|a| Master::of(a)))[0]
+        pixels(self.masters().into_iter())[0]
     }
     /// The byte writer's check. Refuses past the byte format's decoded cap;
     /// else the decoded bytes of the fallbacks and every asset, the reader's
     /// `preflight_byte` total.
     pub fn preflight(&self, fallback_pixels: u64) -> Result<u64, String> {
-        let masters: Vec<_> = self.assets.iter().map(|a| Master::of(a)).collect();
+        let masters = self.masters();
         let mut out = 0;
         refusable(|refusal| {
             let decoder = decoder_cap();

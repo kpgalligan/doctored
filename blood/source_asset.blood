@@ -1,11 +1,13 @@
-// What names a retained source, ported from `validate_id` of `core/src/retained_source.rs` and `SourceLink::validate_parts` of
-// `core/src/source_asset.rs`. The assets themselves are there.
+// What names a retained source, ported from `validate_id` of `core/src/retained_source.rs`, and `SourceLink::validate_parts` and
+// `validate_profile_refusal` of `core/src/source_asset.rs`. The assets themselves are there.
 namespace doctored.source_asset
 
 /// The longest path of a link.
 pub const MAX_PATH_BYTES: u64 = 16 * 1024
 /// A SHA256 fingerprint's hex digits.
 pub const FINGERPRINT_BYTES: u64 = 64
+/// The longest sentence an open refused a master's profile with.
+pub const MAX_PROFILE_REFUSAL_BYTES: u64 = 4096
 
 fn is_name(c: u8) -> bool {
     (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '_'
@@ -33,6 +35,12 @@ pub fn validate_link(path: [u8], sha256: [u8]) fails { doctored.refusal.Refused 
     }
 }
 
+pub fn validate_profile_refusal(text: [u8]) fails { doctored.refusal.Refused } {
+    if text.is_empty() || text.len() > MAX_PROFILE_REFUSAL_BYTES || std.slice.any(text, { c => c == 0 }) {
+        fail doctored.refusal.Refused { why: "source profile refusal requires 1–4096 bytes of UTF-8 without NUL" }
+    }
+}
+
 // ------------------------------------------------------------- the exports --
 // Each answers 1, or 3 for a refusal; a trap answers 0.
 
@@ -48,4 +56,9 @@ pub fn export_link(path: [u8], sha256: [u8], refusal: u64) -> i32 needs { doctor
         validate_link(path, sha256)?
         1
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_profile_refusal")
+pub fn export_profile_refusal(text: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try validate_profile_refusal(text), refusal)
 }

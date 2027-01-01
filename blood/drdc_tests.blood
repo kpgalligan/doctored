@@ -1,0 +1,22 @@
+namespace doctored.drdc_tests
+
+test "a file's words stand in its own order, whatever order they are told in" {
+    let bytes = doctored.drdc.head([61, 116, 90], 10, [3, 2], 1, [120.0f32, 30.0f32]).bytes
+    let words: [u32; 9] = [45, 116, 90, 61, 10, 3, 2, 1, (120.0f32).to_bits()]
+    assert bytes.len() == 4 + 4 * words.len() + 4
+    for i in 0..words.len() { assert doctored.tiff_directory.u32_of(false, bytes[4 + 4 * i..8 + 4 * i]) == words[i] }
+}
+
+test "a long name is cut before the character that does not fit" {
+    let name: Vec<u8> = Vec.filled(65_535, 'x')
+    name.push_bytes(b"\xC3\xA9")
+    let out = doctored.native_stream.Fields.new()
+    doctored.drdc.put_name(mut out, name)
+    assert out.bytes.len() == 4 + 65_535
+}
+
+test "a guide that is nowhere is not counted" {
+    let bytes = doctored.drdc.guides([1.0, 9.0], [0, 1], [std.f64.NAN, 2.5], [4, 3])?.bytes
+    assert bytes.len() == 16 + 4 + 9
+    assert bytes[16] == 1 && bytes[20] == 1
+}

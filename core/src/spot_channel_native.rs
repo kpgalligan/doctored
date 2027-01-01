@@ -18,11 +18,13 @@
 //! count, order, index or ink refuses before any pixel decodes, as every
 //! other conditional table does. The typed reader applies the entries after
 //! the CHPR block, which replaces each channel's whole metadata.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/spot_channel_native.blood`); what a document has is found here.
 use crate::doc_channel::Channel;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 use crate::spot_channel::SpotInk;
 
 /// The conditional `.rz` word at both depths (module doc).
@@ -30,9 +32,6 @@ pub(crate) const WORD: u32 = 112;
 
 /// One table entry: a channel index and its ink.
 pub(crate) type Entry = (usize, SpotInk);
-
-/// Bytes an entry takes: index, three f64 and the solidity byte.
-const ENTRY_BYTES: u64 = 4 + 3 * 8 + 1;
 
 /// (index, ink) for every byte spot channel, ascending.
 pub(crate) fn byte_entries(channels: &[Channel]) -> Vec<Entry> {
@@ -56,11 +55,9 @@ pub(crate) fn precision_entries(document: &PrecisionDocument) -> Vec<Entry> {
 /// The word and the table's size together (4 + 12 + 29 · count), or 0 when
 /// neither is written.
 pub(crate) fn header_bytes(count: usize) -> u64 {
-    if count == 0 {
-        0
-    } else {
-        16 + count as u64 * ENTRY_BYTES
-    }
+    let mut out = 0;
+    crate::blood::spot_channel_size(count, &mut out);
+    out
 }
 
 pub(crate) fn encode(
@@ -69,21 +66,12 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if entries.is_empty() {
-        return Ok(());
-    }
-    append(out, b"SPOT", bound, job)?;
-    for value in [1, entries.len() as u32] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for &(index, ink) in entries {
-        append(out, &(index as u32).to_le_bytes(), bound, job)?;
-        for v in ink.lab() {
-            append(out, &v.to_le_bytes(), bound, job)?;
-        }
-        append(out, &[ink.solidity()], bound, job)?;
-    }
-    Ok(())
+    let indices: Vec<_> = entries.iter().map(|&(index, _)| index).collect();
+    let labs: Vec<_> = entries.iter().map(|(_, ink)| ink.lab()).collect();
+    let solidities: Vec<_> = entries.iter().map(|(_, ink)| ink.solidity()).collect();
+    let layout =
+        |fields, _| crate::blood::spot_channel_encode(&indices, &labs, &solidities, fields);
+    append_fields(out, layout, &[], bound, job)
 }
 
 pub(crate) fn parse(
@@ -91,28 +79,12 @@ pub(crate) fn parse(
     channels: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<Entry>, String> {
-    if reader.take(4)? != b"SPOT" || reader.u32()? != 1 {
-        return Err("unsupported native spot channel schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count == 0 || count > channels {
-        return Err("invalid native spot channel count".into());
-    }
-    let mut entries: Vec<Entry> = Vec::with_capacity(count);
-    for _ in 0..count {
-        job.check()?;
-        let index = reader.u32()? as usize;
-        if index >= channels
-            || entries
-                .last()
-                .is_some_and(|&(previous, _)| previous >= index)
-        {
-            return Err("invalid native spot channel order or index".into());
-        }
-        let lab = [reader.f64()?, reader.f64()?, reader.f64()?];
-        let ink = SpotInk::new(lab, reader.u8()?)
-            .map_err(|_| "invalid native spot channel ink".to_string())?;
-        entries.push((index, ink));
-    }
-    Ok(entries)
+    let (_, [entries]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = crate::blood::host(&job);
+        crate::blood::spot_channel_parse(context, cursor, channels, job, entries, refusal)
+    })?;
+    let inks = entries.numbers.as_chunks::<3>().0.iter();
+    (entries.counts.iter().zip(inks).zip(&entries.bytes))
+        .map(|((&index, &lab), &solidity)| Ok((index, SpotInk::new(lab, solidity)?)))
+        .collect()
 }
