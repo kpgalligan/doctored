@@ -206,16 +206,13 @@ pub struct MaskBudget {
     pub encoded: u64
 }
 
-/// `drdc::MAX_DRDC_TOTAL_MASK_PIXELS`: 64 groups' canvases and the layers'.
-const MAX_TOTAL_MASK_PIXELS: u64 = 68 * doctored.precision_image.MAX_PIXELS
-
 /// Before any row validation, wrapper copy or output allocation. Count only
 /// retained masks; dropped payloads stay borrowed and are never decoded.
 pub fn MaskBudget.add(mut b: MaskBudget, pixels: u64, encoded: u64) fails { doctored.refusal.Refused } {
     b.pixels = b.pixels.saturating_add(pixels)
     b.largest = std.num.max(b.largest, pixels)
     b.encoded = std.num.max(b.encoded, encoded)
-    if b.pixels > MAX_TOTAL_MASK_PIXELS {
+    if b.pixels > doctored.drdc_capacity.MAX_TOTAL_MASK_PIXELS {
         fail doctored.refusal.Refused { why: "PSD aggregate mask pixels exceed the native mask limit" }
     }
 }

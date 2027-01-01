@@ -3,7 +3,7 @@
 namespace doctored.sampler_native
 
 /// `doc_sampler::MAX_COLOR_SAMPLERS`.
-const MAX_COLOR_SAMPLERS: u64 = 10
+pub const MAX_COLOR_SAMPLERS: u64 = 10
 
 /// `doc_sampler::valid_size`.
 fn valid_size(size: u32) -> bool { size is 1 | 3 | 5 }

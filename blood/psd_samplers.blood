@@ -2,9 +2,6 @@
 // `core/src/psd_samplers.rs`, whose module doc has the layout, what was measured and the reader's rule that it never refuses.
 namespace doctored.psd_samplers
 
-/// `doc_sampler::MAX_COLOR_SAMPLERS`.
-const MAX_COLOR_SAMPLERS: u64 = 10
-
 /// What one 1073 body imports as: the samplers kept, each one's x and y, and the sentences the
 /// import report carries.
 pub struct SamplerImport {
@@ -81,7 +78,7 @@ pub fn decode(body: [u8], width: u32, height: u32) -> SamplerImport {
             outside += 1
             continue
         }
-        if kept.len() == MAX_COLOR_SAMPLERS {
+        if kept.len() == doctored.sampler_native.MAX_COLOR_SAMPLERS {
             beyond += 1
             continue
         }
@@ -97,7 +94,8 @@ pub fn decode(body: [u8], width: u32, height: u32) -> SamplerImport {
         losses.push("$outside Photoshop color samplers lie outside the canvas (or have no finite position) and are not imported.")
     }
     if beyond > 0 {
-        losses.push("This file has ${MAX_COLOR_SAMPLERS + beyond} color samplers on the canvas; Doctored keeps the first $MAX_COLOR_SAMPLERS and drops the other $beyond.")
+        let most = doctored.sampler_native.MAX_COLOR_SAMPLERS
+        losses.push("This file has ${most + beyond} color samplers on the canvas; Doctored keeps the first $most and drops the other $beyond.")
     }
     if !kept.is_empty() {
         let are = if kept.len() == 1 { " is" } else { "s are" }
