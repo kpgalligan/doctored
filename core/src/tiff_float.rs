@@ -50,19 +50,17 @@
 //! 32}, planar, > 4 samples, mixed widths, multipage, a bad `ExtraSamples`. The file open never
 //! meets the multipage refusal: it hands this seam one page at a time (`tiff_pages::with_page`).
 //!
-//! What a header must say, the plan, the halves and the sizes checked around the codec are Blood's (`blood/tiff_float.blood`). The
-//! `tiff` crate reads the header's tags and both reads and writes the samples, so what is asked of it is here, with the refusals of
-//! its own answers.
+//! What a header must say, asked of the decoder itself (`codecs::Tiff`), the plan, the halves and the sizes checked around the codec
+//! are Blood's (`blood/tiff_float.blood`). The samples are decoded here, and written by the `tiff` crate.
 
-use std::io::{Read, Seek, Write};
+use std::io::{Seek, Write};
 
-use half::slice::HalfFloatSliceExt;
-use tiff::decoder::{Decoder, DecodingResult};
 use tiff::encoder::{colortype, Compression, TiffEncoder};
-use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};
+use tiff::tags::{PhotometricInterpretation, SampleFormat};
 
 use crate::blood;
-use crate::blood_host::{reading, refusable};
+use crate::blood_host::refusable;
+use crate::codecs::{Samples, Tiff, TiffLimits};
 use crate::metadata::{Metadata, Resolution};
 use crate::metadata_write::EncodeSidecar;
 use crate::precision_image::{filled, pixel_count, reserved_vec};
@@ -144,27 +142,19 @@ pub fn inspect(bytes: &[u8], label: &str) -> Result<FloatTiffPlan, String> {
 
 /// The plan plus the decoder that produced it, so `decode` reads the header
 /// once.
-type Planned<'a> = (FloatTiffPlan, Decoder<std::io::Cursor<&'a [u8]>>);
+type Planned<'a> = (FloatTiffPlan, Tiff<'a>);
 
 fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
     refusable(|refusal| blood::float_tiff_admitted(bytes, label.as_bytes(), refusal))?;
-    let mut decoder =
-        Decoder::new(std::io::Cursor::new(bytes)).map_err(|e| problem("decode", label, e))?;
-    let (width, height) = decoder
-        .dimensions()
-        .map_err(|e| problem("decode", label, e))?;
+    let mut tiff = Tiff::open(bytes).map_err(|e| problem("decode", label, e))?;
+    let (width, height) = tiff.dimensions().map_err(|e| problem("decode", label, e))?;
     let count = pixel_count(width, height).map_err(|e| problem("capacity", label, e))? as u64;
 
     let mut made = PlanRecord::default();
-    asked(
-        |tag, all| {
-            numbers(&mut decoder, tag, all).map_err(|(category, e)| problem(category, label, e))
-        },
-        |context, refusal| {
-            let out = std::slice::from_mut(&mut made);
-            blood::float_tiff_plan(count, label.as_bytes(), out, context, refusal)
-        },
-    )?;
+    tiff.walked(|tiff| {
+        let out = std::slice::from_mut(&mut made);
+        refusable(|refusal| blood::float_tiff_plan(count, label.as_bytes(), out, tiff, refusal))
+    })?;
     let plan = FloatTiffPlan {
         width,
         height,
@@ -179,83 +169,52 @@ fn plan_of<'a>(bytes: &'a [u8], label: &str) -> Result<Planned<'a>, String> {
         predictor: made.predictor as u16,
         scratch_bytes: made.scratch_bytes,
     };
-    Ok((plan, decoder))
+    Ok((plan, tiff))
 }
 
-/// What `kernel` answers of a header whose tags it asks for (`asked` in `blood/tiff_float.blood`) and `numbers` reads: its refusal, or
-/// why a tag could not be read, where it stops.
-pub(crate) fn asked(
-    mut numbers: impl FnMut(u16, bool) -> Result<Vec<u16>, String>,
-    kernel: impl FnOnce(u64, u64) -> i32,
-) -> Result<(), String> {
-    let (mut kept, mut failed) = (Vec::new(), None);
-    let mut read = |offset: u64, _: usize| match offset {
-        KEPT => Some(std::mem::take(&mut kept)),
-        _ => match numbers(offset as u16, offset & ALL != 0) {
-            Ok(values) => {
-                kept = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-                Some((values.len() as u64).to_le_bytes().to_vec())
-            }
-            Err(why) => {
-                failed = Some(why);
-                None
-            }
-        },
-    };
-    refusable(|refusal| reading(&mut read, |context| kernel(context, refusal)))
-        .map(|_| ())
-        .map_err(|why| failed.unwrap_or(why))
-}
+/// The tag of an ICC profile.
+pub(crate) const ICC_PROFILE: u16 = 34675;
+const BYTE: u16 = 1;
+const UNDEFINED: u16 = 7;
 
-/// The questions of `asked` in `blood/tiff_float.blood` that are no tag's: every value of the tag, and the values last counted.
-const ALL: u64 = 1 << 16;
-const KEPT: u64 = 1 << 17;
-
-/// What the decoder reads of `tag`, `all` its values or its one value, and nothing for one that is absent; for tag 0, one number
-/// when another image follows. A failure comes with the sentence's category.
-pub(crate) fn numbers<R: Read + Seek>(
-    decoder: &mut Decoder<R>,
-    tag: u16,
-    all: bool,
-) -> Result<Vec<u16>, (&'static str, tiff::TiffError)> {
-    let tag = match tag {
-        0 => return Ok(vec![1; usize::from(decoder.more_images())]),
-        tag => Tag::from_u16_exhaustive(tag),
+/// The TIFF's ICC profile, its bytes read directly: as a tag's values each byte would take the decoder 32, and a valid
+/// 16 MiB profile hundreds of MB. `problem` makes a sentence of what is wrong with it.
+pub(crate) fn embedded_profile(
+    tiff: &mut Tiff<'_>,
+    problem: impl Fn(&str) -> String,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some((kind, count)) = tiff.entry(ICC_PROFILE) else {
+        return Ok(None);
     };
-    let category = match tag {
-        Tag::SampleFormat | Tag::BitsPerSample => "depth",
-        Tag::ExtraSamples => "alpha",
-        _ => "format",
-    };
-    let read = if all {
-        decoder.find_tag_unsigned_vec(tag)
-    } else {
-        let one = decoder.find_tag_unsigned(tag);
-        one.map(|v| v.map(|v| vec![v]))
-    };
-    read.map(Option::unwrap_or_default)
-        .map_err(|e| (category, e))
+    if !matches!(kind, BYTE | UNDEFINED) || count > u64::from(crate::drdc::MAX_DRDC_BLOB_LEN) {
+        return Err(problem("invalid or oversized ICC tag"));
+    }
+    let mut icc = reserved_vec(count as usize)?;
+    icc.resize(count as usize, 0);
+    let read = tiff.bytes(ICC_PROFILE, &mut icc).map_err(|e| problem(&e))?;
+    if read != icc.len() {
+        return Err(problem("incomplete ICC tag"));
+    }
+    Ok(Some(icc))
 }
 
 /// Decodes a float TIFF whose plan costs at most `limit` scratch bytes.
 pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<FloatTiff, String> {
-    let (plan, mut decoder) = plan_of(bytes, label)?;
+    let (plan, mut tiff) = plan_of(bytes, label)?;
     let name = label.as_bytes();
     refusable(|refusal| blood::float_tiff_fits(plan.scratch_bytes, limit, name, refusal))?;
-    let mut limits = tiff::decoder::Limits::default();
-    limits.decoding_buffer_size = plan.scratch_bytes as usize;
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    decoder = decoder.with_limits(limits);
-    let samples = match decoder
-        .read_image()
-        .map_err(|e| problem("decode", label, e))?
-    {
-        DecodingResult::F32(values) => values,
+    tiff.limit(TiffLimits {
+        decoding: plan.scratch_bytes as usize,
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    });
+    let samples = match tiff.image().map_err(|e| problem("decode", label, e))? {
+        Samples::F32(values) => values,
         // Widening a half to a float is exact, so this is the ONE
         // representation change the seam makes and it loses nothing.
-        DecodingResult::F16(values) => {
+        Samples::F16(values) => {
             let mut out = filled(values.len(), 0.0)?;
-            blood::halves_widened(values.reinterpret_cast(), &mut out);
+            blood::halves_widened(&values, &mut out);
             out
         }
         _ => {
@@ -271,27 +230,7 @@ pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<FloatTiff, String
     let mut non_finite = 0;
     blood::non_finite(&samples, &mut non_finite);
 
-    let mut ifd = decoder.image_ifd();
-    let icc = if let Some(entry) = ifd.find_entry(Tag::IccProfile) {
-        if !matches!(
-            entry.field_type(),
-            tiff::tags::Type::BYTE | tiff::tags::Type::UNDEFINED
-        ) || entry.count() > u64::from(crate::drdc::MAX_DRDC_BLOB_LEN)
-        {
-            return Err(problem("profile", label, "invalid or oversized ICC tag"));
-        }
-        let mut icc = reserved_vec(entry.count() as usize)?;
-        icc.resize(entry.count() as usize, 0);
-        let read = ifd
-            .find_tag_bytes(Tag::IccProfile, &mut icc, 0)
-            .map_err(|e| problem("profile", label, e))?;
-        if read != Some(icc.len()) {
-            return Err(problem("profile", label, "incomplete ICC tag"));
-        }
-        Some(icc)
-    } else {
-        None
-    };
+    let icc = embedded_profile(&mut tiff, |why| problem("profile", label, why))?;
     // The packets and the density come from the SHARED container scanner, so
     // a float TIFF's metadata is read by exactly the code every other TIFF's
     // is.

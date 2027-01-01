@@ -330,3 +330,62 @@ fn a_saved_files_packets_are_capped_the_same() {
         }
     }
 }
+
+/// A tag that is no 16-bit number is refused in the same words at the same place.
+#[test]
+fn a_16_bit_file_s_odd_tags_are_told_the_same() {
+    let mut random = Random(4441);
+    let (mut read, mut wide) = (0, 0);
+    for form in tiff_inputs::FORMS {
+        let fields = vec![
+            form.longs(256, &[2]),
+            form.longs(257, &[1]),
+            form.shorts(258, &[16, 16, 16]),
+            form.shorts(259, &[1]),
+            form.shorts(262, &[2]),
+            form.longs(273, &[16]),
+            form.shorts(277, &[3]),
+            form.longs(279, &[32]),
+            form.shorts(339, &[1, 1, 1]),
+        ];
+        tiff_inputs::awkward(
+            form,
+            &fields,
+            &[
+                258, 259, 262, 277, 278, 284, 317, 322, 323, 324, 325, 338, 339,
+            ],
+            |fields| match same(&mut random, &form.file(&[7; 32], &[fields])) {
+                Ok(_) => read += 1,
+                Err(why) => {
+                    wide += usize::from(why.contains("did not have the expected value type"))
+                }
+            },
+        );
+    }
+    assert!(read > 20 && wide > 20, "{read} {wide}");
+}
+
+/// A list the decoder took under its own limit and this open's refuses, in the sentence of that tag. No other tag's list can be as long.
+#[test]
+fn a_list_of_sample_formats_past_the_limit_is_refused_the_same() {
+    let mut random = Random(4443);
+    let form = tiff_inputs::FORMS[0];
+    for (count, held) in [(524_288, true), (524_289, false)] {
+        let fields = vec![
+            form.longs(256, &[2]),
+            form.longs(257, &[1]),
+            form.shorts(258, &[16, 16, 16]),
+            form.shorts(259, &[1]),
+            form.shorts(262, &[2]),
+            form.longs(273, &[16]),
+            form.shorts(277, &[3]),
+            form.longs(279, &[12]),
+            form.shorts(339, &vec![1; count]),
+        ];
+        let why = same(&mut random, &form.file(&[7; 12], &[fields])).err();
+        let limited = why.as_ref().is_some_and(|why| {
+            why.starts_with("high-depth depth for") && why.ends_with("limits exceeded")
+        });
+        assert_eq!(limited, !held, "{count} {why:?}");
+    }
+}

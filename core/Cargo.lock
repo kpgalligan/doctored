@@ -242,6 +242,7 @@ dependencies = [
  "fdeflate",
  "gif",
  "miniz_oxide",
+ "tiff",
  "zune-jpeg",
  "zune-jpegxl",
 ]

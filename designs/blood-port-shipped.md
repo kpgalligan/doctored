@@ -176,6 +176,14 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     the original Rust: figures, plans and checks the same.
   - Peak memory of 24 MP 8- and 16-bit and 100 MP Indexed open, edit, undo, save: within 0.1 %.
   - Slower: a call is 0.03 µs more, minting an index of 384 tiles 5 µs. Comparing is 3 to 20 times as fast (`memcmp`).
+
+- 4b-4, reading a TIFF behind the codec crate (`codecs/src/tiff.rs`, `source.rs`): every open of one but the flat open's (`image`, 4b-7). The
+  tags of a CMYK layout, a float TIFF, a gray one and a 16-bit one are asked from Blood, with the sentences about them. The counts stay.
+  - Tested: `core/tests/blood_codec_tiff.rs`, each answer against `tiff`'s own over 15,744 forms, cuts, spoilings, limits, and readers that
+    stop or panic. Whole opens as the commit before and, most of them, as the all-Rust core: 20,000 forms and fixtures, 360,000 cut or
+    with a byte spoilt, 85,000 spoilt at random, a cancel at each checkpoint, limits. No difference.
+  - Peak memory of 20 MP opens in each mode: as before, and 520 bytes of decoder on the heap.
+  - Found and left: many a planar RGB TIFF in tiles panics in the library inside the flat open (an internal error).
 - 5-2, rasters (`raster.rs`, `raster.blood`): `LayerRaster` and `GrayRaster` are one generic handle of 8 bytes (they were 40 and 32) over a plane
   or, for a picture in one piece, a foreign block that lends Blood its samples. Identity, keys and alpha facts are the block's.
   - Still Rust: what lends samples in place, the view cache, a contiguous write's copy, the alpha facts' one-time cell.

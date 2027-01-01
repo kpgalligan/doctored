@@ -26,3 +26,5 @@ gif = "0.14"
 zune-jpeg = "0.5"
 # The lossless JPEG XL encoder; its only dependency, `zune-core`, is `zune-jpeg`'s too.
 zune-jpegxl = "0.5.2"
+# A TIFF's directories and samples, read.
+tiff = "0.11.3"

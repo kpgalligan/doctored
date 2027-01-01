@@ -32,6 +32,7 @@
 
 use crate::blood;
 use crate::blood_host::{reading, refusable};
+use crate::codecs::{Samples, Tiff};
 use crate::dr_image::DrImage;
 use crate::indexed_io::{Facts, FileFacts};
 use crate::precision_image::filled;
@@ -73,19 +74,18 @@ pub(crate) fn decode(
         ..
     } = tiff.file;
     let patches = crate::flat_open::overlaid(&[patch]);
-    let decoder = tiff::decoder::Decoder::new(Overlay::new(bytes, &patches))
-        .map_err(|e| fail(e.to_string()))?;
-    let mut decoder = decoder.with_limits(crate::flat_open::decoding_limits(
+    let mut decoder = Tiff::read(Overlay::new(bytes, &patches)).map_err(fail)?;
+    decoder.limit(crate::flat_open::decoding_limits(
         width,
         height,
         samples as u64,
     ));
-    let stored = decoder.dimensions().map_err(|e| fail(e.to_string()))?;
+    let stored = decoder.dimensions().map_err(fail)?;
     if stored != (width, height) {
         return Err(fail("the directory's dimensions disagree".into()));
     }
-    let raw = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
-        tiff::decoder::DecodingResult::U8(raw) => raw,
+    let raw = match decoder.image().map_err(fail)? {
+        Samples::U8(raw) => raw,
         _ => return Err(fail("the palette TIFF's samples are not 8-bit".into())),
     };
     let (w, h) = (width as usize, height as usize);

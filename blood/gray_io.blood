@@ -230,13 +230,13 @@ pub fn export_jpeg_frame(bytes: [u8], mut out: [u8], mut found: bool) -> i32 {
     1
 }
 
-/// `context` reads the header as a file's spans (`tiff_float.asked`). Answers 2 when the decoder could not read a tag.
+/// `tiff` is the decoder (`codecs.tiff_count`). One that cannot read a tag has found none.
 @export("drb_gray_tiff")
-pub fn export_gray_tiff(mut found: bool, context: u64) -> i32 needs { doctored.source.Source } {
-    try {
-        found = gray_tiff({ tag, all => doctored.tiff_float.asked(context, tag, all)? })?
-        1
-    } catch { doctored.job.Cancelled { .. } => 2 }
+pub fn export_gray_tiff(tiff: u64, mut found: bool) -> i32 needs { doctored.codecs.Codecs } {
+    found = try { gray_tiff({ tag, all => doctored.tiff_float.numbers(tiff, tag, all)? })? } catch {
+        doctored.codecs.Unread { .. } => false,
+    }
+    1
 }
 
 /// The open's working memory: `OPEN_BYTES_PER_PIXEL` a pixel, the encoded

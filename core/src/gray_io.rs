@@ -46,17 +46,16 @@ use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use image::{ColorType, ImageDecoder};
-use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
-use tiff::tags::Tag;
 
 use crate::blood;
 use crate::blood_host::refusable;
+use crate::codecs::{Samples, Tiff, TiffLimits};
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, PrecisionImage};
-use crate::tiff_float::{asked, numbers};
+use crate::tiff_float::ICC_PROFILE;
 use crate::tile_store::TilePlane;
 
 /// `dr_path_gray_source`'s answers.
@@ -74,6 +73,9 @@ pub(crate) fn untagged_sentence(name: &str) -> String {
     )
 }
 
+const SAMPLES_PER_PIXEL: u16 = 277;
+const EXTRA_SAMPLES: u16 = 338;
+
 const PNG_SIGNATURE: &[u8; 8] = &crate::metadata::PNG_SIGNATURE;
 
 /// Which gray container `bytes` is (module doc); `None` for every other file.
@@ -85,7 +87,7 @@ pub(crate) fn gray_source(bytes: &[u8]) -> Option<GraySource> {
         return jpeg_source(bytes).then_some(GraySource::Jpeg);
     }
     if crate::metadata_tiff::is_tiff(bytes) {
-        return tiff_source(Cursor::new(bytes)).then_some(GraySource::Tiff);
+        return tiff_source(Tiff::open(bytes).ok()?).then_some(GraySource::Tiff);
     }
     None
 }
@@ -115,7 +117,9 @@ pub(crate) fn gray_source_at(path: &str) -> Result<Option<GraySource>, String> {
     if !crate::metadata_tiff::is_tiff(&magic) {
         return Ok(None);
     }
-    Ok(tiff_source(BufReader::new(file)).then_some(GraySource::Tiff))
+    Ok(Tiff::read(BufReader::new(file))
+        .is_ok_and(tiff_source)
+        .then_some(GraySource::Tiff))
 }
 
 /// A PNG's signature and every chunk before its first IDAT, from the whole
@@ -216,28 +220,23 @@ fn jpeg_frame(bytes: &[u8]) -> Option<(u8, u8)> {
 }
 
 /// IFD0 of a gray TIFF `open_gray` accepts (module doc).
-fn tiff_source<R: Read + Seek>(reader: R) -> bool {
-    tiff_icc(reader).is_some()
+fn tiff_source(tiff: Tiff<'_>) -> bool {
+    tiff_icc(tiff).is_some()
 }
 
 /// IFD0's ICC (`Some(None)` when absent) when it is a gray TIFF `open_gray`
 /// accepts; `None` otherwise.
-pub(crate) fn tiff_icc<R: Read + Seek>(reader: R) -> Option<Option<Vec<u8>>> {
-    let decoder = TiffDecoder::new(reader).ok()?;
-    let mut limits = tiff::decoder::Limits::default();
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    let mut decoder = decoder.with_limits(limits);
+pub(crate) fn tiff_icc(mut tiff: Tiff<'_>) -> Option<Option<Vec<u8>>> {
+    tiff.limit(TiffLimits {
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    });
     let mut found = false;
-    asked(
-        // Why a tag cannot be read is not said.
-        |tag, all| numbers(&mut decoder, tag, all).map_err(|_| String::new()),
-        |context, _| blood::gray_tiff(&mut found, context),
-    )
-    .ok()?;
+    tiff.walked(|tiff| blood::gray_tiff(tiff, &mut found));
     if !found {
         return None;
     }
-    let icc = decoder.get_tag_u8_vec(Tag::IccProfile).ok();
+    let icc = tiff.octets(ICC_PROFILE).ok();
     crate::precision_codec::gray_interpretation(icc.as_deref(), "the file").ok()?;
     Some(icc)
 }
@@ -331,39 +330,32 @@ pub(crate) fn decode_samples(
             })
         }
         GraySource::Tiff => {
-            let mut decoder =
-                TiffDecoder::new(Cursor::new(bytes)).map_err(|e| fail(e.to_string()))?;
-            let stored = decoder.dimensions().map_err(|e| fail(e.to_string()))?;
+            let mut tiff = Tiff::open(bytes).map_err(fail)?;
+            let stored = tiff.dimensions().map_err(fail)?;
             admit_open(stored)?;
-            let mut limits = tiff::decoder::Limits::default();
-            limits.decoding_buffer_size = ((u64::from(stored.0) * u64::from(stored.1) * 4)
-                as usize)
-                .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize);
-            limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-            let mut decoder = decoder.with_limits(limits);
-            let channels = decoder
-                .find_tag_unsigned::<u16>(Tag::SamplesPerPixel)
-                .map_err(|e| fail(e.to_string()))?
-                .unwrap_or(1) as usize;
+            tiff.limit(TiffLimits {
+                decoding: ((u64::from(stored.0) * u64::from(stored.1) * 4) as usize)
+                    .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize),
+                value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+                ..Default::default()
+            });
+            let samples = tiff.numbers(SAMPLES_PER_PIXEL, false).map_err(fail)?;
+            let channels = samples.first().map_or(1, |n| *n as usize);
             // An associated alpha (ExtraSamples 1): the gray was stored
             // multiplied by it, and is divided out at the file's own depth
             // before an 8-bit code is widened (`unpremultiply`).
             let associated = channels == 2
-                && decoder
-                    .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
-                    .map_err(|e| fail(e.to_string()))?
-                    .and_then(|v| v.first().copied())
-                    == Some(1);
+                && tiff.numbers(EXTRA_SAMPLES, true).map_err(fail)?.first() == Some(&1);
             job.check()?;
             let host = blood::host(&job);
-            let (samples, depth) = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
-                DecodingResult::U8(mut raw) => {
+            let (samples, depth) = match tiff.image().map_err(fail)? {
+                Samples::U8(mut raw) => {
                     if associated {
                         blood::finished(blood::straighten_pixels_u8(&mut raw, 2, host))?;
                     }
                     (widened(raw, false), GrayDepth::Eight)
                 }
-                DecodingResult::U16(mut raw) => {
+                Samples::U16(mut raw) => {
                     if associated {
                         blood::finished(blood::straighten_pixels_u16(&mut raw, 2, host))?;
                     }
@@ -438,7 +430,7 @@ impl PrecisionDocument {
                     png_facts(head).ok_or_else(|| format!("failed to decode {path}"))?;
                 (icc, srgb)
             }
-            GraySource::Tiff => (tiff_icc(Cursor::new(bytes)).flatten(), false),
+            GraySource::Tiff => (Tiff::open(bytes).ok().and_then(tiff_icc).flatten(), false),
             GraySource::Jpeg => (crate::dr_image::embedded_icc(bytes), false),
         };
         let decoded = decode_samples(bytes, source, path, limit, other, job)?;

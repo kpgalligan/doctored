@@ -1,7 +1,7 @@
 //! The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for `core/tests/blood_{png16,precision_codec,
 //! gray_files,clipboard}.rs`: each through its own adapter under plain types.
 
-use std::io::{Cursor, Read};
+use std::io::Read;
 use std::sync::Arc;
 
 use super::probe_writing::{Side, Stream};
@@ -246,7 +246,12 @@ pub fn png_head_from(mut reader: impl Read) -> Option<Vec<u8>> {
 }
 
 pub fn gray_tiff_icc(bytes: &[u8]) -> Option<Option<Vec<u8>>> {
-    gray::tiff_icc(Cursor::new(bytes))
+    gray::tiff_icc(crate::codecs::Tiff::open(bytes).ok()?)
+}
+
+/// The same through a reader, which may fail or panic.
+pub fn gray_tiff_icc_from(reader: impl std::io::Read + std::io::Seek) -> Option<Option<Vec<u8>>> {
+    gray::tiff_icc(crate::codecs::Tiff::read(reader).ok()?)
 }
 
 pub fn gray_scratch(dimensions: (u32, u32), encoded: u64) -> Result<u64, String> {
@@ -323,6 +328,92 @@ pub fn stored_into(
         stream.write(row)?;
     }
     stream.finish()
+}
+
+/// What [`tiff_told`] asks of a TIFF: its limits (decoding, intermediate, value), none for the library's, and some tags.
+pub struct TiffAsked<'a> {
+    pub limits: Option<[usize; 3]>,
+    pub tags: &'a [u16],
+}
+
+/// Each answer of `codecs::Tiff` about `bytes`, or what `reader` reads, as a line; a panic is one too.
+pub fn tiff_told<'a>(
+    bytes: Option<&'a [u8]>,
+    reader: Option<impl std::io::Read + std::io::Seek + 'a>,
+    asked: &TiffAsked<'_>,
+) -> Vec<String> {
+    use crate::codecs::{Samples, Tiff, TiffLimits};
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    fn said<T: std::fmt::Debug>(answer: Result<T, String>) -> String {
+        match answer {
+            Ok(value) => format!("{value:?}"),
+            Err(why) => format!("refused: {why}"),
+        }
+    }
+    fn kept(samples: Samples) -> String {
+        let words = |v: Vec<u16>| v.iter().flat_map(|n| n.to_ne_bytes()).collect();
+        let (kind, bytes): (_, Vec<u8>) = match samples {
+            Samples::U8(v) => ("u8", v),
+            Samples::U16(v) => ("u16", words(v)),
+            Samples::F16(v) => ("f16", words(v)),
+            Samples::F32(v) => ("f32", v.iter().flat_map(|n| n.to_ne_bytes()).collect()),
+            Samples::Other => return "other".into(),
+        };
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in &bytes {
+            h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("{kind} {h:016x}/{}", bytes.len())
+    }
+    let opened = catch_unwind(AssertUnwindSafe(|| match (bytes, reader) {
+        (Some(bytes), _) => Tiff::open(bytes),
+        (None, Some(reader)) => Tiff::read(reader),
+        _ => Err("nothing to read".into()),
+    }));
+    let mut tiff = match opened {
+        Ok(Ok(tiff)) => tiff,
+        Ok(Err(why)) => return vec![format!("refused: {why}")],
+        Err(_) => return vec!["panicked".into()],
+    };
+    let mut out = Vec::new();
+    let mut say = |tiff: &mut Tiff<'a>, ask: &dyn Fn(&mut Tiff<'a>) -> String| {
+        let answer = catch_unwind(AssertUnwindSafe(|| ask(tiff)));
+        out.push(answer.unwrap_or_else(|_| "panicked".into()));
+    };
+    say(&mut tiff, &|t| said(t.dimensions()));
+    say(&mut tiff, &|t| {
+        said(t.colour().map(|c| (c.bits as u8, c.samples as u16)))
+    });
+    if let Some([decoding, intermediate, value]) = asked.limits {
+        tiff.limit(TiffLimits {
+            decoding,
+            intermediate,
+            value,
+        });
+    }
+    for &tag in asked.tags {
+        say(&mut tiff, &|t| format!("{:?}", t.entry(tag)));
+        say(&mut tiff, &|t| said(t.numbers(tag, false)));
+        say(&mut tiff, &|t| said(t.numbers(tag, true)));
+        say(&mut tiff, &|t| {
+            let mut into = [0xA5; 20];
+            let read = t.bytes(tag, &mut into);
+            said(read.map(|n| (n, into)))
+        });
+        say(&mut tiff, &|t| said(t.octets(tag)));
+    }
+    say(&mut tiff, &|t| said(t.chunks()));
+    for chunk in [0, 1, 7] {
+        say(&mut tiff, &|t| said(t.chunk(chunk).map(kept)));
+    }
+    say(&mut tiff, &|t| said(t.image().map(kept)));
+    say(&mut tiff, &|t| {
+        said(
+            t.all_planes()
+                .map(|(samples, whole)| (kept(samples), whole)),
+        )
+    });
+    out
 }
 
 /// A fast stream of `rows`, taken whenever `at_least` bytes are pending.

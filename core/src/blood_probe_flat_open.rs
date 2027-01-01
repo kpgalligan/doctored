@@ -2,8 +2,6 @@
 //! the flat save's scans and Quick Mask's strokes, for `core/tests/blood_local_shapes.rs` and `blood_flat_files.rs`: each through the core's
 //! own adapter under plain types.
 
-use std::io::Cursor;
-
 use image::DynamicImage;
 
 use crate::blood;
@@ -34,8 +32,8 @@ pub fn map_coverage(
 pub type Layout = ((u32, u32), u64, u16, bool, u32, u16);
 
 pub fn cmyk_layout(bytes: &[u8]) -> Result<Layout, String> {
-    let mut decoder = tiff::decoder::Decoder::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-    let layout = open_profile::cmyk_tiff_layout(&mut decoder, "a file")?;
+    let mut tiff = crate::codecs::Tiff::open(bytes)?;
+    let layout = open_profile::cmyk_tiff_layout(&mut tiff, "a file")?;
     let alpha = match layout.alpha {
         None => 0,
         Some(AlphaKind::Associated) => 1,
@@ -53,11 +51,7 @@ pub fn cmyk_layout(bytes: &[u8]) -> Result<Layout, String> {
 
 pub fn tiff_limits(bytes: u64) -> [usize; 3] {
     let limits = open_profile::image_tiff_limits(bytes);
-    [
-        limits.decoding_buffer_size,
-        limits.intermediate_buffer_size,
-        limits.ifd_value_size,
-    ]
+    [limits.decoding, limits.intermediate, limits.value]
 }
 
 pub fn gray_to_srgb8(image: &DynamicImage, curve: &Curve) -> Result<RgbaImage, String> {

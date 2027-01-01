@@ -10,7 +10,7 @@ use doctored_core::icc_transform::Curve;
 use crate::open_profile_oracle as old;
 use crate::random_bits::Random;
 use crate::selection_paint_oracle as paint;
-use crate::tiff_inputs::{Field, Form};
+use crate::tiff_inputs::{self, Field, Form};
 
 // ------------------------------------------------------------- the CMYK TIFF gate --
 
@@ -487,4 +487,34 @@ fn a_label_is_written_as_it_was() {
         let want = (label != 0).then(|| (*b"lclr", vec![0, label, 0, 0, 0, 0, 0, 0]));
         assert_eq!(live::label_block(label), want);
     }
+}
+
+/// A tag that is not the number the gate reads, as the gate said it.
+#[test]
+fn a_cmyk_tiff_s_odd_tags_are_told_as_they_were() {
+    let mut tally = [0; 2];
+    for form in tiff_inputs::FORMS {
+        let fields = vec![
+            form.longs(256, &[2]),
+            form.longs(257, &[1]),
+            form.shorts(258, &[8, 8, 8, 8]),
+            form.shorts(259, &[1]),
+            form.shorts(262, &[5]),
+            form.longs(273, &[16]),
+            form.shorts(277, &[4]),
+            form.longs(279, &[32]),
+            form.shorts(339, &[1, 1, 1, 1]),
+        ];
+        tiff_inputs::awkward(
+            form,
+            &fields,
+            &[
+                258, 259, 262, 277, 278, 284, 317, 322, 323, 324, 325, 338, 339,
+            ],
+            |fields| {
+                same_layout(&form.file(&[7; 32], &[fields]), &mut tally);
+            },
+        );
+    }
+    assert!(tally.iter().all(|n| *n > 20), "{tally:?}");
 }

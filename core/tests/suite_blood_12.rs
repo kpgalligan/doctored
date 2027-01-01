@@ -12,6 +12,15 @@ mod inflate_oracle;
 #[path = "common/random_bits.rs"]
 mod random_bits;
 
+#[allow(dead_code)]
+#[path = "common/tiff_forms.rs"]
+mod tiff_forms;
+#[allow(dead_code)]
+#[path = "common/tiff_inputs.rs"]
+mod tiff_inputs;
+
+#[path = "blood_codec_tiff.rs"]
+mod blood_codec_tiff;
 #[path = "blood_codecs.rs"]
 mod blood_codecs;
 #[path = "blood_pixels.rs"]

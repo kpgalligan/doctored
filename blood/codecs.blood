@@ -16,7 +16,12 @@ pub extern service Codecs {
     fn inflate(input: [u8], mut out: [u8], framing: u32, mut read: u64, mut written: u64) -> u32 = "drc_inflate";
     fn inflate_grown(input: [u8], limit: u64, framing: u32, mut read: u64, mut out: Handed) -> u32 = "drc_inflate_grown";
     fn bytes_free(mut bytes: Handed) = "drc_bytes_free";
+    fn bytes_get(mut bytes: Handed, at: u64, mut into: [u8]) = "drc_bytes_get";
     fn crc32(crc: u32, bytes: [u8]) -> u32 = "drc_crc32";
+    fn tiff_info(tiff: u64, mut out: TiffInfo, mut error: Handed) -> u32 = "drc_tiff_info";
+    fn tiff_colour(tiff: u64, mut out: TiffColour, mut name: Handed, mut error: Handed) -> u32 = "drc_tiff_colour";
+    fn tiff_numbers(tiff: u64, tag: u16, bits: u32, all: u32, mut count: u64, mut error: Handed) -> u32 = "drc_tiff_numbers";
+    fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) -> u32 = "drc_tiff_kept";
 }
 
 /// A stream's framing: deflate alone, or inside zlib's header and checksum.
@@ -30,6 +35,14 @@ pub const MORE: u32 = 5
 pub fn known(status: u32) -> u32 {
     assert status != 0
     status
+}
+
+/// The text of a buffer handed over, which goes back.
+fn text(mut bytes: Handed) -> str needs { Codecs } {
+    let out = Vec.filled(bytes.len, 0u8)
+    Codecs.bytes_get(mut bytes, 0, mut out)
+    Codecs.bytes_free(mut bytes)
+    std.text.from_utf8_lossy(out)
 }
 
 /// How a stream ended: past what it took of the input and gave, whether it did end, or had more to give.
@@ -61,4 +74,67 @@ pub fn inflate_bounded(stream: [u8], limit: u64) -> Option<Handed> needs { Codec
         return .None
     }
     .Some(text)
+}
+
+// ------------------------------------------------------------- a TIFF read --
+// Through the handle of a `codecs::Tiff` of the Rust core, which lends it (`walked`).
+
+/// An image's size, whether it is cut into tiles, and whether another image follows.
+@repr(C) @derive(Copy)
+pub struct TiffInfo {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub tiled: u32 = 0
+    pub more: u32 = 0
+}
+
+/// What a pixel is (`CMYK` and its like), the bits of a sample and how many samples.
+@repr(C) @derive(Copy)
+pub struct TiffColour {
+    pub kind: u32 = 0
+    pub bits: u32 = 0
+    pub samples: u32 = 0
+}
+
+pub const CMYK: u32 = 4
+pub const CMYK_ALPHA: u32 = 8
+
+/// Why the library could not read what was asked of it, in its own words.
+pub struct Unread {
+    pub why: str
+}
+
+fn read_or(status: u32, mut error: Handed) needs { Codecs } fails { Unread } {
+    if known(status) != DONE { fail Unread { why: text(mut error) } }
+}
+
+pub fn tiff_info(tiff: u64) -> TiffInfo needs { Codecs } fails { Unread } {
+    let out = TiffInfo {}
+    let error = Handed {}
+    read_or(Codecs.tiff_info(tiff, mut out, mut error), mut error)?
+    out
+}
+
+/// The image's colour type, and what the library calls it.
+pub fn tiff_colour(tiff: u64) -> (TiffColour, str) needs { Codecs } fails { Unread } {
+    let out = TiffColour {}
+    let name = Handed {}
+    let error = Handed {}
+    read_or(Codecs.tiff_colour(tiff, mut out, mut name, mut error), mut error)?
+    (out, text(mut name))
+}
+
+/// How many numbers of `bits` bits (16, 32 or 64) a tag has, all of its list or its one; 0 for an absent tag. The handle has them for
+/// `tiff_kept`.
+pub fn tiff_count(tiff: u64, tag: u16, bits: u32, all: bool) -> u64 needs { Codecs } fails { Unread } {
+    let count: u64 = 0
+    let error = Handed {}
+    let status = Codecs.tiff_numbers(tiff, tag, bits, if all { 1 } else { 0 }, mut count, mut error)
+    read_or(status, mut error)?
+    count
+}
+
+/// The numbers last counted, from the one at `at`.
+pub fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) needs { Codecs } {
+    let _ = known(Codecs.tiff_kept(tiff, at, mut out))
 }

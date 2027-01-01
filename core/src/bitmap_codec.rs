@@ -51,6 +51,7 @@ use crate::bitmap_method::stride;
 use crate::blood;
 use crate::blood_host::reading;
 use crate::cancel_io::{settle, Polled};
+use crate::codecs::{Samples, Tiff, TiffLimits};
 use crate::dr_image::Format;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::job_control::JobContext;
@@ -338,18 +339,18 @@ fn tiff_rows(
     } else {
         Vec::new()
     };
-    let decoder = tiff::decoder::Decoder::new(Overlay::new(bytes, &patches))
-        .map_err(|e| fail(e.to_string()))?;
-    let mut limits = tiff::decoder::Limits::default();
-    limits.decoding_buffer_size = size.max(crate::drdc::MAX_DRDC_BLOB_LEN as usize);
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    let mut decoder = decoder.with_limits(limits);
-    let stored = decoder.dimensions().map_err(|e| fail(e.to_string()))?;
+    let mut tiff = Tiff::read(Overlay::new(bytes, &patches)).map_err(fail)?;
+    tiff.limit(TiffLimits {
+        decoding: size.max(crate::drdc::MAX_DRDC_BLOB_LEN as usize),
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    });
+    let stored = tiff.dimensions().map_err(fail)?;
     if stored != (facts.width, facts.height) {
         return Err(fail("the directory's dimensions disagree".into()));
     }
-    let mut raw = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
-        tiff::decoder::DecodingResult::U8(raw) => raw,
+    let mut raw = match tiff.image().map_err(fail)? {
+        Samples::U8(raw) => raw,
         _ => return Err(fail("the TIFF's samples are not 1-bit".into())),
     };
     if raw.len() < size {

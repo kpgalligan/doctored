@@ -126,8 +126,8 @@ changes a record's layout. 5-1 is worth keeping alone; 5-3 without 5-4 is not. T
 them:
 
 - **Phase 4b, the codec crate:** [blood-port-codecs.md](blood-port-codecs.md) has its decisions, its batches and which files each touches.
-  Deflate, CRC-32, the PNG writers' streams, an indexed GIF, a CMYK JPEG's planes and JPEG XL are behind it. Blood calls it from `psd_zip`,
-  `metadata`, `gray_io` and `png_rows8`. The pixel buffers are the core's own (`pixels.rs`), still Rust, its turns, flips, crop and paste
+  Deflate, CRC-32, the PNG writers' streams, an indexed GIF, a CMYK JPEG's planes, JPEG XL and a TIFF's reading are behind it. Blood calls
+  it from `psd_zip`, `metadata`, `gray_io`, `png_rows8`, `tiff_float`, `precision_codec` and `open_profile`. The pixel buffers are the core's own (`pixels.rs`), still Rust, its turns, flips, crop and paste
   included; `pixels_image.rs` is where they meet `image`'s until 4b-7.
 - **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. What they need, an exclusive create
   with a mode, a positioned read, an append, the barrier flush and a rename, `std.os` has (tried with 0.0.30).

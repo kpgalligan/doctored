@@ -2977,7 +2977,7 @@ exports! {
 
     // `blood/open_profile.blood`. Answers 4 too, for a planar TIFF without one strip or tile set a sample.
     fn cmyk_tiff_layout = drb_cmyk_tiff_layout(
-        slice size: u32, val most: u64, edit out: CmykLayout, val context: u64, val refusal: u64);
+        slice size: u32, val most: u64, edit out: CmykLayout, val tiff: u64, val refusal: u64);
     fn image_tiff_limits = drb_image_tiff_limits(val most: u64, val bytes: u64, edit out: u64);
     fn gray_open_table = drb_gray_open_table(
         slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
@@ -3183,7 +3183,7 @@ exports! {
     fn tiff_rationals = drb_tiff_rationals(slice dpi: f32, edit out: [u32; 2]);
     fn float_tiff_admitted = drb_float_tiff_admitted(slice bytes: u8, slice label: u8, val refusal: u64);
     fn float_tiff_plan = drb_float_tiff_plan(
-        val count: u64, slice label: u8, edit out: FloatPlanRecord, val context: u64, val refusal: u64);
+        val count: u64, slice label: u8, edit out: FloatPlanRecord, val tiff: u64, val refusal: u64);
     fn float_tiff_fits = drb_float_tiff_fits(
         val scratch_bytes: u64, val limit: u64, slice label: u8, val refusal: u64);
     fn float_tiff_decoded = drb_float_tiff_decoded(
@@ -3274,7 +3274,7 @@ exports! {
     fn gray_png_facts = drb_gray_png_facts(slice head: u8, edit out: usize, out found: bool);
     fn iccp_profile = drb_iccp_profile(slice data: u8, out profile: DrcBytes, out found: bool);
     fn jpeg_frame = drb_jpeg_frame(slice bytes: u8, edit out: u8, out found: bool);
-    fn gray_tiff = drb_gray_tiff(out found: bool, val context: u64);
+    fn gray_tiff = drb_gray_tiff(val tiff: u64, out found: bool);
     fn gray_open_scratch = drb_gray_open_scratch(
         val width: u32, val height: u32, val encoded: u64, out out: u64, val refusal: u64);
     fn codes_widened = drb_codes_widened(slice codes: u8, edit out: u16);
@@ -3329,7 +3329,8 @@ exports! {
     fn precision_input = drb_precision_input(val length: u64, slice label: u8, val refusal: u64);
     fn precision_channels = drb_precision_channels(val channels: u32, slice label: u8, val refusal: u64);
     fn precision_tiff = drb_precision_tiff(
-        val channels: u32, slice label: u8, out associated: bool, val context: u64, val refusal: u64);
+        val channels: u32, slice label: u8, out associated: bool, val tiff: u64, val context: u64,
+        val refusal: u64);
     fn precision_plan = drb_precision_plan(
         val width: u32, val height: u32, val orientation: u8, edit out: u32, out scratch: u64);
     fn precision_decode_fixed = drb_precision_decode_fixed(out out: u64);

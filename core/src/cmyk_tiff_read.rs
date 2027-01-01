@@ -26,12 +26,9 @@
 //!
 //! All but the decode is Blood's (`blood/cmyk_tiff_read.blood`).
 
-use std::io::Cursor;
-
-use tiff::decoder::{Decoder, DecodingResult};
-
 use crate::blood;
 use crate::cmyk_image::CmykSample;
+use crate::codecs::{Samples, Tiff};
 use crate::precision_image::filled;
 
 /// How the first extra sample stores the transparency.
@@ -111,24 +108,17 @@ pub(crate) fn read_samples(
     layout: &CmykTiffLayout,
 ) -> Result<Vec<CmykSample>, String> {
     let fail = |what: String| format!("failed to decode {path}: {what}");
-    let decoder = Decoder::new(Cursor::new(bytes)).map_err(|e| fail(e.to_string()))?;
-    let mut decoder = decoder.with_limits(crate::open_profile::image_tiff_limits(
+    let mut tiff = Tiff::open(bytes).map_err(fail)?;
+    tiff.limit(crate::open_profile::image_tiff_limits(
         layout.decoded_bytes(),
     ));
-    let mut data = if layout.bytes == 1 {
-        DecodingResult::U8(Vec::new())
-    } else {
-        DecodingResult::U16(Vec::new())
-    };
-    let preference = decoder
-        .read_image_to_buffer(&mut data)
-        .map_err(|e| fail(e.to_string()))?;
-    if data.as_buffer(0).as_bytes().len() < preference.complete_len {
+    let (data, complete) = tiff.all_planes().map_err(fail)?;
+    if !complete {
         return Err(short(path));
     }
     let raw = match &data {
-        DecodingResult::U8(raw) => Ok(raw.as_slice()),
-        DecodingResult::U16(raw) => Err(raw.as_slice()),
+        Samples::U8(raw) => Ok(raw.as_slice()),
+        Samples::U16(raw) => Err(raw.as_slice()),
         _ => return Err(fail("CMYK samples changed representation".into())),
     };
     samples_of(raw, path, layout)
