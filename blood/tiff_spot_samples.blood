@@ -181,7 +181,7 @@ fn saved_chunks_held(bytes: [u8], layout: Layout) -> bool {
 /// One coverage sample `v` (8-bit unless `sixteen`) as a TIFF of `depth`
 /// (8 or 16) bits stores it, through the PSD's polarity. A 16-bit plane in an
 /// 8-bit file narrows the stored value by `round(v / 257)`, the rule whose
-/// master copy is `psd_export_cmyk::Depth::push`; an 8-bit plane in a 16-bit
+/// master copy is `psd_export_planes.put`; an 8-bit plane in a 16-bit
 /// file widens its coverage ×257 first, so the polarity is applied at the
 /// file's own maximum.
 fn stored_sample(v: u16, sixteen: bool, depth: u32) -> u16 {

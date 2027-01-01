@@ -1,0 +1,177 @@
+// What a layered save is admitted at, mode by mode, from its report's numbers: ported from `core/src/psd_export_preflight.rs` and
+// `core/src/psd_export_{cmyk,gray,lab,float,rasterize}.rs`, whose module docs have what each term covers and how it was measured. The admission
+// is the host's.
+namespace doctored.psd_export_plans
+
+/// The measured floor of a LAYERED CMYK export's canvas term beside the
+/// file's worst case: the composite's accumulator rows and five stored
+/// planes, the layered TIFF's strip, each layer's contiguous samples and the
+/// file's assembly copies. Declared before measuring;
+/// `scripts/cmyk-admission/measure.py`'s `export-psd-layers-16` holds the
+/// plan to ⌈1.25 × its measured peak⌉, and a miss raises this term: declared
+/// 42, the first Release measurement (24 MP, max E 2.10 GB) missed at 0.964,
+/// so it is 68, the smallest whole term that clears ⌈1.25 × max E⌉. Each
+/// full-canvas layer's record held beside the file grows the peak by its
+/// planes while this term stays put, so the plan takes the counted term
+/// (`held_bytes` and the five composite planes) where it is larger: at 16
+/// bits from six full-canvas layers, at 8 bits from thirteen.
+const LAYERED_SAVE_BYTES_PER_PIXEL: u64 = 68
+
+/// 28 B a canvas pixel beside a 32-bit file's worst case: MEASURED
+/// (`psd_export_float.rs`'s module doc), the 16-bit shape's 16 having missed the 1.25 margin.
+const FLOAT_SAVE_BYTES_PER_PIXEL: u64 = 28
+
+/// A save's report and what its mode adds: `scratch` is an RGB or Lab save's composite planes, or a CMYK stack's own.
+@repr(C) @derive(Copy)
+pub struct PlanRecord {
+    worst_case_bytes: u64
+    held_bytes: u64
+    bake_scratch_bytes: u64
+    /// A wide style colour's encoder.
+    wide_bytes: u64
+    scratch: u64
+    width: u64
+    height: u64
+    sample_bytes: u64
+}
+
+/// The matted composite planes a PSD or PSB builds before it writes them
+/// (four planes of `width · height · sample_bytes`); 0 for a layered TIFF, whose
+/// strip is streamed into the file a row at a time.
+fn rgb_composite_scratch(tiff: bool, width: u32, height: u32, sample_bytes: u64) -> u64 {
+    if tiff { return 0 }
+    (4 * sample_bytes).saturating_mul(width.to_u64()).saturating_mul(height.to_u64())
+}
+
+/// The working memory an RGB or Lab 8- or 16-bit layered save needs: the
+/// file (`worst_case_bytes`, laid into one buffer), what it holds beside
+/// it (`held_bytes`), the composite planes a PSD builds
+/// (`scratch`: `rgb_composite_scratch`, Lab's three planes),
+/// the adjustment stamps, the wide-colour encoder (`wide_bytes`, 0 at 8
+/// bits) and `BOOKKEEPING_BYTES`. The megabyte covers what stays bounded
+/// whatever the canvas: the save's one colour transform
+/// (`StyleEnv::colors_for`), the record headers, a Lab strip row's run
+/// and the 16-bit RGB layered TIFF's one encoded row
+/// (`Strip::Rows`, 8 B a pixel grown by doubling: at most 262,144 B at
+/// the layered TIFF's 30,000-pixel side, `LayeredContainer::max_side`).
+/// A Lab layered TIFF charges its own row (`lab_plan`). Saturating.
+fn working_plan(of: PlanRecord) -> u64 {
+    of.worst_case_bytes
+        .saturating_add(of.held_bytes)
+        .saturating_add(of.scratch)
+        .saturating_add(of.bake_scratch_bytes)
+        .saturating_add(of.wide_bytes)
+        .saturating_add(doctored.precision_image.BOOKKEEPING_BYTES)
+}
+
+/// The same with a Lab PSD's or PSB's three composite planes. A layered TIFF
+/// streams its strip, so it charges no planes but the one encoded row it
+/// holds, `3 · width · sample_bytes`.
+fn lab_plan(of: PlanRecord, tiff: bool) -> u64 {
+    let row = (3 * of.sample_bytes).saturating_mul(of.width)
+    working_plan(of).saturating_add(if tiff { row } else { row.saturating_mul(of.height) })
+}
+
+/// The plan an 8- or 16-bit Gray or Duotone save admits: the file's worst case, what the save
+/// holds beside it (`held_bytes`: the records it copies in, two planes
+/// each as a Gray record writes them, and the
+/// resources), the canvas at 8 B a pixel, the stamps' scratch and a wide
+/// style encoder, and for a Duotone file the worst case once more (one
+/// more copy of the Gray writer's bytes,
+/// `duotone_files::into_duotone_file`). The 8 B a pixel covers the one
+/// composite plane (n · d), a PSD's encoded spot rows and the
+/// transients. Saturating.
+fn gray_plan(of: PlanRecord, duotone: bool) -> u64 {
+    of.worst_case_bytes
+        .saturating_add(of.held_bytes)
+        .saturating_add(of.width.saturating_mul(of.height).saturating_mul(8))
+        .saturating_add(of.bake_scratch_bytes)
+        .saturating_add(of.wide_bytes)
+        .saturating_add(if duotone { of.worst_case_bytes } else { 0 })
+}
+
+/// A layered CMYK save's: the file's worst case, beside it the larger of
+/// `LAYERED_SAVE_BYTES_PER_PIXEL` a canvas pixel and the counted term
+/// (the records and resources held beside the file, `held_bytes`, and the
+/// five composite planes, `5 · n · d`, d the inventory's `sample_bytes`,
+/// built whole for a PSD and a TIFF alike), then the composite stack's
+/// scratch and bookkeeping.
+fn cmyk_plan(of: PlanRecord) -> u64 {
+    let pixels = of.width * of.height
+    let measured = pixels.saturating_mul(LAYERED_SAVE_BYTES_PER_PIXEL)
+    let counted = of.held_bytes.saturating_add(pixels.saturating_mul(5 * of.sample_bytes))
+    of.worst_case_bytes
+        .saturating_add(std.num.max(measured, counted))
+        .saturating_add(of.scratch)
+        .saturating_add(doctored.precision_image.BOOKKEEPING_BYTES)
+}
+
+/// A 32-bit save's: its worst case, which a Gray document's comes with its held bytes in, the measured canvas term and a wide style
+/// or fill colour's encoder.
+fn float_plan(of: PlanRecord) -> u64 fails { doctored.refusal.Refused } {
+    // The canvas is two u32 sides, so its pixels fit.
+    let pixels = of.width * of.height
+    if pixels > std.u64.MAX / FLOAT_SAVE_BYTES_PER_PIXEL {
+        fail doctored.refusal.Refused { why: "32-bit PSD export size calculation overflow" }
+    }
+    of.worst_case_bytes.saturating_add(pixels * FLOAT_SAVE_BYTES_PER_PIXEL).saturating_add(of.wide_bytes)
+}
+
+/// What a preserved style's additional layer blocks and blending ranges cost
+/// one record: its effects' blocks, the `iOpa` block, the `infx`/`knko` blocks
+/// (16 bytes each — signature, key, length and a 4-byte body) and the 40-byte
+/// ranges section, each only when it is written.
+fn style_bytes(effects: u64, small: u64, ranges: u64) -> u64 { effects + small * 16 + ranges }
+
+/// The same of a CMYK record, which is charged every one of the small blocks and the ranges whether it writes them or not.
+fn ink_style_bytes(effects: u64) -> u64 { effects + 12 + 4 + 2 * (12 + 4) + 40 }
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. A `PlanRecord` is a slice of one. 3 is a refusal; a trap answers 0.
+
+@export("drb_psd_composite_scratch")
+pub fn export_composite_scratch(tiff: bool, width: u32, height: u32, sample_bytes: u64, mut out: u64) -> i32 {
+    out = rgb_composite_scratch(tiff, width, height, sample_bytes)
+    1
+}
+
+@export("drb_psd_working_plan")
+pub fn export_working_plan(of: [PlanRecord], mut out: u64) -> i32 {
+    out = working_plan(of[0])
+    1
+}
+
+@export("drb_psd_lab_plan")
+pub fn export_lab_plan(of: [PlanRecord], tiff: bool, mut out: u64) -> i32 {
+    out = lab_plan(of[0], tiff)
+    1
+}
+
+@export("drb_psd_gray_plan")
+pub fn export_gray_plan(of: [PlanRecord], duotone: bool, mut out: u64) -> i32 {
+    out = gray_plan(of[0], duotone)
+    1
+}
+
+@export("drb_psd_cmyk_plan")
+pub fn export_cmyk_plan(of: [PlanRecord], mut out: u64) -> i32 {
+    out = cmyk_plan(of[0])
+    1
+}
+
+@export("drb_psd_float_plan")
+pub fn export_float_plan(of: [PlanRecord], mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = float_plan(of[0])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `small` is how many of `iOpa`, `infx` and `knko` the record writes.
+@export("drb_psd_style_bytes")
+pub fn export_style_bytes(effects: u64, small: u64, ranges: u64, ink: bool, mut out: u64) -> i32 {
+    out = if ink { ink_style_bytes(effects) } else { style_bytes(effects, small, ranges) }
+    1
+}

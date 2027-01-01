@@ -324,11 +324,7 @@ impl DrDocument {
         let narrow = Depth { eight: true };
         for ((_, name, ink), plane) in records.kept.into_iter().zip(planes) {
             let data: Vec<u8> = if layout.bytes == 2 {
-                let mut out = Vec::with_capacity(plane.len());
-                for v in plane {
-                    narrow.push(&mut out, v);
-                }
-                out
+                narrow.plane(plane.len(), std::iter::once(plane.as_slice()), false)
             } else {
                 plane.into_iter().map(|v| v as u8).collect()
             };

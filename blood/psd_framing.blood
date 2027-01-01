@@ -58,7 +58,7 @@ pub fn LayeredContainer.max_file_bytes(kind: LayeredContainer) -> u64 {
 /// Adobe's channel-count cap: a PSD or PSB header declares 1 to 56 channels,
 /// the picture's own planes (and merged alpha) plus every saved channel. The
 /// reader refuses a header past it and the writer never declares more
-/// (`psd_export_preflight::spots_capacity`, which reads the copy in `psd_framing.rs`).
+/// (`psd_export_preflight.spots_capacity`).
 pub const MAX_PSD_CHANNELS: u64 = 56
 
 /// The tagged-block keys whose length is 8 bytes in a PSB (Adobe's

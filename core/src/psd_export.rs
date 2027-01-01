@@ -27,17 +27,19 @@ use image::RgbaImage;
 use serde_json::json;
 
 use crate::authored_color::AuthoredColors;
+use crate::blood;
 use crate::doc::{DrDocument, Layer, LayerKind};
 use crate::doc_group;
 use crate::dr_image::DrImage;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::psd_adjustment;
 use crate::psd_export_encode::{
-    composite_planes8, encode_plane, image_resources, write_psd, MaskBody, Record,
+    composite_planes8, encode_plane, image_resources, planes_of, write_psd, MaskBody, Record,
+    RECORD_ORDER,
 };
 use crate::psd_export_preflight::{
-    bake_inexact, blend_key, preflight, rgb_composite_scratch, stamps, ExportAdjustment,
-    ExportEntry, ExportInventory, ExportMask, ExportStyle, CLOSER_NAME,
+    blend_key, preflight, rgb_composite_scratch, stamps, Entries, ExportAdjustment, ExportEntry,
+    ExportInventory, ExportMask, ExportStyle, Place, CLOSER_NAME,
 };
 use crate::psd_export_rasterize::export_style;
 use crate::psd_framing::LayeredContainer;
@@ -178,6 +180,128 @@ impl DrDocument {
                 .filter(|c| c.spot.is_some())
                 .map(|c| c.name.as_str()),
         );
+        let mut entries = Entries::default();
+        entries.set_path_losses(crate::psd_paths::export_losses(
+            &self.paths.entries,
+            (self.width, self.height),
+        ));
+        for (index, layer) in self.layers.iter().enumerate() {
+            let group = layer.kind == LayerKind::Group;
+            // An adjustment layer's style travels on its record
+            // (`style_adjustment`).
+            let style = export_style(layer, self.clip_base(index));
+            let baked = style.as_ref().is_some_and(|s| s.bake.is_some());
+            // An adjustment layer's record has no pixels; its
+            // (ignored) pixels do not travel.
+            let meta = crate::retouch_sampling::is_adjustment(layer)
+                .then(|| layer.meta.as_deref().unwrap_or_default());
+            let op = meta.and_then(psd_adjustment::op).unwrap_or_default();
+            let adjustment = meta.map(|meta| {
+                let encoded = psd_adjustment::encode(meta);
+                let inside = (encoded.is_none() || baked)
+                    .then(|| self.bake_inexact_group(index))
+                    .flatten();
+                ExportAdjustment {
+                    op: &op,
+                    encoded,
+                    place: Some(Place {
+                        clipped: layer.clipped,
+                        inside,
+                    }),
+                }
+            });
+            // An adjustment with no record, or with a style Photoshop
+            // cannot hold, is BAKED: a canvas-sized Normal pixel layer
+            // at 100 % with no mask of its own.
+            let stamped = stamps(adjustment.as_ref(), style.as_ref());
+            // A fill written as its `PtFl`, `SoCo` or `GdFl` record keeps its
+            // description; its planes are its record rectangle's
+            // (module doc).
+            let fill_record = self.exported_fill(index).is_some();
+            let fill_rect = fill_record.then(|| self.fill_rect(index));
+            // A BAKED style's record is its bake, so the planes and
+            // offset the preflight forecasts are the grown
+            // rectangle's; a PRESERVED one keeps the layer's own.
+            let extent = (!group && adjustment.is_none() && baked)
+                .then(|| self.style_extent(index))
+                .flatten();
+            let plane = match (group || adjustment.is_some(), extent) {
+                _ if fill_rect.is_some() => {
+                    let [top, left, bottom, right] = fill_rect.unwrap_or_default();
+                    ((right - left) as u64, (bottom - top) as u64)
+                }
+                (true, _) if stamped => (u64::from(self.width), u64::from(self.height)),
+                (true, _) => (0, 0),
+                (false, Some((x0, y0, x1, y1))) => {
+                    ((x1 - x0).max(0) as u64, (y1 - y0).max(0) as u64)
+                }
+                (false, None) => {
+                    let (w, h) = layer.pixels.dimensions();
+                    (u64::from(w), u64::from(h))
+                }
+            };
+            let offset = match extent {
+                _ if fill_rect.is_some() => {
+                    let [top, left, _, _] = fill_rect.unwrap_or_default();
+                    (left, top)
+                }
+                Some((x0, y0, _, _)) => (
+                    x0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                    y0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
+                ),
+                None => layer.offset,
+            };
+            // An enabled mask shapes the effects and is inside the
+            // bake; a disabled one — and every mask beside a
+            // PRESERVED style — is written exactly as it is today.
+            let baked_mask = baked && style.as_ref().is_some_and(|style| style.masked) && !group;
+            entries.push(
+                ExportEntry {
+                    name: &layer.name,
+                    group,
+                    visible: layer.visible,
+                    clipped: layer.clipped,
+                    blend: if stamped {
+                        crate::blend::BlendMode::Normal
+                    } else {
+                        layer.blend
+                    },
+                    opacity: if stamped { 1.0 } else { layer.opacity },
+                    offset: if stamped { (0, 0) } else { offset },
+                    plane,
+                    mask: mask_geometry(layer)
+                        .filter(|_| !baked_mask && !stamped)
+                        .map(|(_, mw, mh)| ExportMask {
+                            width: mw,
+                            height: mh,
+                            density: layer.mask_properties.density,
+                            feather: layer.mask_properties.feather,
+                            linked: layer.mask_properties.linked,
+                            // Written as pixels beside a raster part,
+                            // or when a PSD path cannot hold its shape;
+                            // any other is its `vmsk` (`psd_paths`).
+                            vector: self.live_vector_mask(index).is_some_and(|record| {
+                                record.raster.is_some()
+                                    || crate::psd_paths::vmsk_body(
+                                        &record.shape,
+                                        record.enabled,
+                                        record.linked,
+                                        (self.width, self.height),
+                                    )
+                                    .is_none()
+                            }),
+                        }),
+                    described: layer.meta.is_some() && adjustment.is_none() && !fill_record,
+                    adjustment,
+                    style,
+                    retained_source: layer.retained_source.is_some(),
+                    warp: layer.effective_warp(&self.profile).is_some(),
+                    locked: layer.locks != 0,
+                    link_group: layer.link != 0,
+                },
+                4,
+            );
+        }
         ExportInventory {
             width: self.width,
             height: self.height,
@@ -206,10 +330,6 @@ impl DrDocument {
             comps_narrowed: crate::psd_comp_limits::narrowed(&self.comps, &owners, &|style| {
                 crate::psd_layer_effects::bake_reason(style).is_some()
             }),
-            path_losses: crate::psd_paths::export_losses(
-                &self.paths.entries,
-                (self.width, self.height),
-            ),
             has_metadata: !self.metadata.is_empty(),
             nondefault_global_light: self.global_light != GlobalLight::default(),
             // D13: this writer stores a qualifying bottom as Photoshop's
@@ -217,124 +337,7 @@ impl DrDocument {
             // cannot be one is said.
             background_unwritable: self.bottom_export()
                 == crate::psd_background::BottomExport::Unwritable,
-            entries: self
-                .layers
-                .iter()
-                .enumerate()
-                .map(|(index, layer)| {
-                    let group = layer.kind == LayerKind::Group;
-                    // An adjustment layer's style travels on its record
-                    // (`style_adjustment`).
-                    let style = export_style(layer, self.clip_base(index));
-                    let baked = style.as_ref().is_some_and(|s| s.bake.is_some());
-                    // An adjustment layer's record has no pixels; its
-                    // (ignored) pixels do not travel.
-                    let adjustment = crate::retouch_sampling::is_adjustment(layer).then(|| {
-                        let meta = layer.meta.as_deref().unwrap_or_default();
-                        let encoded = psd_adjustment::encode(meta);
-                        ExportAdjustment {
-                            op: psd_adjustment::op(meta).unwrap_or_default(),
-                            inexact: (encoded.is_none() || baked)
-                                .then(|| {
-                                    bake_inexact(layer.clipped, self.bake_inexact_group(index))
-                                })
-                                .flatten(),
-                            encoded,
-                        }
-                    });
-                    // An adjustment with no record, or with a style Photoshop
-                    // cannot hold, is BAKED: a canvas-sized Normal pixel layer
-                    // at 100 % with no mask of its own.
-                    let stamped = stamps(adjustment.as_ref(), style.as_ref());
-                    // A fill written as its `PtFl`, `SoCo` or `GdFl` record keeps its
-                    // description; its planes are its record rectangle's
-                    // (module doc).
-                    let fill_record = self.exported_fill(index).is_some();
-                    let fill_rect = fill_record.then(|| self.fill_rect(index));
-                    // A BAKED style's record is its bake, so the planes and
-                    // offset the preflight forecasts are the grown
-                    // rectangle's; a PRESERVED one keeps the layer's own.
-                    let extent = (!group && adjustment.is_none() && baked)
-                        .then(|| self.style_extent(index))
-                        .flatten();
-                    let planes = match (group || adjustment.is_some(), extent) {
-                        _ if fill_rect.is_some() => {
-                            let [top, left, bottom, right] = fill_rect.unwrap_or_default();
-                            vec![((right - left) as u64, (bottom - top) as u64); 4]
-                        }
-                        (true, _) if stamped => {
-                            vec![(u64::from(self.width), u64::from(self.height)); 4]
-                        }
-                        (true, _) => vec![(0, 0); 4],
-                        (false, Some((x0, y0, x1, y1))) => {
-                            vec![((x1 - x0).max(0) as u64, (y1 - y0).max(0) as u64); 4]
-                        }
-                        (false, None) => {
-                            let (w, h) = layer.pixels.dimensions();
-                            vec![(u64::from(w), u64::from(h)); 4]
-                        }
-                    };
-                    let offset = match extent {
-                        _ if fill_rect.is_some() => {
-                            let [top, left, _, _] = fill_rect.unwrap_or_default();
-                            (left, top)
-                        }
-                        Some((x0, y0, _, _)) => (
-                            x0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-                            y0.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32,
-                        ),
-                        None => layer.offset,
-                    };
-                    // An enabled mask shapes the effects and is inside the
-                    // bake; a disabled one — and every mask beside a
-                    // PRESERVED style — is written exactly as it is today.
-                    let baked_mask =
-                        baked && style.as_ref().is_some_and(|style| style.masked) && !group;
-                    ExportEntry {
-                        name: layer.name.clone(),
-                        group,
-                        visible: layer.visible,
-                        clipped: layer.clipped,
-                        blend: if stamped {
-                            crate::blend::BlendMode::Normal
-                        } else {
-                            layer.blend
-                        },
-                        opacity: if stamped { 1.0 } else { layer.opacity },
-                        offset: if stamped { (0, 0) } else { offset },
-                        planes,
-                        mask: mask_geometry(layer)
-                            .filter(|_| !baked_mask && !stamped)
-                            .map(|(_, mw, mh)| ExportMask {
-                                width: mw,
-                                height: mh,
-                                density: layer.mask_properties.density,
-                                feather: layer.mask_properties.feather,
-                                linked: layer.mask_properties.linked,
-                                // Written as pixels beside a raster part,
-                                // or when a PSD path cannot hold its shape;
-                                // any other is its `vmsk` (`psd_paths`).
-                                vector: self.live_vector_mask(index).is_some_and(|record| {
-                                    record.raster.is_some()
-                                        || crate::psd_paths::vmsk_body(
-                                            &record.shape,
-                                            record.enabled,
-                                            record.linked,
-                                            (self.width, self.height),
-                                        )
-                                        .is_none()
-                                }),
-                            }),
-                        described: layer.meta.is_some() && adjustment.is_none() && !fill_record,
-                        adjustment,
-                        style,
-                        retained_source: layer.retained_source.is_some(),
-                        warp: layer.effective_warp(&self.profile).is_some(),
-                        locked: layer.locks != 0,
-                        link_group: layer.link != 0,
-                    }
-                })
-                .collect(),
+            entries,
         }
     }
 
@@ -344,9 +347,8 @@ impl DrDocument {
         container: LayeredContainer,
         mode: PsdExportMode,
     ) -> PsdExportReport {
-        let inventory = self.export_inventory();
         let mut report = preflight(
-            &inventory,
+            self.export_inventory(),
             container,
             mode,
             container.max_file_bytes(),
@@ -357,9 +359,9 @@ impl DrDocument {
         // rather than dropping them.
         if self.has_spot_channel()
             && !crate::psd_export_preflight::spots_written_for(
-                inventory.lab,
-                inventory.gray,
-                inventory.sample_bytes,
+                false,
+                false,
+                1,
                 crate::psd_export_preflight::SpotFile::Layered(container),
             )
         {
@@ -398,7 +400,7 @@ impl DrDocument {
         let container = LayeredContainer::Psd;
         match PsdExportMode::from_c(mode) {
             Some(mode) => preflight(
-                &self.export_inventory(),
+                self.export_inventory(),
                 container,
                 mode,
                 max_file_bytes.min(container.max_file_bytes()),
@@ -498,9 +500,9 @@ impl DrDocument {
         if crate::retouch_sampling::is_adjustment(layer) {
             let meta = layer.meta.as_deref().unwrap_or_default();
             let adjustment = ExportAdjustment {
-                op: String::new(),
+                op: "",
                 encoded: psd_adjustment::encode(meta),
-                inexact: None,
+                place: None,
             };
             if stamps(Some(&adjustment), export_style(layer, false).as_ref()) {
                 return self.stamped_record(index, large);
@@ -889,30 +891,20 @@ fn placeholder_channels() -> Vec<(i16, Vec<u8>)> {
 /// One pass over `runs` (a layer's `pixels` samples in plane order), split
 /// into the record's channel order `[alpha, r, g, b]`, each plane sized once.
 fn component_planes<'a>(pixels: usize, runs: impl Iterator<Item = &'a [[u8; 4]]>) -> [Vec<u8>; 4] {
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(pixels));
-    for run in runs {
-        for &[r, g, b, a] in run {
-            planes[0].push(a);
-            planes[1].push(r);
-            planes[2].push(g);
-            planes[3].push(b);
-        }
-    }
-    planes
+    planes_of(pixels, 1, runs, |k, run, out| {
+        blood::psd_plane8(run, RECORD_ORDER[k], false, out);
+    })
 }
 
 fn composite_channels(composite: &RgbaImage, large: bool) -> Vec<(i16, Vec<u8>)> {
     let (w, h) = composite.dimensions();
-    [(-1i16, 3usize), (0, 0), (1, 1), (2, 2)]
+    let pixels = composite.as_raw().as_chunks::<4>().0;
+    [-1i16, 0, 1, 2]
         .into_iter()
+        .zip(RECORD_ORDER)
         .map(|(id, component)| {
-            let samples: Vec<u8> = composite
-                .as_raw()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|p| p[component])
-                .collect();
+            let mut samples = vec![0; pixels.len()];
+            blood::psd_plane8(pixels, component, false, &mut samples);
             (id, encode_plane(&samples, w, h, large))
         })
         .collect()

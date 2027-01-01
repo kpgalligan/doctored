@@ -1,0 +1,586 @@
+// The sentences of a layered export, ported from `core/src/psd_export_preflight.rs`, whose module doc has the contract, and from
+// `core/src/psd_export_{gray,lab,float,rasterize}.rs`: a mode's general limits, what a file leaves out, what it writes that may look different
+// elsewhere, and the refusals that name a layer. Each loss and observation goes to the host as it is made. The save's own refusals, of a
+// missing handle or a document of another mode, are constants there.
+namespace doctored.psd_export_words
+
+// -------------------------------------------------------- the limitations --
+
+/// The first sentence of an RGB export's limits, which follows the document's
+/// own depth and the chosen container: there is no cross-depth export.
+fn first_rgb(container: doctored.psd_framing.LayeredContainer, depth: u32) -> str {
+    match container {
+        .Psd => if depth == 16 {
+            "Only 16-bit RGB classic PSD is written for a 16-bit document, with PackBits (RLE) channel compression. ZIP, grayscale and CMYK output are not available, and a 16-bit document is never written as 8-bit."
+        } else if depth == 8 {
+            "Only 8-bit RGB classic PSD is written, with PackBits (RLE) channel compression. 16-bit, ZIP, grayscale and CMYK output are not available."
+        } else {
+            "Only 32-bit RGB classic PSD is written for a 32-bit float document: linear-light float samples in the document's own primaries under its profile's linear (gamma 1.0) twin, uncompressed (Raw) channels and layer records in Photoshop's Lr32 block. A style or adjustment layer that 8 and 16 bits would rasterize refuses the layered mode instead, and a 32-bit document is never written at a lower depth."
+        },
+        .Psb => if depth == 16 {
+            "Only 16-bit RGB large-document PSB is written for a 16-bit document, with PackBits (RLE) channel compression. ZIP, grayscale and CMYK output are not available, and a 16-bit document is never written as 8-bit."
+        } else if depth == 8 {
+            "Only 8-bit RGB large-document PSB is written, with PackBits (RLE) channel compression. 16-bit, ZIP, grayscale and CMYK output are not available."
+        } else {
+            "Only 32-bit RGB large-document PSB is written for a 32-bit float document: linear-light float samples in the document's own primaries under its profile's linear (gamma 1.0) twin, uncompressed (Raw) channels and layer records in Photoshop's Lr32 block. A style or adjustment layer that 8 and 16 bits would rasterize refuses the layered mode instead, and a 32-bit document is never written at a lower depth."
+        },
+        .Tiff => if depth == 16 {
+            "Only a 16-bit RGB TIFF is written for a 16-bit document: an uncompressed flat image with Photoshop's layer block beside it, its channels PackBits (RLE) compressed. Grayscale and CMYK output are not available, and a 16-bit document is never written as 8-bit."
+        } else if depth == 8 {
+            "Only an 8-bit RGB TIFF is written: an uncompressed flat image with Photoshop's layer block beside it, its channels PackBits (RLE) compressed. 16-bit, grayscale and CMYK output are not available."
+        } else {
+            "Only a 32-bit RGB TIFF is written for a 32-bit float document: a flat image of linear-light float samples with Photoshop's layer block beside it, layer records in Photoshop's Lr32 block, uncompressed (Raw) channels, Macintosh byte order, under the profile's linear (gamma 1.0) twin. A style or adjustment layer that 8 and 16 bits would rasterize refuses the layered mode instead, and a 32-bit document is never written at a lower depth."
+        },
+    }
+}
+
+/// The limits of this export, stated once. They describe what the writer does,
+/// not what this document contains.
+fn general_limitations(container: doctored.psd_framing.LayeredContainer, depth: u32) -> Vec<str> {
+    // Index 1 must stay the styles sentence: the Lab report replaces
+    // `general_limitations[1]` by position (`psd_export_lab::lab_psd_report_json`).
+    [
+        first_rgb(container, depth),
+        "Layer styles are rasterized into their layer's pixels only when Photoshop's own dialog or a PSD mask cannot hold them, and are otherwise written as Photoshop layer effects and blending options (lfx2, lfxs on a group, iOpa, blending ranges) with the document's global light; either way they are reported per layer, and the effect setting Doctored does not model (the glows' technique) is not written. Invert, Threshold, Posterize, Levels, Curves, Color Balance, Hue/Saturation, Photo Filter, Exposure, Vibrance, Black & White, Channel Mixer, Selective Color and Brightness/Contrast (without saturation) adjustment layers are written as Photoshop adjustment records with their parameters mapped onto Photoshop's own arithmetic, and every other adjustment layer is written as a pixel layer holding the picture up to that layer, reported per layer; editable text, shapes and RAW layers are written as pixels only. No Photoshop type descriptor is written. Knockout and Blend interior effects as group are written as Photoshop's own knko and infx records whenever the style itself is written, and only when they are not at their defaults.",
+        "Alpha channels, guides, the ruler origin, link groups, EXIF/XMP/IPTC packets and capture packets are not written; layer comps are written only in the layered mode, with their names, comments and per-layer visibility; spot channels are written to a PSD or PSB in RGB, CMYK, Grayscale or Duotone at 8 or 16 bits, and to a TIFF in RGB or CMYK at 8 or 16 bits.",
+        "Layer and group masks are written as ordinary absolute 20-byte masks with their samples, outside default and enabled state. Mask density, feather and PSD link state are not written. The document's paths are written as Photoshop paths (the work path and each saved path by name); in the layered mode a vector mask with no raster mask beside it is written as its path (vmsk), and every other vector mask as its rendered mask.",
+        "Persisted warp fields and their pre-warp source planes are not written; PSD receives the current rendered planes only.",
+        match container {
+            .Psd => "The classic format limits every side to 30000 pixels and the file to 2 GiB; the large-document format (PSB) holds up to 300000 pixels per side and has no such file limit.",
+            .Psb => "The large-document format limits every side to 300000 pixels.",
+            .Tiff => "A layered TIFF limits every side to 30000 pixels and the file to 4 GiB; the large-document format (PSB) holds more.",
+        },
+        "Doctored's own layered reopen has a decode envelope, Doctored's working-memory limit, which can be smaller than what this format and Photoshop allow; a file past it reopens here as its flattened composite only.",
+    ]
+}
+
+/// The CMYK export's general limits (`psd_export_cmyk`): its own first two sentences, then the RGB list's
+/// channel, mask, container and reopen sentences (nothing is baked and there
+/// is no warp to lose).
+fn cmyk_general_limitations(container: doctored.psd_framing.LayeredContainer) -> Vec<str> {
+    let out: Vec<str> = [
+        match container {
+            .Psd => "A CMYK document is written as a CMYK classic PSD at its declared depth (8 or 16 bits), its inks stored as Photoshop stores them, with PackBits (RLE) channel compression; ZIP is not written.",
+            .Psb => "A CMYK document is written as a CMYK large-document PSB at its declared depth (8 or 16 bits), its inks stored as Photoshop stores them, with PackBits (RLE) channel compression; ZIP is not written.",
+            .Tiff => "A CMYK document is written as a CMYK TIFF at its declared depth (8 or 16 bits): an uncompressed flat image of straight ink and alpha with Photoshop's layer block beside it, its channels PackBits (RLE) compressed.",
+        },
+        "Adjustment layers are written as Photoshop's own CMYK adjustment records (levl, curv, hue2, brit, blnc, selc, mixr, phfl, nvrt, post, thrs, grdm), and layer styles as lfx2 (lfxs on a group) with their colours in ink, iOpa, knko and infx; a kind or a style Photoshop cannot hold refuses the layered export by name, since a CMYK document's export bakes nothing.",
+    ]
+    let shared = general_limitations(container, 16)
+    for k in [2u64, 3, 5, 6] { out.push(std.mem.take(mut shared[k])) }
+    out
+}
+
+/// The sentence a mode's report has in place of one of the RGB list's: the first, and of a Lab export the second too, whose adjustment records a
+/// Lab file does not carry.
+fn mode_limitation(which: u32, container: doctored.psd_framing.LayeredContainer) -> str {
+    match which {
+        0 => match container {
+            .Psd => "A Grayscale document is written as a Grayscale classic PSD at its declared depth (8 or 16 bits) with its Gray profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Grayscale document is never written as RGB.",
+            .Psb => "A Grayscale document is written as a Grayscale large-document PSB at its declared depth (8 or 16 bits) with its Gray profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Grayscale document is never written as RGB.",
+            .Tiff => "A Grayscale document is written as a Grayscale TIFF at its declared depth (8 or 16 bits): an uncompressed flat one-channel image of the gray composited over white with Photoshop's layer block beside it, its channels PackBits (RLE) compressed, and its Gray profile embedded.",
+        },
+        // A 32-bit Gray document's.
+        1 => if container == .Psb {
+            "A 32-bit Grayscale document is written as a 32-bit Grayscale large-document PSB with Raw (uncompressed) channels and the linear (gamma 1.0) twin of its Gray profile embedded, as Photoshop embeds at 32 bits; a 32-bit Grayscale document is never written as RGB."
+        } else {
+            "A 32-bit Grayscale document is written as a 32-bit Grayscale classic PSD with Raw (uncompressed) channels and the linear (gamma 1.0) twin of its Gray profile embedded, as Photoshop embeds at 32 bits; a TIFF with layers is not written at 32 bits, and a 32-bit Grayscale document is never written as RGB."
+        },
+        2 => "A Duotone document is written as a Duotone PSD or PSB (colour mode 8) at 8 bits, Photoshop's Duotone depth (a 16-bit document from an 8-bit copy, the document unchanged): its gray channel as a Grayscale file's, with PackBits (RLE) channel compression, and its inks as Photoshop's duotone specification. Inks unchanged since the file was opened keep its duotone data byte for byte.",
+        3 => match container {
+            .Psd => "A Lab Color document is written as a Lab Color classic PSD at its declared depth (8 or 16 bits), its L*a*b* values stored as Photoshop stores them and no profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Lab Color document is never written as RGB.",
+            .Psb => "A Lab Color document is written as a Lab Color large-document PSB at its declared depth (8 or 16 bits), its L*a*b* values stored as Photoshop stores them and no profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Lab Color document is never written as RGB.",
+            .Tiff => "A Lab Color document is written as a Lab Color TIFF at its declared depth (8 or 16 bits): an uncompressed flat CIELab image of the composite over Lab white with Photoshop's layer block beside it, its channels PackBits (RLE) compressed, and no profile embedded.",
+        },
+        _ => "Layer styles are rasterized into their layer's pixels only when Photoshop's own dialog or a PSD mask cannot hold them, and are otherwise written as Photoshop layer effects with their colours in L*a*b* and blending options (lfx2, lfxs on a group, iOpa, blending ranges on Lightness, a and b) with the document's global light; either way they are reported per layer, and the effect setting Doctored does not model (the glows' technique) is not written. Every adjustment layer is written as a pixel layer holding the picture up to that layer, reported per layer: no Photoshop Lab adjustment record is written. No Photoshop type descriptor is written. Knockout and Blend interior effects as group are written as Photoshop's own knko and infx records whenever the style itself is written, and only when they are not at their defaults.",
+    }
+}
+
+// ------------------------------------------------------------ the styles --
+
+/// The style's contents as both sentences name them: the effects, then
+/// the fill opacity, then the Blend If channel, each only when it is
+/// there.
+fn style_clause(all: doctored.psd_export_preflight.Inventory, entry: doctored.psd_export_preflight.EntryRecord) -> str {
+    let out = all.text(entry.effects)
+    if entry.fill_opacity < 1.0 {
+        if !out.is_empty() { out.push(", ") }
+        let percent = (entry.fill_opacity * 100.0).to_f64()
+        out.push("fill opacity ${std.text.fmt_f64_fixed_ties_even(percent, 0)} %")
+    }
+    if entry.blend_if.is_some() {
+        if !out.is_empty() { out.push(", ") }
+        out.push("Blend If on ${all.text(entry.blend_if)}")
+    }
+    out
+}
+
+/// Why a baked adjustment's stamp cannot reproduce the document exactly, in
+/// the words that follow "It is": the layer is clipped, or a group is named, the
+/// nearest enclosing one that is not Normal or Pass Through at 100 % with no
+/// enabled mask, no rendered style and unclipped. `None` when neither holds.
+fn bake_inexact(clipped: bool, group: Option<str>) -> Option<str> {
+    let .Some(name) = group else {
+        return if clipped { .Some("clipped to the layer beneath it") } else { .None }
+    }
+    let inside = "inside group “$name”, which has its own blend mode, opacity, mask, style or clipping"
+    .Some(if clipped { "clipped to the layer beneath it and $inside" } else { inside })
+}
+
+/// The loss a baked adjustment layer reports: why it is a pixel layer, what
+/// that layer holds, and — when its stamp is inexact — where the file can differ.
+fn bake_loss(all: doctored.psd_export_preflight.Inventory, entry: doctored.psd_export_preflight.EntryRecord) -> str {
+    let name = all.text(entry.name)
+    let op = all.text(entry.op)
+    let sentence = if entry.has(doctored.psd_export_preflight.ENCODED) {
+        // A written record whose STYLE forced the stamp.
+        "Adjustment layer “$name” ($op) has a layer style Photoshop cannot hold on an adjustment record, so it is written as a pixel layer with the style rasterized."
+    } else if op == "gradient_map" {
+        "Adjustment layer “$name” (gradient_map) is written as a pixel layer, not as Photoshop's Gradient Map record (grdm): the published format gives that record's field sizes without their units, so this build does not write it."
+    } else if op == "color_lookup" {
+        "Adjustment layer “$name” (color_lookup) is written as a pixel layer, not as Photoshop's Color Lookup record (clrL): the published format does not describe that record's contents, so this build does not write it."
+    } else {
+        "Adjustment layer “$name” ($op) has no Photoshop record and is written as a pixel layer."
+    }
+    sentence.push(" It holds this document's picture up to and including that layer. The layers beneath it stay in the file but no longer show through it, and where they are partly transparent the baked layer adds its own coverage.")
+    let group: Option<str> = .None
+    if entry.inside.is_some() { group = .Some(all.text(entry.inside)) }
+    if bake_inexact(entry.has(doctored.psd_export_preflight.STAMP_CLIPPED), group) is .Some(reason) {
+        sentence.push(" It is $reason, which a baked layer cannot follow exactly, so this file can look different there; the flattened mode is exact.")
+    }
+    sentence
+}
+
+// ------------------------------------------------------------ the losses --
+
+fn say(to: u64, move sentence: str) needs { doctored.source.Source } { doctored.psd_paths.say(to, sentence) }
+
+/// A raster's baked style.
+fn baked_style(all: doctored.psd_export_preflight.Inventory, entry: doctored.psd_export_preflight.EntryRecord) -> str {
+    let sentence = "Layer “${all.text(entry.name)}” has a layer style (${all.text(entry.effects)}) whose ${all.text(entry.bake)}; its effects are rasterized into the layer's pixels for this file. Effect blend modes are evaluated against transparency, so effects that blend with the layers beneath can look different."
+    if entry.blend_if.is_some() { sentence.push(" Its Blend If ranges are not written and were not applied.") }
+    if entry.has(doctored.psd_export_preflight.MASKED) {
+        sentence.push(" Its mask shapes the effects, so it is baked into those pixels and not written as a separate mask.")
+    }
+    if entry.has(doctored.psd_export_preflight.CLIP_BASE) {
+        sentence.push(" Layers clipped to it are written above the rasterized effects.")
+    }
+    sentence
+}
+
+pub fn layer_losses(
+    all: doctored.psd_export_preflight.Inventory,
+    container: doctored.psd_framing.LayeredContainer,
+    losses: u64,
+) needs { doctored.source.Source } {
+    for entry in all.entries {
+        if entry.bake.is_some() && !entry.has(doctored.psd_export_preflight.GROUP) { say(losses, baked_style(all, entry)) }
+        // A BAKED style writes neither key: the rasterized pixels already
+        // hold what a knockout would have punched with, so writing them
+        // would punch a second time (12E-3c, E2).
+        if entry.bake.is_some() && entry.knockout.is_some() {
+            say(losses, "Layer “${all.text(entry.name)}” uses ${all.text(entry.knockout)}, but its style is rasterized for this file, so it is not written: the rasterized pixels already hold the effects a knockout would punch with.")
+        }
+        if entry.has(doctored.psd_export_preflight.STAMPED) { say(losses, bake_loss(all, entry)) }
+        if entry.unwritten.is_some() {
+            say(losses, "Adjustment layer “${all.text(entry.name)}” (${all.text(entry.op)}) ${all.text(entry.unwritten)}")
+        }
+        if entry.has(doctored.psd_export_preflight.DESCRIBED) {
+            say(losses, "Layer “${all.text(entry.name)}” has a re-editable description (text or shape); it is exported as pixels only.")
+        }
+        if entry.has(doctored.psd_export_preflight.RETAINED) {
+            say(losses, "Layer “${all.text(entry.name)}” has an embedded RAW source; it is exported as rendered pixels only.")
+        }
+        if entry.has(doctored.psd_export_preflight.WARP) {
+            say(losses, "Layer “${all.text(entry.name)}” has a persisted warp field and pre-warp source; only the rendered planes are exported.")
+        }
+        if entry.has(doctored.psd_export_preflight.LINK_GROUP) {
+            say(losses, "Layer “${all.text(entry.name)}” belongs to a link group; PSD has no equivalent and it is not written.")
+        }
+        if entry.has(doctored.psd_export_preflight.VECTOR) {
+            say(losses, "The vector mask on “${all.text(entry.name)}” is written as pixels, an ordinary layer mask of its rendered shape; its path is not written.")
+        }
+        if entry.has(doctored.psd_export_preflight.LINKED) {
+            say(losses, "The mask on “${all.text(entry.name)}” is linked to its layer; PSD link state not written.")
+        }
+    }
+    // D13, once per file: the layered file stores Doctored's Background as
+    // an ordinary layer when the bottom cannot be a Background record. The
+    // FLATTENED mode carries no knockout at all — the composite already
+    // holds Doctored's own answer — so the sentence is stated here and not in
+    // `document_losses`.
+    if all.is(doctored.psd_export_preflight.BACKGROUND) {
+        say(losses, "A layer uses knockout over this document's bottom layer, which Doctored treats as the Background. That layer has transparent pixels, a mask or a type, shape or fill description, so a PSD cannot store it as a Photoshop Background layer: it is written as an ordinary layer, and Photoshop punches a Deep knockout (or a Shallow one outside every group) through to transparency when a file has no Background layer, so the hole can show transparency in Photoshop where it shows the bottom layer here.")
+    }
+    document_losses(all, container, losses)
+    comp_losses(all, true, losses)
+    last_losses(all, preserves_a_style(all), losses)
+}
+
+pub fn flattened_losses(
+    all: doctored.psd_export_preflight.Inventory,
+    container: doctored.psd_framing.LayeredContainer,
+    losses: u64,
+) needs { doctored.source.Source } {
+    if !is_single_plain_raster(all) {
+        say(losses, "The flattened mode writes one composited raster layer: every layer, group, mask, clipping relationship and blend mode is baked into it and cannot be separated again.")
+    }
+    document_losses(all, container, losses)
+    comp_losses(all, false, losses)
+    last_losses(all, false, losses)
+}
+
+/// True when the document already IS the picture one raster layer would carry,
+/// so flattening loses nothing.
+fn is_single_plain_raster(all: doctored.psd_export_preflight.Inventory) -> bool {
+    if all.entries.len != 1 { return false }
+    let of = all.record()
+    let entry = all.entries[0]
+    let more = doctored.psd_export_preflight.GROUP | doctored.psd_export_preflight.MASK | doctored.psd_export_preflight.STYLE
+        | doctored.psd_export_preflight.DESCRIBED | doctored.psd_export_preflight.ADJUSTMENT
+        | doctored.psd_export_preflight.CLIPPED | doctored.psd_export_preflight.LOCKED
+    entry.flags & more == 0
+        && entry.has(doctored.psd_export_preflight.VISIBLE)
+        && entry.opacity == 1.0
+        && entry.blend_mode() == .Normal
+        && entry.offset[0] == 0 && entry.offset[1] == 0
+        && entry.width == of.width.to_u64() && entry.height == of.height.to_u64()
+}
+
+/// True when at least one entry writes an `lfx2` descriptor — the only case
+/// in which this file carries image resources 1037/1049, so it is the record
+/// walks' own `Some(light)` condition (a baked style, and a preserved style
+/// that is Blend If-only, fill-opacity-only or all-disabled, write no
+/// `lfx2`).
+fn preserves_a_style(all: doctored.psd_export_preflight.Inventory) -> bool {
+    for entry in all.entries {
+        if entry.has(doctored.psd_export_preflight.WRITES_EFFECTS) && !entry.bake.is_some() { return true }
+    }
+    false
+}
+
+/// What the document holds beside its layers and a file does not, up to its comps.
+fn document_losses(
+    all: doctored.psd_export_preflight.Inventory,
+    container: doctored.psd_framing.LayeredContainer,
+    losses: u64,
+) needs { doctored.source.Source } {
+    let of = all.record()
+    let spots = of.spot_channels
+    let alpha = if of.channels > spots { of.channels - spots } else { 0 }
+    if alpha != 0 { say(losses, "$alpha saved channels are not written; this export stores no PSD alpha channels.") }
+    let unwritten = spots - doctored.psd_export_preflight.spots_in_file(of, container)
+    if unwritten != 0 && doctored.psd_export_preflight.spots_written(of, container) {
+        say(losses, "$unwritten spot channels are not written; a PSD holds at most 56 channels, and the picture's own planes take ${doctored.psd_export_preflight.composite_planes(of)}.")
+    } else if unwritten != 0 && container == .Tiff {
+        say(losses, "$unwritten spot channels are not written; Doctored writes TIFF spot channels only in RGB and CMYK at 8 and 16 bits.")
+    } else if unwritten != 0 {
+        say(losses, "$unwritten spot channels are not written; Doctored writes PSD spot channels only in RGB, CMYK, Grayscale and Duotone at 8 and 16 bits.")
+    }
+    if of.is(doctored.psd_export_preflight.GUIDES) { say(losses, "Guides and the ruler origin are not written.") }
+    let from = all.paths_from
+    for end in all.path_ends {
+        say(losses, all.between(from, end))
+        from = end
+    }
+    if of.is(doctored.psd_export_preflight.SAMPLER_SIZES) {
+        say(losses, "Color sampler sample sizes are not written; Photoshop reads every sampler at its own Sample Size.")
+    }
+}
+
+/// The comps a file leaves out, and what the written ones' settings do not hold (`psd_comps`), one
+/// sentence a kind. `layered` is the mode: only a layered file carries the comps it writes.
+fn comp_losses(all: doctored.psd_export_preflight.Inventory, layered: bool, losses: u64) needs { doctored.source.Source } {
+    let of = all.record()
+    let written = if layered { of.comps_written } else { 0 }
+    let left = if of.comps > written { of.comps - written } else { 0 }
+    if left == 1 && written == 0 {
+        say(losses, "1 layer comp is not written; this export stores no Photoshop layer comps.")
+    } else if left != 0 {
+        say(losses, "$left layer comps are not written; this export stores no Photoshop layer comps.")
+    }
+    if !layered { return }
+    if of.refused == 1 {
+        say(losses, "1 layer comp records a layer style a PSD layer comp cannot hold; it is written without that style.")
+    } else if of.refused != 0 {
+        say(losses, "${of.refused} layer comps record a layer style a PSD layer comp cannot hold; they are written without those styles.")
+    }
+    if of.rasterized == 1 {
+        say(losses, "1 layer comp records the appearance of a layer this file stores as rasterized pixels (a rasterized layer style, or an adjustment layer written as a pixel layer); it is written without what those pixels already hold, so applying it leaves that layer as the file stores it.")
+    } else if of.rasterized != 0 {
+        say(losses, "${of.rasterized} layer comps record the appearance of a layer this file stores as rasterized pixels (a rasterized layer style, or an adjustment layer written as a pixel layer); they are written without what those pixels already hold, so applying them leaves that layer as the file stores it.")
+    }
+    if of.keys == 1 {
+        say(losses, "1 layer comp records a Blend If, knockout or Blend interior effects as group setting that differs from its layer's current one; a PSD layer comp holds none of the three, so applying it after reopening this file keeps the layer's current ones.")
+    } else if of.keys != 0 {
+        say(losses, "${of.keys} layer comps record a Blend If, knockout or Blend interior effects as group setting that differs from its layer's current one; a PSD layer comp holds none of the three, so applying them after reopening this file keeps the layer's current ones.")
+    }
+}
+
+/// The packets, and the global light where no written effect reads it.
+fn last_losses(all: doctored.psd_export_preflight.Inventory, preserved: bool, losses: u64)
+    needs { doctored.source.Source }
+{
+    if all.is(doctored.psd_export_preflight.METADATA) { say(losses, "EXIF/XMP/IPTC packets are not written.") }
+    if all.is(doctored.psd_export_preflight.GLOBAL_LIGHT) && !preserved {
+        say(losses, "The document's global light direction is not written; PSD stores it only alongside the layer effects this export omits.")
+    }
+}
+
+// ------------------------------------------------------ the observations --
+
+/// The blend modes whose appearance in Photoshop is claimed for an RGB file
+/// (#2, `scripts/photoshop-probe/psd_appearance_578_take.py`, `--rejudge`
+/// of take1-3): every judged tile of the mode (opacity, Fill, inside a
+/// Normal, Pass Through or moded group, a clipped member, a clipping base)
+/// within 2 codes max and 0.5 mean of Photoshop 26.10.0's own render at 8
+/// and 16 bits. Normal, Multiply, Screen and Pass Through are the claim's
+/// floor whatever a take says. Darker Color and Lighter Color qualify with
+/// the 8-bit compare of their lumas as codes, each rejudged on the same
+/// takes, and Divide with its 8-bit blend on codes (`blend.blend_kind_byte`),
+/// rejudged on them and matched on every pair of the code lattice
+/// (`scripts/photoshop-probe/blend_code_forms_2_take.py` take1).
+const QUALIFIED_BLEND: [doctored.blend.BlendMode; 23] = [
+    .Normal, .Darken, .Multiply, .ColorBurn, .LinearBurn, .DarkerColor, .Lighten, .Screen, .ColorDodge, .Addition, .LighterColor,
+    .Overlay, .SoftLight, .HardLight, .PinLight, .Exclusion, .Subtract, .Divide, .Hue, .Saturation, .Color, .Luminosity, .PassThrough,
+]
+
+/// The modes claimed only at 100 % Fill: every tile but the Fill ones passes
+/// (#2: Hard Mix and Difference miss on Photoshop's own Fill arithmetic,
+/// which no declared candidate met). Vivid Light and Linear Light blend on
+/// codes at 8 bits (`blend.blend_kind_byte`), matched on every pair of the
+/// code lattice at full Fill (`blend_code_forms_2_take.py` take1); their
+/// 8-bit Fill folded toward code 128 (`blend_fill.fill_blend_byte`) is
+/// within 4 codes there for Vivid Light and 2 / 0.65 mean for Linear Light
+/// at Fill 25 %, outside the bound.
+const QUALIFIED_AT_FULL_FILL: [doctored.blend.BlendMode; 4] = [.VividLight, .LinearLight, .Difference, .HardMix]
+
+/// The CMYK claim, unchanged: #2 measured RGB only.
+const QUALIFIED_BLEND_CMYK: [doctored.blend.BlendMode; 4] = [.Normal, .Multiply, .Screen, .PassThrough]
+
+/// The base modes whose clip unit below 100 % Fill is still unqualified (#2,
+/// `clip_base_fill_2_take.py` take1's `bspecial` tiles: CL3 63-128 codes off
+/// Photoshop at 8 bits on each).
+const CLIP_FILL_UNQUALIFIED: [doctored.blend.BlendMode; 8] = [
+    .ColorBurn, .LinearBurn, .ColorDodge, .Addition, .VividLight, .LinearLight, .Difference, .HardMix,
+]
+
+fn holds(modes: [doctored.blend.BlendMode], mode: doctored.blend.BlendMode) -> bool {
+    std.slice.any(modes, { held => held == mode })
+}
+
+/// Each named entry's mode once, in stack order.
+fn mode_names(
+    all: doctored.psd_export_preflight.Inventory,
+    takes: doctored.psd_export_preflight.EntryRecord -> bool,
+) -> Option<str> {
+    let seen: Vec<doctored.blend.BlendMode> = []
+    let names: Vec<str> = []
+    for entry in all.entries {
+        let mode = entry.blend_mode()
+        if !takes(entry) || holds(seen, mode) { continue }
+        seen.push(mode)
+        names.push(mode_name(mode))
+    }
+    if names.is_empty() { .None } else { .Some(std.text.join(names, ", ")) }
+}
+
+/// Rust's `{:?}` of a mode.
+fn mode_name(mode: doctored.blend.BlendMode) -> str {
+    match mode {
+        .Normal => "Normal",
+        .Multiply => "Multiply",
+        .Screen => "Screen",
+        .Overlay => "Overlay",
+        .SoftLight => "SoftLight",
+        .HardLight => "HardLight",
+        .Darken => "Darken",
+        .Lighten => "Lighten",
+        .Difference => "Difference",
+        .Exclusion => "Exclusion",
+        .ColorDodge => "ColorDodge",
+        .ColorBurn => "ColorBurn",
+        .Addition => "Addition",
+        .Subtract => "Subtract",
+        .Dissolve => "Dissolve",
+        .LinearBurn => "LinearBurn",
+        .DarkerColor => "DarkerColor",
+        .LighterColor => "LighterColor",
+        .VividLight => "VividLight",
+        .LinearLight => "LinearLight",
+        .PinLight => "PinLight",
+        .HardMix => "HardMix",
+        .Divide => "Divide",
+        .Hue => "Hue",
+        .Saturation => "Saturation",
+        .Color => "Color",
+        .Luminosity => "Luminosity",
+        .PassThrough => "PassThrough",
+    }
+}
+
+/// The layered mode's blend and clipping observations: the modes outside
+/// the claim, the Fill-limited modes used below 100 % Fill, Dissolve's
+/// pattern, the clipping bases below 100 % Fill that are not qualified, and
+/// a clipped group, which Photoshop reads unclipped from every record form
+/// Doctored can write and will not create itself (#2 take2 and take3).
+///
+/// A pixel clipping base below 100 % Fill is built on CL3
+/// (`clip_unit.unit_fill`: the unit pays the Fill once, as a whole), which
+/// a recorded take measured (`clip_base_fill_2_take.py` take1: within 1 code
+/// at 8 bits and 0.01 at 16 on every Fill 0 / 25 / 75 % tile, two members, a
+/// unit in a group, Opacity 60 % and a Multiply, Screen, Overlay or
+/// Luminosity base), so it gets no sentence — unless its mode is one of
+/// `CLIP_FILL_UNQUALIFIED`, whose units that take did not meet. An
+/// ADJUSTMENT clipping base puts no pixels in the unit and keeps its Fill on
+/// the adjustment alone: neither measured nor moved, it keeps its sentence.
+fn blend_observations(all: doctored.psd_export_preflight.Inventory, observations: u64) needs { doctored.source.Source } {
+    if all.is(doctored.psd_export_preflight.CMYK) {
+        if mode_names(all, { entry => !holds(QUALIFIED_BLEND_CMYK, entry.blend_mode()) }) is .Some(names) {
+            say(observations, "Blend modes beyond Normal, Multiply, Screen and Pass Through are used ($names); they are written with Photoshop keys; appearance in other applications is not qualified.")
+        }
+    } else {
+        if mode_names(all, { entry =>
+            !holds(QUALIFIED_BLEND, entry.blend_mode()) && !holds(QUALIFIED_AT_FULL_FILL, entry.blend_mode())
+        }) is .Some(names) {
+            say(observations, "Blend modes outside the qualified set are used ($names); they are written with Photoshop keys; their appearance in Photoshop is not qualified.")
+        }
+        if mode_names(all, { entry => holds(QUALIFIED_AT_FULL_FILL, entry.blend_mode()) && below_full_fill(entry) }) is .Some(names) {
+            say(observations, "Blend modes qualified in Photoshop only at 100 % Fill are used below it ($names); their appearance in Photoshop is not qualified there.")
+        }
+    }
+    for entry in all.entries {
+        if entry.blend_mode() == .Dissolve {
+            say(observations, "Dissolve's dither is Doctored's own; Photoshop draws its own pattern at the same density.")
+            break
+        }
+    }
+    for entry in all.entries {
+        if !entry.has(doctored.psd_export_preflight.CLIP_BASE) || !below_full_fill(entry) { continue }
+        if entry.has(doctored.psd_export_preflight.ADJUSTMENT) {
+            say(observations, "Adjustment layer “${all.text(entry.name)}” is a clipping base below 100 % Fill; the layers clipped to it are not qualified in Photoshop.")
+        } else if holds(CLIP_FILL_UNQUALIFIED, entry.blend_mode()) {
+            say(observations, "Layer “${all.text(entry.name)}” is a clipping base in ${mode_name(entry.blend_mode())} below 100 % Fill; the layers clipped to it are not qualified in Photoshop.")
+        }
+    }
+    for entry in all.entries {
+        if !entry.has(doctored.psd_export_preflight.GROUP) || !entry.has(doctored.psd_export_preflight.CLIPPED) { continue }
+        say(observations, "Group “${all.text(entry.name)}” is clipped; it reopens here clipped, but Photoshop reads a clipped group as unclipped and composites it over every layer beneath it.")
+    }
+}
+
+/// Whether an entry has a style whose fill is not whole.
+fn below_full_fill(entry: doctored.psd_export_preflight.EntryRecord) -> bool {
+    entry.has(doctored.psd_export_preflight.STYLE) && entry.fill_opacity < 1.0
+}
+
+/// An entry with a style that is written.
+fn has_written_style(entry: doctored.psd_export_preflight.EntryRecord) -> bool {
+    entry.has(doctored.psd_export_preflight.STYLE) && !entry.bake.is_some()
+}
+
+pub fn export_observations(
+    all: doctored.psd_export_preflight.Inventory,
+    container: doctored.psd_framing.LayeredContainer,
+    layers: bool,
+    observations: u64,
+) needs { doctored.source.Source } {
+    if layers {
+        for entry in all.entries {
+            if !entry.has(doctored.psd_export_preflight.ENCODED) { continue }
+            say(observations, "Adjustment layer “${all.text(entry.name)}” (${all.text(entry.op)}) is written as a Photoshop ${all.text(entry.kind)} adjustment (${std.text.from_utf8_lossy(entry.key)}) with its mask, opacity, blend key and clipping; its parameters are mapped onto Photoshop's own arithmetic, so its appearance there is not qualified.")
+        }
+        for entry in all.entries {
+            if !has_written_style(entry) { continue }
+            say(observations, "Layer “${all.text(entry.name)}” has a layer style (${style_clause(all, entry)}); it is written as Photoshop layer effects and blending options (lfx2, iOpa, blending ranges), so Photoshop renders them itself; its appearance there is not qualified.")
+        }
+        // The two blending-options keys, named per layer beside the style
+        // sentence above — a WRITTEN style carries them as Photoshop's own
+        // records (12E-3c, E1).
+        for entry in all.entries {
+            if !has_written_style(entry) || !entry.knockout.is_some() { continue }
+            say(observations, "Layer “${all.text(entry.name)}” uses ${all.text(entry.knockout)}; written as Photoshop's own ${all.text(entry.knockout_keys)}.")
+        }
+        blend_observations(all, observations)
+        say(observations, "Layer and group opacity is stored in 1/255 steps, so a value between two steps is rounded to the nearest one.")
+    }
+    let of = all.record()
+    let lab = of.is(doctored.psd_export_preflight.LAB)
+    say(observations, if container == .Tiff && lab {
+        "The file's flat image is an ordinary CIELab TIFF of the composite over Lab white, with no alpha, as Photoshop writes it; an application that does not read Photoshop's layer block opens that flat image."
+    } else if container == .Tiff {
+        "The file's flat image is an ordinary TIFF with straight (unassociated) alpha; an application that does not read Photoshop's layer block opens that flat image."
+    } else {
+        "The file's composite preview is stored against white, the way every classic writer stores it; faint transparent colours reopened FROM that preview have less detail than the layers themselves."
+    })
+    let spots = doctored.psd_export_preflight.spots_in_file(of, container)
+    if spots != 0 {
+        say(observations, "$spots spot channels are written as Photoshop spot channels: name, D50 Lab ink (to 0.01), solidity and coverage.")
+    }
+    let x = all.text(of.resolution[0])
+    let y = all.text(of.resolution[1])
+    if lab {
+        say(observations, "No profile is embedded, as in Photoshop's own Lab files: L*a*b* values are CIE D50 by definition. A print resolution of $x x $y PPI is written.")
+        return
+    }
+    let space = if of.is(doctored.psd_export_preflight.CMYK) {
+        "CMYK"
+    } else if of.is(doctored.psd_export_preflight.GRAY) {
+        "Gray"
+    } else {
+        "RGB"
+    }
+    say(observations, "The embedded $space profile “${all.text(of.profile_name)}” and a print resolution of $x x $y PPI are written.")
+}
+
+// --------------------------------------------- the refusals that name a layer --
+
+/// The refusal a styled layer whose grown rectangle is past the editing limit
+/// carries, in the preflight and in the bake alike.
+pub fn oversize_refusal(name: str, width: u64, height: u64) -> str {
+    "Layer “$name” with its rasterized style is $width x $height pixels, past the 100 MP layer limit; reduce the effect sizes or export the flattened composite."
+}
+
+/// The refusals of a record's walk, by their place here; `word` is a fill's kind or an adjustment's op.
+fn layer_refusal(which: u32, name: str, word: str) -> str {
+    match which {
+        // `psd_export_rasterize.rs`: a style's bake.
+        0 => "Layer “$name” with its rasterized style is empty; clear the style or export the flattened composite.",
+        1 => "Layer “$name” with its rasterized style starts past the coordinate limit; move it onto the canvas or export the flattened composite.",
+        // `psd_export_float.rs`: a record with no 32-bit form.
+        2 => "the $word fill layer “$name” has no 32-bit PSD record in Doctored; rasterize it, or export Flattened",
+        3 => "the layer style on “$name” would have to be rasterized, which Doctored does not do at 32 bits; export Flattened",
+        4 => "the $word adjustment layer “$name” has no Photoshop record and is not baked at 32 bits; export Flattened",
+        5 => "the layer “$name” has no 32-bit PSD record in Doctored; export Flattened",
+        // `psd_export16.rs`: a Grayscale document holds no fill layer.
+        _ => "the layer “$name” is a fill layer, which a Grayscale PSD export does not write",
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. Each answers what handing its text over answers.
+
+@export("drb_psd_general_limitations")
+pub fn export_general_limitations(container: u32, depth: u32, cmyk: bool, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let kind = doctored.psd_framing.LayeredContainer.from_code(container)
+    doctored.refusal.texts_handed(context, if cmyk { cmyk_general_limitations(kind) } else { general_limitations(kind, depth) })
+}
+
+@export("drb_psd_mode_limitation")
+pub fn export_mode_limitation(which: u32, container: u32, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, mode_limitation(which, doctored.psd_framing.LayeredContainer.from_code(container)))
+}
+
+@export("drb_psd_oversize_refusal")
+pub fn export_oversize_refusal(name: [u8], width: u64, height: u64, context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.handed(context, oversize_refusal(std.text.from_utf8_lossy(name), width, height))
+}
+
+@export("drb_psd_layer_refusal")
+pub fn export_layer_refusal(which: u32, name: [u8], word: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, layer_refusal(which, std.text.from_utf8_lossy(name), std.text.from_utf8_lossy(word)))
+}

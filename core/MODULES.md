@@ -111,7 +111,7 @@ Detail belongs in the source file's own header comment.
 - `psd_record_notes.rs` — the ONE wording (`blood/`) and naming of the PSD import report's per-record lines, one bullet per record (`ReportLines`); `record_codes`.
 - `asl.rs` — Photoshop style libraries (`.asl`): the reader (patterns, Lefx via `read_effect_list` leniently, blendOptions, multichannel Blnd as Blend If); `dr_asl_decode`.
 - `asl_write.rs` — the `.asl` writer: Photoshop's record form (uuid `Idnt`, padded lengths), `Lefx` via `effect_items`, full six-key blendOptions, multichannel `Blnd`; `dr_asl_encode`.
-- `psd_export_preflight.rs` / `psd_export.rs` / `psd_export16.rs` / `psd_export_encode.rs` / `psd_export_rasterize.rs` — layered PSD, PSB or TIFF export at the DOCUMENT's own depth (8, 16, 32).
+- `psd_export_preflight.rs` / `psd_export.rs` / `psd_export16.rs` / `psd_export_encode.rs` / `psd_export_rasterize.rs` — layered export at the document's depth; rules, words, bytes in `blood/`.
 - `psd_export_float.rs` — a float document's 32-bit PSD/PSB: Raw f32 planes and masks, `Lr32` records, white-matted composite, layered refusals.
 - `psd_export_gray.rs` — a Gray document's PSD/PSB/layered-TIFF export: report, save, Photoshop's gray layout (M1–M6) at 8 or 16 bits; 32 bits routed to `psd_export_gray32`.
 - `psd_export_gray32.rs` — a 32-bit Gray document's PSD/PSB: Raw f32 gray and alpha, no `Mt32`, the Gray linear-twin profile, one-plane white-matted composite.

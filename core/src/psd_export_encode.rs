@@ -8,6 +8,10 @@
 //! Nothing here decides WHAT is written — `psd_export` owns the record walk,
 //! the refusals and the loss inventory; this module only lays bytes down.
 //!
+//! The bytes are Blood's: the rows, a record but for its bodies and the resources are `blood/psd_export_encode.blood`'s, the files' framing
+//! `blood/psd_export_file.blood`'s, a run of pixels into a plane `blood/psd_export_planes.blood`'s. What is here holds the file, the
+//! planes and the bodies, and puts each where Blood says.
+//!
 //! `large` is the PSB form (`psd_framing`): version 2, u64 layer-section and
 //! channel lengths, u32 RLE row counts. `large == false` writes exactly the
 //! bytes the classic writer always wrote. [`layer_info_counted_into`] and
@@ -20,77 +24,37 @@
 
 use image::RgbaImage;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc_sampler::ColorSampler;
 use crate::metadata::Resolution;
+use crate::native_stream::{gather, laid, put_laid};
 use crate::precision_image::PrecisionImage;
-use crate::psd_framing::LayeredContainer;
 use crate::style::GlobalLight;
 
-/// The layer count is a signed 16-bit field (negative = merged alpha declared),
-/// so a file can hold no more records than `i16::MAX`.
-pub(crate) const PSD_MAX_RECORDS: usize = 32_767;
-
-/// PackBits one row. Repeat runs are emitted only for length 3 or more, so a
-/// two-sample repeat stays inside its literal run; literal runs never exceed
-/// 128 bytes; the control byte -128 (a no-op for some readers, a terminator
-/// for others) is never produced.
-///
-/// The length bound this guarantees is `len <= w + ceil(w/128)`: an all-literal
-/// row pays exactly one control byte per 128 samples, and every repeat run of
-/// n >= 3 replaces n sample bytes with 2, saving at least one byte — which
-/// pays for the single extra literal control byte that splitting a literal run
-/// in two can cost. So no substitution of a repeat run can push a row past the
-/// all-literal worst case.
-pub(crate) fn packbits_row(row: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(row.len() + row.len().div_ceil(128));
-    let mut literal = 0usize;
-    let mut cursor = 0usize;
-    while cursor < row.len() {
-        let mut run = 1usize;
-        while run < 128 && cursor + run < row.len() && row[cursor + run] == row[cursor] {
-            run += 1;
-        }
-        if run < 3 {
-            cursor += 1;
-            continue;
-        }
-        flush_literal(&mut out, &row[literal..cursor]);
-        out.push((1i16 - run as i16) as i8 as u8);
-        out.push(row[cursor]);
-        cursor += run;
-        literal = cursor;
-    }
-    flush_literal(&mut out, &row[literal..]);
-    out
+/// Appends `len` bytes to `out`, which `write` fills.
+pub(crate) fn appended(out: &mut Vec<u8>, len: usize, write: impl FnOnce(&mut [u8])) {
+    let at = out.len();
+    out.resize(at + len, 0);
+    write(&mut out[at..]);
 }
 
-fn flush_literal(out: &mut Vec<u8>, data: &[u8]) {
-    for chunk in data.chunks(128) {
-        out.push((chunk.len() - 1) as u8);
-        out.extend_from_slice(chunk);
-    }
-}
-
-/// One row's byte count in an RLE table: a u16, or a u32 in a PSB.
-fn push_row_count(table: &mut Vec<u8>, count: usize, large: bool) {
+/// The bytes of one row's count in an RLE table: a u16, or a u32 in a PSB.
+fn count_bytes(large: bool) -> usize {
     if large {
-        table.extend_from_slice(&(count as u32).to_be_bytes());
+        4
     } else {
-        table.extend_from_slice(&(count as u16).to_be_bytes());
+        2
     }
 }
 
-/// [`push_row_count`] into a table already reserved: the count at byte `at`.
-fn set_row_count(out: &mut [u8], at: usize, count: usize, large: bool) {
-    let (bytes, width) = if large {
-        ((count as u32).to_be_bytes(), 4)
-    } else {
-        let [high, low] = (count as u16).to_be_bytes();
-        ([high, low, 0, 0], 2)
-    };
-    if let Some(slot) = out.get_mut(at..at + width) {
-        slot.copy_from_slice(&bytes[..width]);
-    }
+/// PackBits one row (`psd_export_encode.packed` has the rule and its bound).
+pub(crate) fn packbits_row(row: &[u8]) -> Vec<u8> {
+    let (mut count, mut len) = ([0; 4], 0);
+    blood::psd_count_rows(row, row.len(), 1, true, &mut count, &mut len);
+    let mut out = vec![0; len];
+    blood::psd_pack_rows(row, row.len(), 1, &mut out);
+    out
 }
 
 /// One channel plane: compression word 1 (RLE), a byte count per row (u16, or
@@ -99,19 +63,15 @@ fn set_row_count(out: &mut [u8], at: usize, count: usize, large: bool) {
 /// `width * 2`, and its big-endian pairs are packed as the byte stream Adobe's
 /// format stores.
 pub(crate) fn encode_plane(samples: &[u8], row_bytes: u32, height: u32, large: bool) -> Vec<u8> {
-    let width = row_bytes as usize;
-    let mut table = Vec::with_capacity(height as usize * if large { 4 } else { 2 });
-    let mut body = Vec::new();
-    for y in 0..height as usize {
-        let row = samples.get(y * width..(y + 1) * width).unwrap_or(&[]);
-        let encoded = packbits_row(row);
-        push_row_count(&mut table, encoded.len(), large);
-        body.extend_from_slice(&encoded);
-    }
-    let mut out = Vec::with_capacity(2 + table.len() + body.len());
-    out.extend_from_slice(&[0, 1]);
-    out.extend_from_slice(&table);
-    out.extend_from_slice(&body);
+    let (row_bytes, rows) = (row_bytes as usize, height as usize);
+    let mut out = vec![0; 2 + rows * count_bytes(large)];
+    out[1] = 1;
+    let mut len = 0;
+    blood::psd_count_rows(samples, row_bytes, rows, large, &mut out[2..], &mut len);
+    out.reserve_exact(len);
+    appended(&mut out, len, |body| {
+        blood::psd_pack_rows(samples, row_bytes, rows, body);
+    });
     out
 }
 
@@ -119,8 +79,9 @@ pub(crate) fn encode_plane(samples: &[u8], row_bytes: u32, height: u32, large: b
 /// `row_bytes` bytes each: the compression word, the row table (4 bytes a row
 /// when `large`, else 2), and each row's all-literal worst case.
 pub(crate) fn plane_worst_case(row_bytes: u64, height: u64, large: bool) -> u64 {
-    2u64.saturating_add(height.saturating_mul(if large { 4 } else { 2 }))
-        .saturating_add(height.saturating_mul(row_bytes.saturating_add(row_bytes.div_ceil(128))))
+    let mut out = 0;
+    blood::psd_plane_worst_case(row_bytes, height, large, &mut out);
+    out
 }
 
 /// One Raw channel plane (the 32-bit form): compression word 0, then the
@@ -134,7 +95,7 @@ pub(crate) fn raw_plane(bytes: &[u8]) -> Vec<u8> {
 
 /// One layer record's 20-byte mask body: its rectangle, the coverage outside
 /// it, and whether the mask is disabled. Placement is always absolute.
-pub(crate) struct MaskBody {
+pub struct MaskBody {
     pub bounds: [i32; 4],
     pub outside: u8,
     pub disabled: bool,
@@ -142,7 +103,7 @@ pub(crate) struct MaskBody {
 
 /// One layer record. `channels` is written in order, and `mask.is_some()` iff
 /// `channels` contains the user-mask id -2.
-pub(crate) struct Record {
+pub struct Record {
     pub bounds: [i32; 4],
     pub channels: Vec<(i16, Vec<u8>)>,
     pub blend: [u8; 4],
@@ -165,102 +126,118 @@ pub(crate) struct Record {
     pub ranges: Vec<u8>,
 }
 
+/// A [`Record`] but for its lists and bodies, as Blood takes it.
+#[repr(C)]
+pub(crate) struct RecordHead {
+    bounds: [i32; 4],
+    mask_bounds: [i32; 4],
+    blend: [u8; 4],
+    opacity: u8,
+    clipping: u8,
+    flags: u8,
+    outside: u8,
+    divider: u32,
+    /// 1 when there is a mask, 2 when it is disabled, 4 when there is a divider.
+    form: u32,
+}
+
+/// A record's head, its channels' ids and lengths, and its further blocks' keys and lengths, an adjustment's first.
+struct ToldRecord {
+    head: RecordHead,
+    ids: Vec<i16>,
+    data: Vec<u64>,
+    keys: Vec<[u8; 4]>,
+    bodies: Vec<u64>,
+}
+
 impl Record {
-    fn extra(&self) -> Vec<u8> {
-        let mut extra = Vec::new();
-        match &self.mask {
-            Some(mask) => {
-                extra.extend_from_slice(&20u32.to_be_bytes());
-                for edge in mask.bounds {
-                    extra.extend_from_slice(&edge.to_be_bytes());
-                }
-                extra.extend_from_slice(&[mask.outside, u8::from(mask.disabled) * 2, 0, 0]);
-            }
-            None => extra.extend_from_slice(&0u32.to_be_bytes()),
-        }
-        // The blending ranges of a preserved Blend If; empty is the
-        // zero-length section every other record writes.
-        extra.extend_from_slice(&(self.ranges.len() as u32).to_be_bytes());
-        extra.extend_from_slice(&self.ranges);
-        let pascal = truncated_name(&self.name);
-        extra.push(pascal.len() as u8);
-        extra.extend_from_slice(pascal.as_bytes());
-        while !extra.len().is_multiple_of(4) {
-            extra.push(0);
-        }
-        let units: Vec<u16> = self.name.encode_utf16().collect();
-        let mut luni = (units.len() as u32).to_be_bytes().to_vec();
-        for unit in units {
-            luni.extend_from_slice(&unit.to_be_bytes());
-        }
-        extra.extend_from_slice(&block(b"luni", &luni));
-        if let Some(divider) = self.divider {
-            let mut body = divider.to_be_bytes().to_vec();
-            if matches!(divider, 1 | 2) {
-                body.extend_from_slice(b"8BIM");
-                body.extend_from_slice(&self.blend);
-            }
-            extra.extend_from_slice(&block(b"lsct", &body));
-        }
-        if let Some((key, body)) = &self.adjustment {
-            extra.extend_from_slice(&block(key, body));
-        }
-        for (key, body) in &self.blocks {
-            extra.extend_from_slice(&block(key, body));
-        }
-        extra
+    /// The adjustment's block and the further ones.
+    fn all_blocks(&self) -> impl Iterator<Item = &([u8; 4], Vec<u8>)> {
+        self.adjustment.iter().chain(&self.blocks)
     }
 
-    fn bytes(&self, large: bool) -> Result<Vec<u8>, String> {
-        let mut out = Vec::new();
-        for edge in self.bounds {
-            out.extend_from_slice(&edge.to_be_bytes());
+    fn told(&self) -> ToldRecord {
+        let mask = self.mask.as_ref();
+        ToldRecord {
+            head: RecordHead {
+                bounds: self.bounds,
+                mask_bounds: mask.map_or([0; 4], |mask| mask.bounds),
+                blend: self.blend,
+                opacity: self.opacity,
+                clipping: self.clipping,
+                flags: self.flags,
+                outside: mask.map_or(0, |mask| mask.outside),
+                divider: self.divider.unwrap_or(0),
+                form: u32::from(mask.is_some())
+                    | u32::from(mask.is_some_and(|mask| mask.disabled)) << 1
+                    | u32::from(self.divider.is_some()) << 2,
+            },
+            ids: self.channels.iter().map(|(id, _)| *id).collect(),
+            data: self.channels.iter().map(|(_, d)| d.len() as u64).collect(),
+            keys: self.all_blocks().map(|(key, _)| *key).collect(),
+            bodies: self.all_blocks().map(|(_, b)| b.len() as u64).collect(),
         }
-        out.extend_from_slice(&(self.channels.len() as u16).to_be_bytes());
-        for (id, data) in &self.channels {
-            out.extend_from_slice(&id.to_be_bytes());
-            if large {
-                out.extend_from_slice(&(data.len() as u64).to_be_bytes());
-            } else {
-                out.extend_from_slice(&u32_len(data.len(), "channel data")?.to_be_bytes());
-            }
-        }
-        out.extend_from_slice(b"8BIM");
-        out.extend_from_slice(&self.blend);
-        out.extend_from_slice(&[self.opacity, self.clipping, self.flags, 0]);
-        let extra = self.extra();
-        out.extend_from_slice(&(extra.len() as u32).to_be_bytes());
-        out.extend_from_slice(&extra);
-        Ok(out)
+    }
+
+    /// The record's own length, its channels' data not among it.
+    fn len(&self, large: bool) -> Result<usize, String> {
+        let (told, mut len) = (self.told(), 0);
+        refusable(|refusal| {
+            blood::psd_record_len(
+                &[told.head],
+                &told.ids,
+                &told.data,
+                self.name.as_bytes(),
+                self.ranges.len(),
+                &told.keys,
+                &told.bodies,
+                large,
+                &mut len,
+                refusal,
+            )
+        })?;
+        Ok(len)
+    }
+
+    /// Appends the record, its channels' data not with it.
+    fn append(&self, large: bool, out: &mut Vec<u8>) -> Result<(), String> {
+        let told = self.told();
+        let mut own = vec![self.ranges.as_slice()];
+        own.extend(self.all_blocks().map(|(_, body)| body.as_slice()));
+        let layout = |fields, refusal| {
+            blood::psd_record(
+                &[told.head],
+                &told.ids,
+                &told.data,
+                self.name.as_bytes(),
+                self.ranges.len(),
+                &told.keys,
+                &told.bodies,
+                large,
+                fields,
+                refusal,
+            )
+        };
+        gather(out, layout, &own)
+    }
+
+    /// The bytes of its channels' data.
+    fn data_len(&self) -> usize {
+        self.channels.iter().map(|(_, data)| data.len()).sum()
     }
 }
 
-/// The longest prefix of `name` that fits a Pascal length byte, cut on a UTF-8
-/// character boundary so the truncated name is still a valid string. The full
-/// name always travels in the record's `luni` block.
-pub(crate) fn truncated_name(name: &str) -> &str {
-    if name.len() <= 255 {
-        return name;
+/// Appends every record's channel data.
+fn append_data(records: &[Record], out: &mut Vec<u8>) {
+    for (_, data) in records.iter().flat_map(|record| &record.channels) {
+        out.extend_from_slice(data);
     }
-    let mut end = 255;
-    while end > 0 && !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    &name[..end]
-}
-
-fn block(key: &[u8; 4], body: &[u8]) -> Vec<u8> {
-    let mut out = b"8BIM".to_vec();
-    out.extend_from_slice(key);
-    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    out.extend_from_slice(body);
-    out
 }
 
 /// One further image resource a document carries beside the writer's own
 /// ([`image_resources`]' `extra`): its id, its Pascal name — empty but for a
 /// saved path's (`psd_paths`) — and its body.
-pub(crate) struct ResourceBlock {
+pub struct ResourceBlock {
     pub id: u16,
     pub name: String,
     pub body: Vec<u8>,
@@ -275,55 +252,24 @@ pub(crate) fn resource(id: u16, body: &[u8]) -> Vec<u8> {
 /// [`resource`] with a Pascal name: its UTF-8 bytes, cut on a character
 /// boundary at 255, the length byte and the name padded to an even size.
 pub(crate) fn resource_named(id: u16, name: &str, body: &[u8]) -> Vec<u8> {
-    let mut end = name.len().min(255);
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    let mut out = b"8BIM".to_vec();
-    out.extend_from_slice(&id.to_be_bytes());
-    out.push(end as u8);
-    out.extend_from_slice(&name.as_bytes()[..end]);
-    if end.is_multiple_of(2) {
-        out.push(0);
-    }
-    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
-    out.extend_from_slice(body);
-    if !body.len().is_multiple_of(2) {
-        out.push(0);
-    }
+    gathered(
+        |fields, _| blood::psd_resource(id, name.as_bytes(), body.len(), fields),
+        &[body],
+    )
+}
+
+/// [`gather`] of a layout that refuses nothing.
+fn gathered(layout: impl FnOnce(u64, u64) -> i32, own: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    gather(&mut out, layout, own).expect("laying a resource out refuses nothing");
     out
 }
 
-/// Adobe's ResolutionInfo (resource 1005): 16.16 pixels/inch per axis, each
-/// followed by the display-unit selectors, which are always inches here.
-fn resolution_info(resolution: Resolution) -> Vec<u8> {
-    let fixed = |value: f32| {
-        ((f64::from(value) * 65536.0)
-            .round()
-            .clamp(0.0, 4_294_967_295.0) as u32)
-            .to_be_bytes()
-    };
-    let mut out = fixed(resolution.x).to_vec();
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&fixed(resolution.y));
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out.extend_from_slice(&1u16.to_be_bytes());
-    out
-}
-
-fn u32_len(len: usize, what: &str) -> Result<u32, String> {
-    u32::try_from(len).map_err(|_| format!("PSD {what} exceeds the classic format's 4 GiB field"))
-}
-
-fn check_record_count(records: &[Record]) -> Result<(), String> {
-    if records.len() > PSD_MAX_RECORDS {
-        return Err(format!(
-            "PSD layer records ({}) exceed the classic format's {PSD_MAX_RECORDS}-record count field",
-            records.len()
-        ));
-    }
-    Ok(())
+/// The record count the layer information begins with (`psd_export_encode.record_count`).
+fn record_count(records: &[Record], merged_alpha: bool) -> Result<i16, String> {
+    let mut count = 0;
+    refusable(|refusal| blood::psd_record_count(records.len(), merged_alpha, &mut count, refusal))?;
+    Ok(count as i16)
 }
 
 /// The layer information all three containers carry, appended straight to
@@ -342,39 +288,40 @@ pub(crate) fn layer_info_counted_into(
     merged_alpha: bool,
     out: &mut Vec<u8>,
 ) -> Result<usize, String> {
-    check_record_count(records)?;
+    let count = record_count(records, merged_alpha)?;
     let start = out.len();
-    let count = records.len() as i32;
-    out.extend_from_slice(&(if merged_alpha { -count } else { count } as i16).to_be_bytes());
+    out.extend_from_slice(&count.to_be_bytes());
     for record in records {
-        out.extend_from_slice(&record.bytes(large)?);
+        record.append(large, out)?;
     }
+    append_data(records, out);
+    let len = info_padded(out.len() - start);
+    out.resize(start + len, 0);
+    Ok(len)
+}
+
+/// A layer information's length with its padding.
+fn info_padded(unpadded: usize) -> usize {
+    let mut len = 0;
+    blood::psd_info_padded(unpadded, &mut len);
+    len
+}
+
+/// The same without it: the count, every record's header and every channel's data.
+fn info_unpadded(records: &[Record], large: bool) -> Result<usize, String> {
+    let mut len = 2;
     for record in records {
-        for (_, data) in &record.channels {
-            out.extend_from_slice(data);
-        }
+        len += record.len(large)? + record.data_len();
     }
-    if !(out.len() - start).is_multiple_of(2) {
-        out.push(0);
-    }
-    Ok(out.len() - start)
+    Ok(len)
 }
 
 /// The length [`layer_info_counted_into`] appends for `records`, without
 /// copying a plane: the count, every record's header and every channel's
 /// data, padded to an even length.
 pub(crate) fn layer_info_len(records: &[Record], large: bool) -> Result<usize, String> {
-    check_record_count(records)?;
-    let mut len = 2usize;
-    for record in records {
-        len += record.bytes(large)?.len();
-        len += record
-            .channels
-            .iter()
-            .map(|(_, data)| data.len())
-            .sum::<usize>();
-    }
-    Ok(len + len % 2)
+    record_count(records, false)?;
+    Ok(info_padded(info_unpadded(records, large)?))
 }
 
 /// The image-resource section: the ICC profile (1039) whenever `icc` is not
@@ -392,44 +339,116 @@ pub(crate) fn image_resources(
     color_samplers: &[ColorSampler],
     extra: &[ResourceBlock],
 ) -> Vec<u8> {
-    let mut resources = if icc.is_empty() {
-        Vec::new()
-    } else {
-        resource(1039, icc)
-    };
-    resources.extend_from_slice(&resource(1005, &resolution_info(resolution)));
-    // Photoshop stores the shared light direction beside the layer effects
-    // that read it, so these two resources travel only with an `lfx2`.
-    if let Some(light) = global_light {
-        let angle = light.angle.rem_euclid(360.0).round() as i32;
-        resources.extend_from_slice(&resource(1037, &angle.to_be_bytes()));
-        resources.extend_from_slice(&resource(
-            1049,
-            &(light.altitude.round() as i32).to_be_bytes(),
-        ));
-    }
-    // Colour samplers, only when the document holds any, so a
-    // sampler-free export keeps the prior writer's bytes.
-    if !color_samplers.is_empty() {
-        resources.extend_from_slice(&resource(
-            1073,
-            &crate::psd_samplers::encode(color_samplers),
-        ));
-    }
+    let light = global_light.map(|light| [light.angle, light.altitude]);
+    let samplers: Vec<[u32; 2]> = color_samplers.iter().map(|s| [s.x, s.y]).collect();
+    let ids: Vec<u16> = extra.iter().map(|block| block.id).collect();
+    let (mut names, mut ends) = (Vec::new(), Vec::new());
     for block in extra {
-        resources.extend_from_slice(&resource_named(block.id, &block.name, &block.body));
+        names.extend_from_slice(block.name.as_bytes());
+        ends.push(names.len());
     }
-    resources
+    let bodies: Vec<usize> = extra.iter().map(|block| block.body.len()).collect();
+    let mut own = Vec::new();
+    if !icc.is_empty() {
+        own.push(icc);
+    }
+    own.extend(extra.iter().map(|block| block.body.as_slice()));
+    let layout = |fields, _| {
+        blood::psd_image_resources(
+            icc.len(),
+            &[resolution.x, resolution.y],
+            light.as_ref().map_or(&[], |light| light.as_slice()),
+            &samplers,
+            &ids,
+            &names,
+            &ends,
+            &bodies,
+            fields,
+        )
+    };
+    gathered(layout, &own)
 }
 
-/// A section length: a u32, or a u64 in a PSB.
-fn push_section_len(out: &mut Vec<u8>, len: usize, what: &str, large: bool) -> Result<(), String> {
-    if large {
-        out.extend_from_slice(&(len as u64).to_be_bytes());
-    } else {
-        out.extend_from_slice(&u32_len(len, what)?.to_be_bytes());
+/// What Blood frames a whole file from: its header's numbers and its parts' lengths (`psd_export_file.FileRecord`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct FileRecord {
+    width: u32,
+    height: u32,
+    depth: u32,
+    color: u32,
+    large: u32,
+    gray: u32,
+    planes: u64,
+    inks: u64,
+    spot_rows: u64,
+    spot_bytes: u64,
+    records: u64,
+    /// The layer information's length without its padding.
+    info: u64,
+    resources: u64,
+    tail: u64,
+}
+
+impl FileRecord {
+    /// TEST SEAM: a file of `[width, height, depth, color]` whose records, their bytes, resources, tail and spot rows are only said, for
+    /// lengths no test can hold.
+    pub(crate) fn said(
+        [width, height, depth, color]: [u32; 4],
+        planes: u64,
+        [records, info, resources, tail, spot_bytes]: [u64; 5],
+        large: bool,
+    ) -> Self {
+        FileRecord {
+            width,
+            height,
+            depth,
+            color,
+            large: large.into(),
+            planes,
+            records,
+            info,
+            resources,
+            tail,
+            spot_bytes,
+            ..FileRecord::default()
+        }
     }
-    Ok(())
+}
+
+/// TEST SEAM: the length of a nameless record whose channels' data is only said to be `data` long.
+pub(crate) fn said_record_len(data: &[u64], large: bool) -> Result<usize, String> {
+    let blank = Record {
+        bounds: [0; 4],
+        channels: Vec::new(),
+        blend: *b"norm",
+        opacity: 255,
+        clipping: 0,
+        flags: 0,
+        mask: None,
+        name: String::new(),
+        divider: None,
+        adjustment: None,
+        blocks: Vec::new(),
+        ranges: Vec::new(),
+    };
+    let (ids, mut len) = (vec![0; data.len()], 0);
+    let head = [blank.told().head];
+    refusable(|refusal| {
+        blood::psd_record_len(
+            &head,
+            &ids,
+            data,
+            &[],
+            0,
+            &[],
+            &[],
+            large,
+            &mut len,
+            refusal,
+        )
+    })?;
+    Ok(len)
 }
 
 /// Serializes a complete PSD (`large == false`, version 1) or PSB (`large`,
@@ -471,35 +490,23 @@ pub(crate) fn write_psd(
     spots: &crate::psd_spot::SpotPlanes,
     extra_resources: &[ResourceBlock],
 ) -> Result<Vec<u8>, String> {
-    let kind = if large {
-        LayeredContainer::Psb
-    } else {
-        LayeredContainer::Psd
+    let mut file = FileRecord {
+        width,
+        height,
+        depth: depth.into(),
+        color: color_mode.into(),
+        large: large.into(),
+        planes: composite.len() as u64,
+        inks: spots.inks.len() as u64,
+        spot_rows: spots.rows.len() as u64,
+        records: records.len() as u64,
+        ..FileRecord::default()
     };
-    let side = kind.max_side();
-    if width == 0 || height == 0 || width > side || height > side {
-        return Err(format!(
-            "PSD canvas is empty or exceeds the {side}-pixel dimension limit"
-        ));
-    }
-    if !matches!(depth, 8 | 16) {
-        return Err("PSD export writes only 8- or 16-bit channels".into());
-    }
-    let row_bytes = width as usize * usize::from(depth) / 8;
-    if composite
-        .iter()
-        .any(|plane| plane.len() != row_bytes * height as usize)
-    {
-        return Err("PSD composite preview does not match the canvas".into());
-    }
-    // Photoshop's own gray (one plane) and Lab (three planes) files carry no
-    // merged-alpha plane, so their count is positive.
-    let merged_alpha = !matches!((color_mode, composite.len()), (1, 1) | (9, 3));
+    let lens: Vec<usize> = composite.iter().map(Vec::len).collect();
+    let mut merged_alpha = false;
+    refusable(|refusal| blood::psd_file_checked(&[file], &lens, &mut merged_alpha, refusal))?;
     let info_len = layer_info_len(records, large)?;
-    let capacity = crate::psd_framing::MAX_PSD_CHANNELS.saturating_sub(composite.len());
-    if spots.inks.len() > capacity || spots.rows.len() != spots.inks.len() * height as usize {
-        return Err("PSD spot channels do not fit the file".into());
-    }
+    refusable(|refusal| blood::psd_spots_checked(&[file], refusal))?;
     let mut resources = image_resources(
         icc,
         resolution,
@@ -519,77 +526,47 @@ pub(crate) fn write_psd(
         transparency,
     ));
     let tail = crate::psd_patterns::encode_tail(tail);
-    let field = if large { 8 } else { 4 };
-    let count_bytes = if large { 4 } else { 2 };
-    // The layer information's length, the information, no global layer mask
-    // and the document-level tail blocks (the `Patt` pattern table).
-    let section_len = field + info_len + 4 + tail.len();
+    file.info = info_len as u64;
+    file.resources = resources.len() as u64;
+    file.tail = tail.len() as u64;
+    file.spot_bytes = spots.rows.iter().map(|row| row.len() as u64).sum();
     // The file in ONE buffer (`write_psd32`'s pattern): the exact prefix,
     // the composite's RLE worst case and the spot rows as encoded, so the
     // records and this buffer are the only copies of the planes it holds.
-    let prefix = 26 + 4 + 4 + resources.len() + field + section_len;
-    let composite_worst =
-        usize::try_from(plane_worst_case(row_bytes as u64, u64::from(height), large))
-            .unwrap_or(usize::MAX)
-            .saturating_mul(composite.len());
-    let spot_bytes: usize = spots.rows.iter().map(|row| row.len() + count_bytes).sum();
+    let mut capacity = 0;
+    blood::psd_file_capacity(&[file], &mut capacity);
     let mut out = Vec::new();
-    out.try_reserve_exact(
-        prefix
-            .saturating_add(composite_worst)
-            .saturating_add(spot_bytes),
-    )
-    .map_err(|_| "PSD export cannot hold its file in memory".to_string())?;
-    out.extend_from_slice(b"8BPS");
-    out.extend_from_slice(&(if large { 2u16 } else { 1 }).to_be_bytes());
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&((composite.len() + spots.inks.len()) as u16).to_be_bytes());
-    out.extend_from_slice(&height.to_be_bytes());
-    out.extend_from_slice(&width.to_be_bytes());
-    out.extend_from_slice(&depth.to_be_bytes());
-    out.extend_from_slice(&color_mode.to_be_bytes());
-    // No colour-mode data: neither RGB, CMYK, Grayscale nor Lab mode has any.
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out.extend_from_slice(&u32_len(resources.len(), "image resources")?.to_be_bytes());
-    out.extend_from_slice(&resources);
+    out.try_reserve_exact(capacity)
+        .map_err(|_| "PSD export cannot hold its file in memory".to_string())?;
+    let opening = |fields, refusal| blood::psd_file_opening(&[file], fields, refusal);
+    gather(&mut out, opening, &[&resources])?;
     drop(resources);
 
-    push_section_len(&mut out, section_len, "layer and mask information", large)?;
-    push_section_len(&mut out, info_len, "layer information", large)?;
     if layer_info_counted_into(records, large, merged_alpha, &mut out)? != info_len {
         return Err("internal error: the PSD layer information changed length".into());
     }
-    // No global layer mask.
-    out.extend_from_slice(&0u32.to_be_bytes());
-    out.extend_from_slice(&tail);
-
-    out.extend_from_slice(&1u16.to_be_bytes());
-    // The row-count table is reserved as zeros, and each count is set as its
-    // row is encoded behind it.
-    let table_at = out.len();
-    let rows = composite.len() * height as usize + spots.rows.len();
-    out.resize(table_at + rows * count_bytes, 0);
-    let composite_rows = composite
-        .iter()
-        .flat_map(|plane| plane.chunks_exact(row_bytes))
-        .map(|row| std::borrow::Cow::Owned(packbits_row(row)));
-    let spot_rows = spots
-        .rows
-        .iter()
-        .map(|row| std::borrow::Cow::Borrowed(row.as_slice()));
-    for (index, encoded) in composite_rows.chain(spot_rows).enumerate() {
-        set_row_count(
-            &mut out,
-            table_at + index * count_bytes,
-            encoded.len(),
-            large,
-        );
-        out.extend_from_slice(&encoded);
+    // No global layer mask, the tail, and RLE.
+    let closing = |fields, _| blood::psd_file_closing(4, 1, fields);
+    gather(&mut out, closing, &[&tail])?;
+    // The row-count table is reserved as zeros, and each plane's counts are set as its
+    // rows are counted, before they are packed behind it.
+    let (rows, width) = (height as usize, count_bytes(large));
+    let row_bytes = lens.first().map_or(0, |len| len / rows);
+    let mut at = out.len();
+    out.resize(at + (composite.len() * rows + spots.rows.len()) * width, 0);
+    for plane in composite {
+        let (table, mut len) = (&mut out[at..at + rows * width], 0);
+        blood::psd_count_rows(plane, row_bytes, rows, large, table, &mut len);
+        at += rows * width;
+        appended(&mut out, len, |body| {
+            blood::psd_pack_rows(plane, row_bytes, rows, body);
+        });
     }
-
-    if out.len() as u64 > kind.max_file_bytes() {
-        return Err("PSD export exceeds the classic format's 2 GiB file limit".into());
+    for (index, row) in spots.rows.iter().enumerate() {
+        blood::psd_set_row_count(&mut out[at..], index * width, row.len(), large);
+        out.extend_from_slice(row);
     }
+    refusable(|refusal| blood::psd_file_fits(out.len(), large, refusal))?;
     Ok(out)
 }
 
@@ -600,36 +577,20 @@ pub(crate) fn write_psd(
 /// default form is 12 bytes. A closing divider and every other record are
 /// untouched.
 pub(crate) fn photoshop_folder_lsct(record: &mut Record) {
-    if let Some(divider @ (1 | 2)) = record.divider {
-        let mut body = divider.to_be_bytes().to_vec();
-        body.extend_from_slice(b"8BIM");
-        body.extend_from_slice(&record.blend);
-        body.extend_from_slice(&0u32.to_be_bytes());
+    let Some(divider) = record.divider else {
+        return;
+    };
+    let (mut body, mut folder) = (vec![0; 16], false);
+    blood::psd_folder_section(divider, &record.blend, &mut body, &mut folder);
+    if folder {
         record.divider = None;
         record.blocks.insert(0, (*b"lsct", body));
     }
 }
 
-/// The color-mode data section of a 32-bit RGB file, byte for byte what
-/// Photoshop 26.10.0 wrote into take1's `ps32.psd`: an `hdrt` block
-/// (HDR Toning settings, version 3, the "Linear" curve) and an `hdra` block
-/// (version 6). Photoshop writes these 110 bytes at 32 bits only (its 8- and
-/// 16-bit RGB files have an empty section); they describe none of the
-/// document's pixels, so Doctored writes Photoshop's own values unchanged
-/// and its reader skips them, as it skips any RGB color-mode data.
-const PHOTOSHOP_HDR_COLOR_MODE_DATA: [u8; 110] = [
-    0x68, 0x64, 0x72, 0x74, 0x00, 0x00, 0x00, 0x03, 0x3E, 0x6B, 0x85, 0x1F, 0x00, 0x00, 0x00, 0x02,
-    0x00, 0x00, 0x00, 0x07, 0x00, 0x4C, 0x00, 0x69, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x61, 0x00, 0x72,
-    0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x01, 0x01,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
-    0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x00, 0x00, 0x68, 0x64, 0x72, 0x61, 0x00, 0x00, 0x00, 0x06,
-    0x00, 0x00, 0x00, 0x00, 0x41, 0xA0, 0x00, 0x00, 0x41, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-];
-
 /// A complete 32-bit RGB PSD (`large == false`) or PSB, written in
 /// Photoshop's 32-bit form as Photoshop 26.10.0 writes its own:
-/// header depth 32, four channels, [`PHOTOSHOP_HDR_COLOR_MODE_DATA`] as the
+/// header depth 32, four channels, `PHOTOSHOP_HDR_COLOR_MODE_DATA` of `psd_export_file.blood` as the
 /// color-mode data, [`image_resources`] (`icc` is the caller's: the
 /// document profile's linear twin, `icc_builtin::linear_twin`), an EMPTY
 /// layer-information sub-section, no global layer mask, an empty `Mt32` tail
@@ -665,40 +626,20 @@ pub(crate) fn write_psd32(
     composite: &dyn Fn(&mut Vec<u8>) -> Result<(), String>,
     extra_resources: &[ResourceBlock],
 ) -> Result<Vec<u8>, String> {
-    let kind = if large {
-        LayeredContainer::Psb
-    } else {
-        LayeredContainer::Psd
+    let mut file = FileRecord {
+        width,
+        height,
+        depth: 32,
+        large: large.into(),
+        gray: gray.into(),
+        planes: if gray { 1 } else { 4 },
+        records: records.len() as u64,
+        ..FileRecord::default()
     };
-    let side = kind.max_side();
-    if width == 0 || height == 0 || width > side || height > side {
-        return Err(format!(
-            "PSD canvas is empty or exceeds the {side}-pixel dimension limit"
-        ));
-    }
-    if records.len() > PSD_MAX_RECORDS {
-        return Err(format!(
-            "PSD layer records ({}) exceed the classic format's {PSD_MAX_RECORDS}-record count field",
-            records.len()
-        ));
-    }
-    let headers = records
-        .iter()
-        .map(|record| record.bytes(large))
-        .collect::<Result<Vec<_>, _>>()?;
-    let data: usize = records
-        .iter()
-        .flat_map(|record| record.channels.iter())
-        .map(|(_, plane)| plane.len())
-        .sum();
-    let unpadded = 2 + headers.iter().map(Vec::len).sum::<usize>() + data;
-    let info_len = unpadded + unpadded % 2;
-    let block_pad = info_len.wrapping_neg() & 3;
+    refusable(|refusal| blood::psd_canvas_checked(&[file], refusal))?;
+    record_count(records, false)?;
+    file.info = info_unpadded(records, large)? as u64;
     let tail = crate::psd_patterns::encode_tail(tail);
-    let field = if large { 8 } else { 4 };
-    // The `Mt32` block's 8-byte signature and key and its zero length.
-    let merged_block = if gray { 0 } else { 8 + field };
-    let section_len = field + 4 + merged_block + 8 + field + info_len + block_pad + tail.len();
     let resources = image_resources(
         icc,
         resolution,
@@ -706,53 +647,20 @@ pub(crate) fn write_psd32(
         color_samplers,
         extra_resources,
     );
-    let planes = if gray { 1 } else { 4 };
-    let composite_len = 2 + 4 * planes * width as usize * height as usize;
-    let total = 26
-        + 4
-        + PHOTOSHOP_HDR_COLOR_MODE_DATA.len()
-        + 4
-        + resources.len()
-        + field
-        + section_len
-        + composite_len;
-    if total as u64 > kind.max_file_bytes() {
-        return Err("PSD export exceeds the classic format's 2 GiB file limit".into());
-    }
+    file.resources = resources.len() as u64;
+    file.tail = tail.len() as u64;
+    let (mut total, mut padding) = (0, 0);
+    let opening = laid(|fields, refusal| {
+        blood::psd_file_opening32(&[file], &mut total, &mut padding, fields, refusal)
+    })?;
     let mut out = Vec::with_capacity(total);
-    out.extend_from_slice(b"8BPS");
-    out.extend_from_slice(&(if large { 2u16 } else { 1 }).to_be_bytes());
-    out.extend_from_slice(&[0; 6]);
-    out.extend_from_slice(&(planes as u16).to_be_bytes());
-    out.extend_from_slice(&height.to_be_bytes());
-    out.extend_from_slice(&width.to_be_bytes());
-    out.extend_from_slice(&32u16.to_be_bytes());
-    out.extend_from_slice(&(if gray { 1u16 } else { 3 }).to_be_bytes());
-    out.extend_from_slice(&(PHOTOSHOP_HDR_COLOR_MODE_DATA.len() as u32).to_be_bytes());
-    out.extend_from_slice(&PHOTOSHOP_HDR_COLOR_MODE_DATA);
-    out.extend_from_slice(&u32_len(resources.len(), "image resources")?.to_be_bytes());
-    out.extend_from_slice(&resources);
-    push_section_len(&mut out, section_len, "layer and mask information", large)?;
-    push_section_len(&mut out, 0, "layer information", large)?;
-    out.extend_from_slice(&0u32.to_be_bytes());
-    if !gray {
-        out.extend_from_slice(b"8BIMMt32");
-        push_section_len(&mut out, 0, "Mt32 block", large)?;
-    }
-    out.extend_from_slice(b"8BIMLr32");
-    push_section_len(&mut out, info_len, "Lr32 block", large)?;
-    out.extend_from_slice(&(records.len() as i16).to_be_bytes());
-    for header in &headers {
-        out.extend_from_slice(header);
-    }
+    put_laid(&mut out, &opening, &[&resources])?;
     for record in records {
-        for (_, plane) in &record.channels {
-            out.extend_from_slice(plane);
-        }
+        record.append(large, &mut out)?;
     }
-    out.resize(out.len() + unpadded % 2 + block_pad, 0);
-    out.extend_from_slice(&tail);
-    out.extend_from_slice(&0u16.to_be_bytes());
+    append_data(records, &mut out);
+    let closing = |fields, _| blood::psd_file_closing(padding, 0, fields);
+    gather(&mut out, closing, &[&tail])?;
     composite(&mut out)?;
     if out.len() != total {
         return Err("internal error: the 32-bit PSD composite does not match the canvas".into());
@@ -760,50 +668,49 @@ pub(crate) fn write_psd32(
     Ok(out)
 }
 
-/// One colour sample composited over white, the matte every classic writer
-/// applies to the stored composite. Exactly invertible at alpha 0 and 255;
-/// `psd_container::composite` removes it on the way back in.
-pub(crate) fn matte(color: u8, alpha: u8) -> u8 {
-    match alpha {
-        255 => color,
-        0 => 255,
-        _ => {
-            let (c, a) = (u32::from(color), u32::from(alpha));
-            ((c * a + 255 * (255 - a) + 127) / 255) as u8
-        }
+/// A plane's samples at 8 bits, `round(v / 257)`, else big-endian: [`form`]'s first bit.
+pub(crate) const EIGHT: u32 = 1;
+/// A composite's, matted over white (`psd_export_planes.matte`, Lab's over Lab white); or, of one plane's own samples, `max − v`.
+pub(crate) const MATTED: u32 = 2;
+pub(crate) const INVERTED: u32 = 2;
+
+/// The bits a run of samples crosses with.
+pub(crate) fn form(eight: bool, second: u32) -> u32 {
+    if eight {
+        EIGHT | second
+    } else {
+        second
     }
 }
 
-/// The same white matte in 16-bit codes, the exact twin of [`matte`];
-/// `psd_container::composite16` removes it on the way back in.
-pub(crate) fn matte16(color: u16, alpha: u16) -> u16 {
-    match alpha {
-        65535 => color,
-        0 => 65535,
-        _ => {
-            let (c, a) = (u64::from(color), u64::from(alpha));
-            ((c * a + 65535 * (65535 - a) + 32767) / 65535) as u16
+/// `N` planes of `pixels` samples, `bytes` each, from ONE walk of `runs`: each is sized for them up front, and `write(k, run, out)` puts a
+/// run's samples in plane `k`.
+pub(crate) fn planes_of<'a, P: 'a, const N: usize>(
+    pixels: usize,
+    bytes: usize,
+    runs: impl Iterator<Item = &'a [P]>,
+    write: impl Fn(usize, &[P], &mut [u8]),
+) -> [Vec<u8>; N] {
+    let mut planes: [Vec<u8>; N] = std::array::from_fn(|_| Vec::with_capacity(pixels * bytes));
+    for run in runs {
+        for (k, plane) in planes.iter_mut().enumerate() {
+            appended(plane, run.len() * bytes, |out| write(k, run, out));
         }
     }
+    planes
 }
+
+/// The pixel component a record's `k`-th channel holds: ids -1, 0, 1, 2 are alpha, red, green and blue.
+pub(crate) const RECORD_ORDER: [usize; 4] = [3, 0, 1, 2];
 
 /// The four white-matted composite planes of an 8-bit canvas, row-major bytes
 /// in R, G, B, A order. Alpha is stored straight.
 pub(crate) fn composite_planes8(composite: &RgbaImage) -> [Vec<u8>; 4] {
-    let samples = composite.as_raw();
+    let samples = composite.as_raw().as_chunks::<4>().0;
     std::array::from_fn(|component| {
-        samples
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|pixel| {
-                if component == 3 {
-                    pixel[3]
-                } else {
-                    matte(pixel[component], pixel[3])
-                }
-            })
-            .collect()
+        let mut plane = vec![0; samples.len()];
+        blood::psd_plane8(samples, component, true, &mut plane);
+        plane
     })
 }
 
@@ -820,17 +727,9 @@ pub(crate) fn composite_planes16(
         .runs_rgba16()
         .ok_or("16-bit PSD export requires an RGBA16 UNORM projection")?;
     let count = width as usize * height as usize;
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(count * 2));
-    for run in runs {
-        for pixel in run {
-            let [r, g, b, a] = &mut planes;
-            r.extend_from_slice(&matte16(pixel[0], pixel[3]).to_be_bytes());
-            g.extend_from_slice(&matte16(pixel[1], pixel[3]).to_be_bytes());
-            b.extend_from_slice(&matte16(pixel[2], pixel[3]).to_be_bytes());
-            a.extend_from_slice(&pixel[3].to_be_bytes());
-        }
-    }
-    Ok(planes)
+    Ok(planes_of(count, 2, runs, |k, run, out| {
+        blood::psd_plane16(run, k, MATTED, out);
+    }))
 }
 
 /// [`flattened_planes16`]'s answer: the Composite record's `(id, encoded
@@ -841,8 +740,7 @@ pub(crate) type FlattenedPlanes16 = (Vec<(i16, Vec<u8>)>, [Vec<u8>; 4]);
 /// its runs (`runs_rgba16`), each pixel's alpha read once: the Composite
 /// record's channels, exactly what `psd_export16::channels16` answers (ids
 /// -1, 0, 1, 2, each [`encode_plane`]d), and the image data's planes,
-/// exactly what [`composite_planes16`] answers (R, G, B matted by
-/// [`matte16`], A straight). The walk fills seven raw planes, each sized
+/// exactly what [`composite_planes16`] answers (R, G, B matted, A straight). The walk fills seven raw planes, each sized
 /// for the canvas up front (A, R, G, B, matted R, G, B: 14 bytes a pixel);
 /// then the record's R, G and B are encoded and each raw plane dropped in
 /// turn, and A is encoded and its raw plane moved into the composite's
@@ -861,21 +759,16 @@ pub(crate) fn flattened_planes16(
     let runs = projection
         .runs_rgba16()
         .ok_or("16-bit PSD export requires an RGBA16 UNORM projection")?;
-    let count = width as usize * height as usize * 2;
-    let mut planes: [Vec<u8>; 7] = std::array::from_fn(|_| Vec::with_capacity(count));
-    for run in runs {
-        for pixel in run {
-            let [a, r, g, b, mr, mg, mb] = &mut planes;
-            let alpha = pixel[3];
-            a.extend_from_slice(&alpha.to_be_bytes());
-            r.extend_from_slice(&pixel[0].to_be_bytes());
-            g.extend_from_slice(&pixel[1].to_be_bytes());
-            b.extend_from_slice(&pixel[2].to_be_bytes());
-            mr.extend_from_slice(&matte16(pixel[0], alpha).to_be_bytes());
-            mg.extend_from_slice(&matte16(pixel[1], alpha).to_be_bytes());
-            mb.extend_from_slice(&matte16(pixel[2], alpha).to_be_bytes());
+    let count = width as usize * height as usize;
+    // A, R, G, B, then matted R, G, B.
+    let planes = planes_of(count, 2, runs, |k, run, out| match k {
+        0..4 => {
+            blood::psd_plane16(run, RECORD_ORDER[k], 0, out);
         }
-    }
+        _ => {
+            blood::psd_plane16(run, k - 4, MATTED, out);
+        }
+    });
     let [a, r, g, b, mr, mg, mb] = planes;
     let row = width * 2;
     let encoded = |plane: Vec<u8>| encode_plane(&plane, row, height, large);

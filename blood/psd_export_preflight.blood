@@ -1,0 +1,596 @@
+// What a layered export can hold, before a pixel is read: what each record costs, the worst case of the file, the fixed order of the refusals
+// and the numbers of the report, ported from `core/src/psd_export_preflight.rs`, whose module doc has the contract. The losses and the
+// observations are `psd_export_words.blood`'s, and a save's plan `psd_export_plans.blood`'s.
+//
+// The host walks its document and tells it as an `InventoryRecord`, an `EntryRecord` for each record of the layered mode, bottom-first, and
+// the texts both name, one after another in one buffer: no name is held twice. What a sentence says of a style's floats and of a profile's
+// resolution is a text already, in Rust's own form.
+namespace doctored.psd_export_preflight
+
+/// Where a text is among the host's, or none.
+@repr(C) @derive(Copy)
+pub struct TextAt {
+    start: u64
+    end: u64
+}
+
+const NO_TEXT: u64 = std.u64.MAX
+
+pub fn TextAt.is_some(at: TextAt) -> bool { at.start != NO_TEXT }
+
+// What an entry is, as bits of its `flags`.
+pub const GROUP: u32 = 0x1
+pub const VISIBLE: u32 = 0x2
+pub const CLIPPED: u32 = 0x4
+pub const MASK: u32 = 0x8
+/// Its mask is linked, and a live vector mask the record walks write as its rendered raster (no `vmsk`): one with a raster part, or one a
+/// PSD path cannot hold.
+pub const LINKED: u32 = 0x10
+pub const VECTOR: u32 = 0x20
+/// It is an adjustment, which a Photoshop record is written for.
+pub const ADJUSTMENT: u32 = 0x40
+pub const ENCODED: u32 = 0x80
+/// Its record is its adjustment STAMP (`psd_export_preflight::stamps`).
+pub const STAMPED: u32 = 0x100
+pub const STYLE: u32 = 0x200
+/// Its enabled mask shapes the style's effects, other layers clip to it, and an `lfx2` descriptor is written for the style.
+pub const MASKED: u32 = 0x400
+pub const CLIP_BASE: u32 = 0x800
+pub const WRITES_EFFECTS: u32 = 0x1000
+pub const DESCRIBED: u32 = 0x2000
+pub const RETAINED: u32 = 0x4000
+pub const WARP: u32 = 0x8000
+/// The entry carries a lock. Layered export writes it as `lspf`, so it is
+/// read only by `is_single_plain_raster`: the flattened mode writes no
+/// `lspf`, and flattening a locked layer loses that lock.
+pub const LOCKED: u32 = 0x1_0000
+pub const LINK_GROUP: u32 = 0x2_0000
+/// It is a baked adjustment layer, and clipped, which a pixel layer cannot follow exactly.
+pub const STAMP_CLIPPED: u32 = 0x4_0000
+
+/// One record of the document, without a single pixel: what it is, what it
+/// carries, and every property the classic format would drop.
+@repr(C)
+pub struct EntryRecord {
+    pub name: TextAt
+    /// An adjustment's op, its record's kind, and what that record leaves out.
+    pub op: TextAt
+    pub kind: TextAt
+    pub unwritten: TextAt
+    /// The nearest enclosing group a baked adjustment cannot follow exactly.
+    pub inside: TextAt
+    /// A style's effects, its Blend If's channels when it has one, its two blending options and the records they are written as, and why the
+    /// style must be BAKED instead of written.
+    pub effects: TextAt
+    pub blend_if: TextAt
+    pub knockout: TextAt
+    pub knockout_keys: TextAt
+    pub bake: TextAt
+    /// The four or five colour/alpha planes, all of one size, in PIXELS. A folder's are empty.
+    pub planes: u64
+    pub width: u64
+    pub height: u64
+    pub mask_width: u32
+    pub mask_height: u32
+    /// What its adjustment's blocks and its style's add to the record.
+    pub block_bytes: u64
+    pub offset: [i32; 2]
+    pub opacity: f32
+    pub density: f32
+    pub feather: f32
+    pub fill_opacity: f32
+    /// A `BlendMode`'s code.
+    pub blend: i32
+    pub flags: u32
+    pub key: [u8; 4]
+    pub unused: u32
+}
+
+pub fn EntryRecord.has(entry: EntryRecord, flag: u32) -> bool { entry.flags & flag != 0 }
+
+pub fn EntryRecord.blend_mode(entry: EntryRecord) -> doctored.blend.BlendMode {
+    doctored.blend.BlendMode.from_c(entry.blend) ?? .Normal
+}
+
+// What a document is and holds, as bits of its `flags`.
+pub const CMYK: u32 = 1
+pub const GRAY: u32 = 2
+pub const LAB: u32 = 4
+pub const GUIDES: u32 = 8
+/// Some colour sampler's sample size is not 1: PSD 1073 stores no
+/// per-sampler size, so Photoshop reads every sampler at its own Sample
+/// Size (`psd_samplers`). The samplers themselves are written.
+pub const SAMPLER_SIZES: u32 = 16
+pub const METADATA: u32 = 32
+pub const GLOBAL_LIGHT: u32 = 64
+/// The bottom satisfies D5 and a WRITTEN knockout reaches it, but it cannot be written as a Background record (`psd_background`).
+pub const BACKGROUND: u32 = 128
+
+/// The whole document as the preflight sees it, but for its entries: `ExportInventory` of `psd_export_preflight.rs`, which has each
+/// field's meaning.
+@repr(C)
+pub struct InventoryRecord {
+    pub width: u32
+    pub height: u32
+    pub sample_bytes: u64
+    pub profile_bytes: u64
+    pub tail_bytes: u64
+    pub profile_name: TextAt
+    pub resolution: [TextAt; 2]
+    pub channels: u64
+    pub spot_channels: u64
+    pub spot_name_units: u64
+    pub comps: u64
+    pub comps_written: u64
+    /// `psd_comp_limits::Narrowed`: a style the codec refuses, a rasterized record's appearance, and keys no comp holds.
+    pub refused: u64
+    pub rasterized: u64
+    pub keys: u64
+    pub flags: u32
+    pub unused: u32
+}
+
+pub fn InventoryRecord.is(of: InventoryRecord, flag: u32) -> bool { of.flags & flag != 0 }
+
+/// The inventory with its lists; `path_ends` is where each sentence of `path_losses` ends in `texts`, the first beginning at `paths_from`.
+pub struct Inventory {
+    of: [InventoryRecord]
+    pub entries: [EntryRecord]
+    texts: [u8]
+    pub path_ends: [u64]
+    pub paths_from: u64
+}
+
+fn inventory(of: [InventoryRecord], entries: [EntryRecord], texts: [u8], path_ends: [u64], paths_from: u64) -> Inventory
+    from { of, entries, texts, path_ends }
+{
+    Inventory { of, entries, texts, path_ends, paths_from }
+}
+
+pub fn Inventory.record(all: Inventory) -> view InventoryRecord from { all } { all.of[0] }
+
+pub fn Inventory.is(all: Inventory, flag: u32) -> bool { all.of[0].is(flag) }
+
+/// A text of the host's, or an empty one.
+pub fn Inventory.text(all: Inventory, at: TextAt) -> str {
+    if at.is_some() { all.between(at.start, at.end) } else { "" }
+}
+
+pub fn Inventory.between(all: Inventory, start: u64, end: u64) -> str { std.text.from_utf8_lossy(all.texts[start..end]) }
+
+fn Inventory.units(all: Inventory, at: TextAt) -> u64 { doctored.psd_export_encode.name_units(all.texts[at.start..at.end]) }
+
+// ------------------------------------------------------------- the costs --
+
+/// The name a closing section divider carries in every classic writer, in UTF-16 units, and the one record's of the flattened mode.
+const CLOSER_NAME_UNITS: u64 = 14
+const COMPOSITE_NAME_UNITS: u64 = 9
+
+/// What one record costs before any pixels are read: its name in UTF-16 units
+/// and the planes it will carry, its mask's the last.
+@derive(Copy)
+struct RecordCost {
+    name_units: u64
+    planes: u64
+    width: u64
+    height: u64
+    mask: Option<[u64; 2]>
+    /// The adjustment block a carried entry adds: signature, key, length
+    /// and body.
+    block_bytes: u64
+}
+
+/// The record costs of one export, in file order.
+fn export_costs(all: Inventory, layers: bool) -> Vec<RecordCost> {
+    let of = all.record()
+    let gray = of.is(GRAY)
+    if !layers {
+        // The one composite record writes its alpha beside the colour planes,
+        // also for Grayscale and Lab, whose merged composite carries none
+        // (`channels_gray`, `channels_lab`, `channels_gray32`).
+        return [RecordCost {
+            name_units: COMPOSITE_NAME_UNITS,
+            planes: composite_planes(of) + (if gray || of.is(LAB) { 1 } else { 0 }),
+            width: of.width.to_u64(),
+            height: of.height.to_u64(),
+            mask: .None,
+            block_bytes: 0,
+        }]
+    }
+    // A Grayscale record writes two colour/alpha planes (alpha and gray,
+    // `channels_gray`, `channels_gray32`, a closer's `placeholder_channels`),
+    // so each entry's are its first two; every other mode keeps its own.
+    let out: Vec<RecordCost> = Vec.with_capacity(all.entries.len)
+    for entry in all.entries {
+        if entry.has(GROUP) {
+            out.push(RecordCost {
+                name_units: CLOSER_NAME_UNITS,
+                planes: if gray { 2 } else { 4 },
+                width: 0,
+                height: 0,
+                mask: .None,
+                block_bytes: 0,
+            })
+        }
+        let mask: Option<[u64; 2]> = .None
+        if entry.has(MASK) { mask = .Some([entry.mask_width.to_u64(), entry.mask_height.to_u64()]) }
+        out.push(RecordCost {
+            name_units: all.units(entry.name),
+            planes: if gray { std.num.min(entry.planes, 2) } else { entry.planes },
+            width: entry.width,
+            height: entry.height,
+            mask,
+            block_bytes: entry.block_bytes,
+        })
+    }
+    out
+}
+
+/// The composite's planes: R, G, B, A — or C, M, Y, K, A for CMYK, the
+/// one white-matted Gray for Grayscale, or L, a, b over Lab white for Lab.
+pub fn composite_planes(of: InventoryRecord) -> u64 {
+    if of.is(CMYK) { 5 } else if of.is(GRAY) { 1 } else if of.is(LAB) { 3 } else { 4 }
+}
+
+/// True when this export writes the document's spot channels (`psd_spot`):
+/// a PSD or PSB of an RGB, CMYK, Grayscale or Duotone document at 8 or 16
+/// bits, a layered TIFF of an RGB or CMYK one (`tiff_spot`).
+pub fn spots_written(of: InventoryRecord, container: doctored.psd_framing.LayeredContainer) -> bool {
+    spots_written_for(of.flags, of.sample_bytes, container == .Tiff)
+}
+
+/// `spots_written`'s one rule, by its inputs: the preflight and the save
+/// refusals for spot channels elsewhere all ask it, so a file the writer can carry
+/// is never refused. A PSD or PSB at 8 or 16 bits, not Lab; a TIFF, flat or
+/// layered (the layered file's composite carries them as the
+/// flat file's trailing extra samples), of an RGB or CMYK document (not
+/// Gray, Duotone or Lab) at 8 or 16 bits. `mode` is an inventory's flags.
+fn spots_written_for(mode: u32, sample_bytes: u64, tiff: bool) -> bool {
+    mode & LAB == 0 && !(tiff && mode & GRAY != 0) && sample_bytes <= 2
+}
+
+/// How many spot channels a file whose picture takes `composite_planes`
+/// planes can declare: Adobe's 56-channel cap less those planes.
+fn spots_capacity(composite_planes: u64) -> u64 {
+    let most = doctored.psd_framing.MAX_PSD_CHANNELS
+    if composite_planes > most { 0 } else { most - composite_planes }
+}
+
+/// The bytes `written` spot channels can take: each plane's RLE worst case
+/// and 512 bytes of its resource entries, and the 1045 names at two bytes a
+/// UTF-16 unit.
+fn spot_bytes(written: u64, name_units: u64, row_bytes: u64, height: u64, large: bool) -> u64 {
+    let plane = doctored.psd_export_encode.plane_worst_case(row_bytes, height, large)
+    written.saturating_mul(plane.saturating_add(512)).saturating_add(name_units.saturating_mul(2))
+}
+
+/// The spot channels this export writes (the first `spots_capacity`).
+pub fn spots_in_file(of: InventoryRecord, container: doctored.psd_framing.LayeredContainer) -> u64 {
+    if !spots_written(of, container) { return 0 }
+    std.num.min(of.spot_channels, spots_capacity(composite_planes(of)))
+}
+
+// --------------------------------------------------------- the preflight --
+
+/// Which picture the file carries: the editable stack, or one flattened
+/// composite raster; the container; and the limits it is held to.
+@repr(C) @derive(Copy)
+pub struct Request {
+    pub layers: u32
+    pub container: u32
+    pub max_file_bytes: u64
+    pub import_envelope_bytes: u64
+}
+
+/// The report's numbers (`PsdExportReport` of `psd_export_preflight.rs`).
+@repr(C) @derive(Copy)
+pub struct ReportRecord {
+    layer_count: u64
+    group_count: u64
+    worst_case_bytes: u64
+    bake_scratch_bytes: u64
+    held_bytes: u64
+}
+
+/// The size of a list the host holds for each encoded row of a spot channel.
+const ROW_HEADER_BYTES: u64 = 24
+
+/// What the records cost: the file's worst case with them, and what the reopen's forecast takes.
+@derive(Copy)
+struct Costed {
+    worst_case: u64
+    metadata_bytes: u64
+    encoded: u64
+}
+
+/// Adds each record's cost to the worst case of the rest of the file.
+fn costed(all: Inventory, request: Request, rest: u64) -> Costed {
+    let large = doctored.psd_framing.LayeredContainer.from_code(request.container).large()
+    let sample_bytes = all.record().sample_bytes
+    let out = Costed { worst_case: rest, metadata_bytes: 0, encoded: 0 }
+    for cost in export_costs(all, request.layers != 0) {
+        // 28: a record's `fxrp` (12 framing + two f64, `psd_pattern_fill`),
+        // which any record may carry.
+        let record = (512 + 28 + 2 * cost.name_units).saturating_add(cost.block_bytes)
+        out.metadata_bytes = out.metadata_bytes.saturating_add(record)
+        out.worst_case = out.worst_case.saturating_add(record)
+        let plane = doctored.psd_export_encode.plane_worst_case(cost.width.saturating_mul(sample_bytes), cost.height, large)
+        for _ in 0..cost.planes { out.worst_case = out.worst_case.saturating_add(plane) }
+        if cost.planes != 0 { out.encoded = std.num.max(out.encoded, plane) }
+        if cost.mask is .Some(size) {
+            let mask = doctored.psd_export_encode.plane_worst_case(size[0].saturating_mul(sample_bytes), size[1], large)
+            out.encoded = std.num.max(out.encoded, mask)
+            out.worst_case = out.worst_case.saturating_add(mask)
+        }
+    }
+    out
+}
+
+/// The worst case of everything in the file but its records, its flat picture `flat_picture` of it.
+fn rest_of_file(of: InventoryRecord, request: Request, flat_picture: u64) -> u64 {
+    let container = doctored.psd_framing.LayeredContainer.from_code(request.container)
+    let worst_case = of.profile_bytes.saturating_add(256).saturating_add(flat_picture)
+    if container == .Tiff {
+        // The directory, the block header and the out-of-line tag values, and
+        // the profile a second time: a TIFF carries it in tag 34675 as well
+        // as in resource 1039 inside tag 34377.
+        worst_case = worst_case.saturating_add(512).saturating_add(of.profile_bytes)
+    }
+    if request.layers != 0 {
+        // The pattern table after the global layer mask (or beside the TIFF's
+        // `Layr`/`Lr16` block): only the layered mode writes one.
+        worst_case = worst_case.saturating_add(of.tail_bytes)
+    }
+    // The spot channels' planes after the composite, and their resources.
+    let row_bytes = of.width.to_u64().saturating_mul(of.sample_bytes)
+    worst_case.saturating_add(spot_bytes(
+        spots_in_file(of, container), of.spot_name_units, row_bytes, of.height.to_u64(), container.large(),
+    ))
+}
+
+/// The preflight for one container and mode at the supplied limits: its numbers, and what Doctored's own reopen of the file would hold at
+/// its most.
+fn preflight(all: Inventory, request: Request) -> (ReportRecord, u64) {
+    let of = all.record()
+    let layers = request.layers != 0
+    let container = doctored.psd_framing.LayeredContainer.from_code(request.container)
+    let canvas = of.width.to_u64() * of.height.to_u64()
+    // The flat picture: a PSD's RLE composite preview, whose worst case also
+    // bounds a TIFF's uncompressed strip of the same planes (four, or five
+    // for CMYK).
+    let row_bytes = of.width.to_u64().saturating_mul(of.sample_bytes)
+    let flat_picture = doctored.psd_export_encode.plane_worst_case(row_bytes, of.height.to_u64(), container.large())
+        .saturating_mul(composite_planes(of))
+    let cost = costed(all, request, rest_of_file(of, request, flat_picture))
+
+    let group_count: u64 = 0
+    let bakes = false
+    if layers {
+        for entry in all.entries {
+            if entry.has(GROUP) { group_count += 1 }
+            bakes = bakes || entry.has(STAMPED)
+        }
+    }
+    let report = ReportRecord {
+        layer_count: if layers { all.entries.len - group_count } else { 1 },
+        group_count,
+        worst_case_bytes: cost.worst_case,
+        // Three canvases of four samples. The multiplier is measured, not
+        // derived: at 24 MP the bake's peak footprint exceeds its no-bake
+        // twin's by 292 MB (8-bit) and 585 MB (16-bit), and with the baked
+        // record's own planes already in `worst_case` this term has to be
+        // at least 2.8 canvases for the plan to hold 1.25x that. One baked
+        // layer is stamped at a time, so the term does not grow with the
+        // number of baked layers (`core/examples/psd_bake_admission.rs`).
+        bake_scratch_bytes: if bakes {
+            (3 * 4 * of.sample_bytes).saturating_mul(of.width.to_u64()).saturating_mul(of.height.to_u64())
+        } else {
+            0
+        },
+        held_bytes: held_bytes(of, request, cost.worst_case, flat_picture),
+    }
+
+    let pixels = if layers { group_count } else { canvas }
+    let mask_pixels: u64 = 0
+    let largest = if layers { 0 } else { canvas }
+    if layers {
+        for entry in all.entries {
+            if !entry.has(GROUP) {
+                let count = entry.width.saturating_mul(entry.height)
+                pixels = pixels.saturating_add(count)
+                largest = std.num.max(largest, count)
+            }
+            if entry.has(MASK) {
+                let count = entry.mask_width.to_u64() * entry.mask_height.to_u64()
+                mask_pixels = mask_pixels.saturating_add(count)
+                largest = std.num.max(largest, count)
+            }
+        }
+    }
+    let peak = doctored.psd_layer_pixels.peak_forecast(doctored.psd_layer_pixels.PeakInputs {
+        source_bytes: cost.worst_case,
+        metadata_bytes: cost.metadata_bytes,
+        pixels,
+        mask_pixels,
+        largest,
+        encoded: cost.encoded,
+        canvas_pixels: canvas,
+        sample_bytes: of.sample_bytes,
+        planes: if of.is(CMYK) { 5 } else { 4 },
+    })
+    (report, peak)
+}
+
+/// Every term of the worst case but the flat picture is something the
+/// save also holds outside the file (the records it copies in, the
+/// resources, a PSD's encoded spot rows), and the pattern tail is held
+/// twice: its blocks and their encoding. A PSD's or PSB's spot rows are
+/// one list each (`psd_spot::SpotPlanes`) in a list that grows by
+/// doubling, so beside the rows' own bytes (in `spot_bytes`) it holds
+/// under two list headers a row; a TIFF reads its planes in place.
+fn held_bytes(of: InventoryRecord, request: Request, worst_case: u64, flat_picture: u64) -> u64 {
+    let container = doctored.psd_framing.LayeredContainer.from_code(request.container)
+    let held = if worst_case > flat_picture { worst_case - flat_picture } else { 0 }
+    if request.layers != 0 { held = held.saturating_add(of.tail_bytes) }
+    if container == .Tiff { return held }
+    let rows = spots_in_file(of, container).saturating_mul(of.height.to_u64())
+    held.saturating_add(rows.saturating_mul(2 * ROW_HEADER_BYTES))
+}
+
+// ---------------------------------------------------------- the refusals --
+
+/// "the classic PSD format stores at most 30000 pixels per side", and the
+/// route past it when there is one.
+fn side_clause(container: doctored.psd_framing.LayeredContainer) -> (str, str) {
+    let side = container.max_side()
+    let route = " Export it as a Large Document (PSB), which stores up to 300000."
+    match container {
+        .Psd => ("the classic PSD format stores at most $side pixels per side", route.clone()),
+        .Psb => ("the PSB format stores at most $side pixels per side", ""),
+        .Tiff => ("a layered TIFF stores at most $side pixels per side", route.clone()),
+    }
+}
+
+/// The first reason this mode cannot be written at all, in a fixed order so a
+/// host always sees the most fundamental one. Every sentence names the
+/// container, and a PSD or TIFF refused for a side or for size names PSB.
+fn export_refusal(all: Inventory, request: Request, worst_case: u64) -> Option<str> {
+    let of = all.record()
+    let container = doctored.psd_framing.LayeredContainer.from_code(request.container)
+    let max_side = container.max_side()
+    let (stores, route) = side_clause(container)
+    if of.width > max_side || of.height > max_side {
+        return .Some("This canvas is ${of.width} x ${of.height} pixels; $stores.$route")
+    }
+    if worst_case > request.max_file_bytes { return .Some(too_large(container, worst_case, request.max_file_bytes)) }
+    if request.layers == 0 { return .None }
+    // A CMYK document (`psd_export_cmyk`) bakes nothing: an adjustment
+    // kind with no Photoshop record, or a style Photoshop's dialog cannot
+    // hold, refuses the Layers mode by name. The report and the save read
+    // this one answer.
+    if of.is(CMYK) {
+        for entry in all.entries {
+            if entry.has(ADJUSTMENT) && !entry.has(ENCODED) {
+                return .Some("Adjustment layer “${all.text(entry.name)}” (${all.text(entry.op)}) has no Photoshop record in a CMYK file; export Flattened")
+            }
+            if entry.bake.is_some() {
+                return .Some("“${all.text(entry.name)}”'s layer style needs baking (${all.text(entry.bake)}), which the layered PSD export does not do from a CMYK document; export Flattened")
+            }
+        }
+    }
+    let side = max_side.to_u64()
+    for entry in all.entries {
+        if !entry.has(GROUP) && (entry.width > side || entry.height > side) {
+            return .Some("Layer “${all.text(entry.name)}” is ${entry.width} x ${entry.height} pixels; $stores.$route")
+        }
+        if entry.has(MASK) && (entry.mask_width > max_side || entry.mask_height > max_side) {
+            return .Some("The mask on “${all.text(entry.name)}” is ${entry.mask_width} x ${entry.mask_height} pixels; $stores.$route")
+        }
+    }
+    style_refusal(all)
+}
+
+/// The refusals of a layered mode's styles and masks.
+fn style_refusal(all: Inventory) -> Option<str> {
+    for entry in all.entries {
+        // Only a BAKED style grows a rectangle; a preserved one keeps the
+        // layer's own planes.
+        if entry.has(GROUP) || !entry.bake.is_some() { continue }
+        if entry.width.saturating_mul(entry.height) > doctored.precision_image.MAX_PIXELS {
+            return .Some(doctored.psd_export_words.oversize_refusal(all.text(entry.name), entry.width, entry.height))
+        }
+    }
+    for entry in all.entries {
+        // A styled folder's effects are WRITTEN; only a style Photoshop
+        // cannot hold would need a bake, and a group's cannot be baked
+        // without flattening its contents.
+        if !entry.has(GROUP) || !entry.bake.is_some() { continue }
+        return .Some("Group “${all.text(entry.name)}” has a layer style whose ${all.text(entry.bake)}; a group's effects cannot be rasterized without flattening its contents. Clear the style, merge the group, or export the flattened composite.")
+    }
+    for entry in all.entries {
+        if entry.has(MASK) && (entry.density != 1.0 || entry.feather != 0.0) {
+            return .Some("The mask on “${all.text(entry.name)}” has density or feather; a PSD mask stores neither. Apply those properties or export the flattened composite.")
+        }
+    }
+    .None
+}
+
+fn too_large(container: doctored.psd_framing.LayeredContainer, worst_case: u64, most: u64) -> str {
+    match container {
+        .Psd => "This document could need up to $worst_case bytes as a PSD, past the format's $most-byte limit. Export the flattened composite, or save a native .doctored copy. A Large Document (PSB) has no such limit.",
+        .Psb => "This document could need up to $worst_case bytes as a PSB, past the $most-byte limit. Export the flattened composite, or save a native .doctored copy.",
+        .Tiff => "This document could need up to $worst_case bytes as a layered TIFF, past the format's $most-byte limit. Export the flattened composite, or save a native .doctored copy. A Large Document (PSB) has no such limit.",
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_export_preflight.rs`. A trap answers 0.
+
+/// An inventory, a request and a report are slices of one. `says` is where the refusal, the losses and the observations go, each sentence by
+/// itself; `envelope` names the reopen's limit, in GiB.
+@export("drb_psd_preflight")
+pub fn export_preflight(
+    of: [InventoryRecord],
+    entries: [EntryRecord],
+    texts: [u8],
+    path_ends: [u64],
+    paths_from: u64,
+    request: [Request],
+    envelope: [u8],
+    mut report: [ReportRecord],
+    says: [u64],
+) -> i32 needs { doctored.source.Source } {
+    let all = inventory(of, entries, texts, path_ends, paths_from)
+    let asked = request[0]
+    let (made, peak) = preflight(all, asked)
+    report[0] = made
+    if export_refusal(all, asked, made.worst_case_bytes) is .Some(why) { doctored.psd_paths.say(says[0], why) }
+    let container = doctored.psd_framing.LayeredContainer.from_code(asked.container)
+    if asked.layers != 0 {
+        doctored.psd_export_words.layer_losses(all, container, says[1])
+    } else {
+        doctored.psd_export_words.flattened_losses(all, container, says[1])
+    }
+    doctored.psd_export_words.export_observations(all, container, asked.layers != 0, says[2])
+    if peak > asked.import_envelope_bytes {
+        doctored.psd_paths.say(says[1], "This file will exceed Doctored's own ${std.text.from_utf8_lossy(envelope)} GiB layered import envelope; Doctored will reopen only its flattened composite. Photoshop is not affected.")
+    }
+    1
+}
+
+/// `mode` is an inventory's flags, and `container` the file's, a flat TIFF one with the layered one.
+@export("drb_psd_spots_written")
+pub fn export_spots_written(mode: u32, sample_bytes: u64, container: u32, mut out: bool) -> i32 {
+    out = spots_written_for(mode, sample_bytes, doctored.psd_framing.LayeredContainer.from_code(container) == .Tiff)
+    1
+}
+
+@export("drb_psd_spots_capacity")
+pub fn export_spots_capacity(composite_planes: u64, mut out: u64) -> i32 {
+    out = spots_capacity(composite_planes)
+    1
+}
+
+@export("drb_psd_spot_bytes")
+pub fn export_spot_bytes(
+    written: u64,
+    name_units: u64,
+    row_bytes: u64,
+    height: u64,
+    large: bool,
+    mut out: u64,
+) -> i32 {
+    out = spot_bytes(written, name_units, row_bytes, height, large)
+    1
+}
+
+/// The PSD file key for one native blend mode, read backwards out of the ONE
+/// key table the importer uses. Pass Through is the folder-only key; a mode
+/// with no classic key falls back to Normal, which is exactly what the
+/// importer would have produced for an unrecognized key anyway.
+@export("drb_psd_blend_key")
+pub fn export_blend_key(mode: i32, mut key: [u8]) -> i32 {
+    let found = doctored.psd_layer_records.blend_key(doctored.blend.BlendMode.from_c(mode) ?? .Normal)
+    for i in 0..4 { key[i] = found[i] }
+    1
+}

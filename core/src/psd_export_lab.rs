@@ -55,54 +55,38 @@
 //! no move: a Lab document refuses a Gray range, so slot 0 is the default
 //! and slots 1 to 3 hold Lightness, a and b, as Photoshop writes them (H-B).
 //!
+//! A run's samples, its strip, the plan's sum and the limitations are Blood's (`blood/psd_export_{planes,plans,words}.blood`).
+//!
 //! The layered mode carries the comps (`lyid`/`shmd`, 1065), raster-less
 //! vector masks (`vmsk`) and the Background record as the RGB writer does
 //! (`psd_typed_exchange`, stamped before L3).
 
 use serde_json::{json, Value};
 
+use crate::blood;
 use crate::lab_document::LabDepth;
-use crate::lab_encode::{matte_white, psd_sample, tiff_samples16, tiff_samples8};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, PrecisionImage, PrecisionRun, PrecisionStorage};
 use crate::precision_style_render::StyleEnv;
-use crate::psd_export16::{exported_fills16, knockout_written16, record_styles, records, Walk};
+use crate::psd_export16::{
+    encoded_channels, exported_fills16, knockout_written16, record_styles, records, Walk,
+};
 use crate::psd_export_cmyk::Depth;
 use crate::psd_export_encode::{
-    encode_plane, image_resources, photoshop_folder_lsct, write_psd, Record,
+    appended, form, image_resources, photoshop_folder_lsct, planes_of, write_psd, Record, MATTED,
+    RECORD_ORDER,
 };
-use crate::psd_export_preflight::{PsdExportMode, PsdExportReport};
+use crate::psd_export_preflight::{
+    mode_limitation, ModeLimit, PlanRecord, PsdExportMode, PsdExportReport,
+};
 use crate::psd_framing::LayeredContainer;
 use crate::psd_layer_pixels::import_envelope_bytes;
 
 /// The colour planes of a Lab file.
 const LAB_PLANES: usize = 3;
 
-/// The first general limitation of a Lab export, in place of the RGB one.
-fn first_limitation(container: LayeredContainer) -> &'static str {
-    match container {
-        LayeredContainer::Psd => "A Lab Color document is written as a Lab Color classic PSD at its declared depth (8 or 16 bits), its L*a*b* values stored as Photoshop stores them and no profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Lab Color document is never written as RGB.",
-        LayeredContainer::Psb => "A Lab Color document is written as a Lab Color large-document PSB at its declared depth (8 or 16 bits), its L*a*b* values stored as Photoshop stores them and no profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Lab Color document is never written as RGB.",
-        LayeredContainer::Tiff => "A Lab Color document is written as a Lab Color TIFF at its declared depth (8 or 16 bits): an uncompressed flat CIELab image of the composite over Lab white with Photoshop's layer block beside it, its channels PackBits (RLE) compressed, and no profile embedded.",
-    }
-}
-
-/// The second general limitation of a Lab export, in place of the RGB one,
-/// whose adjustment records a Lab file does not carry (module doc).
-const STYLES_AND_ADJUSTMENTS: &str = "Layer styles are rasterized into their layer's pixels only when Photoshop's own dialog or a PSD mask cannot hold them, and are otherwise written as Photoshop layer effects with their colours in L*a*b* and blending options (lfx2, lfxs on a group, iOpa, blending ranges on Lightness, a and b) with the document's global light; either way they are reported per layer, and the effect setting Doctored does not model (the glows' technique) is not written. Every adjustment layer is written as a pixel layer holding the picture up to that layer, reported per layer: no Photoshop Lab adjustment record is written. No Photoshop type descriptor is written. Knockout and Blend interior effects as group are written as Photoshop's own knko and infx records whenever the style itself is written, and only when they are not at their defaults.";
-
 /// The ONE refusal sentence of a projection this export cannot read.
 const PROJECTION: &str = "a Lab Color PSD export requires an RGBA16 UNORM projection";
-
-/// One sample at the file's depth: a byte at 8 bits (already
-/// `psd_sample`'s byte), else big-endian.
-fn push_sample(depth: Depth, out: &mut Vec<u8>, sample: u16) {
-    if depth.eight {
-        out.push(sample as u8);
-    } else {
-        out.extend_from_slice(&sample.to_be_bytes());
-    }
-}
 
 /// The file's bits per sample.
 fn bits(depth: Depth) -> u16 {
@@ -111,7 +95,7 @@ fn bits(depth: Depth) -> u16 {
 
 /// An RGBA16 Lab image's alpha, L, a and b channels at `depth`, ids `-1`,
 /// `0`, `1`, `2` in that order, from ONE walk of its samples: alpha at the
-/// depth (`Depth::push`), each code through `lab_encode::psd_sample`.
+/// depth ([`Depth`]), each code through `lab_encode::psd_sample`.
 /// `None` for f32 storage.
 pub(crate) fn channels_lab(
     image: &PrecisionImage,
@@ -119,28 +103,17 @@ pub(crate) fn channels_lab(
     large: bool,
 ) -> Option<Vec<(i16, Vec<u8>)>> {
     let (width, height) = image.dimensions();
-    let count = width as usize * height as usize * depth.bytes() as usize;
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(count));
-    let bits = bits(depth);
-    for pixel in image.runs_rgba16()?.flatten() {
-        let [alpha, colour @ ..] = &mut planes;
-        depth.push(alpha, pixel[3]);
-        for (channel, plane) in colour.iter_mut().enumerate() {
-            push_sample(depth, plane, psd_sample(bits, channel, pixel[channel]));
-        }
-    }
-    Some(
-        [-1i16, 0, 1, 2]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| {
-                (
-                    id,
-                    encode_plane(&bytes, width * depth.bytes(), height, large),
-                )
-            })
-            .collect(),
-    )
+    let (count, bytes) = (width as usize * height as usize, depth.bytes());
+    let form = form(depth.eight, 0);
+    let planes = planes_of::<_, 4>(
+        count,
+        bytes as usize,
+        image.runs_rgba16()?,
+        |k, run, out| {
+            blood::psd_plane_lab(run, RECORD_ORDER[k], form, out);
+        },
+    );
+    Some(encoded_channels(planes, width * bytes, height, large))
 }
 
 /// A Lab document's THREE composite planes (L1): L, a and b matted over Lab
@@ -158,24 +131,14 @@ pub(crate) fn composite_planes_lab(
     if composite.dimensions() != (width, height) {
         return Err("PSD composite preview does not match the canvas".into());
     }
-    let bits = bits(depth);
-    let count = width as usize * height as usize * depth.bytes() as usize;
-    let mut planes: Vec<Vec<u8>> = (0..LAB_PLANES).map(|_| Vec::with_capacity(count)).collect();
-    for pixel in composite.runs_rgba16().ok_or(PROJECTION)?.flatten() {
-        for (channel, plane) in planes.iter_mut().enumerate() {
-            let code = matte_white(channel, pixel[channel], pixel[3]);
-            push_sample(depth, plane, psd_sample(bits, channel, code));
-        }
-    }
-    Ok(planes)
+    let (count, bytes) = (width as usize * height as usize, depth.bytes() as usize);
+    let runs = composite.runs_rgba16().ok_or(PROJECTION)?;
+    let form = form(depth.eight, MATTED);
+    let planes: [Vec<u8>; LAB_PLANES] = planes_of(count, bytes, runs, |k, run, out| {
+        blood::psd_plane_lab(run, k, form, out);
+    });
+    Ok(planes.into())
 }
-
-/// The pixels a Lab strip row is matted in at a time: the row's scratch (the
-/// matted chunk at 8 B a pixel, and at 16 bits its 6 B of samples) is at
-/// most 57,344 bytes whatever the canvas width, inside the plan's
-/// `BOOKKEEPING_BYTES`. A contiguous plane answers ONE run for a whole row
-/// (`PrecisionImage::row_segments`), so the chunking is over each run.
-const STRIP_CHUNK_PIXELS: usize = 4096;
 
 /// Appends row `y` of a Lab document's layered-TIFF strip (L4) to `out`: the
 /// composite matted over Lab white as three CIELab samples a pixel
@@ -183,11 +146,11 @@ const STRIP_CHUNK_PIXELS: usize = 4096;
 /// big-endian at 16 bits — a `tiff_layers_write::AppendRow` body.
 /// `tiff_layers_write::append_strip` hands it one Vec it clears and reuses,
 /// so an empty one is reserved at exactly the row's `3 · width · sample`
-/// bytes, the figure `lab_save_plan` charges, and keeps that capacity; the
-/// matting runs in chunks of [`STRIP_CHUNK_PIXELS`], so nothing else here
+/// bytes, the figure `lab_save_plan` charges, and keeps that capacity; a run is
+/// matted straight into it (`psd_export_planes.strip_lab`), so nothing else here
 /// grows with the width. `Err` with the projection sentence for a run that
 /// is not RGBA16.
-fn strip_row_lab(
+pub(crate) fn strip_row_lab(
     composite: &PrecisionImage,
     width: u32,
     depth: Depth,
@@ -197,36 +160,14 @@ fn strip_row_lab(
     if out.is_empty() {
         out.reserve_exact(width as usize * LAB_PLANES * depth.bytes() as usize);
     }
-    let mut pixels: Vec<[u16; 4]> = Vec::with_capacity(STRIP_CHUNK_PIXELS);
-    let mut samples: Vec<u16> = if depth.eight {
-        Vec::new()
-    } else {
-        Vec::with_capacity(STRIP_CHUNK_PIXELS * LAB_PLANES)
-    };
     for (_, run) in composite.row_segments(y, 0, width) {
         let PrecisionRun::Rgba16(run) = run else {
             return Err(PROJECTION.into());
         };
-        for chunk in run.chunks(STRIP_CHUNK_PIXELS) {
-            pixels.clear();
-            pixels.extend(chunk.iter().map(|p| {
-                [
-                    matte_white(0, p[0], p[3]),
-                    matte_white(1, p[1], p[3]),
-                    matte_white(2, p[2], p[3]),
-                    65535,
-                ]
-            }));
-            if depth.eight {
-                tiff_samples8(&pixels, false, out);
-            } else {
-                samples.clear();
-                tiff_samples16(&pixels, false, &mut samples);
-                for sample in &samples {
-                    out.extend_from_slice(&sample.to_be_bytes());
-                }
-            }
-        }
+        let bytes = run.len() * LAB_PLANES * depth.bytes() as usize;
+        appended(out, bytes, |out| {
+            blood::psd_strip_lab(run, depth.eight, out);
+        });
     }
     Ok(())
 }
@@ -285,18 +226,21 @@ impl PrecisionDocument {
     fn lab_save_plan(&self, report: &PsdExportReport, container: LayeredContainer) -> u64 {
         let (width, height) = self.dimensions();
         let depth = self.lab_policy().map_or(LabDepth::Sixteen, |p| p.depth());
-        let row =
-            (LAB_PLANES as u64 * u64::from(depth.bits() / 8)).saturating_mul(u64::from(width));
         let wide = if crate::wide_color_native::styles_wide16(self) {
             crate::authored_color::wide_scratch_bytes()
         } else {
             0
         };
-        if container == LayeredContainer::Tiff {
-            report.working_plan(0, wide).saturating_add(row)
-        } else {
-            report.working_plan(row.saturating_mul(u64::from(height)), wide)
-        }
+        let plan = PlanRecord {
+            wide_bytes: wide,
+            width: width.into(),
+            height: height.into(),
+            sample_bytes: u64::from(depth.bits() / 8),
+            ..report.plan()
+        };
+        let mut out = 0;
+        blood::psd_lab_plan(&[plan], container == LayeredContainer::Tiff, &mut out);
+        out
     }
 
     /// The Lab export report (`dr_precision_doc_psd_export_report`'s Lab
@@ -316,10 +260,10 @@ impl PrecisionDocument {
         out["working_memory_plan_bytes"] = json!(self.lab_save_plan(&report, container));
         out["color_mode"] = json!("lab");
         if let Some(first) = out["general_limitations"].get_mut(0) {
-            *first = json!(first_limitation(container));
+            *first = json!(mode_limitation(ModeLimit::Lab, container));
         }
         if let Some(second) = out["general_limitations"].get_mut(1) {
-            *second = json!(STYLES_AND_ADJUSTMENTS);
+            *second = json!(mode_limitation(ModeLimit::LabStyles, container));
         }
         out
     }

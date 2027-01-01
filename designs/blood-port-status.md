@@ -83,20 +83,20 @@ what goes on around a third-party call.
 ## Phase 4
 
 The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.13 have shipped.
+files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.14 have shipped.
 
 ## What Phases 4 to 7 inherit
 
 `blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
 them:
 
-- **Phase 4, what waits for the PSD writers (4.14).** The resource blocks, the name cut (`truncated_name`) and `psd_export_cmyk::Depth`
-  around the spot records, and the blend keys' second table (`PSD_BLEND_KEYS`).
 - **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
   (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
   `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
 - **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. Blood would need an exclusive create
   with a mode, a positioned read, an append, the barrier flush and a rename before they can move.
+- **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each
+  one's blocks, flags and rectangle, and the facts its preflight is told (`psd_export_preflight::Entries`).
 - **Phase 5, a style contribution's landing on the canvas** (`style_inside_layer`), one pixel at a time over the band's stored
   backdrop, and Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
 - **Phase 5, who owns a document's memory:** a trap keeps what the call owned (below).

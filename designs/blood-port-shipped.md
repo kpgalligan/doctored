@@ -231,3 +231,13 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     each byte of small ones, 800,000 spoilings, every record written. Whole files: 246 fixtures and 49,000 spoilings as the commit before,
     ids too. No difference is excused.
   - Peak memory: crafted files at the caps (40 MB of comps, 64 MB of names, 3 million paths, 40 million channel names) as Rust's or less.
+
+- 4.14, PSD writing: `psd_export_encode` (PackBits, records, resources, the files' framing), the planes and mattes of every mode and depth,
+  `psd_export_preflight` (costs, refusals, every sentence), the save plans, Gray's own form, the blend keys' second table, `truncated_name`
+  and the spot resources.
+  - Still Rust: the record walks, renders and stamps, `LayerStyle`, the report's JSON, a colour through a profile, the save.
+  - Tested: `core/tests/blood_psd_export_{encode,planes,preflight}.rs` in the new `suite_blood_8`: every short row, each limit from both
+    sides, 250,000 files, 1.3 million reports. Whole files: 1,800 generated documents in twelve modes, 246 fixtures and 5,900 spoilings
+    as the commit before. 32 drives; four fail where the all-Rust app does (PSD exchange, gradient fill, 11F's F36, Duotone).
+    No difference is excused.
+  - Peak memory: as Rust's in every mode; with one name of 90 MB, less.

@@ -1,0 +1,247 @@
+// A PSD's or a PSB's framing at 8, 16 and 32 bits: its checks, its room, its header, its section lengths and what stands between its parts,
+// ported from `write_psd` and `write_psd32` of `core/src/psd_export_encode.rs`, whose module doc has the forms. The host holds the file and
+// every part, and puts them where the `Fields` say.
+namespace doctored.psd_export_file
+
+/// The color-mode data section of a 32-bit RGB file, byte for byte what
+/// Photoshop 26.10.0 wrote into take1's `ps32.psd`: an `hdrt` block
+/// (HDR Toning settings, version 3, the "Linear" curve) and an `hdra` block
+/// (version 6). Photoshop writes these 110 bytes at 32 bits only (its 8- and
+/// 16-bit RGB files have an empty section); they describe none of the
+/// document's pixels, so Doctored writes Photoshop's own values unchanged
+/// and its reader skips them, as it skips any RGB color-mode data.
+const PHOTOSHOP_HDR_COLOR_MODE_DATA: [u8; 110] = [
+    0x68, 0x64, 0x72, 0x74, 0x00, 0x00, 0x00, 0x03, 0x3E, 0x6B, 0x85, 0x1F, 0x00, 0x00, 0x00, 0x02,
+    0x00, 0x00, 0x00, 0x07, 0x00, 0x4C, 0x00, 0x69, 0x00, 0x6E, 0x00, 0x65, 0x00, 0x61, 0x00, 0x72,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xFF, 0x01, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x00, 0x00, 0x68, 0x64, 0x72, 0x61, 0x00, 0x00, 0x00, 0x06,
+    0x00, 0x00, 0x00, 0x00, 0x41, 0xA0, 0x00, 0x00, 0x41, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x3F, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+]
+
+/// What a whole file is framed from: its header's numbers and its parts' lengths. `gray` is `write_psd32`'s.
+@repr(C)
+pub struct FileRecord {
+    width: u32
+    height: u32
+    depth: u32
+    color: u32
+    large: u32
+    gray: u32
+    /// The composite's planes, and the spot channels after them with their rows and the rows' bytes.
+    planes: u64
+    inks: u64
+    spot_rows: u64
+    spot_bytes: u64
+    /// The records, and their own bytes and their channels' data, the count before them included.
+    records: u64
+    info: u64
+    resources: u64
+    tail: u64
+}
+
+fn FileRecord.is_large(file: FileRecord) -> bool { file.large != 0 }
+
+fn check_canvas(file: FileRecord) fails { doctored.refusal.Refused } {
+    let side = doctored.psd_framing.side_limit(file.is_large())
+    if file.width == 0 || file.height == 0 || file.width > side || file.height > side {
+        fail doctored.psd_export_encode.refused("PSD canvas is empty or exceeds the $side-pixel dimension limit")
+    }
+}
+
+/// Refuses an 8- or 16-bit file whose canvas, depth or composite planes, `lens` their lengths, cannot be written. It answers whether its
+/// record count declares merged alpha: Photoshop's own gray (one plane) and Lab (three planes) files carry no
+/// merged-alpha plane, so their count is positive.
+fn checked(file: FileRecord, lens: [u64]) -> bool fails { doctored.refusal.Refused } {
+    check_canvas(file)?
+    if !(file.depth is 8 | 16) { fail doctored.psd_export_encode.refused("PSD export writes only 8- or 16-bit channels") }
+    let plane = file.width.to_u64() * file.depth.to_u64() / 8 * file.height.to_u64()
+    if std.slice.any(lens, { len => len != plane }) { fail doctored.psd_export_encode.refused("PSD composite preview does not match the canvas") }
+    !((file.color == 1 && lens.len() == 1) || (file.color == 9 && lens.len() == 3))
+}
+
+fn check_spots(file: FileRecord) fails { doctored.refusal.Refused } {
+    let most = doctored.psd_framing.MAX_PSD_CHANNELS
+    let capacity = if file.planes > most { 0 } else { most - file.planes }
+    if file.inks > capacity || file.spot_rows != file.inks * file.height.to_u64() {
+        fail doctored.psd_export_encode.refused("PSD spot channels do not fit the file")
+    }
+}
+
+/// The bytes of a section length.
+fn field(large: bool) -> u64 { if large { 8 } else { 4 } }
+
+/// The layer information's length, the information, no global layer mask
+/// and the document-level tail blocks (the `Patt` pattern table).
+fn section_len(file: FileRecord) -> u64 { field(file.is_large()) + doctored.psd_export_encode.padded(file.info) + 4 + file.tail }
+
+/// The room an 8- or 16-bit file is made with: its exact prefix, the
+/// composite's RLE worst case and the spot rows as encoded, each behind its count.
+fn capacity(file: FileRecord) -> u64 {
+    let large = file.is_large()
+    let prefix = 26 + 4 + 4 + file.resources + field(large) + section_len(file)
+    let row_bytes = file.width.to_u64() * file.depth.to_u64() / 8
+    let composite = doctored.psd_export_encode.plane_worst_case(row_bytes, file.height.to_u64(), large).saturating_mul(file.planes)
+    let spots = file.spot_bytes + file.spot_rows * doctored.psd_export_encode.count_width(large)
+    prefix.saturating_add(composite).saturating_add(spots)
+}
+
+fn header(file: FileRecord, channels: u64, depth: u32, color: u32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(b"8BPS")
+    out.push_u16_be(if file.is_large() { 2 } else { 1 })
+    for _ in 0..6 { out.push(0) }
+    out.push_u16_be(doctored.psd_export_encode.low16(channels))
+    out.push_u32_be(file.height)
+    out.push_u32_be(file.width)
+    out.push_u16_be(doctored.psd_export_encode.low16(depth.to_u64()))
+    out.push_u16_be(doctored.psd_export_encode.low16(color.to_u64()))
+    out
+}
+
+/// The head of an 8- or 16-bit file, up to the layer information. The host's own buffer is its image resources.
+fn opening(file: FileRecord) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let large = file.is_large()
+    let fields = doctored.native_stream.Fields.new()
+    let out = header(file, file.planes + file.inks, file.depth, file.color)
+    // No colour-mode data: neither RGB, CMYK, Grayscale nor Lab mode has any.
+    out.push_u32_be(0)
+    doctored.psd_export_encode.check_len(file.resources, "image resources", false)?
+    out.push_u32_be(doctored.psd_export_encode.low32(file.resources))
+    fields.raw(out)
+    fields.own()
+    out.clear()
+    doctored.psd_export_encode.push_section_len(mut out, section_len(file), "layer and mask information", large)?
+    doctored.psd_export_encode.push_section_len(mut out, doctored.psd_export_encode.padded(file.info), "layer information", large)?
+    fields.raw(out)
+    fields
+}
+
+/// What a 32-bit file's `Lr32` block takes: its `tail`'s place after the information, which is zero-padded to a multiple of four, and the
+/// file's whole length.
+@derive(Copy)
+struct Form32 {
+    padding: u64
+    total: u64
+    section: u64
+}
+
+fn form32(file: FileRecord) -> Form32 {
+    let large = file.is_large()
+    let info = doctored.psd_export_encode.padded(file.info)
+    let block_pad = (4 - info % 4) % 4
+    // The `Mt32` block's 8-byte signature and key and its zero length.
+    let merged_block = if file.gray != 0 { 0 } else { 8 + field(large) }
+    let section = field(large) + 4 + merged_block + 8 + field(large) + info + block_pad + file.tail
+    let composite = 2 + 4 * file.planes * file.width.to_u64() * file.height.to_u64()
+    let mode_data = PHOTOSHOP_HDR_COLOR_MODE_DATA.len()
+    let total = 26 + 4 + mode_data + 4 + file.resources + field(large) + section + composite
+    Form32 { padding: info - file.info + block_pad, total, section }
+}
+
+/// The head of a 32-bit file, up to the first record. The host's own buffer is its image resources.
+fn opening32(file: FileRecord, form: Form32) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let large = file.is_large()
+    check_fits(form.total, large)?
+    let fields = doctored.native_stream.Fields.new()
+    let out = header(file, file.planes, 32, if file.gray != 0 { 1 } else { 3 })
+    out.push_u32_be(PHOTOSHOP_HDR_COLOR_MODE_DATA.len().to_u32())
+    out.push_bytes(PHOTOSHOP_HDR_COLOR_MODE_DATA)
+    doctored.psd_export_encode.check_len(file.resources, "image resources", false)?
+    out.push_u32_be(doctored.psd_export_encode.low32(file.resources))
+    fields.raw(out)
+    fields.own()
+    out.clear()
+    doctored.psd_export_encode.push_section_len(mut out, form.section, "layer and mask information", large)?
+    doctored.psd_export_encode.push_section_len(mut out, 0, "layer information", large)?
+    out.push_u32_be(0)
+    if file.gray == 0 {
+        out.push_bytes(b"8BIMMt32")
+        doctored.psd_export_encode.push_section_len(mut out, 0, "Mt32 block", large)?
+    }
+    out.push_bytes(b"8BIMLr32")
+    doctored.psd_export_encode.push_section_len(mut out, doctored.psd_export_encode.padded(file.info), "Lr32 block", large)?
+    out.push_u16_be(doctored.psd_export_encode.low16(file.records))
+    fields.raw(out)
+    fields
+}
+
+fn check_fits(len: u64, large: bool) fails { doctored.refusal.Refused } {
+    let kind: doctored.psd_framing.LayeredContainer = if large { .Psb } else { .Psd }
+    if len > kind.max_file_bytes() { fail doctored.psd_export_encode.refused("PSD export exceeds the classic format's 2 GiB file limit") }
+}
+
+/// What follows the records: `zeros` (their padding, or an absent global layer mask's length), the tail blocks, which are the host's own
+/// buffer, and the composite's compression word.
+fn closing(zeros: u64, compression: u16) -> doctored.native_stream.Fields {
+    let fields = doctored.native_stream.Fields.new()
+    let out: Vec<u8> = Vec.filled(zeros, 0)
+    fields.raw(out)
+    fields.own()
+    out.clear()
+    out.push_u16_be(compression)
+    fields.raw(out)
+    fields
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_export_encode.rs`. A `FileRecord` is a slice of one; `fields` takes a record's. 3 is a refusal; a trap answers 0.
+
+@export("drb_psd_file_checked")
+pub fn export_file_checked(file: [FileRecord], lens: [u64], mut merged_alpha: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        merged_alpha = checked(file[0], lens)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_psd_canvas_checked")
+pub fn export_canvas_checked(file: [FileRecord], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_canvas(file[0]), refusal)
+}
+
+@export("drb_psd_spots_checked")
+pub fn export_spots_checked(file: [FileRecord], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_spots(file[0]), refusal)
+}
+
+@export("drb_psd_file_capacity")
+pub fn export_file_capacity(file: [FileRecord], mut out: u64) -> i32 {
+    out = capacity(file[0])
+    1
+}
+
+@export("drb_psd_file_opening")
+pub fn export_file_opening(file: [FileRecord], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.psd_export_encode.laid(try opening(file[0]), fields, refusal)
+}
+
+/// The file's length and the zeros after its records go out first.
+@export("drb_psd_file_opening32")
+pub fn export_file_opening32(
+    file: [FileRecord],
+    mut total: u64,
+    mut padding: u64,
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let form = form32(file[0])
+    total = form.total
+    padding = form.padding
+    doctored.psd_export_encode.laid(try opening32(file[0], form), fields, refusal)
+}
+
+@export("drb_psd_file_closing")
+pub fn export_file_closing(zeros: u64, compression: u16, fields: u64) -> i32 needs { doctored.source.Source } {
+    closing(zeros, compression).handed(fields)
+}
+
+@export("drb_psd_file_fits")
+pub fn export_file_fits(len: u64, large: bool, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_fits(len, large), refusal)
+}

@@ -75,7 +75,7 @@ impl SpotRecords {
 /// A file's spot channels as `write_psd` writes them: each (name, D50 Lab,
 /// Solidity) in channel order, and their PackBits rows, plane-major.
 #[derive(Default)]
-pub(crate) struct SpotPlanes {
+pub struct SpotPlanes {
     pub inks: Vec<(String, [f64; 3], u8)>,
     pub rows: Vec<Vec<u8>>,
 }
