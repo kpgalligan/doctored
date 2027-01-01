@@ -1,0 +1,139 @@
+// `psd_adjustment`'s private half for a CMYK document's `levl`, `curv` and
+// (the styles batch) `phfl` bodies (#1), both directions; reached only through
+// `psd_adjustment.decode_cmyk` and `encode_cmyk`, which own the kinds table,
+// the decline reasons and the `levl` arms (the RGB ones over `INKS`).
+//
+// The layouts are the RGB rows of `psd_adjustment`'s module table; only the
+// channel slots differ. Measured against Photoshop 26.10.0's own CMYK file
+// (`doctored-fixtures/photoshop/cmyk-psd-547/take1/adjust/adjust16.psd`):
+//
+// * `levl` records 0–4 are the composite and C, M, Y, K, each in the stored
+//   `L = 1 − ink` domain Levels already runs in (`cmyk_adjust`), so a record
+//   is a stage through `levels_stage` and `levels_record` exactly as the RGB
+//   body's — and exactly as a CMYK `.alv` preset (`cmyk_preset_file`).
+// * `curv` bits 0–4 are the composite and C, M, Y, K, its points stored in
+//   that `L` domain; the ink points `cmyk_adjust` takes are their point
+//   reflection `(255 − in, 255 − out)`, the `.acv` preset's rule. A two-point
+//   identity curve is no key (as in the preset), and the encoder writes the
+//   composite bit always (an identity curve when `cmyk` is absent), as the
+//   RGB encoder does. A drawn (mapped) curve declines: a CMYK document has
+//   no mapped curves.
+// * `phfl` is the RGB layout; its colour is the CMYK params' `ink`. Version
+//   2 space 2 (CMYK) components are `65535·(1 − ink)` (Adobe's colour
+//   structure: 0 is 100 % ink), read exactly (quantized to four decimals);
+//   space 0 (RGB, `c / 257`) and 7 (Lab hundredths, the space Photoshop
+//   26.10.0 writes even for a `CMYC` colour — take1's `adjust9.psd`) go to
+//   an sRGB byte triple and then through the import's `to_ink` (the file's
+//   CMYK profile, relative colorimetric with BPC). The encoder writes
+//   version 2, space 2; with no `ink` the kernel's default colour's ink.
+namespace doctored.psd_adjustment_cmyk
+
+/// The four ink keys, in record (and bit) order after the composite.
+pub const INKS: [str; 4] = ["c", "m", "y", "k"]
+const CURVES: [str; 5] = ["cmyk", "c", "m", "y", "k"]
+
+/// A mapped `curv` body's decline reason (it reads after "whose").
+const MAPPED: str = "curve is drawn (mapped), which has no CMYK form in Doctored"
+
+/// A CMYK `curv` body's params (the head of this file).
+pub fn decode_curves(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let is_map = doctored.psd_adjustment.read_u8(body, mut at)?
+    let version = doctored.psd_adjustment.read_u16(body, mut at)?
+    let bits = doctored.psd_adjustment.read_u32(body, mut at)?
+    if is_map == 1 { fail doctored.psd_adjustment.declined(MAPPED) }
+    if is_map > 1 { fail doctored.psd_adjustment.declined("map flag is not 0 or 1") }
+    if version != 1 && version != 4 { fail doctored.psd_adjustment.declined("version is not 1 or 4") }
+    if bits > 0x1F { fail doctored.psd_adjustment.declined("channel bits beyond black are set") }
+    let params = doctored.json_value.Params.new()
+    for bit in 0..5 {
+        if bits & (1 << bit.to_u32()) == 0 { continue }
+        let stored = doctored.psd_adjustment.read_points(body, mut at)?
+        if stored.len() == 2 && stored[0] == [0, 0] && stored[1] == [255, 255] { continue }
+        let ink: Vec<doctored.json_value.Json> = []
+        for point in reflected(stored) { ink.push(doctored.psd_adjustment.point_of(point)) }
+        params.put(CURVES[bit], .List(ink))
+    }
+    params
+}
+
+/// The point reflection between the `L` domain and the ink axes, ascending again.
+fn reflected(points: [[u16; 2]]) -> Vec<[u16; 2]> {
+    let out: Vec<[u16; 2]> = Vec.with_capacity(points.len())
+    for i in 0..points.len() {
+        let point = points[points.len() - 1 - i]
+        out.push([255 - point[0], 255 - point[1]])
+    }
+    out
+}
+
+/// One ink curve stored back in the `L` domain, ascending: the inverse of
+/// `decode_curves`' reflection; the identity when the key is absent.
+fn stored_points(params: doctored.json_value.Params, key: str) -> Option<Vec<[u16; 2]>> {
+    .Some(reflected(doctored.psd_adjustment.curve_points(params, key)?))
+}
+
+/// The CMYK point-form `curv` body (the head of this file), unpadded: is_map 0,
+/// version 1, the composite bit always, then each present ink.
+pub fn encode_curves(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    doctored.psd_adjustment.curve_body(params, CURVES, { given, key => stored_points(given, key) })
+}
+
+/// The CMYK kernel's colour with no `ink`: the RGB default `#ec8a00` read as
+/// `L` (`cmyk_adjust_rgb::InkRgb`), i.e. `1 − code / 255`, K paper.
+const DEFAULT_FILTER_INK: [f64; 4] = [1.0 - 236.0 / 255.0, 1.0 - 138.0 / 255.0, 1.0, 0.0]
+
+/// A component of Adobe's CMYK colour as an ink, quantized.
+pub fn ink_of(component: u16) -> f64 { doctored.style_json.q4(1.0 - component.to_f64() / 65535.0) }
+
+/// An ink as that component.
+pub fn component_of(ink: f64) -> u16 { ((1.0 - std.f64.clamp(ink, 0.0, 1.0)) * 65535.0).round().to_u16() }
+
+/// A `phfl` body as CMYK `photo_filter` params (the head of this file). A colour that is not in ink yet is the host's to convert,
+/// which may refuse it.
+pub fn decode_photo_filter(body: [u8], rows: [[f64; 3]]) -> doctored.json_value.Params
+    needs { doctored.libm.Libm } fails { doctored.refusal.Refused }
+{
+    let at: u64 = 0
+    let filter = doctored.psd_adjustment.read_filter(body, mut at)?
+    let ink: doctored.json_value.Json = if filter.space == 2 {
+        let inks: Vec<doctored.json_value.Json> = []
+        for c in filter.components { inks.push(.Number(ink_of(c))) }
+        .List(inks)
+    } else if filter.space == 0 {
+        .Authored(doctored.psd_adjustment.filter_bytes(filter.components))
+    } else if filter.space == 7 {
+        .Authored(doctored.psd_adjustment.filter_lab(filter.components, rows)?)
+    } else {
+        fail doctored.psd_adjustment.declined("colour space is not RGB, CMYK or Lab")
+    }
+    let params = doctored.json_value.Params.new()
+    params.put("ink", ink)
+    params.put("density", .Number(filter.density.to_f64() / 100.0))
+    params.put("preserve_luminosity", .Flag(filter.preserve))
+    params
+}
+
+/// The four inks of a list of four numbers.
+pub fn inks_of(list: [doctored.json_value.Json]) -> Option<[f64; 4]> {
+    if list.len() != 4 { return .None }
+    .Some([list[0].as_f64()?, list[1].as_f64()?, list[2].as_f64()?, list[3].as_f64()?])
+}
+
+/// CMYK `photo_filter` params as a version-2, space-2 `phfl` body (the head of this
+/// file), 20 bytes; `None` when a param is the wrong JSON type.
+pub fn encode_photo_filter(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let ink = DEFAULT_FILTER_INK
+    if params.holds("ink") {
+        let .Some(list) = params.list("ink") else { return .None }
+        ink = inks_of(list)?
+    }
+    let density = params.number("density", 0.25)?
+    let preserve = params.flag("preserve_luminosity", true)?
+    let out: Vec<u8> = Vec.with_capacity(20)
+    out.push_u16_be(2)
+    out.push_u16_be(2)
+    for v in ink { out.push_u16_be(component_of(v)) }
+    doctored.psd_adjustment.push_filter_tail(mut out, density, preserve)
+    .Some(out)
+}

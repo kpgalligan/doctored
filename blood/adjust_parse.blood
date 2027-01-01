@@ -1,0 +1,48 @@
+// The readers of an op's `params` that the PSD's Channel Mixer and Gradient Map records share with its parser, ported from
+// `core/src/adjust_parse.rs`, whose module doc has their one contract: a missing key takes its default, and one of the wrong type or
+// outside its range makes the whole malformed. That module stays for the parsers, which are Rust's.
+namespace doctored.adjust_parse
+
+/// The JSON number under `key` inside `range`, or `default` when the key is
+/// absent. `None` for a present non-number or a value outside `range`.
+fn num_in_f64(params: doctored.json_value.Params, key: str, range: [f64; 2], default: f64) -> Option<f64> {
+    let value = params.number(key, default)?
+    if range[0] <= value && value <= range[1] { .Some(value) } else { .None }
+}
+
+/// The named floats of an OPTIONAL nested object, kept in f64. An absent
+/// object takes `defaults` whole; a present one is read key by key, so a
+/// missing key inside it still takes its default and a wrong type or an
+/// out-of-range value still makes the whole meta malformed.
+pub fn nested_f64(
+    params: doctored.json_value.Params,
+    key: str,
+    keys: [str],
+    range: [f64; 2],
+    defaults: [f64],
+) -> Option<Vec<f64>> {
+    let .Some(i) = params.find(key) else { return .Some(defaults.to_vec()) }
+    let .Some(sub) = params.items[i].value.as_object() else { return .None }
+    let out: Vec<f64> = []
+    for k in 0..keys.len() { out.push(num_in_f64(sub, keys[k], range, defaults[k])?) }
+    .Some(out)
+}
+
+/// `nested_f64`, each value narrowed.
+pub fn nested(
+    params: doctored.json_value.Params,
+    key: str,
+    keys: [str],
+    range: [f64; 2],
+    defaults: [f64],
+) -> Option<Vec<f32>> {
+    // Every caller's range is bounded, so the narrowing of an in-range
+    // value is always finite; the check is the Rust's, kept.
+    let wide = nested_f64(params, key, keys, range, defaults)?
+    let narrowed: Vec<f32> = []
+    for v in wide {
+        if !v.to_f32().is_finite() { return .None }
+        narrowed.push(v.to_f32())
+    }
+    .Some(narrowed)
+}

@@ -49,13 +49,6 @@ pub(crate) fn decode_cmyk(bytes: &[u8], extension: &str) -> Result<Value, String
     }
 }
 
-fn stage_object(record: [u16; 5]) -> Map<String, Value> {
-    levels_stage(record)
-        .into_iter()
-        .map(|(key, value)| (key.to_string(), value))
-        .collect()
-}
-
 fn levels(bytes: &[u8]) -> Result<Value, String> {
     let truncated = "levels preset is truncated";
     let word = |at: usize| u16_at(bytes, at).map_err(|_| truncated.to_string());
@@ -81,10 +74,10 @@ fn levels(bytes: &[u8]) -> Result<Value, String> {
             );
         }
     }
-    let mut params = stage_object(records[0]);
+    let mut params = levels_stage(records[0]);
     for (name, record) in INKS.iter().zip(&records[1..]) {
         if *record != LEVELS_IDENTITY {
-            params.insert((*name).to_string(), Value::Object(stage_object(*record)));
+            params.insert((*name).to_string(), Value::Object(levels_stage(*record)));
         }
     }
     Ok(json!({"op":"levels","params":params}))

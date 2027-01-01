@@ -17,7 +17,7 @@
 //! confirm take's verdicts SMOOTH SHIP with the bracket bound and MIDPOINT
 //! SHIP), so every row whose method is Classic (sent or not) is rebuilt as
 //! `method: "classic"` with the row's Smoothness and its midpoints SHIFTED
-//! as `psd_adjustment_grdm` reads them: our stop `i`'s midpoint is
+//! as `psd_adjustment_grdm.blood` reads them: our stop `i`'s midpoint is
 //! Photoshop stop `i + 1`'s `Mdpn`. Phase 2 ships `method:
 //! "perceptual"` (the confirm take's METHOD Perceptual SHIP, PERC-OK), so a
 //! `Perc` row is rebuilt the same way as `method: "perceptual"`. A row of a

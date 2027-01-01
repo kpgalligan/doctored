@@ -39,8 +39,8 @@
 //! `psd_layer_effects`/`psd_layer_effects_fx` — own the meaning of every class and key.
 //!
 //! The reader and the writer are `blood/psd_descriptor.blood`, whose tree of the same shape is what ported code reads. The one here
-//! is for the Rust that is not ported yet, the adjustments (`psd_adjustment`, `_extra`), the layer comps (`psd_comps`, `psd_comp_records`)
-//! and a shape's `vstk` (`psd_group_records`): a tree crosses either way flat, as [`Told`].
+//! is for the Rust that is not ported yet, the layer comps (`psd_comps`, `psd_comp_records`) and a shape's `vstk`
+//! (`psd_group_records`): a tree crosses either way flat, as [`Told`].
 
 use crate::blood;
 use crate::blood_host::{refusable, Lists};

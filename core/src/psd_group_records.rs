@@ -134,7 +134,7 @@ struct Record<'a> {
     /// The FIRST adjustment/fill block's key and body, verbatim.
     adjustment_block: Option<([u8; 4], &'a [u8])>,
     /// The FIRST `CgEd` body, verbatim: the descriptor Photoshop writes beside
-    /// a `brit` record (`psd_adjustment_extra`).
+    /// a `brit` record (`psd_adjustment_extra.blood`).
     companion_block: Option<&'a [u8]>,
     adjustment: AdjustmentBody,
     /// The decoded `PtFl` or `SoCo` of a divider-0 record (RGB or CMYK) whose first

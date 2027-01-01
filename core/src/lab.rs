@@ -32,6 +32,8 @@
 //!
 //! L*a*b*'s own arithmetic is Blood's (`blood/lab.blood`).
 
+use std::sync::OnceLock;
+
 use crate::blood;
 use crate::doc::DrDocument;
 
@@ -57,9 +59,11 @@ pub(crate) fn srgb_to_lab(rgb: [f32; 3]) -> Option<[f32; 3]> {
     Some(xyz_to_lab(model.to_pcs_xyz(rgb.map(|v| v.clamp(0.0, 1.0)))))
 }
 
-/// The built-in sRGB model's PCS→linear rows, by which [`lab_to_srgb`] leaves Lab; `None` as there.
+/// The built-in sRGB model's PCS→linear rows, by which [`lab_to_srgb`] leaves Lab; `None` as there. Kept, as the model makes its
+/// curves' inverses each time it is built.
 pub(crate) fn srgb_rows() -> Option<[[f64; 3]; 3]> {
-    Some(*crate::icc::IccProfile::srgb().model()?.pcs_rows())
+    static ROWS: OnceLock<Option<[[f64; 3]; 3]>> = OnceLock::new();
+    *ROWS.get_or_init(|| Some(*crate::icc::IccProfile::srgb().model()?.pcs_rows()))
 }
 
 /// [`xyz_to_lab`]'s way back, to an sRGB colour: Lab against the same D50 PCS white to XYZ, then
@@ -76,7 +80,7 @@ pub(crate) fn srgb_rows() -> Option<[[f64; 3]; 3]> {
 /// typed into the picker or stored in a `phfl` is a colour, not a pixel,
 /// and every authored colour this crate stores is sRGB (`style_composite`
 /// converts one into a document's space downstream, which is exactly what
-/// `psd_adjustment`'s `to_document` does with [`lab_to_srgb8`]'s result).
+/// `psd_adjustment`'s `to_document` does with `lab.lab_to_srgb8`'s result).
 /// The encode is the analytic sRGB OETF rather than the profile's sampled
 /// TRC because there is no curve inverter in this crate and adding one is a
 /// documented regression.
@@ -84,12 +88,6 @@ pub(crate) fn lab_to_srgb(lab: [f32; 3]) -> Option<([f32; 3], bool)> {
     let (mut out, mut in_gamut) = ([0.0; 3], false);
     let answer = blood::lab_to_srgb(&lab, &srgb_rows()?, &mut out, &mut in_gamut);
     (answer == blood::DONE).then_some((out, in_gamut))
-}
-
-/// The one place a Photoshop Lab colour becomes an sRGB byte triple:
-/// [`lab_to_srgb`], rounded and clamped. `None` exactly when it is.
-pub(crate) fn lab_to_srgb8(lab: [f32; 3]) -> Option<[u8; 3]> {
-    lab_to_srgb(lab).map(|(c, _)| c.map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8))
 }
 
 impl DrDocument {

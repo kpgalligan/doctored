@@ -1,0 +1,49 @@
+// The ONE colour spelling of `core/src/style_names.rs`, both ways; its name tables are there.
+namespace doctored.style_names
+
+fn nibble(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+fn byte(hex: [u8], i: u64) -> Option<u8> { .Some((nibble(hex[i])? << 4) | nibble(hex[i + 1])?) }
+
+/// Parses `#rrggbb` or `#rrggbbaa` (case-insensitive; alpha ignored);
+/// `None` for anything else. Works on the BYTES, one hex digit at a time, as a multi-byte
+/// character may straddle any two of them, and a sign is no digit: no colour
+/// syntax allows one, and a non-hex byte anywhere is simply not a colour.
+pub fn parse_color(text: [u8]) -> Option<[u8; 3]> {
+    if text.len() != 7 && text.len() != 9 || text[0] != '#' { return .None }
+    let hex = text[1..]
+    .Some([byte(hex, 0)?, byte(hex, 2)?, byte(hex, 4)?])
+}
+
+const DIGITS: [u8; 16] = b"0123456789abcdef"
+
+/// Lowercase `#rrggbb`.
+pub fn color_hex(color: [u8; 3]) -> str {
+    let out: Vec<u8> = ['#']
+    for c in color {
+        out.push(DIGITS[(c >> 4).to_u64()])
+        out.push(DIGITS[(c & 15).to_u64()])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// For `core/src/style_names.rs`: 3 is no colour. A trap answers 0.
+@export("drb_parse_color")
+pub fn export_parse_color(text: [u8], mut out: [u8]) -> i32 {
+    let .Some(color) = parse_color(text) else { return 3 }
+    for c in 0..3 { out[c] = color[c] }
+    1
+}
+
+/// The seven bytes of the spelling.
+@export("drb_color_hex")
+pub fn export_color_hex(color: [u8], mut out: [u8]) -> i32 {
+    let text = std.bytes.of_str(color_hex([color[0], color[1], color[2]]))
+    for i in 0..7 { out[i] = text[i] }
+    1
+}

@@ -1,0 +1,770 @@
+// The ONE codec for Photoshop's binary- and descriptor-body adjustment records, ported from `core/src/psd_adjustment.rs`, whose module
+// doc has each record's layout and its mapping onto the params of an op, and what was measured. It is one with its private halves:
+// `psd_adjustment_mixr` for `mixr`, `psd_adjustment_extra` for `brit` with its `CgEd` and for `selc`, `psd_adjustment_cmyk` for a CMYK
+// document's `levl`, `curv` and `phfl`, and `psd_adjustment_grdm` for its `grdm`.
+//
+// A record's body becomes the op's params, an object of `json_value`, and params become a body. Rust has the kinds' names, the meta's
+// text, and the parser that has the last word on a value's range.
+namespace doctored.psd_adjustment
+
+pub const HUE_WHEEL: [str; 6] = ["reds", "yellows", "greens", "cyans", "blues", "magentas"]
+const TONES: [str; 3] = ["shadows", "midtones", "highlights"]
+const TONE_KEYS: [str; 3] = ["cyan_red", "magenta_green", "yellow_blue"]
+const CURVE_CHANNELS: [str; 4] = ["rgb", "r", "g", "b"]
+/// The same of a drawn curve (`adjust_curves`).
+const MAP_KEYS: [str; 4] = ["rgb_map", "r_map", "g_map", "b_map"]
+const LEVELS_CHANNELS: [str; 3] = ["r", "g", "b"]
+const BW_KEYS: [[u8; 4]; 6] = [b"Rd  ", b"Yllw", b"Grn ", b"Cyn ", b"Bl  ", b"Mgnt"]
+const BW_DEFAULTS: [f64; 6] = [0.4, 0.6, 0.4, 0.6, 0.2, 0.8]
+const RGB_KEYS: [[u8; 4]; 3] = [b"Rd  ", b"Grn ", b"Bl  "]
+const TINT: str = "tint colour is not an RGB descriptor"
+const SHORT: str = "body is shorter than its layout"
+/// The decline reason of a kind a CMYK document has no adjustment layer of.
+const CMYK_KIND: str = "kind has no CMYK adjustment layer in Doctored"
+
+/// A decline reason; it reads after "whose" in the import report.
+pub fn declined(reason: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: reason.clone() } }
+
+/// What a body shorter than its layout is declined with.
+pub fn short() -> doctored.refusal.Refused { declined(SHORT) }
+
+// -------------------------------------------------------------- decoding --
+
+/// Advances `at`, which is inside `body`, by `count` bytes, which `body` must hold, and answers where they start. A count is at most
+/// twice a u32, so the sum does not wrap.
+pub fn take(body: [u8], mut at: u64, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = at
+    if start + count > body.len() { fail short() }
+    at = start + count
+    start
+}
+
+pub fn read_u8(body: [u8], mut at: u64) -> u8 fails { doctored.refusal.Refused } { body[take(body, mut at, 1)?] }
+
+pub fn read_u16(body: [u8], mut at: u64) -> u16 fails { doctored.refusal.Refused } {
+    let start = take(body, mut at, 2)?
+    doctored.tiff_directory.u16_of(true, body[start..start + 2])
+}
+
+pub fn read_i16(body: [u8], mut at: u64) -> i16 fails { doctored.refusal.Refused } { read_u16(body, mut at)?.to_i16() }
+
+pub fn read_u32(body: [u8], mut at: u64) -> u32 fails { doctored.refusal.Refused } {
+    let start = take(body, mut at, 4)?
+    doctored.tiff_directory.u32_of(true, body[start..start + 4])
+}
+
+fn read_f32(body: [u8], mut at: u64) -> f32 fails { doctored.refusal.Refused } {
+    std.f32.from_bits(read_u32(body, mut at)?)
+}
+
+/// An identity `levl` record: `(in_floor, in_ceil, out_floor, out_ceil,
+/// gamma×100)`.
+pub const LEVELS_IDENTITY: [u16; 5] = [0, 255, 0, 255, 100]
+
+/// One `levl` record as a stage's canonical keys: the input points and gamma
+/// always, the output pair only when it is not the full range.
+pub fn levels_stage(record: [u16; 5]) -> doctored.json_value.Params {
+    let pairs = doctored.json_value.Params.new()
+    pairs.put("black", .Number(record[0].to_f64() / 255.0))
+    pairs.put("white", .Number(record[1].to_f64() / 255.0))
+    pairs.put("gamma", .Number(record[4].to_f64() / 100.0))
+    if record[2] != 0 || record[3] != 255 {
+        pairs.put("output_black", .Number(record[2].to_f64() / 255.0))
+        pairs.put("output_white", .Number(record[3].to_f64() / 255.0))
+    }
+    pairs
+}
+
+/// A `levl` body's params: its first record the composite, and of those after it one for each of `channels`, kept when it is not the
+/// identity. The layout's 29 records must all be there.
+pub fn decode_levels(body: [u8], channels: [str]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let version = read_u16(body, mut at)?
+    let records: Vec<[u16; 5]> = []
+    for _ in 0..29 {
+        let record: [u16; 5] = [0, 0, 0, 0, 0]
+        for f in 0..5 { record[f] = read_u16(body, mut at)? }
+        records.push(record)
+    }
+    if version != 2 { fail declined("version is not 2") }
+    for record in records[0..channels.len() + 1] {
+        if record[1] <= record[0] { fail declined("input ceiling does not exceed its floor") }
+        if record[4] < 10 || record[4] > 999 { fail declined("gamma is outside 0.10…9.99") }
+    }
+    let pairs = levels_stage(records[0])
+    for i in 0..channels.len() {
+        let record = records[i + 1]
+        if record != LEVELS_IDENTITY { pairs.put(channels[i], .Object(levels_stage(record))) }
+    }
+    pairs
+}
+
+/// `((y - x) mod 360 + 360) mod 360`: the ascending arc from x to y.
+fn arc(x: i32, y: i32) -> i32 { ((y - x) % 360 + 360) % 360 }
+
+/// The long under `key` scaled by 1/100, put as `name`, when present.
+fn put_hundredths(
+    mut out: doctored.json_value.Params,
+    name: str,
+    descriptor: doctored.psd_descriptor.Descriptor,
+    key: [u8],
+) fails { doctored.refusal.Refused } {
+    if descriptor.long(key)? is .Some(value) { out.put(name, .Number(value.to_f64() / 100.0)) }
+}
+
+/// The `vibA` descriptor's params.
+fn vibrance_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let descriptor = doctored.psd_descriptor.read(body)?
+    let out = doctored.json_value.Params.new()
+    put_hundredths(mut out, "vibrance", descriptor, b"vibrance")?
+    put_hundredths(mut out, "saturation", descriptor, b"Strt")?
+    out
+}
+
+/// A `tintColor` as its nearest bytes; `None` when it is not an `RGBC` of three finite doubles. Not `psd_layer_effects_fx.rgbc_of`, the
+/// styles' reader, which also takes `redFloat` and its like: a tint that has only those declines.
+fn tint_color(color: doctored.psd_descriptor.Descriptor) -> Option<[u8; 3]> {
+    if !color.class.is(b"RGBC") { return .None }
+    let rgb: [u8; 3] = [0, 0, 0]
+    for c in 0..3 {
+        let value = color.plain_double(RGB_KEYS[c])?
+        if !value.is_finite() { return .None }
+        rgb[c] = std.f64.clamp(value.round(), 0.0, 255.0).to_u8()
+    }
+    .Some(rgb)
+}
+
+/// The `blwh` descriptor's params.
+fn black_and_white_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let descriptor = doctored.psd_descriptor.read(body)?
+    let out = doctored.json_value.Params.new()
+    for i in 0..6 { put_hundredths(mut out, HUE_WHEEL[i], descriptor, BW_KEYS[i])? }
+    if descriptor.bool(b"useTint")? is .Some(tint) { out.put("tint", .Flag(tint)) }
+    if descriptor.find(b"tintColor") is .Some(i) {
+        let .Some(color) = descriptor.items[i].item.as_object() else { fail declined(TINT) }
+        let .Some(rgb) = tint_color(color) else { fail declined(TINT) }
+        out.put("tint_color", .Text(doctored.style_names.color_hex(rgb)))
+    }
+    out
+}
+
+fn color_balance_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let tones = doctored.json_value.Params.new()
+    for tone in TONES {
+        let object = doctored.json_value.Params.new()
+        for component in TONE_KEYS { object.put(component, .Number(read_i16(body, mut at)?.to_f64() / 100.0)) }
+        tones.put(tone, .Object(object))
+    }
+    let preserve = read_u8(body, mut at)? != 0
+    let _ = take(body, mut at, 1)?
+    tones.put("preserve_luminosity", .Flag(preserve))
+    tones
+}
+
+fn curves_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let is_map = read_u8(body, mut at)?
+    let version = read_u16(body, mut at)?
+    let bits = read_u32(body, mut at)?
+    if is_map > 1 { fail declined("map flag is not 0 or 1") }
+    if version != 1 && version != 4 { fail declined("version is not 1 or 4") }
+    if bits & ~0xF != 0 { fail declined("channel bits beyond blue are set") }
+    let channels = doctored.json_value.Params.new()
+    if is_map == 1 {
+        for bit in 0..4 {
+            if bits & (1 << bit.to_u32()) == 0 { continue }
+            let start = take(body, mut at, 256)?
+            let map: Vec<doctored.json_value.Json> = Vec.with_capacity(256)
+            for v in body[start..start + 256] { map.push(.Whole(v.to_u64())) }
+            channels.put(MAP_KEYS[bit], .List(map))
+        }
+        return channels
+    }
+    for bit in 0..4 {
+        if bits & (1 << bit.to_u32()) == 0 { continue }
+        let points: Vec<doctored.json_value.Json> = []
+        for point in read_points(body, mut at)? { points.push(point_of(point)) }
+        channels.put(CURVE_CHANNELS[bit], .List(points))
+    }
+    channels
+}
+
+/// A curve's points as `(input, output)` pairs, in file order.
+pub fn read_points(body: [u8], mut at: u64) -> Vec<[u16; 2]> fails { doctored.refusal.Refused } {
+    let count = read_u16(body, mut at)?
+    if count < 2 || count > 16 { fail declined("point count is outside 2…16") }
+    let points: Vec<[u16; 2]> = Vec.with_capacity(count.to_u64())
+    for _ in 0..count {
+        let output = read_u16(body, mut at)?
+        let input = read_u16(body, mut at)?
+        if input > 255 || output > 255 { fail declined("point value exceeds 255") }
+        points.push([input, output])
+    }
+    points
+}
+
+/// A point as the params hold it.
+pub fn point_of(point: [u16; 2]) -> doctored.json_value.Json {
+    .List([.Whole(point[0].to_u64()), .Whole(point[1].to_u64())])
+}
+
+fn hue_saturation_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let version = read_u16(body, mut at)?
+    let colorize = read_u8(body, mut at)? != 0
+    let _ = take(body, mut at, 1)?
+    let tint: [i16; 3] = [0, 0, 0]
+    for i in 0..3 { tint[i] = read_i16(body, mut at)? }
+    let master: [i16; 3] = [0, 0, 0]
+    for i in 0..3 { master[i] = read_i16(body, mut at)? }
+    let ranges: Vec<[i32; 7]> = []
+    for _ in 0..6 {
+        let range: [i32; 7] = [0, 0, 0, 0, 0, 0, 0]
+        for i in 0..7 { range[i] = read_i16(body, mut at)?.to_i32() }
+        ranges.push(range)
+    }
+    if version != 2 { fail declined("version is not 2") }
+    let bands = doctored.json_value.Params.new()
+    for i in 0..6 {
+        let range = ranges[i]
+        let b = range[1]
+        let c = range[2]
+        let inner = arc(b, c).to_f64() / 2.0
+        let center = doctored.float.rem_euclid64(b.to_f64() + inner, 360.0)
+        let falloff = (arc(range[0], b) + arc(c, range[3])).to_f64() / 2.0
+        let band = doctored.json_value.Params.new()
+        band.put("hue", .Number(range[4].to_f64()))
+        band.put("saturation", .Number(range[5].to_f64() / 100.0))
+        band.put("lightness", .Number(range[6].to_f64() / 100.0))
+        band.put("center", .Number(center))
+        band.put("inner", .Number(inner))
+        band.put("falloff", .Number(falloff))
+        bands.put(HUE_WHEEL[i], .Object(band))
+    }
+    let out = doctored.json_value.Params.new()
+    out.put("hue", .Number(master[0].to_f64()))
+    out.put("saturation", .Number(master[1].to_f64() / 100.0))
+    out.put("lightness", .Number(master[2].to_f64() / 100.0))
+    out.put("bands", .Object(bands))
+    out.put("colorize", .Flag(colorize))
+    out.put("colorize_hue", .Number(arc(0, tint[0].to_i32()).to_f64()))
+    out.put("colorize_saturation", .Number(tint[1].to_f64() / 100.0))
+    out.put("colorize_lightness", .Number(tint[2].to_f64() / 100.0))
+    out
+}
+
+/// A `phfl` body's colour form, whose version 2 alone is read.
+@derive(Copy)
+pub struct Filter {
+    pub space: u16
+    pub components: [u16; 4]
+    pub density: u32
+    pub preserve: bool
+}
+
+pub fn read_filter(body: [u8], mut at: u64) -> Filter fails { doctored.refusal.Refused } {
+    let version = read_u16(body, mut at)?
+    if version == 3 { fail declined("XYZ colour form is not mapped") }
+    if version != 2 { fail declined("version is not 2 or 3") }
+    let space = read_u16(body, mut at)?
+    let components: [u16; 4] = [0, 0, 0, 0]
+    for i in 0..4 { components[i] = read_u16(body, mut at)? }
+    let density = read_u32(body, mut at)?
+    Filter { space, components, density, preserve: read_u8(body, mut at)? != 0 }
+}
+
+/// Space 0's components as bytes.
+pub fn filter_bytes(components: [u16; 4]) -> [u8; 3] {
+    let rgb: [u8; 3] = [0, 0, 0]
+    for i in 0..3 { rgb[i] = std.f64.clamp((components[i].to_f64() / 257.0).round(), 0.0, 255.0).to_u8() }
+    rgb
+}
+
+/// Space 7's components, SIGNED 16-bit hundredths of Lab, as sRGB bytes; `rows` is the built-in sRGB model's (`lab.lab_to_srgb`), empty
+/// when it has none.
+pub fn filter_lab(components: [u16; 4], rows: [[f64; 3]]) -> [u8; 3]
+    needs { doctored.libm.Libm } fails { doctored.refusal.Refused }
+{
+    let lab: [f32; 3] = [0.0, 0.0, 0.0]
+    for i in 0..3 { lab[i] = components[i].to_i16().to_f32() * 0.01f32 }
+    let .Some(rgb) = doctored.lab.lab_to_srgb8(lab, rows) else { fail declined("the built-in sRGB profile has no model") }
+    rgb
+}
+
+fn photo_filter_params(body: [u8], rows: [[f64; 3]]) -> doctored.json_value.Params
+    needs { doctored.libm.Libm } fails { doctored.refusal.Refused }
+{
+    let at: u64 = 0
+    let filter = read_filter(body, mut at)?
+    let _ = take(body, mut at, 3)?
+    let color: doctored.json_value.Json = if filter.space == 0 {
+        .Text(doctored.style_names.color_hex(filter_bytes(filter.components)))
+    } else if filter.space == 7 {
+        // Photoshop 2025 writes every photo filter — RGB picker, Lab
+        // picker, preset and default alike — as space 7, whose four
+        // components are the PSD colour structure's Lab: SIGNED 16-bit
+        // hundredths, so a and b carry their two's-complement negative
+        // half. The colour is authored sRGB once it is out of Lab, and
+        // converts into the document's space exactly as a style colour
+        // does.
+        .Authored(filter_lab(filter.components, rows)?)
+    } else {
+        fail declined("colour space is not RGB or Lab")
+    }
+    let out = doctored.json_value.Params.new()
+    out.put("color", color)
+    out.put("density", .Number(filter.density.to_f64() / 100.0))
+    out.put("preserve_luminosity", .Flag(filter.preserve))
+    out
+}
+
+fn exposure_params(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let version = read_u16(body, mut at)?
+    let exposure = read_f32(body, mut at)?
+    let offset = read_f32(body, mut at)?
+    let gamma = read_f32(body, mut at)?
+    if version != 1 { fail declined("version is not 1") }
+    let out = doctored.json_value.Params.new()
+    out.put("exposure", .Number(exposure.to_f64()))
+    out.put("offset", .Number(offset.to_f64()))
+    out.put("gamma", .Number(gamma.to_f64()))
+    out.put("evaluation", .Text("document_v2"))
+    out
+}
+
+/// The body of one of the fourteen keys as byte-form params. `companion` is the `CgEd` body of the same record, for `brit`: with none
+/// beside it, a `brit` body is the legacy form. `rows` is `filter_lab`'s.
+fn decode_params(key: [u8], body: [u8], companion: Option<view [u8]>, rows: [[f64; 3]]) -> doctored.json_value.Params
+    needs { doctored.libm.Libm } fails { doctored.refusal.Refused }
+{
+    let at: u64 = 0
+    let out = doctored.json_value.Params.new()
+    if is_key(key, b"nvrt") { return out }
+    if is_key(key, b"thrs") {
+        let level = read_u16(body, mut at)?
+        out.put("level", .Number(level.to_f64() / 255.0))
+        return out
+    }
+    if is_key(key, b"post") {
+        let levels = read_u16(body, mut at)?
+        let _ = take(body, mut at, 2)?
+        if levels > 64 { fail declined("level count exceeds 64") }
+        out.put("levels", .Whole(levels.to_u64()))
+        return out
+    }
+    if is_key(key, b"blnc") { return color_balance_params(body)? }
+    if is_key(key, b"levl") { return decode_levels(body, LEVELS_CHANNELS)? }
+    if is_key(key, b"curv") { return curves_params(body)? }
+    if is_key(key, b"hue2") { return hue_saturation_params(body)? }
+    if is_key(key, b"phfl") { return photo_filter_params(body, rows)? }
+    if is_key(key, b"expA") { return exposure_params(body)? }
+    if is_key(key, b"vibA") { return vibrance_params(body)? }
+    if is_key(key, b"blwh") { return black_and_white_params(body)? }
+    if is_key(key, b"mixr") { return doctored.psd_adjustment_mixr.decode(body)? }
+    if is_key(key, b"brit") { return doctored.psd_adjustment_extra.decode_brightness(body, companion)? }
+    if is_key(key, b"selc") { return doctored.psd_adjustment_extra.decode_selective(body)? }
+    fail short()
+}
+
+fn is_key(key: [u8], wanted: [u8; 4]) -> bool { doctored.tiff_layers.same(key, wanted) }
+
+/// The same of a CMYK document's record, whose kinds are fewer and one more, `grdm`.
+fn decode_cmyk(key: [u8], body: [u8], companion: Option<view [u8]>, rows: [[f64; 3]]) -> doctored.json_value.Params
+    needs { doctored.libm.Libm } fails { doctored.refusal.Refused }
+{
+    if is_key(key, b"levl") { return decode_levels(body, doctored.psd_adjustment_cmyk.INKS)? }
+    if is_key(key, b"curv") { return doctored.psd_adjustment_cmyk.decode_curves(body)? }
+    if is_key(key, b"phfl") { return doctored.psd_adjustment_cmyk.decode_photo_filter(body, rows)? }
+    if is_key(key, b"mixr") { return doctored.psd_adjustment_mixr.decode_cmyk_body(body)? }
+    if is_key(key, b"grdm") { return doctored.psd_adjustment_grdm.decode(body)? }
+    // The RGB layouts, whose params are the CMYK schema's own; Brightness/Contrast on separate plates has no Saturation, and its
+    // record none either.
+    for shared in RGB_LAYOUTS { if is_key(key, shared) { return decode_params(key, body, companion, rows)? } }
+    fail declined(CMYK_KIND)
+}
+
+const RGB_LAYOUTS: [[u8; 4]; 7] = [b"hue2", b"nvrt", b"thrs", b"post", b"blnc", b"selc", b"brit"]
+
+// -------------------------------------------------------------- encoding --
+
+pub fn hundredths(value: f64) -> i16 { std.f64.clamp((value * 100.0).round(), -32768.0, 32767.0).to_i16() }
+
+fn degrees(value: f64) -> i16 { doctored.float.rem_euclid64(value.round(), 360.0).to_i16() }
+
+fn hue(value: f64) -> i16 { std.f64.clamp(value.round(), -180.0, 180.0).to_i16() }
+
+pub fn push_i16(mut out: Vec<u8>, value: i16) { out.push_u16_be(value.to_u16()) }
+
+fn push_f32(mut out: Vec<u8>, value: f64) { out.push_u32_be(value.to_f32().to_bits()) }
+
+fn push_flag(mut out: Vec<u8>, value: bool) { out.push(if value { 1 } else { 0 }) }
+
+/// `round(value * 100)` as a descriptor long.
+fn long_hundredths(value: f64) -> doctored.psd_descriptor.Item {
+    .Long(std.f64.clamp((value * 100.0).round(), -2147483648.0, 2147483647.0).to_i32())
+}
+
+/// A curve's point as `(input, output)` codes; `None` when it is not two numbers.
+fn point_codes(entry: doctored.json_value.Json) -> Option<[u16; 2]> {
+    let .Some(pair) = entry.as_list() else { return .None }
+    if pair.len() != 2 { return .None }
+    .Some([code(pair[0].as_f64()?), code(pair[1].as_f64()?)])
+}
+
+fn code(v: f64) -> u16 { std.f64.clamp(v.round(), 0.0, 255.0).to_u16() }
+
+/// One channel's curve points as `(input, output)` pairs, or the identity
+/// when the channel is absent.
+pub fn curve_points(params: doctored.json_value.Params, key: str) -> Option<Vec<[u16; 2]>> {
+    if !params.holds(key) { return .Some([[0, 0], [255, 255]]) }
+    let .Some(list) = params.list(key) else { return .None }
+    let points: Vec<[u16; 2]> = Vec.with_capacity(list.len())
+    for entry in list { points.push(point_codes(entry)?) }
+    .Some(points)
+}
+
+/// The point-form `curv` body of `channels`, the first of them always there, unpadded: is_map 0, version 1, the channels' bits, then
+/// each one's points, as `(input, output)` pairs, by `points`.
+pub fn curve_body(
+    params: doctored.json_value.Params,
+    channels: [str],
+    points: (doctored.json_value.Params, str) -> Option<Vec<[u16; 2]>>,
+) -> Option<Vec<u8>> {
+    let out: Vec<u8> = [0]
+    out.push_u16_be(1)
+    let bits: u32 = 1
+    for bit in 1..channels.len() {
+        if params.holds(channels[bit]) { bits |= 1 << bit.to_u32() }
+    }
+    out.push_u32_be(bits)
+    for bit in 0..channels.len() {
+        if bits & (1 << bit.to_u32()) == 0 { continue }
+        let list = points(params, channels[bit])?
+        out.push_u16_be(list.len().to_u16())
+        for point in list {
+            out.push_u16_be(point[1])
+            out.push_u16_be(point[0])
+        }
+    }
+    .Some(out)
+}
+
+/// Parses one map-form channel: exactly 256 numbers, each an integer
+/// 0…255 (a float with a zero fraction is accepted). Anything else is
+/// `None` (`adjust_curves::parse_map`, which the op's own parser reads through).
+fn parse_map(value: doctored.json_value.Json) -> Option<Vec<u8>> {
+    let .Some(list) = value.as_list() else { return .None }
+    if list.len() != 256 { return .None }
+    let table: Vec<u8> = Vec.with_capacity(256)
+    for entry in list {
+        let v = entry.as_f64()?
+        if v != v.trunc() || v < 0.0 || v > 255.0 { return .None }
+        table.push(v.to_u8())
+    }
+    .Some(table)
+}
+
+/// The map-form `curv` body (the Rust's module doc): `None` when a present map is not
+/// 256 integers 0…255. The caller pads it to an even length.
+fn curve_map_body(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let maps: Vec<Vec<u8>> = []
+    let named: Vec<u16> = []
+    let bits: u32 = 0
+    for bit in 0..4 {
+        if params.find(MAP_KEYS[bit]) is .Some(i) {
+            maps.push(parse_map(params.items[i].value)?)
+        } else if bit == 0 {
+            // The composite bit is always written, as for points.
+            let identity: Vec<u8> = Vec.with_capacity(256)
+            for v in 0..256 { identity.push(v.to_u8()) }
+            maps.push(identity)
+        } else {
+            continue
+        }
+        named.push(bit.to_u16())
+        bits |= 1 << bit.to_u32()
+    }
+    let out: Vec<u8> = [1]
+    out.push_u16_be(1)
+    out.push_u32_be(bits)
+    for map in maps { out.push_bytes(map) }
+    out.push_bytes(b"Crv ")
+    out.push_u16_be(3)
+    out.push_u32_be(maps.len().to_u32())
+    for i in 0..maps.len() {
+        out.push_u16_be(named[i])
+        out.push_bytes(maps[i])
+    }
+    .Some(out)
+}
+
+/// One stage's `levl` record; absent keys are the identity, so an absent
+/// channel object writes the identity record.
+fn levels_record(stage: doctored.json_value.Params) -> Option<[u16; 5]> {
+    let black = stage.number("black", 0.0)?
+    let white = stage.number("white", 1.0)?
+    let gamma = stage.number("gamma", 1.0)?
+    let floor = std.f64.clamp((black * 255.0).round(), 0.0, 253.0).to_u16()
+    let ceil = std.f64.clamp((white * 255.0).round(), floor.to_f64() + 1.0, 255.0).to_u16()
+    let g = std.f64.clamp((gamma * 100.0).round(), 10.0, 999.0).to_u16()
+    let out_floor = code(stage.number("output_black", 0.0)? * 255.0)
+    let out_ceil = code(stage.number("output_white", 1.0)? * 255.0)
+    .Some([floor, ceil, out_floor, out_ceil, g])
+}
+
+fn push_record(mut out: Vec<u8>, record: [u16; 5]) { for field in record { out.push_u16_be(field) } }
+
+/// The `levl` body: the first record from the top-level stage, one for each of `channels` from the object under that key (the identity
+/// when absent), and the rest of the 29 identity. `None` when a present stage is not an object of numbers.
+pub fn encode_levels(params: doctored.json_value.Params, channels: [str]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(292)
+    out.push_u16_be(2)
+    push_record(mut out, levels_record(params)?)
+    for name in channels {
+        if params.holds(name) {
+            let .Some(stage) = params.nested(name) else { return .None }
+            push_record(mut out, levels_record(stage)?)
+        } else {
+            push_record(mut out, LEVELS_IDENTITY)
+        }
+    }
+    for _ in channels.len() + 1..29 { push_record(mut out, LEVELS_IDENTITY) }
+    .Some(out)
+}
+
+fn encode_color_balance(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let empty = doctored.json_value.Params.new()
+    for tone in TONES {
+        let written = match params.nested(tone) {
+            .Some(object) => push_tone(mut out, object),
+            .None => push_tone(mut out, empty),
+        }
+        if !written { return .None }
+    }
+    push_flag(mut out, params.flag("preserve_luminosity", true)?)
+    out.push(0)
+    .Some(out)
+}
+
+/// False when one of the three is no number.
+fn push_tone(mut out: Vec<u8>, object: doctored.json_value.Params) -> bool {
+    for component in TONE_KEYS {
+        let .Some(value) = object.number(component, 0.0) else { return false }
+        push_i16(mut out, hundredths(value))
+    }
+    true
+}
+
+fn encode_hue_saturation(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.with_capacity(100)
+    out.push_u16_be(2)
+    push_flag(mut out, params.flag("colorize", false)?)
+    out.push(0)
+    push_i16(mut out, degrees(params.number("colorize_hue", 0.0)?))
+    push_i16(mut out, hundredths(params.number("colorize_saturation", 0.25)?))
+    push_i16(mut out, hundredths(params.number("colorize_lightness", 0.0)?))
+    push_i16(mut out, hue(params.number("hue", 0.0)?))
+    push_i16(mut out, hundredths(params.number("saturation", 0.0)?))
+    push_i16(mut out, hundredths(params.number("lightness", 0.0)?))
+    let empty = doctored.json_value.Params.new()
+    for index in 0..6 {
+        let range = match params.nested("bands") {
+            .Some(bands) => match bands.nested(HUE_WHEEL[index]) {
+                .Some(band) => hue_range(band, index)?,
+                .None => hue_range(empty, index)?,
+            },
+            .None => hue_range(empty, index)?,
+        }
+        for value in range { push_i16(mut out, value) }
+    }
+    .Some(out)
+}
+
+/// One band's four edges, hue, saturation and lightness.
+fn hue_range(band: doctored.json_value.Params, index: u64) -> Option<[i16; 7]> {
+    let center = band.number("center", 60.0 * index.to_f64())?
+    let inner = band.number("inner", 15.0)?
+    let falloff = band.number("falloff", 30.0)?
+    .Some([
+        degrees(center - inner - falloff),
+        degrees(center - inner),
+        degrees(center + inner),
+        degrees(center + inner + falloff),
+        hue(band.number("hue", 0.0)?),
+        hundredths(band.number("saturation", 0.0)?),
+        hundredths(band.number("lightness", 0.0)?),
+    ])
+}
+
+/// The colour under `key`, `default` when there is none, or `None` when it is no colour.
+fn color_of(params: doctored.json_value.Params, key: str, default: [u8; 3]) -> Option<[u8; 3]> {
+    let .Some(i) = params.find(key) else { return .Some(default) }
+    let .Some(text) = params.items[i].value.as_text() else { return .None }
+    doctored.style_names.parse_color(std.bytes.of_str(text))
+}
+
+fn encode_photo_filter(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let color = color_of(params, "color", [0xEC, 0x8A, 0x00])?
+    let density = params.number("density", 0.25)?
+    let out: Vec<u8> = []
+    out.push_u16_be(2)
+    out.push_u16_be(0)
+    for component in color { out.push_u16_be(component.to_u16() * 257) }
+    out.push_u16_be(0)
+    push_filter_tail(mut out, density, params.flag("preserve_luminosity", true)?)
+    .Some(out)
+}
+
+/// A `phfl` body's density, its flag and the pad.
+pub fn push_filter_tail(mut out: Vec<u8>, density: f64, preserve: bool) {
+    out.push_u32_be(std.f64.clamp((density * 100.0).round(), 1.0, 100.0).to_u32())
+    push_flag(mut out, preserve)
+    out.push_bytes([0, 0, 0])
+}
+
+fn encode_exposure(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    out.push_u16_be(1)
+    push_f32(mut out, params.number("exposure", 0.0)?)
+    push_f32(mut out, params.number("offset", 0.0)?)
+    push_f32(mut out, params.number("gamma", 1.0)?)
+    out.push_bytes([0, 0])
+    .Some(out)
+}
+
+fn encode_vibrance(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let items: Vec<doctored.psd_descriptor.Entry> = []
+    items.push(doctored.psd_descriptor.entry(b"vibrance", long_hundredths(params.number("vibrance", 0.0)?)))
+    items.push(doctored.psd_descriptor.entry(b"Strt", long_hundredths(params.number("saturation", 0.0)?)))
+    .Some(null_body(items))
+}
+
+/// The body of a descriptor of class `null`.
+pub fn null_body(move items: Vec<doctored.psd_descriptor.Entry>) -> Vec<u8> {
+    doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor { class: doctored.psd_descriptor.id(b"null"), items })
+}
+
+fn encode_black_and_white(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let color = color_of(params, "tint_color", [0x99, 0x8A, 0x66])?
+    let items: Vec<doctored.psd_descriptor.Entry> = Vec.with_capacity(10)
+    for i in 0..6 {
+        let weight = params.number(HUE_WHEEL[i], BW_DEFAULTS[i])?
+        items.push(doctored.psd_descriptor.entry(BW_KEYS[i], long_hundredths(weight)))
+    }
+    items.push(doctored.psd_descriptor.entry(b"useTint", .Bool(params.flag("tint", false)?)))
+    let components: Vec<doctored.psd_descriptor.Entry> = []
+    for c in 0..3 { components.push(doctored.psd_descriptor.entry(RGB_KEYS[c], .Double(color[c].to_f64()))) }
+    items.push(doctored.psd_descriptor.entry(b"tintColor", doctored.psd_descriptor.object(b"RGBC", components)))
+    items.push(doctored.psd_descriptor.entry(b"bwPresetKind", .Long(1)))
+    items.push(doctored.psd_descriptor.entry(b"blackAndWhitePresetFileName", .Text("")))
+    .Some(null_body(items))
+}
+
+/// The body of one of the fourteen ops but `bcs`, as it is written but for its pad.
+fn encode_params(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    if op == "invert" { return .Some(out) }
+    if op == "threshold" {
+        let level = params.number("level", 0.5)?
+        out.push_u16_be(std.f64.clamp((level * 255.0).round(), 1.0, 255.0).to_u16())
+        out.push_u16_be(0)
+        return .Some(out)
+    }
+    if op == "posterize" {
+        let levels = params.number("levels", 4.0)?
+        out.push_u16_be(std.f64.clamp(levels.round(), 0.0, 65535.0).to_u16())
+        out.push_u16_be(0)
+        return .Some(out)
+    }
+    if op == "color_balance" { return encode_color_balance(params) }
+    if op == "levels" { return encode_levels(params, LEVELS_CHANNELS) }
+    if op == "curves" {
+        for key in MAP_KEYS { if params.holds(key) { return curve_map_body(params) } }
+        return curve_body(params, CURVE_CHANNELS, { given, key => curve_points(given, key) })
+    }
+    if op == "hue_saturation" { return encode_hue_saturation(params) }
+    if op == "photo_filter" { return encode_photo_filter(params) }
+    if op == "exposure" { return encode_exposure(params) }
+    if op == "vibrance" { return encode_vibrance(params) }
+    if op == "black_and_white" { return encode_black_and_white(params) }
+    if op == "channel_mixer" { return doctored.psd_adjustment_mixr.encode(params) }
+    if op == "selective_color" { return doctored.psd_adjustment_extra.encode_selective(params) }
+    .None
+}
+
+/// The same of a CMYK document's op.
+fn encode_cmyk(op: str, params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    if op == "levels" { return encode_levels(params, doctored.psd_adjustment_cmyk.INKS) }
+    if op == "curves" { return doctored.psd_adjustment_cmyk.encode_curves(params) }
+    if op == "photo_filter" { return doctored.psd_adjustment_cmyk.encode_photo_filter(params) }
+    if op == "channel_mixer" { return doctored.psd_adjustment_mixr.encode_cmyk_body(params) }
+    if op == "gradient_map" { return doctored.psd_adjustment_grdm.encode(params) }
+    for shared in CMYK_SHARED { if op == shared { return encode_params(op, params) } }
+    .None
+}
+
+/// The ops whose CMYK params and body are the RGB ones.
+const CMYK_SHARED: [str; 6] =
+    ["hue_saturation", "invert", "threshold", "posterize", "color_balance", "selective_color"]
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_adjustment.rs`. 3 is a refusal, or a layer that has no record; a trap answers 0.
+
+/// `form` is 1 for a CMYK document's record and 2 for a `brit` with a `CgEd`, which is `companion`.
+@export("drb_psd_adjustment_decode")
+pub fn export_decode(
+    key: [u8],
+    body: [u8],
+    companion: [u8],
+    form: u32,
+    rows: [[f64; 3]],
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.libm.Libm, doctored.source.Source } {
+    let beside: Option<view [u8]> = if form & 2 != 0 { .Some(companion) } else { .None }
+    try {
+        let params = if form & 1 != 0 {
+            decode_cmyk(key, body, beside, rows)?
+        } else {
+            decode_params(key, body, beside, rows)?
+        }
+        doctored.json_value.handed(params, context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// Hands over the record's even-length body and a companion, each as where it ends, and before them which of `drb_mixer_losses` the
+/// record leaves behind, counted from 1.
+@export("drb_psd_adjustment_encode")
+pub fn export_encode(op: [u8], cmyk: bool, bytes: [u8], words: [u64], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let name = std.text.from_utf8_lossy(op)
+    let params = doctored.json_value.hear(bytes, words)
+    if name == "bcs" {
+        let .Some(pair) = doctored.psd_adjustment_extra.encode_brightness(params) else { return 3 }
+        let ends: [u64; 3] = [0, pair.brit.len(), pair.brit.len() + pair.cged.len()]
+        pair.brit.push_bytes(pair.cged)
+        return doctored.refusal.pieces_handed(context, pair.brit, ends)
+    }
+    let encoded = if cmyk { encode_cmyk(name, params) } else { encode_params(name, params) }
+    let .Some(body) = encoded else { return 3 }
+    if body.len() % 2 != 0 { body.push(0) }
+    let unwritten = if name == "channel_mixer" && !cmyk {
+        doctored.psd_adjustment_mixr.hidden_row_loss(params)
+    } else {
+        0
+    }
+    let ends: [u64; 2] = [unwritten, body.len()]
+    doctored.refusal.pieces_handed(context, body, ends)
+}
+
+/// `levels_stage`, for a CMYK preset file's records.
+@export("drb_psd_levels_stage")
+pub fn export_levels_stage(record: [u16], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.json_value.handed(levels_stage([record[0], record[1], record[2], record[3], record[4]]), context)
+}

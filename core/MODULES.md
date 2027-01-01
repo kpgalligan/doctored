@@ -96,12 +96,9 @@ Detail belongs in the source file's own header comment.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, masks: `blood/`'s.
 - `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
-- `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s. `psd_adjustment.rs` is the ONE adjustment-record codec.
+- `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s.
+- `psd_adjustment.rs` — the ONE adjustment-record codec, `blood/psd_adjustment*.blood`'s: kinds' names, metas, and a colour through a profile here. `json_value.rs`: how an op's params cross.
 - `psd_descriptor.rs` — the ONE descriptor codec, `blood/`'s: the Rust tree its unported callers read, and `Told`, the form a tree crosses in.
-- `psd_adjustment_extra.rs` — `psd_adjustment`'s private half for Brightness/Contrast (`brit` with its `CgEd`) and Selective Color (`selc`), both directions.
-- `psd_adjustment_cmyk.rs` — `psd_adjustment`'s private half for a CMYK file's `levl`, `curv` and `phfl` bodies, both directions.
-- `psd_adjustment_mixr.rs` — `psd_adjustment`'s private half for the Channel Mixer `mixr` body (a CMYK file's too), both directions; a `.cha` preset file is this body verbatim.
-- `psd_adjustment_grdm.rs` — `psd_adjustment`'s private half for a CMYK file's `grdm` (Gradient Map) body, Adobe's layout, both ways; Classic's Smoothness and NEXT-stop `Mdpn`.
 - `psd_import_cmyk.rs` — layered CMYK PSD/PSB/TIFF import as a CMYK document (`PtFl`/`SoCo`/`GdFl` as fill layers), its plan and the CMYK report lines.
 - `psd_import_float.rs` — 32-bit RGB PSD/PSB (`Lr32`) open as a float document: f32 decode, un-matted composite, profile rule, linear twin → built-in, float losses, plan.
 - `psd_import_gray.rs` — 8/16-bit Grayscale PSD/PSB/layered TIFF open as a Gray document: policy (32-bit twin relabel), `Grsc` styles, Blend If copy rule, report lines.

@@ -1,0 +1,183 @@
+// `psd_adjustment`'s private half for two records: Brightness/Contrast
+// (`brit` with its `CgEd` companion) and Selective Color (`selc`), both
+// directions. Reached only from `psd_adjustment`, which stays the ONE codec.
+//
+// A record is written only when every field's layout, unit and range is
+// fixed by a Photoshop-written file in the repo or by Adobe's published page
+// (https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/). That holds
+// for these two and for neither Gradient Map (`grdm`) nor Color Lookup
+// (`clrL`), which the export bakes instead (`psd_export_bake`).
+//
+// **Brightness/Contrast.** Measured from the Photoshop 2025 file
+// `tests/fixtures/psd_photoshop/depth16/source.psd` (record "Brightness"):
+// `brit` is 8 zero bytes and the values live in a `CgEd` block of the same
+// record — `u32 16`, descriptor class `null`, then `Vrsn` long 1, `Brgh`
+// long, `Cntr` long, `means` long 127, `Lab ` bool, `useLegacy` bool, `Auto`
+// bool. The legacy `brit` layout is Adobe's table: i16 brightness, i16
+// contrast, i16 mean (127), u8 Lab flag, 1 pad.
+//
+// | Doctored `bcs` | `brit` | `CgEd` |
+// |---|---|---|
+// | `legacy` true (the default) | `round(100·b)`, `round(100·c)`, 127, 0, pad | the same two values, `useLegacy` true |
+// | `legacy` false | 8 zero bytes | `Brgh = round(150·b)`, `Cntr = round(100·c)` for `c ≥ 0` and `round(50·c)` below, `useLegacy` false |
+//
+// Photoshop's modern sliders run −150…150 and −50…100, which is why the
+// scales differ by sign. Import inverts the same table; a record with no
+// `CgEd` is the legacy form read from `brit`. A `bcs` layer whose
+// `saturation` is not 0 has no record — Photoshop's Brightness/Contrast has
+// no saturation — and is baked. A decoded value outside Doctored's −1…1 is
+// declined rather than clamped.
+//
+// **Selective Color.** Adobe's "Selective color file format" table used as
+// the record body, the same identity `adjustment_preset_file` relies on for
+// six other kinds: u16 version 1, u16 method (0 relative, 1 absolute), then
+// ten records of 4 × i16 CMYK percent (−100…100) — the first all zero, then
+// reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks —
+// 84 bytes. Each value is `round(100·v)` of the band's `{c, m, y, k}`. This
+// layout has not been opened in Photoshop.
+namespace doctored.psd_adjustment_extra
+
+/// The nine bands in the record's order, after its reserved first record.
+const BANDS: [str; 9] = [
+    "reds", "yellows", "greens", "cyans", "blues", "magentas", "whites", "neutrals", "blacks",
+]
+/// version + method + ten 4 × i16 records.
+const SELECTIVE_LEN: u64 = 84
+
+const VERSION: str = "version is not 1"
+const METHOD: str = "method is not relative or absolute"
+const PERCENT: str = "percentage is outside -100…100"
+const RANGE: str = "brightness or contrast is outside Doctored's range"
+
+/// `round(scale · value)` after the schema's own clamp to −1…1.
+fn scaled(value: f64, scale: f64) -> i32 { (std.f64.clamp(value, -1.0, 1.0) * scale).round().to_i32() }
+
+// ---------------------------------------------------- Brightness/Contrast --
+
+/// A `brit` record's params; `cged` is the same record's `CgEd` body.
+pub fn decode_brightness(brit: [u8], cged: Option<view [u8]>) -> doctored.json_value.Params
+    fails { doctored.refusal.Refused }
+{
+    let brightness: f64 = 0.0
+    let contrast: f64 = 0.0
+    let legacy = true
+    match cged {
+        .None => {
+            let at: u64 = 0
+            brightness = doctored.psd_adjustment.read_i16(brit, mut at)?.to_f64() / 100.0
+            contrast = doctored.psd_adjustment.read_i16(brit, mut at)?.to_f64() / 100.0
+        }
+        .Some(body) => {
+            let descriptor = doctored.psd_descriptor.read(body)?
+            brightness = (descriptor.long(b"Brgh")? ?? 0).to_f64()
+            contrast = (descriptor.long(b"Cntr")? ?? 0).to_f64()
+            legacy = descriptor.bool(b"useLegacy")? ?? false
+            if legacy {
+                brightness /= 100.0
+                contrast /= 100.0
+            } else {
+                brightness /= 150.0
+                contrast /= if contrast >= 0.0 { 100.0 } else { 50.0 }
+            }
+        }
+    }
+    if brightness < -1.0 || brightness > 1.0 || contrast < -1.0 || contrast > 1.0 {
+        fail doctored.psd_adjustment.declined(RANGE)
+    }
+    let params = doctored.json_value.Params.new()
+    params.put("brightness", .Number(brightness))
+    params.put("contrast", .Number(contrast))
+    params.put("legacy", .Flag(legacy))
+    params
+}
+
+/// A `bcs` layer's two bodies.
+pub struct Brightness {
+    pub brit: Vec<u8>
+    pub cged: Vec<u8>
+}
+
+/// The `brit` body and its `CgEd` companion for a `bcs` layer. `None` is a
+/// malformed param, or a layer with saturation,
+/// which Photoshop's record cannot hold.
+pub fn encode_brightness(params: doctored.json_value.Params) -> Option<Brightness> {
+    let brightness = params.number("brightness", 0.0)?
+    let contrast = params.number("contrast", 0.0)?
+    if params.number("saturation", 0.0)? != 0.0 { return .None }
+    let legacy = params.flag("legacy", true)?
+    let b = scaled(brightness, if legacy { 100.0 } else { 150.0 })
+    let c = scaled(contrast, if legacy || contrast >= 0.0 { 100.0 } else { 50.0 })
+    let brit: Vec<u8> = Vec.with_capacity(8)
+    if legacy {
+        doctored.psd_adjustment.push_i16(mut brit, b.to_i16())
+        doctored.psd_adjustment.push_i16(mut brit, c.to_i16())
+        doctored.psd_adjustment.push_i16(mut brit, 127)
+        brit.push_u16_be(0)
+    } else {
+        brit.push_u64_be(0)
+    }
+    let cged = doctored.psd_adjustment.null_body([
+        doctored.psd_descriptor.entry(b"Vrsn", .Long(1)),
+        doctored.psd_descriptor.entry(b"Brgh", .Long(b)),
+        doctored.psd_descriptor.entry(b"Cntr", .Long(c)),
+        doctored.psd_descriptor.entry(b"means", .Long(127)),
+        doctored.psd_descriptor.entry(b"Lab ", .Bool(false)),
+        doctored.psd_descriptor.entry(b"useLegacy", .Bool(legacy)),
+        doctored.psd_descriptor.entry(b"Auto", .Bool(false)),
+    ])
+    if cged.len() % 2 != 0 { cged.push(0) }
+    .Some(Brightness { brit, cged })
+}
+
+// -------------------------------------------------------- Selective Color --
+
+/// A `selc` body's params. A band at all zeros is omitted (the schema default).
+pub fn decode_selective(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    if body.len() < SELECTIVE_LEN { fail doctored.psd_adjustment.short() }
+    let at: u64 = 0
+    if doctored.psd_adjustment.read_i16(body, mut at)? != 1 { fail doctored.psd_adjustment.declined(VERSION) }
+    let method = doctored.psd_adjustment.read_i16(body, mut at)?
+    if method != 0 && method != 1 { fail doctored.psd_adjustment.declined(METHOD) }
+    let params = doctored.json_value.Params.new()
+    params.put("method", .Text(if method == 0 { "relative" } else { "absolute" }))
+    // The reserved first record.
+    at += 8
+    for band in BANDS {
+        let inks = doctored.json_value.Params.new()
+        let any = false
+        for ink in doctored.psd_adjustment_cmyk.INKS {
+            let percent = doctored.psd_adjustment.read_i16(body, mut at)?
+            if percent < -100 || percent > 100 { fail doctored.psd_adjustment.declined(PERCENT) }
+            any = any || percent != 0
+            inks.put(ink, .Number(percent.to_f64() / 100.0))
+        }
+        if any { params.put(band, .Object(inks)) }
+    }
+    params
+}
+
+fn method_of(params: doctored.json_value.Params) -> Option<u16> {
+    let .Some(i) = params.find("method") else { return .Some(0) }
+    let .Some(method) = params.items[i].value.as_text() else { return .None }
+    if method == "relative" { .Some(0) } else if method == "absolute" { .Some(1) } else { .None }
+}
+
+/// The 84-byte `selc` body; `None` when a param has the wrong type.
+pub fn encode_selective(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let method = method_of(params)?
+    let out: Vec<u8> = Vec.with_capacity(SELECTIVE_LEN)
+    out.push_u16_be(1)
+    out.push_u16_be(method)
+    out.push_u64_be(0)
+    for band in BANDS {
+        if !params.holds(band) {
+            out.push_u64_be(0)
+            continue
+        }
+        let .Some(inks) = params.nested(band) else { return .None }
+        for ink in doctored.psd_adjustment_cmyk.INKS {
+            doctored.psd_adjustment.push_i16(mut out, scaled(inks.number(ink, 0.0)?, 100.0).to_i16())
+        }
+    }
+    .Some(out)
+}

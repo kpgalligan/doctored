@@ -16,11 +16,11 @@
   `app/Sources/CmykAdjustFilter.swift`; phase 4c: `core/src/cmyk_clipboard.rs`, `cmyk_clipboard_codec.rs`,
   `cmyk_payload_convert.rs`, `ffi_cmyk_clipboard.rs`; `app/Sources/CmykClipboard.swift`, `EditorViewController+MergeStamp.swift`,
   `AgentServer+StampMergeGroup.swift`, `AgentCatalog+StampMergeGroup.swift`; phase 3: `core/src/psd_import_cmyk.rs`,
-  `psd_export_cmyk.rs`, `psd_adjustment_cmyk.rs`, `cmyk_tiff_read.rs`; retouch: `core/src/cmyk_passes.rs`, `cmyk_retouch.rs`,
+  `psd_export_cmyk.rs`, `blood/psd_adjustment_cmyk.blood`, `cmyk_tiff_read.rs`; retouch: `core/src/cmyk_passes.rs`, `cmyk_retouch.rs`,
   `cmyk_retouch_plate.rs`, `cmyk_retouch_brush.rs`, `equalize.rs`, `equalize_apply.rs`, `app/Sources/CmykRetouch.swift`,
   `Equalize.swift`; round 2: `core/src/cmyk_export_ink.rs`; artwork: `core/src/cmyk_artwork.rs`, `cmyk_artwork_render.rs`, `ffi_cmyk_artwork.rs`,
   `app/Sources/CmykArtwork.swift`, `DoctoredCore+CmykArtwork.swift`; styles: `core/src/cmyk_style.rs`,
-  `cmyk_style_row.rs`, `psd_adjustment_grdm.rs`
+  `cmyk_style_row.rs`, `blood/psd_adjustment_grdm.blood`
 
 ## Next phases (contracts)
 

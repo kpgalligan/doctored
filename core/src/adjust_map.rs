@@ -30,7 +30,7 @@
 //! Smoothness (0…1, default 1) with the bracket bound
 //! (`gradient_field::ClassicBound::Bracket`, its module doc) and stop `i`'s
 //! colour midpoint on segment `i..i + 1` (the fills' model rule; Photoshop's
-//! file carries it on stop `i + 1`, translated in `psd_adjustment_grdm`
+//! file carries it on stop `i + 1`, translated in `psd_adjustment_grdm.blood`
 //! only); the opacity stays linear through stop `i`'s opacity midpoint
 //! (`style_gradient::gradient_color_with`, unmeasured). Why:
 //! `scripts/photoshop-probe/gradient_map_678_take.py` (an offline fit on

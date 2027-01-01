@@ -3,6 +3,12 @@
 #![allow(clippy::duplicate_mod)]
 
 #[allow(dead_code)]
+#[path = "common/adjust_math_oracle.rs"]
+mod adjust_math_oracle;
+#[allow(dead_code)]
+#[path = "common/blend_oracle.rs"]
+mod blend_oracle;
+#[allow(dead_code)]
 #[path = "common/capture_inputs.rs"]
 mod capture_inputs;
 #[allow(dead_code)]
@@ -65,6 +71,9 @@ mod job_oracle;
 #[path = "common/kernel_parity.rs"]
 mod kernel_parity;
 #[allow(dead_code)]
+#[path = "common/lab_oracle.rs"]
+mod lab_oracle;
+#[allow(dead_code)]
 #[path = "common/md5_oracle.rs"]
 mod md5_oracle;
 #[allow(dead_code)]
@@ -118,6 +127,32 @@ mod precision_codec_oracle;
 #[allow(dead_code)]
 #[path = "common/precision_png_oracle.rs"]
 mod precision_png_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_cmyk_oracle.rs"]
+mod psd_adjustment_cmyk_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_extra_oracle.rs"]
+mod psd_adjustment_extra_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_grdm_oracle.rs"]
+mod psd_adjustment_grdm_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_inputs.rs"]
+mod psd_adjustment_inputs;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_mixr_oracle.rs"]
+mod psd_adjustment_mixr_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_oracle.rs"]
+mod psd_adjustment_oracle;
+#[allow(dead_code)]
+#[path = "common/psd_adjustment_readers_oracle.rs"]
+mod psd_adjustment_readers_oracle;
+#[path = "common/psd_descriptor_fixture.rs"]
+mod psd_descriptor_fixture;
+#[allow(dead_code)]
+#[path = "common/psd_descriptor_oracle.rs"]
+mod psd_descriptor_oracle;
 #[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
@@ -181,6 +216,8 @@ mod blood_native_sources;
 mod blood_png16;
 #[path = "blood_precision_codec.rs"]
 mod blood_precision_codec;
+#[path = "blood_psd_adjustments.rs"]
+mod blood_psd_adjustments;
 #[path = "blood_tiff_float.rs"]
 mod blood_tiff_float;
 #[path = "blood_tiff_write.rs"]

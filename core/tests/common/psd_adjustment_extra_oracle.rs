@@ -1,44 +1,9 @@
-//! `psd_adjustment`'s private half for two records: Brightness/Contrast
-//! (`brit` with its `CgEd` companion) and Selective Color (`selc`), both
-//! directions. Reached only from `psd_adjustment`, which stays the ONE codec.
-//!
-//! A record is written only when every field's layout, unit and range is
-//! fixed by a Photoshop-written file in the repo or by Adobe's published page
-//! (https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/). That holds
-//! for these two and for neither Gradient Map (`grdm`) nor Color Lookup
-//! (`clrL`), which the export bakes instead (`psd_export_bake`).
-//!
-//! **Brightness/Contrast.** Measured from the Photoshop 2025 file
-//! `tests/fixtures/psd_photoshop/depth16/source.psd` (record "Brightness"):
-//! `brit` is 8 zero bytes and the values live in a `CgEd` block of the same
-//! record — `u32 16`, descriptor class `null`, then `Vrsn` long 1, `Brgh`
-//! long, `Cntr` long, `means` long 127, `Lab ` bool, `useLegacy` bool, `Auto`
-//! bool. The legacy `brit` layout is Adobe's table: i16 brightness, i16
-//! contrast, i16 mean (127), u8 Lab flag, 1 pad.
-//!
-//! | Doctored `bcs` | `brit` | `CgEd` |
-//! |---|---|---|
-//! | `legacy` true (the default) | `round(100·b)`, `round(100·c)`, 127, 0, pad | the same two values, `useLegacy` true |
-//! | `legacy` false | 8 zero bytes | `Brgh = round(150·b)`, `Cntr = round(100·c)` for `c ≥ 0` and `round(50·c)` below, `useLegacy` false |
-//!
-//! Photoshop's modern sliders run −150…150 and −50…100, which is why the
-//! scales differ by sign. Import inverts the same table; a record with no
-//! `CgEd` is the legacy form read from `brit`. A `bcs` layer whose
-//! `saturation` is not 0 has no record — Photoshop's Brightness/Contrast has
-//! no saturation — and is baked. A decoded value outside Doctored's −1…1 is
-//! declined rather than clamped.
-//!
-//! **Selective Color.** Adobe's "Selective color file format" table used as
-//! the record body, the same identity `adjustment_preset_file` relies on for
-//! six other kinds: u16 version 1, u16 method (0 relative, 1 absolute), then
-//! ten records of 4 × i16 CMYK percent (−100…100) — the first all zero, then
-//! reds, yellows, greens, cyans, blues, magentas, whites, neutrals, blacks —
-//! 84 bytes. Each value is `round(100·v)` of the band's `{c, m, y, k}`. This
-//! layout has not been opened in Photoshop.
+//! `core/src/psd_adjustment_extra.rs` as it was before Blood took it (`blood/psd_adjustment_extra.blood`): the parity tests' oracle, but for what it read through other modules,
+//! which is `psd_adjustment_readers_oracle`.
 
 use serde_json::{json, Map, Value};
 
-use crate::psd_descriptor::{self, Descriptor, Item};
+use crate::psd_descriptor_oracle::{self as psd_descriptor, Descriptor, Item};
 
 /// The nine bands in the record's order, after its reserved first record.
 const BANDS: [&str; 9] = [
@@ -73,7 +38,7 @@ fn scaled(value: f64, scale: f64) -> i32 {
 
 /// A `brit` record's params; `cged` is the same record's `CgEd` body. `None`
 /// is a `brit` shorter than its layout; `Err` is the decline reason.
-pub(crate) fn decode_brightness(
+pub fn decode_brightness(
     brit: &[u8],
     cged: Option<&[u8]>,
 ) -> Option<Result<Map<String, Value>, String>> {
@@ -115,7 +80,7 @@ pub(crate) fn decode_brightness(
 /// `None` is a malformed param; the inner `None` is a layer with saturation,
 /// which Photoshop's record cannot hold.
 #[allow(clippy::type_complexity)]
-pub(crate) fn encode_brightness(params: &Map<String, Value>) -> Option<Option<(Vec<u8>, Vec<u8>)>> {
+pub fn encode_brightness(params: &Map<String, Value>) -> Option<Option<(Vec<u8>, Vec<u8>)>> {
     let brightness = number(params, "brightness")?;
     let contrast = number(params, "contrast")?;
     if number(params, "saturation")? != 0.0 {
@@ -163,7 +128,7 @@ pub(crate) fn encode_brightness(params: &Map<String, Value>) -> Option<Option<(V
 
 /// A `selc` body's params; `None` is a body shorter than its layout, `Err`
 /// the decline reason. A band at all zeros is omitted (the schema default).
-pub(crate) fn decode_selective(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode_selective(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let body = body.get(..SELECTIVE_LEN)?;
     if i16_at(body, 0)? != 1 {
         return Some(Err(VERSION.to_string()));
@@ -195,7 +160,7 @@ pub(crate) fn decode_selective(body: &[u8]) -> Option<Result<Map<String, Value>,
 }
 
 /// The 84-byte `selc` body; `None` when a param has the wrong type.
-pub(crate) fn encode_selective(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode_selective(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let method: u16 = match params.get("method") {
         None => 0,
         Some(value) => match value.as_str()? {

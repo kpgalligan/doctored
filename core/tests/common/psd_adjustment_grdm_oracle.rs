@@ -1,58 +1,9 @@
-//! `psd_adjustment`'s private half for a CMYK document's Gradient Map record
-//! (`grdm`, #1, the styles batch), both directions; reached only through
-//! `psd_adjustment::decode_cmyk` / `encode_cmyk`. The RGB document has no
-//! `grdm` codec (its Gradient Map record is not carried), so this is the one.
-//!
-//! The layout is Adobe's "Gradient settings" block, read off Photoshop
-//! 26.10.0's own CMYK file (`cmyk-styles-547/take1/psd/adjust9.psd`, a
-//! three-stop K100 → C50 Y100 → paper map):
-//!
-//! | field | bytes | mapping |
-//! |---|---|---|
-//! | version | u16 = 3 | 3 carries a 4-byte interpolation method after the flags (`Gcls`, Classic); 1 has none (read as Classic) |
-//! | reversed, dithered | u8, u8 | `gradient.reverse`, `dither` |
-//! | method | 4 bytes (version 3 only) | `Gcls` reads as below; any other method reads the legacy map (midpoints 50 only); `Gcls` written |
-//! | name | u32 length + UTF-16 units (with the NUL) | ignored on read; `Custom` written |
-//! | colour stops | u16 count; per stop u32 location 0…4096, u32 midpoint 0…100, u16 colour space, 4 × u16 components, u16 stop type | `position = location / 4096`; space 2 (CMYK) components are `65535·(1 − ink)` (0 = 100 % ink, Adobe's colour structure); another space or a stop type other than 0 (user colour) declines; the midpoint is below |
-//! | transparency stops | u16 count; per stop u32 location, u32 midpoint, u16 opacity 0…255 | every stop opaque, or one per colour stop at its location: its `opacity / 255`; anything else declines ← ; an opaque map writes Photoshop's two (locations 0 and 4096, opacity 255, midpoint 50), any other one per colour stop → |
-//! | tail | expansion 2, interpolation, length 32, mode, seed, flags, roughness, colour model 3, minimum and maximum colour, a dummy word | the interpolation word (offset 92 of a two-stop body, 112 of three) is the Smoothness × 4096, below; the rest ignored on read and Photoshop's own written, its seed `0x44285F2B` included |
-//! | pad | zero bytes to a multiple of 4 | ignored on read; written |
-//!
-//! The method, the Smoothness and the midpoints
-//! (`scripts/photoshop-probe/gradient_map_678_take.py`, `adjust_map`'s module
-//! doc). A Classic body (or version 1) whose interpolation word is 0 and
-//! whose every `Mdpn` is 50 reads as the LEGACY map, exactly the params an
-//! earlier build read; any other Classic body reads as `method: "classic"`
-//! with `gradient.smoothness = word / 4096` (the key only when not 1, a word
-//! above 4096 declines) and the midpoints SHIFTED: Photoshop segment `i`
-//! reads stop `i + 1`'s `Mdpn` (the take's SEG rows), so our stop `i`'s
-//! `midpoint` is Photoshop stop `i + 1`'s `Mdpn / 100`, and its
-//! `opacity_midpoint` the matching transparency stop's (only for a
-//! per-stop transparency list), each key only when not 50 and a `Mdpn`
-//! outside 5…95 declining; stop 0's `Mdpn` governs nothing. The shift runs
-//! in POSITION order, after a stable sort by location in which each stop
-//! carries its midpoints, both ways. Encode writes `method: "classic"` with
-//! the interpolation word `round(smoothness × 4096)` and the shifted `Mdpn`s
-//! (`round(midpoint × 100)`, stop 0's 50); a legacy map (no `method`) writes
-//! interpolation 0 and every `Mdpn` 50, so it reads back legacy. A deliberate
-//! re-read change: a CMYK file an earlier build wrote (interpolation 4096 on
-//! every map) now reopens as `method: "classic"` at Smoothness 1, as
-//! Photoshop renders it.
-//!
-//! The pad is there because Photoshop 26.10.0 refuses a whole layered PSD or
-//! PSB ("the open options are incorrect") and reads a layered TIFF flat when
-//! a `grdm` body ends at Adobe's dummy word two bytes short of a multiple of
-//! 4 — the 130-byte body of a two-stop map — while its own file ends the
-//! 150-byte layout of its three-stop map with two zero bytes (152).
-//! `cmyk-psd-open-662/take1` isolated `grdm` among every construct #1
-//! added; take2 opened the padded body (`photoshop-probe/cmyk_psd_open_take.py`).
-//!
-//! Each decoded ink is quantized to four decimals, which recovers every
-//! four-decimal ink exactly (one 16-bit step is below 0.00005).
+//! `core/src/psd_adjustment_grdm.rs` as it was before Blood took it (`blood/psd_adjustment_grdm.blood`): the parity tests' oracle, but for what it read through other modules,
+//! which is `psd_adjustment_readers_oracle`.
 
 use serde_json::{json, Map, Value};
 
-use crate::adjust_parse::boolean;
+use crate::psd_adjustment_readers_oracle::boolean;
 
 /// The `Lctn` scale.
 const LOCATION: f64 = 4096.0;
@@ -114,7 +65,7 @@ struct Decoded {
 
 /// `None` = a body shorter than its layout; `Err` = declined; `Ok` = the
 /// CMYK `gradient_map` params (module doc).
-pub(crate) fn decode(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let mut r = Reader { bytes: body, at: 0 };
     let version = r.u16()?;
     let reversed = r.u8()? != 0;
@@ -252,7 +203,7 @@ fn push_u32(out: &mut Vec<u8>, v: u32) {
 
 /// The `grdm` body for CMYK `gradient_map` params (module doc), always a
 /// multiple of 4 long; `None` when the stops do not parse.
-pub(crate) fn encode(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let gradient = params.get("gradient")?.as_object()?;
     let reverse = boolean(gradient, "reverse", false)?;
     let dither = boolean(params, "dither", false)?;

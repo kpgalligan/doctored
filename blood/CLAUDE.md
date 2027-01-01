@@ -126,12 +126,17 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   `d.object(key)?` and the rest, and builds one with `entry(key, item)`, `object(class, items)` and, for an id, `id(b"…")`, for `write`.
   A key or a class is compared with `key.is(b"…")`, never lent: four bytes lie in the tree itself. Rust that still reads or
   writes one is handed a tree flat as a `Told`, bytes and u64 words in file order, an f64 as its bits; anything else that holds
-  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.11 and 4.13).
+  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.13).
 - **A parsed style crosses as its settings** (`psd_style_settings`): an object of the style JSON's own keys, each number raw, told flat. Rust
   makes the JSON of it, which its parser clamps, quantizes and refuses as every style's. What only a document can finish crosses as
   what it is made of: a colour as the file's numbers, a pattern as its place in the file's table. A refusal Rust met after that parse is
   told beside the settings, not refused. A style to write is told field by field and heard as a record (`psd_style_records`), its
   colours already the document's. A list a lenient reader fills is told as an effect's type and a reason, in its order.
+- **An op's `params` cross as an object** (`json_value`, both ways, flat in the same words): a kernel asks `params.number(key, default)?`,
+  `flag`, `nested`, `list`, and puts what it read; `None` is a malformed layer, answered as 3. No number is written as text in Blood: an
+  f64 goes as its bits, a whole one apart, since JSON shows which it was. A colour that only a profile can finish goes as `Authored`.
+  Rust's object is freed as it is told. The parser that has the last word on a range stays Rust's, so tests hold the params themselves
+  to the oracle's: a CMYK photo filter's parser alone takes half a millisecond.
 - **A file's tree is freed before its answer is handed over**: the export returns what is told from a function that took the tree, and a
   library is read a style at a time. A list of a known count is given `with_capacity`, bounded by what is left of the file (`psd_descriptor.room`).
 - **The smallest buffer is 24 bytes, 32 with the allocator's rounding**, where Rust's `Vec` of four takes 16: of what a file may hold by the

@@ -2710,6 +2710,17 @@ exports! {
     fn lspf_encode = drb_lspf_encode(val locks: u32, edit body: u8, out found: bool);
     fn lspf_background_body = drb_lspf_background_body(val locks: u32, edit body: u8);
 
+    // The PSD adjustments: `blood/psd_adjustment.blood` and its halves. Words are `psd_descriptor::Told`'s, a context takes lists.
+    fn psd_adjustment_decode = drb_psd_adjustment_decode(
+        slice key: u8, slice body: u8, slice companion: u8, val form: u32, slice rows: [f64; 3],
+        val context: u64, val refusal: u64);
+    fn psd_adjustment_encode = drb_psd_adjustment_encode(
+        slice op: u8, val cmyk: bool, slice bytes: u8, slice words: u64, val context: u64);
+    fn psd_levels_stage = drb_psd_levels_stage(slice record: u16, val context: u64);
+    fn mixer_losses = drb_mixer_losses(val context: u64);
+    fn parse_color = drb_parse_color(slice text: u8, edit out: u8);
+    fn color_hex = drb_color_hex(slice color: u8, edit out: u8);
+
     // `blood/psd_layer_records.blood`. A context takes lists (`psd_layer_records::Psd`).
     fn psd_layer_records = drb_psd_layer_records(slice bytes: u8, val context: u64, val refusal: u64);
 
@@ -3380,6 +3391,11 @@ pub mod probe_psd;
 #[doc(hidden)]
 #[path = "blood_probe_psd_styles.rs"]
 pub mod probe_psd_styles;
+
+/// The adjustment records, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_adjustments.rs"]
+pub mod probe_adjustments;
 
 /// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
 #[doc(hidden)]

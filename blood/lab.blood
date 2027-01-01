@@ -71,6 +71,16 @@ pub fn lab_to_srgb(lab: [f32; 3], rows: [[f64; 3]]) -> Option<([f32; 3], bool)>
     .Some((out, in_gamut))
 }
 
+/// The one place a Photoshop Lab colour becomes an sRGB byte triple:
+/// `lab_to_srgb`, rounded and clamped. `None` when it is, and for no `rows`, where the built-in sRGB profile has no model.
+pub fn lab_to_srgb8(lab: [f32; 3], rows: [[f64; 3]]) -> Option<[u8; 3]> needs { doctored.libm.Libm } {
+    if rows.is_empty() { return .None }
+    let .Some(made) = lab_to_srgb(lab, rows) else { return .None }
+    let out: [u8; 3] = [0, 0, 0]
+    for c in 0..3 { out[c] = std.f32.clamp((made.0[c] * 255.0).round(), 0.0, 255.0).to_u8() }
+    .Some(out)
+}
+
 /// For `core/src/lab.rs`: 3 is a component that is not finite. A trap answers 0.
 @export("drb_lab_to_srgb")
 pub fn export_lab_to_srgb(lab: [f32], rows: [[f64; 3]], mut out: [f32], mut in_gamut: bool) -> i32

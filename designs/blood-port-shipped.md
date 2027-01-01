@@ -261,3 +261,12 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
     in every colour mode, whole, odd, cut anywhere, every byte of small ones spoilt, 700,000 spoilings more; 49,000 styles, fills,
     patterns and libraries written byte for byte and read back. Whole files: as 4.10's, over 246 fixtures. No difference is excused.
   - Peak memory: a library crafted to be all items takes Rust's or less (515 MB of 40 MB, where 4.10 took 979).
+
+- 4.11, the PSD adjustments: `psd_adjustment` and its halves `_cmyk`, `_extra`, `_grdm`, `_mixr` (their Rust files gone), with what they call:
+  a colour's spelling (`style_names`), `lab_to_srgb8`. The counts stay.
+  - An op's `params` cross as an object (`json_value`): Blood names and reads the numbers. Still Rust: the kinds' names, the meta's text, the
+    parsers with the last word on a range (so `adjust_parse` and `parse_map` are in both), a photo filter's colour through a profile.
+  - Tested: `core/tests/blood_psd_adjustments.rs` in `suite_blood_3`: every record of the fixtures; of each kind 20,000 whole, 40 cut at every
+    length, four with every byte at every value, 30,000 spoilt; every value of each word of eight kinds; 360,000 layers written and read
+    back. Whole files: 6,000 made of random records, 270 others, 1,900 spoilt, as 4.8's. No difference is excused.
+  - Peak memory: a crafted 40 MB record as Rust's or less. Writing a crafted 16 MB meta takes up to 1.6 times Rust's (743 MB for 453).

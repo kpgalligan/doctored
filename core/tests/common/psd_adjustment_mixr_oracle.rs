@@ -1,72 +1,14 @@
-//! The Channel Mixer record body (`mixr`; a CMYK document's since the
-//! #1 styles batch, [`decode_cmyk_body`] / [`encode_cmyk_body`]) — the private half of
-//! `psd_adjustment`, which is the ONE codec entry point and the only caller
-//! of this module (the `psd_layer_effects_fx` precedent). A `.cha` preset
-//! file is this body verbatim, so `adjustment_preset_file` reaches it through
-//! `psd_adjustment::decode` too.
-//!
-//! # Layout
-//!
-//! Adobe's "Additional Layer Information" table gives `mixr` as "2 — Version
-//! ( = 1); 2 — Monochrome; 20 — RGB or CMYK color plus constant for the mixer
-//! settings. 4 * 2 bytes of color with 2 bytes of constant." The "20" is
-//! wrong: every body Photoshop 2025 (26.10.0) writes, and every shipped
-//! `.cha`, is 44 bytes, big-endian —
-//!
-//! - `u16 version` (= 1), `u16 monochrome` (≠ 0 = on);
-//! - then 4 records × 5 × `i16` percent: `[source R (C), source G (M),
-//!   source B (Y), source 4th (CMYK's K), constant]`.
-//!
-//! What the records mean was MEASURED against Photoshop-authored files
-//! (`tests/fixtures/psd_photoshop/channel_mixer/`, the probe's `author` job
-//! with the `channel_mixer` kind), not taken from Adobe's text:
-//!
-//! - Monochrome off: records 0, 1, 2 are the Red, Green and Blue outputs, in
-//!   that order, each `[R, G, B, 0, constant]`; record 3 (CMYK's fourth
-//!   output) is all zero.
-//! - Monochrome on: record 0 is the Gray output. Photoshop keeps Gray and Red
-//!   in the SAME record, and when a layer was given green/blue rows as well it
-//!   leaves them in records 1 and 2; with only a Gray row they are zero.
-//!   Records 1–3 are not read under Monochrome — the checkbox means only the
-//!   gray mix applies — so such hidden rows are not carried.
-//! - The six shipped `.cha` presets are all Monochrome on with records 1–3
-//!   zero.
-//!
-//! # Decisions
-//!
-//! - Decode order: length ≥ 44 (`None`, the caller's SHORT), then version
-//!   1, then CMYK, then range; a tail past 44 bytes is ignored like every
-//!   other record's.
-//! - A CMYK body or preset is DECLINED, never misread: with Monochrome off the
-//!   K-source field of records 0–2 and every field of record 3 must be zero;
-//!   with Monochrome on, record 0's K-source field.
-//! - Every field that is read (indices 0, 1, 2 and 4 of the records used)
-//!   must lie in −200…200, the app's `[-2, 2]` as whole percent; ±200 itself
-//!   is accepted (the shipped Infrared preset uses 200). Nothing is clamped.
-//! - Values are fractions, `percent / 100`; a row that is not read is omitted,
-//!   so its schema default applies.
-//! - Encode writes exactly 44 bytes from the VALIDATED rows (`adjust_parse`
-//!   with `adjust_mix`'s row constants, the one schema), each field
-//!   `round(v·100)`: Monochrome on writes Gray into record 0 and zeros
-//!   elsewhere; off writes Red, Green and Blue into records 0–2 with K = 0
-//!   and record 3 zero. So a 44-byte RGB body whose unread parts are zero —
-//!   every shape Photoshop's presets carry — round-trips byte for byte.
-//! - The app keeps the row Monochrome hides (gray while off; red/green/blue
-//!   while on) so the checkbox can toggle without losing either. Doctored
-//!   writes only the visible rows: under Monochrome only Gray, which
-//!   Photoshop keeps in the Red record, so Red has no room at all; without
-//!   it, Gray has no record of its own. `hidden_row_loss` names the
-//!   loss when that hidden row differs from its default at whole percent, and
-//!   the export preflight reports it (layered mode only).
+//! `core/src/psd_adjustment_mixr.rs` as it was before Blood took it (`blood/psd_adjustment_mixr.blood`): the parity tests' oracle, but for what it read through other modules,
+//! which is `psd_adjustment_readers_oracle`.
 
 use serde_json::{json, Map, Value};
 
-use crate::adjust_mix::{MIXER_GRAY, MIXER_KEYS, MIXER_ROWS};
-use crate::adjust_parse::nested_f64;
-use crate::adjust_parse::{boolean, nested};
+use crate::psd_adjustment_readers_oracle::{
+    boolean, nested, nested_f64, MIXER_GRAY, MIXER_KEYS, MIXER_ROWS,
+};
 
 /// The body's length: two words, then four five-word records.
-pub(crate) const BODY_LEN: usize = 44;
+pub const BODY_LEN: usize = 44;
 
 const RECORDS: usize = 4;
 const FIELDS: usize = 5;
@@ -88,7 +30,7 @@ const HIDDEN_GRAY_ROW: &str = "keeps a Monochrome gray row hidden while Monochro
 /// `None` = body shorter than `BODY_LEN` (the caller reports SHORT);
 /// `Some(Err(reason))` = declined; `Some(Ok(params))` = byte-form
 /// `channel_mixer` params. Ignores any tail past 44 bytes.
-pub(crate) fn decode(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let words = body.get(..BODY_LEN)?;
     let word = |index: usize| i16::from_be_bytes([words[2 * index], words[2 * index + 1]]);
     let version = word(0) as u16;
@@ -150,7 +92,7 @@ fn rows(params: &Map<String, Value>) -> Option<(bool, [[f32; 4]; 3], [f32; 4])> 
 
 /// Exactly `BODY_LEN` bytes; `None` when a row or the flag is the wrong JSON
 /// type or outside the schema range.
-pub(crate) fn encode(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let (monochrome, colour, gray) = rows(params)?;
     let mut records = [[0i16; FIELDS]; RECORDS];
     let written: Vec<[f32; 4]> = if monochrome {
@@ -174,7 +116,7 @@ pub(crate) fn encode(params: &Map<String, Value>) -> Option<Vec<u8>> {
 /// The clause for a hidden row `encode` drops whose whole-percent values
 /// differ from its schema default; `None` when nothing hidden differs (or the
 /// params do not parse).
-pub(crate) fn hidden_row_loss(params: &Map<String, Value>) -> Option<&'static str> {
+pub fn hidden_row_loss(params: &Map<String, Value>) -> Option<&'static str> {
     let (monochrome, colour, gray) = rows(params)?;
     let differs = |row: [f32; 4], defaults: [f64; 4]| {
         percents(row) != percents(defaults.map(|value| value as f32))
@@ -208,7 +150,7 @@ const CMYK_GRAY: [f64; 5] = [0.0, 0.0, 0.0, 1.0, 0.0];
 /// outputs, each `{c, m, y, k, constant}` = `percent / 100`; on, record 0 is
 /// the Gray output. Every field read lies in −200…200, else declined; `None`
 /// is a body shorter than 44 bytes.
-pub(crate) fn decode_cmyk_body(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode_cmyk_body(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let words = body.get(..BODY_LEN)?;
     let word = |index: usize| i16::from_be_bytes([words[2 * index], words[2 * index + 1]]);
     if word(0) as u16 != 1 {
@@ -247,7 +189,7 @@ pub(crate) fn decode_cmyk_body(body: &[u8]) -> Option<Result<Map<String, Value>,
 /// CMYK `channel_mixer` params as the 44-byte body ([`decode_cmyk_body`]'s
 /// layout): Monochrome writes Gray into record 0 and zeros elsewhere, else
 /// the four outputs. `None` when a row or the flag does not parse.
-pub(crate) fn encode_cmyk_body(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode_cmyk_body(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let monochrome = boolean(params, "monochrome", false)?;
     let mut records = [[0i16; FIELDS]; RECORDS];
     if monochrome {

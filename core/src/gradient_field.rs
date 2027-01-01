@@ -73,7 +73,7 @@
 //! 1.0 / 0.005 codes under that reading where stop `i`'s own is 63 / 21.9 off;
 //! the Gradient Map's SEG rows agree). The index is translated only at the
 //! two file boundaries, `psd_layer_effects_fx`'s `Grdn` and
-//! `psd_adjustment_grdm`, so this sampler, the model and `.rz` keep one rule.
+//! `psd_adjustment_grdm.blood`, so this sampler, the model and `.rz` keep one rule.
 //!
 //! # The bracket bound
 //!

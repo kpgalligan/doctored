@@ -7,6 +7,7 @@
 //! `style` re-exports. The schema table is `style`'s module doc.
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::style_contour::ContourPreset;
 use crate::style_model::{
     BevelDirection, BevelStyle, BevelTechnique, BlendIfChannel, GlowFill, GlowSource,
@@ -154,24 +155,17 @@ pub fn blend_mode_from_name(name: &str) -> Option<BlendMode> {
 }
 
 /// Parses `#rrggbb` or `#rrggbbaa` (case-insensitive; alpha ignored);
-/// `None` for anything else. Works on the BYTES, one hex digit at a time:
-/// slicing the `&str` by byte index would panic on a multi-byte character
-/// straddling the slice (`"#aé123"` is six bytes after the `#`), and
-/// `u8::from_str_radix` would accept a sign (`"#+1+2+3"`), which no colour
-/// syntax allows — a non-hex byte anywhere is simply not a colour.
+/// `None` for anything else (`blood/style_names.blood`).
 pub fn parse_color(text: &str) -> Option<[u8; 3]> {
-    let hex = text.strip_prefix('#')?.as_bytes();
-    if hex.len() != 6 && hex.len() != 8 {
-        return None;
-    }
-    let nibble = |b: u8| char::from(b).to_digit(16).map(|d| d as u8);
-    let byte = |i: usize| Some((nibble(hex[i])? << 4) | nibble(hex[i + 1])?);
-    Some([byte(0)?, byte(2)?, byte(4)?])
+    let mut color = [0; 3];
+    (blood::parse_color(text.as_bytes(), &mut color) == blood::DONE).then_some(color)
 }
 
 /// Lowercase `#rrggbb`.
 pub fn color_hex(color: [u8; 3]) -> String {
-    format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
+    let mut text = [0; 7];
+    blood::color_hex(&color, &mut text);
+    String::from_utf8_lossy(&text).into_owned()
 }
 
 pub(crate) fn enum_name<T: Copy + PartialEq>(

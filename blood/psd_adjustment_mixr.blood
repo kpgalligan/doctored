@@ -1,0 +1,263 @@
+// The Channel Mixer record body (`mixr`; a CMYK document's since the
+// #1 styles batch, [`decode_cmyk_body`] / [`encode_cmyk_body`]) — the private half of
+// `psd_adjustment`, which is the ONE codec entry point and the only caller
+// of this module (the `psd_layer_effects_fx` precedent). A `.cha` preset
+// file is this body verbatim, so `adjustment_preset_file` reaches it through
+// `psd_adjustment::decode` too.
+//
+// # Layout
+//
+// Adobe's "Additional Layer Information" table gives `mixr` as "2 — Version
+// ( = 1); 2 — Monochrome; 20 — RGB or CMYK color plus constant for the mixer
+// settings. 4 * 2 bytes of color with 2 bytes of constant." The "20" is
+// wrong: every body Photoshop 2025 (26.10.0) writes, and every shipped
+// `.cha`, is 44 bytes, big-endian —
+//
+// - `u16 version` (= 1), `u16 monochrome` (≠ 0 = on);
+// - then 4 records × 5 × `i16` percent: `[source R (C), source G (M),
+//   source B (Y), source 4th (CMYK's K), constant]`.
+//
+// What the records mean was MEASURED against Photoshop-authored files
+// (`tests/fixtures/psd_photoshop/channel_mixer/`, the probe's `author` job
+// with the `channel_mixer` kind), not taken from Adobe's text:
+//
+// - Monochrome off: records 0, 1, 2 are the Red, Green and Blue outputs, in
+//   that order, each `[R, G, B, 0, constant]`; record 3 (CMYK's fourth
+//   output) is all zero.
+// - Monochrome on: record 0 is the Gray output. Photoshop keeps Gray and Red
+//   in the SAME record, and when a layer was given green/blue rows as well it
+//   leaves them in records 1 and 2; with only a Gray row they are zero.
+//   Records 1–3 are not read under Monochrome — the checkbox means only the
+//   gray mix applies — so such hidden rows are not carried.
+// - The six shipped `.cha` presets are all Monochrome on with records 1–3
+//   zero.
+//
+// # Decisions
+//
+// - Decode order: length ≥ 44 (`None`, the caller's SHORT), then version
+//   1, then CMYK, then range; a tail past 44 bytes is ignored like every
+//   other record's.
+// - A CMYK body or preset is DECLINED, never misread: with Monochrome off the
+//   K-source field of records 0–2 and every field of record 3 must be zero;
+//   with Monochrome on, record 0's K-source field.
+// - Every field that is read (indices 0, 1, 2 and 4 of the records used)
+//   must lie in −200…200, the app's `[-2, 2]` as whole percent; ±200 itself
+//   is accepted (the shipped Infrared preset uses 200). Nothing is clamped.
+// - Values are fractions, `percent / 100`; a row that is not read is omitted,
+//   so its schema default applies.
+// - Encode writes exactly 44 bytes from the VALIDATED rows (`adjust_parse`
+//   with `adjust_mix`'s row constants, the one schema), each field
+//   `round(v·100)`: Monochrome on writes Gray into record 0 and zeros
+//   elsewhere; off writes Red, Green and Blue into records 0–2 with K = 0
+//   and record 3 zero. So a 44-byte RGB body whose unread parts are zero —
+//   every shape Photoshop's presets carry — round-trips byte for byte.
+// - The app keeps the row Monochrome hides (gray while off; red/green/blue
+//   while on) so the checkbox can toggle without losing either. Doctored
+//   writes only the visible rows: under Monochrome only Gray, which
+//   Photoshop keeps in the Red record, so Red has no room at all; without
+//   it, Gray has no record of its own. `hidden_row_loss` names the
+//   loss when that hidden row differs from its default at whole percent, and
+//   the export preflight reports it (layered mode only).
+namespace doctored.psd_adjustment_mixr
+
+/// The body's length: two words, then four five-word records.
+const BODY_LEN: u64 = 44
+
+/// The record field that is CMYK's fourth source (K).
+const K_SOURCE: u64 = 3
+/// The record fields an RGB mixer reads: R, G, B sources and the constant.
+const READ_FIELDS: [u64; 4] = [0, 1, 2, 4]
+/// The schema's `[-2, 2]`, as whole percent.
+const PERCENT_LIMIT: i16 = 200
+const SCHEMA_RANGE: [f64; 2] = [-2.0, 2.0]
+
+const VERSION: str = "version is not 1"
+const CMYK: str = "body holds CMYK channel settings"
+const RANGE: str = "source or constant percentage is outside -200…200"
+
+/// What `hidden_row_loss` counts from 1.
+const LOSSES: [str; 2] = [
+    "keeps Red, Green and Blue output rows hidden under Monochrome; Doctored writes only the gray row (Photoshop keeps Gray in the Red record), so they are not written and reopen at their defaults.",
+    "keeps a Monochrome gray row hidden while Monochrome is off; a Photoshop mixr record holds only the colour rows, so it is not written and reopens at its defaults.",
+]
+
+/// An RGB row's keys, the outputs and their defaults, as `adjust_mix.rs` has them for the op itself.
+const KEYS: [str; 4] = ["r", "g", "b", "constant"]
+const ROWS: [str; 3] = ["red", "green", "blue"]
+const DEFAULTS: [[f64; 4]; 3] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+const GRAY: [f64; 4] = [0.4, 0.4, 0.2, 0.0]
+
+/// A body's words as they lie.
+@derive(Copy)
+struct Mixer {
+    version: u16
+    monochrome: bool
+    records: [[i16; 5]; 4]
+}
+
+fn read(body: [u8]) -> Mixer fails { doctored.refusal.Refused } {
+    if body.len() < BODY_LEN { fail doctored.psd_adjustment.short() }
+    let at: u64 = 0
+    let version = doctored.psd_adjustment.read_u16(body, mut at)?
+    let monochrome = doctored.psd_adjustment.read_u16(body, mut at)? != 0
+    let records: [[i16; 5]; 4] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+    for r in 0..4 { for f in 0..5 { records[r][f] = doctored.psd_adjustment.read_i16(body, mut at)? } }
+    Mixer { version, monochrome, records }
+}
+
+fn outside(percent: i16) -> bool { percent < -PERCENT_LIMIT || percent > PERCENT_LIMIT }
+
+/// A record's `fields` under `keys`.
+fn row(record: [i16; 5], keys: [str], fields: [u64]) -> doctored.json_value.Json {
+    let object = doctored.json_value.Params.new()
+    for i in 0..keys.len() { object.put(keys[i], .Number(record[fields[i]].to_f64() / 100.0)) }
+    .Object(object)
+}
+
+/// Byte-form `channel_mixer` params. Ignores any tail past 44 bytes.
+pub fn decode(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let mixer = read(body)?
+    if mixer.version != 1 { fail doctored.psd_adjustment.declined(VERSION) }
+    let used: u64 = if mixer.monochrome { 1 } else { 3 }
+    let cmyk = false
+    for r in 0..used { cmyk = cmyk || mixer.records[r][K_SOURCE] != 0 }
+    if !mixer.monochrome { for field in mixer.records[3] { cmyk = cmyk || field != 0 } }
+    if cmyk { fail doctored.psd_adjustment.declined(CMYK) }
+    for r in 0..used {
+        for field in READ_FIELDS { if outside(mixer.records[r][field]) { fail doctored.psd_adjustment.declined(RANGE) } }
+    }
+    let params = doctored.json_value.Params.new()
+    params.put("monochrome", .Flag(mixer.monochrome))
+    if mixer.monochrome {
+        params.put("gray", row(mixer.records[0], KEYS, READ_FIELDS))
+    } else {
+        for r in 0..3 { params.put(ROWS[r], row(mixer.records[r], KEYS, READ_FIELDS)) }
+    }
+    params
+}
+
+/// One validated row as whole percent: `round(v · 100)` per key.
+fn percents(row: [f32]) -> [i16; 4] {
+    let out: [i16; 4] = [0, 0, 0, 0]
+    for i in 0..4 { out[i] = (row[i].to_f64() * 100.0).round().to_i16() }
+    out
+}
+
+/// The parsed rows as whole percent: Monochrome, then red/green/blue and gray, each validated
+/// against the schema exactly as `ChannelMixer::parse` reads them.
+@derive(Copy)
+struct Rows {
+    monochrome: bool
+    colour: [[i16; 4]; 3]
+    gray: [i16; 4]
+}
+
+fn rows(params: doctored.json_value.Params) -> Option<Rows> {
+    let monochrome = params.flag("monochrome", false)?
+    let colour: [[i16; 4]; 3] = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
+    for r in 0..3 {
+        colour[r] = percents(doctored.adjust_parse.nested(params, ROWS[r], KEYS, SCHEMA_RANGE, DEFAULTS[r])?)
+    }
+    let gray = percents(doctored.adjust_parse.nested(params, "gray", KEYS, SCHEMA_RANGE, GRAY)?)
+    .Some(Rows { monochrome, colour, gray })
+}
+
+fn write(monochrome: bool, records: [[i16; 5]; 4]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(BODY_LEN)
+    out.push_u16_be(1)
+    out.push_u16_be(if monochrome { 1 } else { 0 })
+    for record in records { for field in record { doctored.psd_adjustment.push_i16(mut out, field) } }
+    out
+}
+
+/// Exactly `BODY_LEN` bytes; `None` when a row or the flag is the wrong JSON
+/// type or outside the schema range.
+pub fn encode(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let parsed = rows(params)?
+    let records: [[i16; 5]; 4] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+    if parsed.monochrome {
+        records[0] = record_of(parsed.gray)
+    } else {
+        for r in 0..3 { records[r] = record_of(parsed.colour[r]) }
+    }
+    .Some(write(parsed.monochrome, records))
+}
+
+fn record_of(row: [i16; 4]) -> [i16; 5] { [row[0], row[1], row[2], 0, row[3]] }
+
+/// The clause (of `LOSSES`, from 1) for a hidden row `encode` drops whose whole-percent values
+/// differ from its schema default; 0 when nothing hidden differs (or the
+/// params do not parse).
+pub fn hidden_row_loss(params: doctored.json_value.Params) -> u64 {
+    let .Some(parsed) = rows(params) else { return 0 }
+    if !parsed.monochrome { return if parsed.gray != default_percents(GRAY) { 2 } else { 0 } }
+    for r in 0..3 { if parsed.colour[r] != default_percents(DEFAULTS[r]) { return 1 } }
+    0
+}
+
+fn default_percents(row: [f64; 4]) -> [i16; 4] {
+    percents([row[0].to_f32(), row[1].to_f32(), row[2].to_f32(), row[3].to_f32()])
+}
+
+// ------------------------------------------------------------------ CMYK --
+
+/// A CMYK row's keys and the CMYK kernel's defaults (`cmyk_adjust_ink`'s
+/// Channel Mixer): each output its own plate, Gray from K.
+const CMYK_KEYS: [str; 5] = ["c", "m", "y", "k", "constant"]
+const CMYK_FIELDS: [u64; 5] = [0, 1, 2, 3, 4]
+const CMYK_ROWS: [str; 4] = ["cyan", "magenta", "yellow", "black"]
+const CMYK_DEFAULTS: [[f64; 5]; 4] = [
+    [1.0, 0.0, 0.0, 0.0, 0.0],
+    [0.0, 1.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 1.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 1.0, 0.0],
+]
+const CMYK_GRAY: [f64; 5] = [0.0, 0.0, 0.0, 1.0, 0.0]
+
+/// A CMYK document's `mixr` body (#1; Photoshop take1's `adjust9.psd`):
+/// Monochrome off, records 0–3 are the Cyan, Magenta, Yellow and Black
+/// outputs, each `{c, m, y, k, constant}` = `percent / 100`; on, record 0 is
+/// the Gray output. Every field read lies in −200…200, else declined.
+pub fn decode_cmyk_body(body: [u8]) -> doctored.json_value.Params fails { doctored.refusal.Refused } {
+    let mixer = read(body)?
+    if mixer.version != 1 { fail doctored.psd_adjustment.declined(VERSION) }
+    let used: u64 = if mixer.monochrome { 1 } else { 4 }
+    for r in 0..used {
+        for field in mixer.records[r] { if outside(field) { fail doctored.psd_adjustment.declined(RANGE) } }
+    }
+    let params = doctored.json_value.Params.new()
+    params.put("monochrome", .Flag(mixer.monochrome))
+    if mixer.monochrome {
+        params.put("gray", row(mixer.records[0], CMYK_KEYS, CMYK_FIELDS))
+    } else {
+        for r in 0..4 { params.put(CMYK_ROWS[r], row(mixer.records[r], CMYK_KEYS, CMYK_FIELDS)) }
+    }
+    params
+}
+
+fn cmyk_record(params: doctored.json_value.Params, name: str, defaults: [f64; 5]) -> Option<[i16; 5]> {
+    let values = doctored.adjust_parse.nested_f64(params, name, CMYK_KEYS, SCHEMA_RANGE, defaults)?
+    let out: [i16; 5] = [0, 0, 0, 0, 0]
+    for i in 0..5 { out[i] = (values[i] * 100.0).round().to_i16() }
+    .Some(out)
+}
+
+/// CMYK `channel_mixer` params as the 44-byte body (`decode_cmyk_body`'s
+/// layout): Monochrome writes Gray into record 0 and zeros elsewhere, else
+/// the four outputs. `None` when a row or the flag does not parse.
+pub fn encode_cmyk_body(params: doctored.json_value.Params) -> Option<Vec<u8>> {
+    let monochrome = params.flag("monochrome", false)?
+    let records: [[i16; 5]; 4] = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [0, 0, 0, 0, 0]]
+    if monochrome {
+        records[0] = cmyk_record(params, "gray", CMYK_GRAY)?
+    } else {
+        for r in 0..4 { records[r] = cmyk_record(params, CMYK_ROWS[r], CMYK_DEFAULTS[r])? }
+    }
+    .Some(write(monochrome, records))
+}
+
+/// `LOSSES`, which Rust asks for once.
+@export("drb_mixer_losses")
+pub fn export_losses(context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.texts_handed(context, LOSSES)
+}

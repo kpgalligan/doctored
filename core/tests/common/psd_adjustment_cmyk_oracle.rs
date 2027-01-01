@@ -1,42 +1,16 @@
-//! `psd_adjustment`'s private half for a CMYK document's `levl`, `curv` and
-//! (the styles batch) `phfl` bodies (#1), both directions; reached only through
-//! `psd_adjustment::decode_cmyk` / `encode_cmyk`, which own the kinds table,
-//! the decline reasons and the `hue2` arm (the RGB body, unchanged).
-//!
-//! The layouts are the RGB rows of `psd_adjustment`'s module table; only the
-//! channel slots differ. Measured against Photoshop 26.10.0's own CMYK file
-//! (`doctored-fixtures/photoshop/cmyk-psd-547/take1/adjust/adjust16.psd`):
-//!
-//! * `levl` records 0–4 are the composite and C, M, Y, K, each in the stored
-//!   `L = 1 − ink` domain Levels already runs in (`cmyk_adjust`), so a record
-//!   is a stage through `levels_stage` / `levels_record` exactly as the RGB
-//!   body's — and exactly as a CMYK `.alv` preset (`cmyk_preset_file`).
-//! * `curv` bits 0–4 are the composite and C, M, Y, K, its points stored in
-//!   that `L` domain; the ink points `cmyk_adjust` takes are their point
-//!   reflection `(255 − in, 255 − out)`, the `.acv` preset's rule. A two-point
-//!   identity curve is no key (as in the preset), and the encoder writes the
-//!   composite bit always (an identity curve when `cmyk` is absent), as the
-//!   RGB encoder does. A drawn (mapped) curve declines: a CMYK document has
-//!   no mapped curves.
-//! * `phfl` is the RGB layout; its colour is the CMYK params' `ink`. Version
-//!   2 space 2 (CMYK) components are `65535·(1 − ink)` (Adobe's colour
-//!   structure: 0 is 100 % ink), read exactly (quantized to four decimals);
-//!   space 0 (RGB, `c / 257`) and 7 (Lab hundredths, the space Photoshop
-//!   26.10.0 writes even for a `CMYC` colour — take1's `adjust9.psd`) go to
-//!   an sRGB byte triple and then through the import's `to_ink` (the file's
-//!   CMYK profile, relative colorimetric with BPC). The encoder writes
-//!   version 2, space 2; with no `ink` the kernel's default colour's ink.
+//! `core/src/psd_adjustment_cmyk.rs` as it was before Blood took it (`blood/psd_adjustment_cmyk.blood`): the parity tests' oracle, but for what it read through other modules,
+//! which is `psd_adjustment_readers_oracle`.
 
 use serde_json::{json, Map, Value};
 
-use crate::psd_adjustment::{levels_record, levels_stage, LEVELS_IDENTITY};
+use crate::psd_adjustment_oracle::{levels_record, levels_stage, LEVELS_IDENTITY};
 
 /// The composite and four ink keys, in record (and bit) order.
 const STAGES: [&str; 5] = ["", "c", "m", "y", "k"];
 const CURVES: [&str; 5] = ["cmyk", "c", "m", "y", "k"];
 
 /// A mapped `curv` body's decline reason (it reads after "whose").
-pub(crate) const MAPPED: &str = "curve is drawn (mapped), which has no CMYK form in Doctored";
+pub const MAPPED: &str = "curve is drawn (mapped), which has no CMYK form in Doctored";
 
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -72,7 +46,7 @@ fn stage_object(record: [u16; 5]) -> Value {
 
 /// A CMYK `levl` body's params: `None` for a body shorter than its layout,
 /// `Some(Err)` for a decline reason.
-pub(crate) fn decode_levels(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode_levels(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let mut r = Reader { bytes: body, at: 0 };
     let version = r.u16()?;
     let mut records = [[0u16; 5]; 29];
@@ -106,7 +80,7 @@ pub(crate) fn decode_levels(body: &[u8]) -> Option<Result<Map<String, Value>, St
 
 /// A CMYK `curv` body's params (module doc), with the same `None` / `Err`
 /// meanings as [`decode_levels`].
-pub(crate) fn decode_curves(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
+pub fn decode_curves(body: &[u8]) -> Option<Result<Map<String, Value>, String>> {
     let mut r = Reader { bytes: body, at: 0 };
     let is_map = r.u8()?;
     let version = r.u16()?;
@@ -159,7 +133,7 @@ pub(crate) fn decode_curves(body: &[u8]) -> Option<Result<Map<String, Value>, St
 /// the top-level stage, records 1–4 from `c`, `m`, `y`, `k` (identity when
 /// absent), records 5–28 identity. `None` when a present stage is not an
 /// object of numbers.
-pub(crate) fn encode_levels(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode_levels(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let empty = Map::new();
     let mut out = 2u16.to_be_bytes().to_vec();
     let mut stages = vec![params];
@@ -203,7 +177,7 @@ fn stored_points(params: &Map<String, Value>, key: &str) -> Option<Vec<(u16, u16
 
 /// The CMYK point-form `curv` body (module doc), unpadded: is_map 0,
 /// version 1, the composite bit always, then each present ink.
-pub(crate) fn encode_curves(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode_curves(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let mut bits = 1u32;
     for (bit, name) in CURVES.iter().enumerate().skip(1) {
         if params.contains_key(*name) {
@@ -237,7 +211,7 @@ fn q4(v: f64) -> f64 {
 
 /// A `phfl` body as CMYK `photo_filter` params (module doc): `None` is a
 /// body shorter than its layout, `Err` the decline reason.
-pub(crate) fn decode_photo_filter(
+pub fn decode_photo_filter(
     body: &[u8],
     to_ink: Option<&dyn Fn([u8; 3]) -> Option<[f32; 4]>>,
 ) -> Option<Result<Map<String, Value>, String>> {
@@ -265,7 +239,7 @@ pub(crate) fn decode_photo_filter(
         })),
         7 => {
             let lab = std::array::from_fn(|i| f32::from(components[i] as i16) * 0.01);
-            match crate::lab::lab_to_srgb8(lab) {
+            match crate::psd_adjustment_readers_oracle::lab_to_srgb8(lab) {
                 Some(rgb) => converted(rgb),
                 None => Err("the built-in sRGB profile has no model".into()),
             }
@@ -285,7 +259,7 @@ pub(crate) fn decode_photo_filter(
 
 /// CMYK `photo_filter` params as a version-2, space-2 `phfl` body (module
 /// doc), 20 bytes; `None` when a param is the wrong JSON type.
-pub(crate) fn encode_photo_filter(params: &Map<String, Value>) -> Option<Vec<u8>> {
+pub fn encode_photo_filter(params: &Map<String, Value>) -> Option<Vec<u8>> {
     let ink: [f64; 4] = match params.get("ink") {
         None => DEFAULT_FILTER_INK,
         Some(value) => {

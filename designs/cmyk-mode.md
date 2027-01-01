@@ -231,7 +231,7 @@
   stores K100 (take1 FITTED D-K). An 8-bit document holds an ink on the grid `round(p·2.55)`. RGB setters and
   CMYK → RGB drop inks; Convert to Profile and a converting layers paste map inks through the raster leg. Merge Down /
   Layers of a knockout or grouped unit are seeded from the source stack's capture (D7). CMYK PSDs carry `lfx2` with `CMYC`,
-  `knko`/`infx` and twelve adjustment kinds (`grdm` in `psd_adjustment_grdm`); a kind or style Photoshop cannot hold refuses
+  `knko`/`infx` and twelve adjustment kinds (`grdm` in `psd_adjustment_grdm.blood`); a kind or style Photoshop cannot hold refuses
   Layers mode in the report and the save alike.
 - **Blend If on ink (Blend If batch).** Gray, Cyan, Magenta, Yellow, Black on rasters and isolated groups
   (`style_blend_if::source_weight_ink`): both sides first rounded to the stored code at the depth; a plate reads

@@ -1,0 +1,188 @@
+// A JSON object as the core's `serde_json` has read it, or is to write it. The text and its parser are Rust's, so an object crosses
+// flat, as a `Told`, and `core/src/json_value.rs` is the other half. Here it is a tree, for ported code that reads an op's `params` by
+// key and builds them.
+namespace doctored.json_value
+
+pub enum Json {
+    Null
+    Flag(bool)
+    /// A whole number, which JSON writes without a point. Written only: what is read is a `Number`, as `as_f64` has it.
+    Whole(u64)
+    /// A number; one that is not finite is written as `null`.
+    Number(f64)
+    Text(str)
+    List(Vec<Json>)
+    Object(Params)
+    /// An sRGB colour that the document's own profile has yet to convert, which Rust does and writes in the document's form.
+    /// Written only.
+    Authored([u8; 3])
+}
+
+pub struct Param {
+    pub key: str
+    pub value: Json
+}
+
+/// An object, its keys in the order they were put.
+pub struct Params {
+    pub items: Vec<Param>
+}
+
+pub fn Params.new() -> Params { Params { items: [] } }
+
+pub fn Params.put(mut params: Params, key: str, move value: Json) {
+    params.items.push(Param { key: key.clone(), value })
+}
+
+pub fn Params.find(params: Params, key: str) -> Option<u64> {
+    for i in 0..params.items.len() {
+        if params.items[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+pub fn Params.holds(params: Params, key: str) -> bool { params.find(key).is_some() }
+
+pub fn Json.as_f64(value: Json) -> Option<f64> {
+    match value {
+        .Number(held) => .Some(held),
+        .Whole(held) => .Some(held.to_f64()),
+        _ => .None,
+    }
+}
+
+pub fn Json.as_bool(value: Json) -> Option<bool> { if value is .Flag(held) { .Some(held) } else { .None } }
+
+pub fn Json.as_text(value: Json) -> Option<view str> from { value } {
+    match value {
+        .Text(held) => .Some(held),
+        _ => .None,
+    }
+}
+
+pub fn Json.as_list(value: Json) -> Option<[Json]> from { value } {
+    match value {
+        .List(held) => .Some(held),
+        _ => .None,
+    }
+}
+
+pub fn Json.as_object(value: Json) -> Option<view Params> from { value } {
+    match value {
+        .Object(held) => .Some(held),
+        _ => .None,
+    }
+}
+
+/// The number under `key`, `default` when there is none, or `None` when it is no number.
+pub fn Params.number(params: Params, key: str, default: f64) -> Option<f64> {
+    let .Some(i) = params.find(key) else { return .Some(default) }
+    params.items[i].value.as_f64()
+}
+
+/// The same of a flag.
+pub fn Params.flag(params: Params, key: str, default: bool) -> Option<bool> {
+    let .Some(i) = params.find(key) else { return .Some(default) }
+    params.items[i].value.as_bool()
+}
+
+/// The object under `key`, or `None` when there is none or it is another value.
+pub fn Params.nested(params: Params, key: str) -> Option<view Params> from { params } {
+    let .Some(i) = params.find(key) else { return .None }
+    params.items[i].value.as_object()
+}
+
+/// The list under `key`, on the same terms.
+pub fn Params.list(params: Params, key: str) -> Option<[Json]> from { params } {
+    let .Some(i) = params.find(key) else { return .None }
+    params.items[i].value.as_list()
+}
+
+// ------------------------------------------------------- between languages --
+
+/// An object: its count, and each member's key and value.
+pub fn Params.tell(params: Params, mut told: doctored.psd_descriptor.Told) {
+    told.words.push(params.items.len())
+    for param in params.items {
+        told.text(param.key)
+        param.value.tell(mut told)
+    }
+}
+
+/// A value: its kind, which both languages number in the order of `Json`, and what it holds.
+fn Json.tell(value: Json, mut told: doctored.psd_descriptor.Told) {
+    match value {
+        .Null => { told.words.push(0) }
+        .Flag(held) => {
+            told.words.push(1)
+            told.flag(held)
+        }
+        .Whole(held) => {
+            told.words.push(2)
+            told.words.push(held)
+        }
+        .Number(held) => {
+            told.words.push(3)
+            told.number(held)
+        }
+        .Text(held) => {
+            told.words.push(4)
+            told.text(held)
+        }
+        .List(held) => {
+            told.words.push(5)
+            told.words.push(held.len())
+            for each in held { each.tell(mut told) }
+        }
+        .Object(held) => {
+            told.words.push(6)
+            held.tell(mut told)
+        }
+        .Authored(rgb) => {
+            told.words.push(7)
+            for component in rgb { told.words.push(component.to_u64()) }
+        }
+    }
+}
+
+/// Hands the host an object (`json_value::hear`). The export answers what this answers.
+pub fn handed(move params: Params, context: u64) -> i32 needs { doctored.source.Source } { told_of(move params).handed(context) }
+
+/// An object told, freed before the host makes its own of it.
+fn told_of(move params: Params) -> doctored.psd_descriptor.Told {
+    let told = doctored.psd_descriptor.Told.new()
+    params.tell(mut told)
+    told
+}
+
+/// An object the host told (`json_value::tell`).
+pub fn hear(bytes: [u8], words: [u64]) -> Params {
+    let at = doctored.psd_descriptor.start()
+    hear_params(bytes, words, mut at)
+}
+
+fn hear_params(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Params {
+    let count = doctored.psd_descriptor.hear_word(words, mut at)
+    let items: Vec<Param> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let key = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+        items.push(Param { key, value: hear_value(bytes, words, mut at) })
+    }
+    Params { items }
+}
+
+fn hear_value(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Json {
+    match doctored.psd_descriptor.hear_word(words, mut at) {
+        0 => .Null,
+        1 => .Flag(doctored.psd_descriptor.hear_flag(words, mut at)),
+        3 => .Number(doctored.psd_descriptor.hear_number(words, mut at)),
+        4 => .Text(doctored.psd_descriptor.hear_text(bytes, words, mut at)),
+        5 => {
+            let count = doctored.psd_descriptor.hear_word(words, mut at)
+            let values: Vec<Json> = Vec.with_capacity(count)
+            for _ in 0..count { values.push(hear_value(bytes, words, mut at)) }
+            .List(values)
+        }
+        _ => .Object(hear_params(bytes, words, mut at)),
+    }
+}
