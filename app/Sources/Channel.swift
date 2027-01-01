@@ -266,6 +266,11 @@ enum PlaneAlgebra {
     /// `a` combined with `b`. A length mismatch returns `a` unchanged — the
     /// operands are always canvas-sized in practice, and refusing loudly
     /// here would turn a caller's stale plane into a crash.
+    ///
+    /// Specialized by name: its callers are in other files, and a Release build compiles in
+    /// batches of files (project.yml), where the unspecialized loop is 200 times slower.
+    @_specialize(where T == UInt8)
+    @_specialize(where T == UInt16)
     static func combine<T: FixedWidthInteger & UnsignedInteger>(_ a: [T], _ b: [T], mode: SelectionCombineMode) -> [T] {
         guard mode != .replace else { return b }
         guard a.count == b.count else { return a }
