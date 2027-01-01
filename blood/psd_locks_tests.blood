@@ -1,0 +1,12 @@
+namespace doctored.psd_locks
+
+test "a Background's own locks are put on and taken off" {
+    for bits in 0..8 {
+        let locks = bits.to_u32()
+        let kept = doctored.psd_locks.locks(background(background_word(locks)))
+        // Transparency and position are the Background's, so only pixels and Lock All come back.
+        assert kept == (if locks == 7 { 7 } else { locks & LOCK_PIXELS })
+    }
+    assert word(b"\0\0\0\x10").is_none()
+    assert word(b"\x80\0\0\x0F") == .Some(0x8000_000F)
+}

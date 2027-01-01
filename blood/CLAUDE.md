@@ -114,6 +114,15 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A native record is laid out as `native_stream.Fields`** and put field by field by the writer's own `append` (`put_fields`), so
   what a cancel or a full disk leaves is what it always left. A text or a payload is not copied: `own` says where the writer's next buffer
   goes, `announced` the same as one payload, `slot` after its length. Rust walks the document and asks for one record at a time.
+- **A PSD descriptor is a tree in Blood** (`psd_descriptor`): a kernel takes the body's bytes, `read(body)?`, asks `d.long(key)?`,
+  `d.object(key)?` and the rest, and builds one with `entry(key, item)` and `object(class, items)` for `write`. Rust that still reads or
+  writes one is handed a tree flat as a `Told`, bytes and u64 words in file order, an f64 as its bits; anything else that holds
+  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.11 to 4.13, `asl`).
+- **A nested pattern that hands out a view escapes** (`.Some(.Object(v)) => .Some(v)`): find the place, then ask the item there for its
+  view in a function of its own (`Descriptor.object`).
+- **A container answers places** (`psd_container`): its header as one `Head`, each section and block as a start and an end, which Rust
+  cuts out of the file it holds. A text the Rust side keeps as `&'static str` is known by its place in Blood's list, which Rust asks for
+  once (`psd_raster_masks::loss`).
 - **Names out of a file key a sorted list, not a `Map`** (`xmp_rdf.Names`): `std.Map` hashes without a seed, so a crafted file's could
   all meet in one slot, and `std.SecureMap` needs the system's random numbers.
 - **A crate the port replaces** stays a dev-dependency, its parity test's oracle as it is (`psd_layer_records`): only what the core used

@@ -1,12 +1,28 @@
 namespace doctored.psd_framing
 
+fn said(made: Result<(), doctored.refusal.Refused>) -> str {
+    match made {
+        .Ok(_) => "",
+        .Err(refused) => refused.why.clone(),
+    }
+}
+
 test "PackBits: a run, a no-op and a literal" {
     let row: [u8; 6] = [254, 7, 128, 1, 5, 6]
     let out: [u8; 5] = [0, 0, 0, 0, 0]
-    assert validate_packbits(row, 5) == 1
+    validate_packbits(row, 5)?
     unpack_packbits(row, mut out)
     assert out == [7, 7, 7, 5, 6]
-    assert validate_packbits(row, 4) == BAD_ROW
-    assert validate_packbits(row, 6) == WRONG_WIDTH
-    assert validate_packbits(row[0..5], 5) == BAD_ROW
+    assert said(try validate_packbits(row, 4)) == "invalid PSD RLE row"
+    assert said(try validate_packbits(row, 6)) == "PSD RLE row has incorrect decoded width"
+    assert said(try validate_packbits(row[0..5], 5)) == "invalid PSD RLE row"
+}
+
+test "a plane's rows are walked once it is framed whole" {
+    let plane: [u8; 7] = [0, 1, 0, 2, 9, 8, 7]
+    let next = rle_framed(plane, 2, false)?
+    assert rle_row(plane, false, 0, mut next) == [4, 5]
+    assert rle_row(plane, false, 1, mut next) == [5, 7]
+    assert (try rle_framed(plane, 1, false)).is_err()
+    assert (try rle_framed(plane[0..6], 2, false)).is_err()
 }

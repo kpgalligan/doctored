@@ -83,7 +83,7 @@ Detail belongs in the source file's own header comment.
 - `gradient_map_method_native.rs` — the GRADIENT MAP METHOD word: native word 111 for a Gradient Map with a `method`, first inside 45, ahead of 105; no table.
 - `drdc.rs` / `drdc_capacity.rs` / `drdc_read.rs` / `drdc_save_plan.rs` / `drdc_reopen_plan.rs` — native DRDC (`.doctored`, `.rz` read): writer, reader, plans; caps in `blood/drdc_capacity.blood`.
 - `drdc_planes.rs` — 13C-2a: the byte writer's layer, channel and mask fields, offered as tiles or streamed (PNG rows, mask runs); shared with the pool's rebuild.
-- `psd.rs` / `psd_import.rs` / `psd_import16.rs` / `psd_container.rs` — PSD, PSB and layered-TIFF layer import (16-bit typed, 32-bit float), preflight/choice, framing, composites.
+- `psd.rs` / `psd_import.rs` / `psd_import16.rs` / `psd_container.rs` — PSD, PSB and layered-TIFF layer import (16-bit typed, 32-bit float), preflight/choice; framing and composites `blood/`'s.
 - `ffi_psd.rs` — the layered-file exports: PSD/PSB/layered-TIFF import report, opens (byte, typed, Gray, Lab), export report and save at both depths, `dr_tiff_has_layers`.
 - `psd_framing.rs` — KERNEL (`blood/`), a leaf: the layered containers' widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
 - `psd_spot_records.rs` — KERNEL (`blood/`): the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`), a run at a time.
@@ -94,9 +94,10 @@ Detail belongs in the source file's own header comment.
 - `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF: Save's question for a TIFF opened flat; the walk is Blood's.
 - `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
-- `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, ordinary masks.
+- `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, masks: `blood/`'s.
 - `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
-- `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin); markers. `psd_adjustment.rs` / `psd_descriptor.rs` are the ONE adjustment-record and descriptor codecs.
+- `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s. `psd_adjustment.rs` is the ONE adjustment-record codec.
+- `psd_descriptor.rs` — the ONE descriptor codec, `blood/`'s: the Rust tree its unported callers read, and `Told`, the form a tree crosses in.
 - `psd_adjustment_extra.rs` — `psd_adjustment`'s private half for Brightness/Contrast (`brit` with its `CgEd`) and Selective Color (`selc`), both directions.
 - `psd_adjustment_cmyk.rs` — `psd_adjustment`'s private half for a CMYK file's `levl`, `curv` and `phfl` bodies, both directions.
 - `psd_adjustment_mixr.rs` — `psd_adjustment`'s private half for the Channel Mixer `mixr` body (a CMYK file's too), both directions; a `.cha` preset file is this body verbatim.
@@ -379,7 +380,7 @@ Detail belongs in the source file's own header comment.
 - `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role and pad queries.
 - `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes Photoshop's Background record.
 - `psd_comp_limits.rs` — What PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing counts, the import's payload weights.
-- `psd_comp_records.rs` — KERNEL: PSD layer comps: resource 1065 and a record's `cmls` settings read as a chain, written with every key; the `shmd` framing is `blood/`'s.
+- `psd_comp_records.rs` — KERNEL: PSD layer comps: resource 1065 and a record's `cmls` settings read as a chain, written with every key; both ways `blood/`'s.
 - `psd_comps.rs` — PSD layer comps in every mode: import binds each record's settings to the layer it built; export writes 1065, `lyid` and `cmls`.
 - `psd_typed_exchange.rs` — every typed PSD codec's one seam for the Background mark, layer comps and raster-less vector masks: `install` on import, `stamp` and `resources` on export.
 - `psd_path_records.rs` — KERNEL (`blood/`): Adobe's 26-byte path records (8.24 fractions) ↔ `PathShape`, ops as each subpath's word (`uniform_ops`), the `vmsk` body, 2999's flatness.

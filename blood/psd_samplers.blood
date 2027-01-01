@@ -1,0 +1,156 @@
+// PSD image resource 1073, Photoshop's colour samplers, both directions and both depths, ported from
+// `core/src/psd_samplers.rs`, whose module doc has the layout, what was measured and the reader's rule that it never refuses.
+namespace doctored.psd_samplers
+
+/// `doc_sampler::MAX_COLOR_SAMPLERS`.
+const MAX_COLOR_SAMPLERS: u64 = 10
+
+/// What one 1073 body imports as: the samplers kept, each one's x and y, and the sentences the
+/// import report carries.
+pub struct SamplerImport {
+    pub kept: Vec<[u32; 2]>
+    pub losses: Vec<str>
+    pub observations: Vec<str>
+}
+
+fn skipped(reason: str) -> SamplerImport { SamplerImport { kept: [], losses: [reason.clone()], observations: [] } }
+
+fn word(b: [u8], at: u64) -> u32 { doctored.tiff_directory.u32_of(true, b[at..at + 4]) }
+
+fn short(b: [u8], at: u64) -> i16 { doctored.tiff_directory.u16_of(true, b[at..at + 2]).to_i16() }
+
+/// A record's size and the offset of the vertical position inside it, for `count` records of `rest` bytes in all. A count is a
+/// u32, so no product wraps.
+fn layout(version: u32, count: u64, rest: u64) -> Option<[u64; 2]> {
+    match version {
+        1 if count * 10 == rest => .Some([10, 0]),
+        2 if count * 12 == rest => .Some([12, 0]),
+        3 if count * 14 == rest => .Some([14, 2]),
+        3 if count * 16 == rest => .Some([16, 4]),
+        _ => .None,
+    }
+}
+
+/// The pixel a position falls in, or `None` outside `0..side`.
+fn pixel(position: f64, side: u32) -> Option<u32> {
+    let floored = position.floor()
+    if !floored.is_finite() { return .None }
+    if floored < 0.0 || floored >= side.to_f64() { return .None }
+    .Some(floored.to_u32())
+}
+
+/// Decodes a 1073 body for a `width × height` canvas. Never fails; see the
+/// module doc for every sentence it can add.
+pub fn decode(body: [u8], width: u32, height: u32) -> SamplerImport {
+    if body.len() < 8 {
+        return skipped("Photoshop's color sampler resource is truncated; its color samplers are not imported.")
+    }
+    let version = word(body, 0)
+    let count = word(body, 4).to_u64()
+    if !(version is 1 | 2 | 3) {
+        return skipped("Photoshop's color sampler resource has version $version, which Doctored does not read; its color samplers are not imported.")
+    }
+    let .Some(laid) = layout(version, count, body.len() - 8) else {
+        return skipped("Photoshop's color sampler resource has a length that matches none of its record layouts; its color samplers are not imported.")
+    }
+    let kept: Vec<[u32; 2]> = []
+    let outside: u64 = 0
+    let beyond: u64 = 0
+    let observations: Vec<str> = []
+    for index in 0..count {
+        let record = 8 + index * laid[0]
+        let at = record + laid[1]
+        let vertical: f64 = 0.0
+        let horizontal: f64 = 0.0
+        if version == 1 {
+            // 1/32 pixel, measured (module doc).
+            vertical = word(body, at).to_i32().to_f64() / 32.0
+            horizontal = word(body, at + 4).to_i32().to_f64() / 32.0
+        } else {
+            vertical = std.f32.from_bits(word(body, at)).to_f64()
+            horizontal = std.f32.from_bits(word(body, at + 4)).to_f64()
+        }
+        let space = short(body, at + 8)
+        let x = pixel(horizontal, width)
+        let y = pixel(vertical, height)
+        let .Some(column) = x else {
+            outside += 1
+            continue
+        }
+        let .Some(row) = y else {
+            outside += 1
+            continue
+        }
+        if kept.len() == MAX_COLOR_SAMPLERS {
+            beyond += 1
+            continue
+        }
+        kept.push([column, row])
+        if space != -1 && space != 0 {
+            observations.push("Color sampler #${kept.len()} reads in Photoshop color mode $space; Doctored keeps the sampler but not that readout mode — every sampler reads in the Info panel's one readout mode.")
+        }
+    }
+    let losses: Vec<str> = []
+    if outside == 1 {
+        losses.push("1 Photoshop color sampler lies outside the canvas (or has no finite position) and is not imported.")
+    } else if outside > 1 {
+        losses.push("$outside Photoshop color samplers lie outside the canvas (or have no finite position) and are not imported.")
+    }
+    if beyond > 0 {
+        losses.push("This file has ${MAX_COLOR_SAMPLERS + beyond} color samplers on the canvas; Doctored keeps the first $MAX_COLOR_SAMPLERS and drops the other $beyond.")
+    }
+    if !kept.is_empty() {
+        let are = if kept.len() == 1 { " is" } else { "s are" }
+        observations.push("${kept.len()} color sampler$are imported at a point (1 × 1) sample size; Photoshop stores no per-sampler sample size.")
+    }
+    SamplerImport { kept, losses, observations }
+}
+
+/// What a file without the resource imports: nothing, and one observation when it carries the `obsolete` resource 1038, which is
+/// never read.
+pub fn without(obsolete: bool) -> SamplerImport {
+    let observations: Vec<str> = []
+    if obsolete {
+        observations.push("This file carries only Photoshop's obsolete color sampler resource (1038), which Doctored does not read; its color samplers are not imported.")
+    }
+    SamplerImport { kept: [], losses: [], observations }
+}
+
+/// The 1073 body for the samplers, each one's x and y, or nothing when there is nothing to write:
+/// version 2, each record f32 vertical, f32 horizontal (the pixel index),
+/// colour space −1 and depth 8 — Photoshop's own values for a default
+/// sampler (module doc).
+pub fn encode(s: [[u32; 2]]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if s.is_empty() { return out }
+    out.push_u32_be(2)
+    out.push_u32_be(s.len().to_u32())
+    for sampler in s {
+        out.push_u32_be(sampler[1].to_f32().to_bits())
+        out.push_u32_be(sampler[0].to_f32().to_bits())
+        out.push_u16_be(0xFFFF)
+        out.push_u16_be(8)
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_samplers.rs`. A trap answers 0.
+
+/// Hands the host an import: the samplers as counts, two each, and the sentences, each to its own context. The export answers what
+/// this answers.
+pub fn SamplerImport.handed(import: SamplerImport, contexts: [u64]) -> i32 needs { doctored.source.Source } {
+    let places: Vec<u64> = []
+    for sampler in import.kept {
+        places.push(sampler[0].to_u64())
+        places.push(sampler[1].to_u64())
+    }
+    if doctored.refusal.pieces_handed(contexts[0], [], places) == 0 { return 0 }
+    if doctored.refusal.texts_handed(contexts[1], import.losses) == 0 { return 0 }
+    doctored.refusal.texts_handed(contexts[2], import.observations)
+}
+
+@export("drb_samplers_encode")
+pub fn export_encode(samplers: [[u32; 2]], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, encode(samplers))
+}

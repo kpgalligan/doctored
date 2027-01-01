@@ -1,0 +1,42 @@
+namespace doctored.psd_descriptor
+
+fn said(made: Result<Descriptor, doctored.refusal.Refused>) -> str {
+    match made {
+        .Ok(_) => "",
+        .Err(refused) => refused.why.clone(),
+    }
+}
+
+fn nested(levels: u64) -> Descriptor {
+    let held: Item = .Long(-7)
+    for _ in 0..levels { held = object(b"null", [entry(b"Next", held)]) }
+    Descriptor { class: b"null".to_vec(), items: [entry(b"Root", held)] }
+}
+
+test "a descriptor is read as it was written, and told whole" {
+    let tree = Descriptor { class: b"null".to_vec(), items: [
+        entry(b"Opct", .Unit(b"#Prc", 12.5)),
+        entry(b"comment", .Text("é\0🎨")),
+        entry(b"list", .List([.Bool(true), .Other, .Double(-0.0)])),
+        entry(b"Md  ", .Enum(b"BlnM".to_vec(), b"passThrough".to_vec())),
+    ] }
+    let body = write(tree)
+    let back = read(body)?
+    assert back.unit(b"Opct")? == .Some(12.5)
+    assert back.long(b"LyrI")?.is_none()
+    // What the writer skips is not counted.
+    let .Some(list) = back.list(b"list")? else { fail refused("no list") }
+    assert list.len() == 2
+    assert (try back.double(b"Opct")).is_err()
+    let told = Told.new()
+    told.descriptor(tree)
+    let at = start()
+    assert write(hear_descriptor(told.bytes, told.words, mut at)) == body
+}
+
+test "nesting is refused past sixteen, and a version that is not" {
+    assert said(try read(write(nested(16)))) == ""
+    assert said(try read(write(nested(17)))) == DEEP
+    assert said(try read(b"\0\0\0\x0F")) == VERSION
+    assert said(try read(b"\0\0\0")) == SHORT
+}

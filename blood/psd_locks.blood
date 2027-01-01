@@ -1,0 +1,73 @@
+// The ONE codec for Photoshop's `lspf` (layer protection) block, both directions and both depths, ported from
+// `core/src/psd_locks.rs`, whose module doc has the word's bits, the evidence and what the mapping loses.
+namespace doctored.psd_locks
+
+/// `doc_lock.rs`' bits.
+pub const LOCK_TRANSPARENCY: u32 = 1
+pub const LOCK_PIXELS: u32 = 2
+const LOCK_ALL: u32 = 7
+
+/// psd-tools' `ProtectedSetting.complete`: Photoshop's "Lock All".
+const LOCK_ALL_WORD: u32 = 0x8000_0000
+
+/// Bits Photoshop documents: Lock All plus the four individual locks.
+const KNOWN_BITS: u32 = 0x8000_000F
+
+/// The implicit locks of a Photoshop Background: transparency, position and
+/// nesting (`0x0d`, measured in the module doc).
+const BACKGROUND_IMPLICIT: u32 = 0x0D
+
+/// The big-endian protection word of an `lspf` body, or `None` when the body
+/// is not exactly four bytes or sets a bit no source documents.
+pub fn word(body: [u8]) -> Option<u32> {
+    if body.len() != 4 { return .None }
+    let word = doctored.tiff_directory.u32_of(true, body)
+    if word & (std.u32.MAX ^ KNOWN_BITS) == 0 { .Some(word) } else { .None }
+}
+
+/// Doctored's lock bits for an admitted word: Lock All (bit 31) is
+/// `LOCK_ALL`; otherwise bits 0..2 carry directly (`doc_lock` shares their
+/// positions) and the nesting bit (`0x8`) is dropped.
+pub fn locks(word: u32) -> u32 { if word & LOCK_ALL_WORD != 0 { LOCK_ALL } else { word & LOCK_ALL } }
+
+/// A Background record's word with its implicit transparency, position and
+/// nesting locks removed. An explicit Lock All is the user's and is kept.
+pub fn background(word: u32) -> u32 { if word & LOCK_ALL_WORD != 0 { word } else { word & (std.u32.MAX ^ BACKGROUND_IMPLICIT) } }
+
+/// The `lspf` word for Doctored lock bits (reserved bits masked off), or
+/// `None` for an unlocked layer, so an unlocked document writes no block.
+pub fn encode(locks: u32) -> Option<u32> {
+    let bits = locks & LOCK_ALL
+    if bits == 0 { .None } else if bits == LOCK_ALL { .Some(LOCK_ALL_WORD) } else { .Some(bits) }
+}
+
+/// A Background record's `lspf` word (`psd_background`): the layer's own
+/// bits with the Background's implicit `0x0d` OR'd in, Photoshop's form; an
+/// explicit Lock All stays the complete lock, which `background` keeps on
+/// the way back in.
+pub fn background_word(locks: u32) -> u32 {
+    let word = encode(locks) ?? 0
+    if word == LOCK_ALL_WORD { word } else { word | BACKGROUND_IMPLICIT }
+}
+
+/// A word as the four bytes of its block.
+fn laid(word: u32, mut body: [u8]) {
+    for i in 0..4 { body[i] = (word >> (24 - 8 * i).to_u32()).to_u8() }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_locks.rs`. `body` is four bytes. A trap answers 0.
+
+@export("drb_lspf_encode")
+pub fn export_encode(locks: u32, mut body: [u8], mut found: bool) -> i32 {
+    let made = encode(locks)
+    found = made.is_some()
+    if made is .Some(word) { laid(word, mut body) }
+    1
+}
+
+@export("drb_lspf_background_body")
+pub fn export_background_body(locks: u32, mut body: [u8]) -> i32 {
+    laid(background_word(locks), mut body)
+    1
+}

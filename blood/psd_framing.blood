@@ -1,53 +1,142 @@
-// The row framing the three layered containers share, with the one PackBits decoder, ported from
-// `core/src/psd_framing.rs`, whose module doc has the widths. The containers themselves, their limits, the refusals'
-// sentences and the borrowed rows are there.
+// The field widths and row framing the three layered containers share, with the one PackBits decoder, ported from
+// `core/src/psd_framing.rs`, whose module doc has the widths.
 //
-// `rle_table` and `rle_ends` are the one walk of an RLE plane's row table at either width; `validate_packbits` stays the
+// `rle_framed` and `rle_row` are the one walk of an RLE plane's row table at either width; `validate_packbits` stays the
 // MASTER copy of the control-byte interpretation and `unpack_packbits` is its decode twin.
 namespace doctored.psd_framing
 
-const OVERFLOW: i32 = 3
-const SHORT_TABLE: i32 = 4
-const SHORT_ROW: i32 = 5
-const BAD_ROW: i32 = 6
-const WRONG_WIDTH: i32 = 7
+/// Which file a layered export writes, or a layered import read, each at its `DrLayeredContainer` code.
+@derive(Copy, Eq)
+pub enum LayeredContainer {
+    Psd
+    Psb
+    Tiff
+}
 
-/// Where the table of a plane of `len` bytes ends: `rows` byte counts, u16, or u32 when `large`. A row of a file held in
+/// The container of a code the host made, which is one of the three.
+pub fn LayeredContainer.from_code(code: u32) -> LayeredContainer {
+    match code {
+        0 => .Psd,
+        1 => .Psb,
+        _ => .Tiff,
+    }
+}
+
+/// The name reports and sentences use.
+pub fn LayeredContainer.name(kind: LayeredContainer) -> str {
+    match kind {
+        .Psd => "PSD",
+        .Psb => "PSB",
+        .Tiff => "TIFF",
+    }
+}
+
+/// True for the one container with 64-bit section and channel lengths and
+/// 32-bit RLE row counts. A TIFF's layer block is framed like a classic
+/// PSD's.
+pub fn LayeredContainer.large(kind: LayeredContainer) -> bool { kind == .Psb }
+
+/// The format's own per-side pixel limit. Adobe gives 30 000 for PSD and
+/// 300 000 for PSB; a layered TIFF is held to the classic limit because
+/// its block uses the classic 16-bit row counts.
+pub fn LayeredContainer.max_side(kind: LayeredContainer) -> u32 { side_limit(kind.large()) }
+
+/// `max_side` of a PSB, and of the other two.
+pub fn side_limit(large: bool) -> u32 { if large { 300_000 } else { 30_000 } }
+
+/// The largest file the container can frame: a classic PSD's unsigned
+/// 32-bit sections, which Photoshop refuses at or above 2 GiB; a classic
+/// TIFF's 32-bit offsets; PSB has no limit this crate can reach.
+pub fn LayeredContainer.max_file_bytes(kind: LayeredContainer) -> u64 {
+    match kind {
+        .Psd => 2_147_483_647,
+        .Psb => std.u64.MAX,
+        .Tiff => 4_294_967_295,
+    }
+}
+
+/// Adobe's channel-count cap: a PSD or PSB header declares 1 to 56 channels,
+/// the picture's own planes (and merged alpha) plus every saved channel. The
+/// reader refuses a header past it and the writer never declares more
+/// (`psd_export_preflight::spots_capacity`, which reads the copy in `psd_framing.rs`).
+pub const MAX_PSD_CHANNELS: u64 = 56
+
+/// The tagged-block keys whose length is 8 bytes in a PSB (Adobe's
+/// "Additional Layer Information" note), every other key keeping 4.
+const LONG_LENGTH_KEYS: [[u8; 4]; 14] = [
+    b"LMsk", b"Lr16", b"Lr32", b"Layr", b"Mt16", b"Mt32", b"Mtrn", b"Alph", b"FMsk",
+    b"lnk2", b"FEid", b"FXid", b"PxSD", b"cinf",
+]
+
+pub fn long_length(key: [u8]) -> bool {
+    std.slice.any(LONG_LENGTH_KEYS, { long => doctored.tiff_layers.same(long, key) })
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// The bytes of one row's count: u16, or u32 when `large`.
+fn count_width(large: bool) -> u64 { if large { 4 } else { 2 } }
+
+/// Where the table of a plane of `len` bytes ends: `rows` byte counts. A row of a file held in
 /// memory never makes the offsets after it wrap.
-fn rle_table(len: u64, rows: u64, large: bool, mut end: u64) -> i32 {
-    let width: u64 = if large { 4 } else { 2 }
-    if rows > std.u64.MAX / width { return OVERFLOW }
-    let table_end = rows * width
-    if table_end > len { return SHORT_TABLE }
-    end = table_end
-    1
+fn rle_table(len: u64, rows: u64, large: bool) -> u64 fails { doctored.refusal.Refused } {
+    let width = count_width(large)
+    if rows > std.u64.MAX / width { fail refused("PSD RLE size overflow") }
+    let end = rows * width
+    if end > len { fail refused("truncated PSD RLE row table") }
+    end
+}
+
+/// Row `row`'s byte count in a table, or a run of one.
+fn rle_count(counts: [u8], large: bool, row: u64) -> u64 {
+    let at = row * count_width(large)
+    if large {
+        doctored.tiff_directory.u32_of(true, counts[at..at + 4]).to_u64()
+    } else {
+        doctored.tiff_directory.u16_of(true, counts[at..at + 2]).to_u64()
+    }
 }
 
 /// Where each row of a run of the table's counts ends in a plane of `len` bytes, the first starting at `offset`, which
 /// goes on to the last one's end.
-fn rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64]) -> i32 {
-    let width: u64 = if large { 4 } else { 2 }
+fn rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64]) fails { doctored.refusal.Refused } {
     for row in 0..ends.len() {
-        let at = row * width
-        let count = if large {
-            doctored.tiff_directory.u32_of(true, counts[at..at + 4]).to_u64()
-        } else {
-            doctored.tiff_directory.u16_of(true, counts[at..at + 2]).to_u64()
-        }
         // `offset` is inside the plane, so the sum does not wrap.
-        let end = offset + count
-        if end > len { return SHORT_ROW }
+        let end = offset + rle_count(counts, large, row)
+        if end > len { fail refused("truncated PSD RLE row") }
         ends[row] = end
         offset = end
     }
-    1
+}
+
+/// Frames the rows of one RLE plane and decodes nothing. `plane` is the bytes
+/// AFTER the compression word: `rows` byte counts (u16, or u32 when `large`)
+/// and then the rows themselves, which must end exactly where the plane does.
+/// A truncated table or row, or bytes after the last row, refuses. It answers where the first row starts, for
+/// `rle_row`.
+pub fn rle_framed(plane: [u8], rows: u64, large: bool) -> u64 fails { doctored.refusal.Refused } {
+    let first = rle_table(plane.len(), rows, large)?
+    let offset = first
+    for row in 0..rows {
+        offset += rle_count(plane, large, row)
+        if offset > plane.len() { fail refused("truncated PSD RLE row") }
+    }
+    if offset != plane.len() { fail refused("PSD plane has trailing RLE data") }
+    first
+}
+
+/// Row `row` of a plane `rle_framed` has framed: where it starts and ends. `next` is where it starts, and goes on to the row after.
+pub fn rle_row(plane: [u8], large: bool, row: u64, mut next: u64) -> [u64; 2] {
+    let start = next
+    next = start + rle_count(plane, large, row)
+    [start, next]
 }
 
 /// The decode twin of `validate_packbits`, which stays the MASTER copy of
 /// the control-byte interpretation: identical run/literal/no-op handling, with
 /// an output buffer. It is the ONE in-crate PackBits decoder, used by every
 /// plane at both depths. `out` is the decoded row, which `bytes` has been validated to fill.
-fn unpack_packbits(bytes: [u8], mut out: [u8]) {
+pub fn unpack_packbits(bytes: [u8], mut out: [u8]) {
     let cursor: u64 = 0
     let output: u64 = 0
     while cursor < bytes.len() {
@@ -70,7 +159,7 @@ fn unpack_packbits(bytes: [u8], mut out: [u8]) {
 
 /// Validate one PackBits row's decoded length. This is framing, not a second
 /// decompressor: no output buffer is produced and no samples are interpreted.
-fn validate_packbits(bytes: [u8], width: u64) -> i32 {
+pub fn validate_packbits(bytes: [u8], width: u64) fails { doctored.refusal.Refused } {
     let cursor: u64 = 0
     let output: u64 = 0
     while cursor < bytes.len() {
@@ -81,29 +170,66 @@ fn validate_packbits(bytes: [u8], width: u64) -> i32 {
         let count: u64 = if control <= 127 { control.to_u64() + 1 } else if control != 128 { 257 - control.to_u64() } else { 0 }
         cursor += input
         output += count
-        if cursor > bytes.len() || output > width { return BAD_ROW }
+        if cursor > bytes.len() || output > width { fail refused("invalid PSD RLE row") }
     }
-    if output != width { return WRONG_WIDTH }
-    1
+    if output != width { fail refused("PSD RLE row has incorrect decoded width") }
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/psd_framing.rs`, which words each answer but 1; a trap answers 0.
+// For `core/src/psd_framing.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_container_large")
+pub fn export_large(kind: u32, mut out: bool) -> i32 {
+    out = LayeredContainer.from_code(kind).large()
+    1
+}
+
+@export("drb_container_max_side")
+pub fn export_max_side(kind: u32, mut out: u32) -> i32 {
+    out = LayeredContainer.from_code(kind).max_side()
+    1
+}
+
+@export("drb_container_max_file_bytes")
+pub fn export_max_file_bytes(kind: u32, mut out: u64) -> i32 {
+    out = LayeredContainer.from_code(kind).max_file_bytes()
+    1
+}
+
+@export("drb_long_length")
+pub fn export_long_length(key: [u8], mut out: bool) -> i32 {
+    out = long_length(key)
+    1
+}
 
 @export("drb_rle_table")
-pub fn export_rle_table(len: u64, rows: u64, large: bool, mut end: u64) -> i32 { rle_table(len, rows, large, mut end) }
+pub fn export_rle_table(len: u64, rows: u64, large: bool, mut end: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        end = rle_table(len, rows, large)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
 
 /// `counts` holds one count for each of `ends`.
 @export("drb_rle_ends")
-pub fn export_rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64]) -> i32 {
-    rle_ends(counts, large, len, mut offset, mut ends)
+pub fn export_rle_ends(counts: [u8], large: bool, len: u64, mut offset: u64, mut ends: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try rle_ends(counts, large, len, mut offset, mut ends), refusal)
 }
 
 @export("drb_packbits_validate")
-pub fn export_validate(bytes: [u8], width: u64) -> i32 { validate_packbits(bytes, width) }
+pub fn export_validate(bytes: [u8], width: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try validate_packbits(bytes, width), refusal)
+}
 
 @export("drb_packbits_unpack")
-pub fn export_unpack(bytes: [u8], mut out: [u8]) -> i32 {
-    unpack_packbits(bytes, mut out)
-    1
+pub fn export_unpack(bytes: [u8], mut out: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    let made = try validate_packbits(bytes, out.len())
+    if made.is_ok() { unpack_packbits(bytes, mut out) }
+    doctored.refusal.checked(made, refusal)
 }

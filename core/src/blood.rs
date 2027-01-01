@@ -69,7 +69,11 @@ use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
 use crate::precision_clipboard_codec::Head as ClipboardHead;
+use crate::psd_container::{ContainerRecord, Head as ContainerHead};
+use crate::psd_feature_markers::FeatureMarkers;
+use crate::psd_layer_pixels::{Extent as RasterExtent, PeakInputs};
 use crate::psd_path_records::DecodedRecord;
+use crate::psd_raster_masks::{ChannelHead, Classified as ClassifiedMask, MaskBudget};
 use crate::psd_spot_records::{DisplayInfo, InkRecord};
 use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
@@ -2528,14 +2532,115 @@ exports! {
     fn psd_stored8 = drb_psd_stored8(edit run: u8);
     fn psd_stored16 = drb_psd_stored16(edit run: u8);
     fn psd_stored_run = drb_psd_stored_run(slice run: u16, val eight: bool, edit out: u8);
-    fn rle_table = drb_rle_table(val len: usize, val rows: usize, val large: bool, out end: usize);
+    // `psd_framing` and `psd_comp_records`: `kind` is a `LayeredContainer`'s code, and words are `psd_descriptor::Told`'s.
+    fn container_large = drb_container_large(val kind: u32, out out: bool);
+    fn container_max_side = drb_container_max_side(val kind: u32, out out: u32);
+    fn container_max_file_bytes = drb_container_max_file_bytes(val kind: u32, out out: u64);
+    fn long_length = drb_long_length(slice key: u8, out out: bool);
+    fn rle_table = drb_rle_table(
+        val len: usize, val rows: usize, val large: bool, out end: usize, val refusal: u64);
     fn rle_ends = drb_rle_ends(
-        slice counts: u8, val large: bool, val len: usize, out offset: usize, edit ends: usize);
-    fn packbits_validate = drb_packbits_validate(slice bytes: u8, val width: usize);
-    fn packbits_unpack = drb_packbits_unpack(slice bytes: u8, edit out: u8);
-    fn comp_cmls = drb_comp_cmls(slice shmd: u8, edit span: usize, out found: bool);
-    fn comp_framed = drb_comp_framed(val len: usize, out out: usize);
-    fn comp_frame = drb_comp_frame(slice data: u8, edit out: u8);
+        slice counts: u8, val large: bool, val len: usize, out offset: usize, edit ends: usize,
+        val refusal: u64);
+    fn packbits_validate = drb_packbits_validate(
+        slice bytes: u8, val width: usize, val refusal: u64);
+    fn packbits_unpack = drb_packbits_unpack(slice bytes: u8, edit out: u8, val refusal: u64);
+    fn comps_read = drb_comps_read(slice body: u8, val context: u64, val refusal: u64);
+    fn comps_write = drb_comps_write(slice bytes: u8, slice words: u64, val context: u64);
+    fn comp_cmls = drb_comp_cmls(
+        slice shmd: u8, edit span: usize, out found: bool, val refusal: u64);
+    fn comp_chain = drb_comp_chain(slice shmd: u8, val context: u64, val refusal: u64);
+    fn comp_shmd_write = drb_comp_shmd_write(slice bytes: u8, slice words: u64, val context: u64);
+
+    // The PSD containers: `blood/psd_{descriptor,container,zip,samplers,layer_pixels,raster_masks,feature_markers,locks}.blood`.
+    // A `head` or an `inputs` is one record, a `span` a start and an end; a context takes lists.
+    fn descriptor_read = drb_descriptor_read(
+        slice body: u8, val references: bool, out used: usize, val context: u64, val refusal: u64);
+    fn descriptor_write = drb_descriptor_write(
+        slice bytes: u8, slice words: u64, slice string_ids: [u8; 4], val context: u64);
+    fn container_read = drb_container_read(
+        slice bytes: u8, edit out: ContainerRecord, val refusal: u64);
+    fn container_layer_info = drb_container_layer_info(
+        slice layer_section: u8, val depth: u32, val large: bool, edit span: usize,
+        val refusal: u64);
+    fn container_tail_block = drb_container_tail_block(
+        slice blocks: u8, val kind: u32, slice key: u8, edit span: usize, out found: bool);
+    fn container_resource_entries = drb_container_resource_entries(
+        slice resources: u8, val context: u64, val refusal: u64);
+    fn container_resource = drb_container_resource(
+        slice resources: u8, val wanted: u16, edit span: usize, out found: bool, val refusal: u64);
+    fn container_support = drb_container_support(slice head: ContainerHead, val refusal: u64);
+    fn container_cmyk_admission = drb_container_cmyk_admission(
+        slice head: ContainerHead, val composite: bool, val refusal: u64);
+    fn container_color_name = drb_container_color_name(val color: u32, val context: u64);
+    fn container_resolution = drb_container_resolution(
+        slice body: u8, edit out: f32, val refusal: u64);
+    fn container_light = drb_container_light(slice body: u8, out out: f32, out found: bool);
+    fn container_samplers = drb_container_samplers(
+        slice resources: u8, slice side: u32, slice contexts: u64, val refusal: u64);
+    fn composite_form = drb_composite_form(
+        slice composite: u8, slice head: ContainerHead, val sample_bytes: usize, out word: u16,
+        val refusal: u64);
+    fn composite_rows = drb_composite_rows(
+        slice composite: u8, slice head: ContainerHead, val row_bytes: usize, edit out: u8,
+        val refusal: u64);
+    fn composite_pixels8 = drb_composite_pixels8(
+        slice planes: u8, slice head: ContainerHead, edit image: [u8; 4]);
+    fn composite_pixels16 = drb_composite_pixels16(
+        slice planes: u8, slice head: ContainerHead, edit image: [u16; 4]);
+    fn composite_inks = drb_composite_inks(slice planes: u8, val bytes: usize, edit out: [u16; 5]);
+    fn zip_header = drb_zip_header(slice bytes: u8, val refusal: u64);
+    fn zip_undo_prediction = drb_zip_undo_prediction(
+        edit out: u8, val row_bytes: usize, val sample_bytes: usize, val refusal: u64);
+    fn zip_predict32 = drb_zip_predict32(slice samples_be: u8, val width: usize, edit out: u8);
+    fn samplers_encode = drb_samplers_encode(slice samplers: [u32; 2], val context: u64);
+    fn raster_dimensions = drb_raster_dimensions(
+        slice bounds: i32, val large: bool, edit size: u32, val refusal: u64);
+    fn raster_rectangle = drb_raster_rectangle(
+        slice bounds: i32, slice kinds: i16, val color: u32, val large: bool, edit size: u32,
+        val refusal: u64);
+    fn raster_channel = drb_raster_channel(
+        slice bytes: u8, val kind: i16, val color: u32, slice size: u32, val sample_bytes: u64,
+        val large: bool, val refusal: u64);
+    fn raster_admit = drb_raster_admit(
+        slice layers: RasterExtent, out inputs: PeakInputs, out peak: u64, val refusal: u64);
+    fn raster_peak = drb_raster_peak(slice inputs: PeakInputs, out peak: u64);
+    fn plane_unpack_rows = drb_plane_unpack_rows(
+        slice plane: u8, val rows: usize, val row_bytes: usize, val large: bool, edit out: u8,
+        val refusal: u64);
+    fn plane_place8 = drb_plane_place8(
+        slice plane: u8, val kind: i16, val gray: bool, edit out: [u8; 4]);
+    fn plane_place16 = drb_plane_place16(slice plane: u8, val kind: i16, edit out: [u16; 4]);
+    fn plane_place_gray = drb_plane_place_gray(
+        slice plane: u8, val sample_bytes: usize, val kind: i16, edit out: [u16; 4]);
+    fn plane_place_ink = drb_plane_place_ink(
+        slice plane: u8, val sample_bytes: usize, val kind: i16, edit out: [u16; 5]);
+    fn mask_classify = drb_mask_classify(
+        slice body: u8, slice channels: ChannelHead, val advanced: bool, val role: u32,
+        out out: ClassifiedMask);
+    fn mask_losses = drb_mask_losses(val context: u64);
+    fn mask_dimensions = drb_mask_dimensions(
+        slice bounds: i32, val large: bool, edit size: u32, val refusal: u64);
+    fn mask_validate = drb_mask_validate(
+        slice bounds: i32, slice bytes: u8, val sample_bytes: u64, val large: bool,
+        val refusal: u64);
+    fn mask_budget_add = drb_mask_budget_add(
+        out budget: MaskBudget, val pixels: u64, val encoded: u64, val refusal: u64);
+    fn mask_samples = drb_mask_samples(slice plane: u8, val sample_bytes: usize, edit out: u16);
+    fn markers_flags = drb_markers_flags(out m: FeatureMarkers, val flags: u8, val raster: bool);
+    fn markers_ranges = drb_markers_ranges(out m: FeatureMarkers, slice bytes: u8);
+    fn markers_block = drb_markers_block(out m: FeatureMarkers, slice key: u8, slice body: u8);
+    fn markers_merge = drb_markers_merge(out m: FeatureMarkers, slice other: FeatureMarkers);
+    fn markers_locks = drb_markers_locks(slice m: FeatureMarkers, out out: u32);
+    fn markers_background = drb_markers_background(out m: FeatureMarkers);
+    fn markers_carry_adjustment = drb_markers_carry_adjustment(out m: FeatureMarkers);
+    fn markers_carry_fill = drb_markers_carry_fill(out m: FeatureMarkers);
+    fn markers_carry_style = drb_markers_carry_style(out m: FeatureMarkers, val carried: u32);
+    fn markers_carry_knockout = drb_markers_carry_knockout(out m: FeatureMarkers, val carried: u32);
+    fn markers_predicates = drb_markers_predicates(
+        slice m: FeatureMarkers, val losses: u64, val observations: u64);
+    fn lspf_encode = drb_lspf_encode(val locks: u32, edit body: u8, out found: bool);
+    fn lspf_background_body = drb_lspf_background_body(val locks: u32, edit body: u8);
 
     // `blood/psd_layer_records.blood`. A context takes lists (`psd_layer_records::Psd`).
     fn psd_layer_records = drb_psd_layer_records(slice bytes: u8, val context: u64, val refusal: u64);

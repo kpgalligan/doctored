@@ -13,7 +13,7 @@
 //! composite.
 //!
 //! A PSB's records (`large`) differ in exactly one field of this walk: a channel's data length is
-//! a u64 (`psd_framing`). Its `LONG_LENGTH_KEYS` blocks would carry a u64 length inside the
+//! a u64 (`psd_framing`). Its `long_length` blocks would carry a u64 length inside the
 //! record's extra data, where that reader's metadata view has a u32, so a record holding one
 //! refuses the LAYERED choice with the key named; the stored composite still opens.
 
@@ -22,7 +22,7 @@ use crate::blend::BlendMode;
 use crate::drdc::MAX_DRDC_LAYERS;
 use crate::psd_adjustment::{self, AdjustmentBody, Carried};
 use crate::psd_feature_markers::FeatureMarkers;
-use crate::psd_framing::LONG_LENGTH_KEYS;
+use crate::psd_framing::long_length;
 use crate::psd_layer_effects::{self, RecordStyle, StyleBody};
 use crate::psd_layer_pixels::{Channel, LayerPixels};
 use crate::psd_layer_records::Psd;
@@ -218,7 +218,7 @@ impl<'a> GroupRecords<'a> {
     /// `room` (the canvas and the file's path anchors, `psd_paths::MaskRoom`)
     /// bounds.
     /// `large` is a PSB: channel lengths are u64, and a record
-    /// holding a `LONG_LENGTH_KEYS` block refuses. `color` is the
+    /// holding a `long_length` block refuses. `color` is the
     /// container's colour mode: a CMYK file (4) admits channel id 3, its
     /// black plane, and decodes its adjustment bodies through
     /// `psd_adjustment::decode_cmyk` (#1 phase 3) — with its `CgEd`
@@ -362,7 +362,7 @@ impl<'a> GroupRecords<'a> {
                     return Err("invalid PSD additional layer signature".into());
                 }
                 let key = extra.take(4)?;
-                if large && LONG_LENGTH_KEYS.iter().any(|long| long == key) {
+                if large && long_length(key) {
                     return Err(format!(
                         "a PSB layer record holds a 64-bit-length block ({}), which the layer decoder does not read",
                         String::from_utf8_lossy(key)

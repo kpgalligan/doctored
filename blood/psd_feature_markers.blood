@@ -1,0 +1,331 @@
+// Finite, presence-only disclosure of unsupported PSD layer metadata, ported from `core/src/psd_feature_markers.rs`, whose
+// module doc has the sources of the keys and what is carried.
+namespace doctored.psd_feature_markers
+
+const EFFECTS: u16 = 1
+const ADJUSTMENT: u16 = 2
+const TYPE: u16 = 4
+const SMART: u16 = 8
+const VECTOR: u16 = 16
+const RANGES: u16 = 32
+const KNOCKOUT: u16 = 64
+const PROTECTION: u16 = 128
+const BLEND_OPTIONS: u16 = 256
+const FILL_OPACITY: u16 = 512
+const IRRELEVANT_PIXELS: u16 = 1024
+const FILL_OPACITY_DEFAULT: u16 = 2048
+/// The record carries a `clbl` block. Tracked BESIDE `BLEND_OPTIONS` so a
+/// carried `infx` can withdraw the shared sentence's claim without silencing
+/// the clipping key it never interpreted (12E-3c, E9).
+const CLBL: u16 = 4096
+/// Photoshop's Background record had implicit locks that were masked off
+/// (`psd_locks.background`).
+const BACKGROUND_LOCKS: u16 = 8192
+
+/// `has`: an `adjustment` and an `lspf` are kept; and some `lspf` body failed `psd_locks.word`, or a later word disagreed
+/// with the first: nothing is carried and PROTECTION is a loss.
+const HAS_ADJUSTMENT: u32 = 1
+const HAS_LSPF: u32 = 2
+const LSPF_UNRECOGNIZED: u32 = 4
+
+/// What the blocks of one record disclose. `core/src/psd_feature_markers.rs` has the same record.
+@repr(C) @derive(Copy)
+pub struct FeatureMarkers {
+    losses: u16
+    observations: u16
+    /// The FIRST adjustment/fill key this record carried, kept verbatim so the
+    /// import report can name the construct it omits.
+    adjustment: [u8; 4]
+    /// The FIRST admitted `lspf` word of this record (`psd_locks.word`),
+    /// Background-masked by `FeatureMarkers.background`.
+    lspf: u32
+    has: u32
+}
+
+fn FeatureMarkers.holds(m: FeatureMarkers, bit: u32) -> bool { m.has & bit != 0 }
+
+/// The markers without `gone`.
+fn without(markers: u16, gone: u16) -> u16 { markers & (std.u16.MAX ^ gone) }
+
+/// Header flag bit 0 is never read as a lock (ImageMagick's
+/// `samples/layered.psd` sets it with no `lspf`); it is a PROTECTION loss
+/// unless the record's carried `lspf` already holds a transparency or
+/// pixels lock. Must run after every `FeatureMarkers.block` of the
+/// record, which `psd_group_records` does.
+pub fn FeatureMarkers.flags(mut m: FeatureMarkers, flags: u8, raster: bool) {
+    // Without an `lspf`, or with an unrecognized one, there are no locks.
+    let held = doctored.psd_locks.LOCK_TRANSPARENCY | doctored.psd_locks.LOCK_PIXELS
+    if flags & 1 != 0 && m.locks() & held == 0 { m.losses = m.losses | PROTECTION }
+    // Adobe makes bit4 meaningful only when bit3 is set. Folder pixel
+    // irrelevance is ordinary structural metadata, not an import loss.
+    if raster && flags & 24 == 24 { m.losses = m.losses | IRRELEVANT_PIXELS }
+}
+
+pub fn FeatureMarkers.ranges(mut m: FeatureMarkers, bytes: [u8]) {
+    if bytes.is_empty() { return }
+    // Each source/destination range is two black and two white values.
+    // A complete set of unrestricted pairs is ordinary default metadata,
+    // not evidence that Photoshop applied a restrictive Blend If effect.
+    let unrestricted = bytes.len() % 8 == 0
+    for i in 0..bytes.len() {
+        if bytes[i] != (if i % 4 < 2 { 0 } else { 255 }) { unrestricted = false }
+    }
+    if unrestricted { m.observations = m.observations | RANGES } else { m.losses = m.losses | RANGES }
+}
+
+fn among(key: [u8], keys: [[u8; 4]]) -> bool { std.slice.any(keys, { k => doctored.tiff_layers.same(k, key) }) }
+
+const EFFECT_KEYS: [[u8; 4]; 4] = [b"lrFX", b"lfx2", b"lfxs", b"lmfx"]
+const ADJUSTMENT_KEYS: [[u8; 4]; 20] = [
+    b"SoCo", b"GdFl", b"PtFl", b"brit", b"levl", b"curv", b"expA", b"vibA",
+    b"hue ", b"hue2", b"blnc", b"blwh", b"phfl", b"mixr", b"clrL", b"nvrt",
+    b"post", b"thrs", b"grdm", b"selc",
+]
+const TYPE_KEYS: [[u8; 4]; 3] = [b"tySh", b"TySh", b"Txt2"]
+const SMART_KEYS: [[u8; 4]; 8] = [b"plLd", b"PlLd", b"SoLd", b"SoLE", b"lnkD", b"lnk2", b"lnk3", b"lnkE"]
+const VECTOR_KEYS: [[u8; 4]; 3] = [b"vstk", b"vscg", b"vogk"]
+
+/// One of the record's tagged blocks. `key` is four bytes.
+pub fn FeatureMarkers.block(mut m: FeatureMarkers, key: [u8], body: [u8]) {
+    if among(key, EFFECT_KEYS) {
+        m.losses = m.losses | EFFECTS
+    } else if among(key, ADJUSTMENT_KEYS) {
+        if !m.holds(HAS_ADJUSTMENT) {
+            m.adjustment = [key[0], key[1], key[2], key[3]]
+            m.has = m.has | HAS_ADJUSTMENT
+        }
+        m.losses = m.losses | ADJUSTMENT
+    } else if among(key, TYPE_KEYS) {
+        m.losses = m.losses | TYPE
+    } else if among(key, SMART_KEYS) {
+        m.losses = m.losses | SMART
+    } else if among(key, VECTOR_KEYS) {
+        m.losses = m.losses | VECTOR
+    } else if doctored.tiff_layers.same(key, b"knko") {
+        // Adobe specifies one boolean followed by three padding bytes.
+        if body.len() == 4 && body[0] == 0 {
+            m.observations = m.observations | KNOCKOUT
+        } else {
+            m.losses = m.losses | KNOCKOUT
+        }
+    } else if doctored.tiff_layers.same(key, b"lspf") {
+        m.protection(body)
+    } else if among(key, [b"clbl", b"infx"]) {
+        // Presence does not establish a nondefault or active effect.
+        // Their interaction with clipping/styles is not qualified.
+        // The two keys are tracked SEPARATELY since 12E-3c, because
+        // `infx` can now be carried and `clbl` never is.
+        m.observations = m.observations | BLEND_OPTIONS
+        if doctored.tiff_layers.same(key, b"clbl") { m.observations = m.observations | CLBL }
+    } else if doctored.tiff_layers.same(key, b"iOpa") {
+        // This fill-opacity key is absent from Adobe's public table.
+        // Photoshop's own framing is one opacity byte and three pad
+        // bytes; 255 is the 100 % default (`psd_layer_effects`).
+        let default = doctored.tiff_layers.same(body, [255, 0, 0, 0])
+        m.observations = m.observations | (if default { FILL_OPACITY_DEFAULT } else { FILL_OPACITY })
+    }
+}
+
+/// An `lspf` block.
+fn FeatureMarkers.protection(mut m: FeatureMarkers, body: [u8]) {
+    let found = doctored.psd_locks.word(body)
+    let word = found ?? 0
+    if found.is_none() || (m.holds(HAS_LSPF) && m.lspf != word) {
+        m.has = m.has | LSPF_UNRECOGNIZED
+        m.losses = m.losses | PROTECTION
+        return
+    }
+    m.lspf = word
+    m.has = m.has | HAS_LSPF
+    // A decodable nonzero word is carried (`locks`), so it is
+    // neither a loss nor an observation.
+    if word == 0 { m.observations = m.observations | PROTECTION }
+}
+
+/// Folds a closing divider's markers into the file's divider summary.
+/// `lspf` and whether it is unrecognized are deliberately NOT merged: a divider's
+/// decodable word is attached to nothing, so it is neither carried nor a
+/// loss, and its unrecognized state already lives in `losses`.
+pub fn FeatureMarkers.merge(mut m: FeatureMarkers, other: FeatureMarkers) {
+    m.losses = m.losses | other.losses
+    m.observations = m.observations | other.observations
+    if !m.holds(HAS_ADJUSTMENT) && other.holds(HAS_ADJUSTMENT) {
+        m.adjustment = other.adjustment
+        m.has = m.has | HAS_ADJUSTMENT
+    }
+}
+
+/// The Doctored lock bits this record carries (`psd_locks.locks`), 0
+/// when it has no `lspf` or an unrecognized one.
+pub fn FeatureMarkers.locks(m: FeatureMarkers) -> u32 {
+    if m.holds(LSPF_UNRECOGNIZED) || !m.holds(HAS_LSPF) { return 0 }
+    doctored.psd_locks.locks(m.lspf)
+}
+
+/// This record is Photoshop's Background: its implicit locks are masked
+/// off (`psd_locks.background`) and, when that changed the carried
+/// locks, the report says so. A no-op without an `lspf`.
+pub fn FeatureMarkers.background(mut m: FeatureMarkers) {
+    let before = m.locks()
+    if m.holds(HAS_LSPF) { m.lspf = doctored.psd_locks.background(m.lspf) }
+    if m.locks() != before { m.observations = m.observations | BACKGROUND_LOCKS }
+}
+
+/// The record's adjustment body is carried as a Doctored adjustment
+/// layer (`psd_adjustment`), so its ADJUSTMENT metadata is no longer
+/// discarded and must not be reported as a loss.
+pub fn FeatureMarkers.carry_adjustment(mut m: FeatureMarkers) { m.losses = without(m.losses, ADJUSTMENT) }
+
+/// The record's `PtFl`, `SoCo` or `GdFl` is carried as a Doctored
+/// pattern, solid color or gradient fill layer (`psd_fill_layer`):
+/// its ADJUSTMENT
+/// metadata is carried, and pixels it
+/// declares irrelevant (bit 4) are replaced by the re-rendered fill on
+/// purpose, so neither is a loss.
+pub fn FeatureMarkers.carry_fill(mut m: FeatureMarkers) {
+    m.losses = without(m.losses, ADJUSTMENT | IRRELEVANT_PIXELS)
+}
+
+/// The record's effects body, fill opacity and/or blending ranges are
+/// carried as a Doctored layer style (`psd_layer_effects`), so exactly
+/// those markers are no longer discarded and must not be reported. `carried` is which, in that order, a bit each.
+pub fn FeatureMarkers.carry_style(mut m: FeatureMarkers, carried: u32) {
+    if carried & 1 != 0 { m.losses = without(m.losses, EFFECTS) }
+    if carried & 2 != 0 { m.observations = without(m.observations, FILL_OPACITY) }
+    if carried & 4 != 0 {
+        m.losses = without(m.losses, RANGES)
+        m.observations = without(m.observations, RANGES)
+    }
+}
+
+/// The record's `knko` and/or `infx` are carried as part of its Doctored
+/// layer style (`psd_layer_effects`), so exactly those markers are no
+/// longer discarded and must not be reported. A carried `infx` withdraws
+/// the SHARED blending-options sentence's "not interpreted or retained"
+/// claim; a `clbl` on that same record then discloses itself alone. `carried` is which, in that order, a bit each.
+pub fn FeatureMarkers.carry_knockout(mut m: FeatureMarkers, carried: u32) {
+    if carried & 1 != 0 {
+        m.losses = without(m.losses, KNOCKOUT)
+        m.observations = without(m.observations, KNOCKOUT)
+    }
+    if carried & 2 != 0 { m.observations = without(m.observations, BLEND_OPTIONS) }
+}
+
+/// The record's losses as predicates, each the words
+/// after the record's name in the report (`psd_record_notes::ReportLines`)
+/// with its full stop.
+pub fn FeatureMarkers.losses_said(m: FeatureMarkers) -> Vec<str> {
+    let losses: Vec<str> = []
+    for (marker, text) in [
+        (EFFECTS, "has layer-style metadata; layered import discards these records without interpreting whether effects are active"),
+        (ADJUSTMENT, "has adjustment/fill metadata; layered import discards these records without interpreting their settings"),
+        (TYPE, "has text/type metadata; layered import discards these records and does not retain editable text"),
+        (SMART, "has placed/smart-object or linked-layer metadata; layered import discards these records and does not retain editable object contents or links"),
+        (VECTOR, "has vector stroke/origination metadata; layered import discards these records and does not retain editable vector settings"),
+        (RANGES, "has nondefault or unrecognized Blend If range data; layered import discards these settings without applying them"),
+        (KNOCKOUT, "has nonzero or unrecognized knockout metadata; layered import discards these settings without applying them"),
+        (PROTECTION, "has nonzero or unrecognized layer-protection metadata; layered import discards these settings without applying them as locks"),
+        (IRRELEVANT_PIXELS, "declares its raster pixels irrelevant to document appearance; layered import retains the available pixels without interpreting the alternative appearance semantics"),
+    ] {
+        if m.losses & marker != 0 { losses.push("$text.") }
+    }
+    losses
+}
+
+/// The same of its observations.
+pub fn FeatureMarkers.observations_said(m: FeatureMarkers) -> Vec<str> {
+    let observations: Vec<str> = []
+    for (marker, text) in [
+        (RANGES, "has unrestricted default Blend If ranges; no restrictive range settings were found in that record"),
+        (KNOCKOUT, "has a disabled knockout flag"),
+        (PROTECTION, "has zero layer-protection flags"),
+        (BLEND_OPTIONS, "has additional clipping/interior blending metadata; its payload is not interpreted or retained, and its presence alone does not establish an active effect"),
+        (FILL_OPACITY, "has fill-opacity metadata; its payload is not interpreted or retained, and its presence alone does not establish nondefault opacity"),
+        (FILL_OPACITY_DEFAULT, "has fill-opacity metadata at its 100 % default; its presence alone does not establish nondefault opacity"),
+        (BACKGROUND_LOCKS, "is Photoshop's Background layer; it is kept as the document's Background, and its implicit transparency and position locks are not carried as Doctored locks"),
+    ] {
+        // Conflicting duplicate simple fields must not produce a benign
+        // default observation alongside a discarded-setting disclosure.
+        if m.observations & marker != 0 && m.losses & marker == 0 { observations.push("$text.") }
+    }
+    // E9: a carried `infx` withdrew the shared sentence above, so a
+    // `clbl` on the same record states its own — and only its own — case.
+    // While the shared sentence stands it already covers this key, and
+    // the two must never claim the same block twice.
+    if m.observations & CLBL != 0 && m.observations & BLEND_OPTIONS == 0 {
+        observations.push("has additional clipping blending metadata (clbl); its payload is not interpreted or retained, and its presence alone does not establish an active effect.")
+    }
+    observations
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_feature_markers.rs`, each of its methods by name. A trap answers 0.
+
+@export("drb_markers_flags")
+pub fn export_flags(mut m: FeatureMarkers, flags: u8, raster: bool) -> i32 {
+    m.flags(flags, raster)
+    1
+}
+
+@export("drb_markers_ranges")
+pub fn export_ranges(mut m: FeatureMarkers, bytes: [u8]) -> i32 {
+    m.ranges(bytes)
+    1
+}
+
+@export("drb_markers_block")
+pub fn export_block(mut m: FeatureMarkers, key: [u8], body: [u8]) -> i32 {
+    m.block(key, body)
+    1
+}
+
+/// `other` is one record.
+@export("drb_markers_merge")
+pub fn export_merge(mut m: FeatureMarkers, other: [FeatureMarkers]) -> i32 {
+    m.merge(other[0])
+    1
+}
+
+/// `m` is one record.
+@export("drb_markers_locks")
+pub fn export_locks(m: [FeatureMarkers], mut out: u32) -> i32 {
+    out = m[0].locks()
+    1
+}
+
+@export("drb_markers_background")
+pub fn export_background(mut m: FeatureMarkers) -> i32 {
+    m.background()
+    1
+}
+
+@export("drb_markers_carry_adjustment")
+pub fn export_carry_adjustment(mut m: FeatureMarkers) -> i32 {
+    m.carry_adjustment()
+    1
+}
+
+@export("drb_markers_carry_fill")
+pub fn export_carry_fill(mut m: FeatureMarkers) -> i32 {
+    m.carry_fill()
+    1
+}
+
+@export("drb_markers_carry_style")
+pub fn export_carry_style(mut m: FeatureMarkers, carried: u32) -> i32 {
+    m.carry_style(carried)
+    1
+}
+
+@export("drb_markers_carry_knockout")
+pub fn export_carry_knockout(mut m: FeatureMarkers, carried: u32) -> i32 {
+    m.carry_knockout(carried)
+    1
+}
+
+/// `m` is one record. Each context takes texts.
+@export("drb_markers_predicates")
+pub fn export_predicates(m: [FeatureMarkers], losses: u64, observations: u64) -> i32 needs { doctored.source.Source } {
+    if doctored.refusal.texts_handed(losses, m[0].losses_said()) == 0 { return 0 }
+    doctored.refusal.texts_handed(observations, m[0].observations_said())
+}

@@ -636,7 +636,7 @@ const PHOTOSHOP_HDR_COLOR_MODE_DATA: [u8; 110] = [
 /// block (the merged-transparency declaration), then the records in an
 /// `Lr32` tail block — [`layer_info_counted_into`]'s body with a POSITIVE count, since
 /// `Mt32` declares the merged alpha — zero-padded to a multiple of four (both
-/// blocks' lengths u64 in a PSB, `psd_framing::LONG_LENGTH_KEYS`), then
+/// blocks' lengths u64 in a PSB, `psd_framing::long_length`), then
 /// `tail`; the composite is Raw, its four planes (R, G, B, A, each
 /// `width · height` big-endian f32) appended by `composite`.
 ///

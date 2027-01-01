@@ -221,3 +221,12 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Tested: `core/tests/blood_psd_layers.rs` in `suite_blood_4`: every PSD, PSB and layered TIFF fixture, files of every mode, channel id,
     compression, divider order and UTF-16 unit, cut at every length, each length and count at its edges, and about 450,000 spoilt. The
     reports and opens of 246 fixtures and 72,000 spoilings of them are the same as the commit before. No difference is excused.
+- 4.10, the PSD containers: `psd_descriptor` (how a tree is held and crosses is in `blood/CLAUDE.md`), `psd_comp_records` whole, over
+  the blend ids of `psd_blend_ids`; `psd_container`, `psd_zip`, `psd_layer_pixels`, `psd_raster_masks`, `psd_samplers`, `psd_locks`,
+  `psd_feature_markers`, and `psd_framing`'s limits. No kernel module among them, so the counts stay.
+  - Still Rust: inflate and deflate with the refusals of their answers, the planes' memory, the working limit's sentence, profiles and layers.
+    In both languages until their readers move: the descriptor tree, the blend ids, `MAX_PSD_CHANNELS`.
+  - Tested: `core/tests/blood_psd_{descriptors,containers,planes}.rs` in `suite_blood_4`: cut at every length, lengths and counts at
+    their edges, caps from both sides, 2 million spoilings. 250 whole files and 72,000 spoilings of them report, open and save as the
+    commit before. No difference is excused.
+  - Peak memory: as Rust's at 24 megapixels. A descriptor crafted to be all items, 40 MB, takes twice Rust's while it crosses.

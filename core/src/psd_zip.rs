@@ -39,8 +39,11 @@
 //!   exact-length inflate.
 //!
 //! Corrupt input is an error, never a panic, and each caller's limit IS the
-//! inflate limit, so a zip bomb cannot allocate past it. `validate_channel`
+//! inflate limit, so a zip bomb cannot allocate past it. `LayerPixels::validate`
 //! frames the zlib header; `decode`/`decode16`/`attach`/`attach_typed` decode.
+//!
+//! The header's check and the prediction, both ways, are `blood/psd_zip.blood`'s. The crate's calls stay here with the buffers they
+//! fill and what is made of their answers.
 
 use miniz_oxide::inflate::core::inflate_flags::{
     TINFL_FLAG_PARSE_ZLIB_HEADER, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
@@ -48,18 +51,14 @@ use miniz_oxide::inflate::core::inflate_flags::{
 use miniz_oxide::inflate::core::{decompress, DecompressorOxide};
 use miniz_oxide::inflate::TINFLStatus;
 
+use crate::blood;
+use crate::blood_host::refusable;
+
 /// The two-byte zlib header the compression word is followed by: RFC 1950's
 /// deflate method (CM 8) and the check that the header word is a multiple of
 /// 31. `bytes` are the channel bytes AFTER the compression word.
 pub(crate) fn validate_zip_header(bytes: &[u8]) -> Result<(), String> {
-    let invalid = || "PSD ZIP channel has an invalid zlib header".to_string();
-    let (Some(cmf), Some(flg)) = (bytes.first(), bytes.get(1)) else {
-        return Err(invalid());
-    };
-    if cmf & 0x0f != 8 || (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 != 0 {
-        return Err(invalid());
-    }
-    Ok(())
+    refusable(|refusal| blood::zip_header(bytes, refusal)).map(drop)
 }
 
 /// Undo the per-row delta of compression word 3 in place: within each row of
@@ -69,64 +68,7 @@ pub(crate) fn validate_zip_header(bytes: &[u8]) -> Result<(), String> {
 /// BYTE across the whole row, then the row's four byte planes are
 /// re-interleaved into big-endian f32 samples.
 fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Result<(), String> {
-    if row_bytes == 0 {
-        return Ok(());
-    }
-    if sample_bytes == 4 {
-        if !row_bytes.is_multiple_of(4) {
-            return Err(
-                "PSD ZIP predicted plane has a row length that is not whole samples".into(),
-            );
-        }
-        let width = row_bytes / 4;
-        let mut planes = vec![0u8; row_bytes];
-        for row in out.chunks_exact_mut(row_bytes) {
-            let mut previous = 0u8;
-            for (index, (stored, byte)) in row.iter().zip(planes.iter_mut()).enumerate() {
-                *byte = if index == 0 {
-                    *stored
-                } else {
-                    previous.wrapping_add(*stored)
-                };
-                previous = *byte;
-            }
-            for (x, sample) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                for (k, byte) in sample.iter_mut().enumerate() {
-                    *byte = planes[k * width + x];
-                }
-            }
-        }
-        return Ok(());
-    }
-    if sample_bytes == 2 {
-        if !row_bytes.is_multiple_of(2) {
-            return Err("PSD ZIP predicted plane has an odd row length".into());
-        }
-        for row in out.chunks_exact_mut(row_bytes) {
-            let mut previous = 0u16;
-            for (index, sample) in row.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                let value = u16::from_be_bytes([sample[0], sample[1]]);
-                let value = if index == 0 {
-                    value
-                } else {
-                    previous.wrapping_add(value)
-                };
-                sample.copy_from_slice(&value.to_be_bytes());
-                previous = value;
-            }
-        }
-    } else {
-        for row in out.chunks_exact_mut(row_bytes) {
-            let mut previous = 0u8;
-            for (index, sample) in row.iter_mut().enumerate() {
-                if index != 0 {
-                    *sample = previous.wrapping_add(*sample);
-                }
-                previous = *sample;
-            }
-        }
-    }
-    Ok(())
+    refusable(|refusal| blood::zip_undo_prediction(out, row_bytes, sample_bytes, refusal)).map(drop)
 }
 
 /// The encode twin of [`undo_prediction`]'s 32-bit arm: rows of `width`
@@ -139,28 +81,8 @@ fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Res
 /// byte order. Level 6 is `miniz_oxide`'s default; the reader does not
 /// depend on it.
 pub(crate) fn zip_predicted32(samples_be: &[u8], width: usize) -> Vec<u8> {
-    let row_bytes = width * 4;
-    let mut predicted = Vec::with_capacity(samples_be.len());
-    if row_bytes > 0 {
-        let mut planes = vec![0u8; row_bytes];
-        for row in samples_be.chunks(row_bytes) {
-            let (columns, used) = (row.len() / 4, row.len() / 4 * 4);
-            for (x, sample) in row.as_chunks::<4>().0.iter().enumerate() {
-                for (k, byte) in sample.iter().enumerate() {
-                    planes[k * columns + x] = *byte;
-                }
-            }
-            let mut previous = 0u8;
-            for (index, byte) in planes[..used].iter().enumerate() {
-                predicted.push(if index == 0 {
-                    *byte
-                } else {
-                    byte.wrapping_sub(previous)
-                });
-                previous = *byte;
-            }
-        }
-    }
+    let mut predicted = vec![0; samples_be.len()];
+    blood::zip_predict32(samples_be, width, &mut predicted);
     miniz_oxide::deflate::compress_to_vec_zlib(&predicted, 6)
 }
 
