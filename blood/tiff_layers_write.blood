@@ -1,0 +1,449 @@
+// The layered-TIFF writer, ported from `core/src/tiff_layers_write.rs`, whose module doc has who asks for a file and who holds its planes:
+// every offset, entry and byte of the file but the layer information, the strip, the resources, the profile and the tail blocks' bodies,
+// which are the host's own and go where the `Fields` say. Every offset is planned before any byte is written.
+namespace doctored.tiff_layers_write
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Spot channels in a file the writer cannot carry them in.
+const SPOTS_ONLY: str = "layered TIFF spot channels are written only for RGB or CMYK at 8 or 16 bits"
+
+const SPOT_MISMATCH: str = "a layered TIFF spot plane does not match the canvas"
+const FLAT_MISMATCH: str = "layered TIFF flat image does not match the canvas"
+
+/// The colour and alpha samples a pixel of `color` carries in the strip, and its Photometric:
+/// RGBA 4, CMYK and alpha 5, the white-matted gray 1, Lab 3. `None` for any
+/// other colour.
+fn model(color: u32) -> Option<[u16; 2]> {
+    match color {
+        3 => .Some([4, 2]),
+        4 => .Some([5, 5]),
+        // #1 phase 3b, M6: Photoshop's own gray TIFF, one sample.
+        1 => .Some([1, 1]),
+        // #1 Lab phase 3b, L4: Photoshop's own Lab TIFF, three CIELab
+        // samples (TIFF 6.0 §23), no alpha.
+        9 => .Some([3, 8]),
+        _ => .None,
+    }
+}
+
+/// Whether a file carries spot channels.
+fn takes_spots(color: u32, depth: u32) -> bool { color is 3 | 4 && depth is 8 | 16 }
+
+fn check_spot_count(count: u64) fails { doctored.refusal.Refused } {
+    if count > std.u16.MAX.to_u64() { fail refused(SPOT_MISMATCH) }
+}
+
+/// The strip of a file with these `spots`, each its plane's samples: the bytes of a pixel's colour and alpha samples, and of the whole.
+/// `held` is how many bytes of colour and alpha the host holds, when it holds them all.
+fn strip_plan(width: u32, height: u32, depth: u32, color: u32, held: Option<u64>, spots: [u64]) -> [u64; 2]
+    fails { doctored.refusal.Refused }
+{
+    if !spots.is_empty() && !takes_spots(color, depth) { fail refused(SPOTS_ONLY) }
+    let pixels = width.to_u64() * height.to_u64()
+    let sample = (depth / 8).to_u64()
+    let samples: u64 = if model(color) is .Some(facts) { facts[0].to_u64() } else { 0 }
+    let pixel = samples * sample
+    // Two u32s' product fits; what it is multiplied by may take it past 64 bits, where the Rust's wrapped, and the file is then refused.
+    let wanted = pixels.wrapping_mul(pixel)
+    if !spots.is_empty() && ((held ?? wanted) != wanted || std.slice.any(spots, { plane => plane != pixels })) {
+        fail refused(SPOT_MISMATCH)
+    }
+    // Checked against the canvas by `layout`, as it always was.
+    let length = if spots.is_empty() && held.is_some() { held ?? 0 } else { pixels.wrapping_mul(pixel + spots.len() * sample) }
+    [pixel, length]
+}
+
+/// One row of the strip: its colour and alpha samples (`pixel` bytes a pixel),
+/// then interleaved per pixel with
+/// each spot's stored samples of that row, which end in `stored` where `ends` says.
+fn strip_row(row: [u8], pixel: u64, stored: [u16], ends: [u64], width: u64, wide: bool, mut out: [u8])
+    fails { doctored.refusal.Refused }
+{
+    if row.len() != width * pixel { fail refused(FLAT_MISMATCH) }
+    for i in 0..ends.len() {
+        if ends[i] - (if i == 0 { 0 } else { ends[i - 1] }) != width { fail refused(SPOT_MISMATCH) }
+    }
+    if ends.is_empty() {
+        let _ = std.slice.copy_bytes(mut out, row)
+        return
+    }
+    let at: u64 = 0
+    for x in 0..width {
+        for i in 0..pixel { out[at + i] = row[x * pixel + i] }
+        at += pixel
+        for spot in 0..ends.len() {
+            let v = stored[spot * width + x]
+            if wide {
+                out[at] = (v >> 8).to_u8()
+                out[at + 1] = (v & 0xFF).to_u8()
+                at += 2
+            } else {
+                out[at] = (v & 0xFF).to_u8()
+                at += 1
+            }
+        }
+    }
+}
+
+// -------------------------------------------------------------- the file --
+
+/// Everything about a layered TIFF but its tail blocks, for the lengths of what the host holds.
+@repr(C)
+pub struct FileRecord {
+    width: u32
+    height: u32
+    /// 8, 16 or 32; 32 is `color` 3 only, IEEE float (SampleFormat 3 on every
+    /// sample) and the block key `Lr32`.
+    depth: u32
+    color: u32
+    /// Little-endian, at depth 32 only, with no tail block.
+    little: u32
+    /// The spot channels' trailing extra samples after the alpha, ExtraSamples
+    /// 0 each; 0 for every file without spot channels.
+    spots: u32
+    /// Whether there is a strip: none writes no
+    /// StripOffsets, RowsPerStrip or StripByteCounts, the layer-only form
+    /// `tiff_layers_order::big_endian_form` hands the layered reader, never a
+    /// file on disk.
+    flat: u32
+    resolution: [f32; 2]
+    strip: u64
+    info: u64
+    resources: u64
+    /// An empty profile writes no tag 34675.
+    icc: u64
+}
+
+fn FileRecord.order(file: FileRecord) -> doctored.tiff_layers.ByteOrder { if file.little != 0 { .Little } else { .Big } }
+
+fn push16(mut out: Vec<u8>, order: doctored.tiff_layers.ByteOrder, v: u16) {
+    let high = (v >> 8).to_u8()
+    let low = (v & 0xFF).to_u8()
+    match order {
+        .Big => out.push_bytes([high, low]),
+        .Little => out.push_bytes([low, high]),
+    }
+}
+
+fn push32(mut out: Vec<u8>, order: doctored.tiff_layers.ByteOrder, v: u32) {
+    match order {
+        .Big => out.push_u32_be(v),
+        .Little => out.push_u32_le(v),
+    }
+}
+
+/// A SHORT of each of `count` samples.
+fn array(order: doctored.tiff_layers.ByteOrder, count: u16, value: u16) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(2 * count.to_u64())
+    for _ in 0..count { push16(mut out, order, value) }
+    out
+}
+
+/// A TIFF RATIONAL for a pixels-per-inch value, in ten-thousandths: exact
+/// for every density the app's own fields can express.
+fn rational(order: doctored.tiff_layers.ByteOrder, value: f32) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push32(mut out, order, std.f64.clamp((value.to_f64() * 10_000.0).round(), 0.0, 4_294_967_295.0).to_u32())
+    push32(mut out, order, 10_000)
+    out
+}
+
+/// The next word-aligned offset from `len` for a value of `size` bytes, and
+/// `len` moved past it: every out-of-line value starts on a word boundary,
+/// as TIFF requires.
+fn place(mut len: u64, size: u64) -> u64 {
+    len += len & 1
+    let at = len
+    len += size
+    at
+}
+
+fn too_large() -> doctored.refusal.Refused { refused("layered TIFF export exceeds the TIFF format's 4 GiB limit") }
+
+fn len32(len: u64) -> u32 fails { doctored.refusal.Refused } {
+    if len > std.u32.MAX.to_u64() { fail too_large() }
+    len.to_u32()
+}
+
+/// TIFF stores a value of four bytes or fewer in the entry itself, so a
+/// gray file's one SHORT is inline, left-justified; more are placed.
+fn placed(mut len: u64, value: [u8]) -> Option<u64> { if value.len() > 4 { .Some(place(mut len, value.len())) } else { .None } }
+
+/// A directory as it is laid, and how many entries it has.
+struct Directory {
+    order: doctored.tiff_layers.ByteOrder
+    bytes: Vec<u8>
+    count: u16
+}
+
+fn Directory.entry(mut d: Directory, tag: u16, kind: u16, count: u32, value: [u8]) {
+    push16(mut d.bytes, d.order, tag)
+    push16(mut d.bytes, d.order, kind)
+    push32(mut d.bytes, d.order, count)
+    d.bytes.push_bytes(value)
+    for _ in value.len()..4 { d.bytes.push(0) }
+    d.count += 1
+}
+
+fn Directory.short(mut d: Directory, tag: u16, value: u16) { d.entry(tag, 3, 1, array(d.order, 1, value)) }
+
+fn Directory.long(mut d: Directory, tag: u16, kind: u16, count: u32, value: u32) {
+    let bytes: Vec<u8> = []
+    push32(mut bytes, d.order, value)
+    d.entry(tag, kind, count, bytes)
+}
+
+/// SHORTs that are in the entry, or `at` their offset.
+fn Directory.shorts(mut d: Directory, tag: u16, value: [u8], at: Option<u64>) fails { doctored.refusal.Refused } {
+    let count = (value.len() / 2).to_u32()
+    match at {
+        .Some(offset) => d.long(tag, 3, count, len32(offset)?),
+        .None => d.entry(tag, 3, count, value),
+    }
+}
+
+/// The file's pieces as they are laid: where the next goes, and the zeros before an aligned one.
+struct Laying {
+    fields: doctored.native_stream.Fields
+    at: u64
+}
+
+fn Laying.raw(mut laying: Laying, bytes: [u8]) {
+    laying.fields.raw(bytes)
+    laying.at += bytes.len()
+}
+
+/// The host's next buffer, of `len` bytes.
+fn Laying.own(mut laying: Laying, len: u64) {
+    laying.fields.own()
+    laying.at += len
+}
+
+/// Zeros up to `at` (the plan's word alignment).
+fn Laying.align(mut laying: Laying, at: u64) {
+    while laying.at < at { laying.raw([0]) }
+}
+
+/// The file's length, and its pieces: those before the strip, those between it and the layer information, where the host's own buffers are
+/// the resources and the profile, and those after, where they are the tail blocks' bodies.
+struct Layout {
+    total: u64
+    opening: doctored.native_stream.Fields
+    middle: doctored.native_stream.Fields
+    closing: doctored.native_stream.Fields
+}
+
+/// A complete layered TIFF (`tiff_layers`' module doc) laid into ONE buffer
+/// of its exact size. The host appends the layer information (exactly
+/// `info` bytes, in the file's order) and the flat picture
+/// (exactly `strip` bytes, interleaved, row 0 first, samples in
+/// the file's order: straight RGBA for `color` 3 — IEEE f32 at depth 32 —,
+/// straight CMYK ink and alpha for 4, the white-matted gray for 1, the CIELab
+/// composite over Lab white for 9). `keys` and `bodies` are the document-level blocks after the layers (the `Patt` table) and their
+/// lengths, big-endian. A refusal for a depth other than 8, 16 or 32, a colour other
+/// than 1, 3, 4 or 9 (3 only at 32), a little-endian file at another depth or
+/// with a tail, a strip that does not match the canvas, or a file past the classic format's 4 GiB.
+fn layout(file: FileRecord, keys: [[u8; 4]], bodies: [u64]) -> Layout fails { doctored.refusal.Refused } {
+    let depth = file.depth
+    if !(depth is 8 | 16 | 32) { fail refused("layered TIFF export writes only 8-, 16- or 32-bit channels") }
+    if depth == 32 && file.color != 3 { fail refused("a 32-bit layered TIFF is written only for RGB") }
+    let order = file.order()
+    if order == .Little && (depth != 32 || !keys.is_empty()) {
+        fail refused("a little-endian layered TIFF is written only at 32 bits, with no document-level blocks")
+    }
+    let .Some(facts) = model(file.color) else {
+        fail refused("layered TIFF export writes only RGB, CMYK, gray or Lab")
+    }
+    if file.spots != 0 && !takes_spots(file.color, depth) { fail refused(SPOTS_ONLY) }
+    // The spot channels trail the alpha. Their count is a u16, and the sum wraps as the Rust's did: the strip then does not match.
+    let spots = doctored.psd_export_encode.low16(file.spots.to_u64())
+    let samples = facts[0].wrapping_add(spots)
+    let strip = (file.width.to_u64() * file.height.to_u64())
+        .wrapping_mul(samples.to_u64())
+        .wrapping_mul((depth / 8).to_u64())
+    let flat = file.flat != 0
+    if file.width == 0 || file.height == 0 || (flat && file.strip != strip) { fail refused(FLAT_MISMATCH) }
+
+    let tail_len: u64 = 0
+    for body in bodies { tail_len += 12 + body + doctored.tiff_layers.padding(body) }
+    let info_pad = doctored.tiff_layers.padding(file.info)
+    let block_len = doctored.tiff_layers.BLOCK_HEADER.len() + 12 + file.info + info_pad + tail_len
+    let bits = array(order, samples, doctored.psd_export_encode.low16(depth.to_u64()))
+    // IEEE float on every sample at 32 bits; 8 and 16 bits write none.
+    let formats = array(order, if depth == 32 { samples } else { 0 }, 3)
+    // The alpha's unassociated 2, then 0 (unspecified) for each spot channel:
+    // with none, the one inline SHORT every RGB and CMYK file writes.
+    let extras = array(order, 1, 2)
+    extras.push_bytes(array(order, spots, 0))
+    let x = rational(order, file.resolution[0])
+    let y = rational(order, file.resolution[1])
+
+    // The plan: every offset before any byte is written.
+    let len: u64 = 8
+    let strip_offset = len
+    // A strip of a length no entry holds is refused before it is added up.
+    if flat { len += len32(strip)?.to_u64() }
+    let bits_at = placed(mut len, bits)
+    let formats_at = placed(mut len, formats)
+    let extras_at = placed(mut len, extras)
+    let x_at = place(mut len, x.len())
+    let y_at = place(mut len, y.len())
+    let resources_at = place(mut len, file.resources)
+    let icc_at = place(mut len, file.icc)
+    let block_at = place(mut len, block_len)
+    let directory = place(mut len, 0)
+
+    // Entries in ascending tag order, as TIFF requires.
+    let d = Directory { order, bytes: [], count: 0 }
+    d.long(256, 4, 1, file.width)
+    d.long(257, 4, 1, file.height)
+    d.shorts(258, bits, bits_at)?
+    d.short(259, 1) // no compression
+    d.short(262, facts[1]) // RGB, separated (CMYK), BlackIsZero or CIELab
+    if flat { d.long(273, 4, 1, len32(strip_offset)?) }
+    d.short(274, 1) // top-left
+    d.short(277, samples)
+    if flat {
+        d.long(278, 4, 1, file.height)
+        d.long(279, 4, 1, len32(strip)?)
+    }
+    d.long(282, 5, 1, len32(x_at)?)
+    d.long(283, 5, 1, len32(y_at)?)
+    d.short(284, 1) // chunky
+    d.short(296, 2) // inches
+    if file.color == 4 { d.short(332, 1) } // InkSet: CMYK
+    // RGB and CMYK carry an alpha sample; gray and Lab, as Photoshop
+    // writes them, none. Unassociated alpha, then the spot channels' samples.
+    if file.color is 3 | 4 { d.shorts(338, extras, extras_at)? }
+    if !formats.is_empty() { d.shorts(339, formats, formats_at)? }
+    if file.resources != 0 { d.long(doctored.tiff_layers.TAG_RESOURCES, 1, len32(file.resources)?, len32(resources_at)?) }
+    if file.icc != 0 { d.long(doctored.tiff_layers.TAG_ICC, 7, len32(file.icc)?, len32(icc_at)?) }
+    d.long(doctored.tiff_layers.TAG_LAYERS, 7, len32(block_len)?, len32(block_at)?)
+    let total = directory + 2 + d.bytes.len() + 4
+    len32(total)?
+
+    let opening = Laying { fields: doctored.native_stream.Fields.new(), at: 0 }
+    opening.raw(if order == .Big { b"MM\0*" } else { b"II*\0" })
+    let out: Vec<u8> = []
+    push32(mut out, order, len32(directory)?)
+    opening.raw(out)
+
+    let middle = Laying { fields: doctored.native_stream.Fields.new(), at: if flat { strip_offset + strip } else { 8 } }
+    if bits_at is .Some(at) {
+        middle.align(at)
+        middle.raw(bits)
+    }
+    if formats_at is .Some(at) {
+        middle.align(at)
+        middle.raw(formats)
+    }
+    // Only the spots' extra samples are more than the entry holds.
+    if extras_at is .Some(at) {
+        middle.align(at)
+        middle.raw(extras)
+    }
+    middle.align(x_at)
+    middle.raw(x)
+    middle.align(y_at)
+    middle.raw(y)
+    middle.align(resources_at)
+    middle.own(file.resources)
+    middle.align(icc_at)
+    middle.own(file.icc)
+    middle.align(block_at)
+    middle.raw(doctored.tiff_layers.BLOCK_HEADER)
+    middle.raw(order.code(b"8BIM"))
+    middle.raw(order.code(match depth {
+        8 => b"Layr",
+        16 => b"Lr16",
+        _ => b"Lr32",
+    }))
+    out.clear()
+    push32(mut out, order, len32(file.info)?)
+    middle.raw(out)
+
+    let closing = Laying { fields: doctored.native_stream.Fields.new(), at: middle.at + file.info }
+    closing.align(closing.at + info_pad)
+    for i in 0..keys.len() {
+        out.clear()
+        doctored.psd_patterns.push_tail_head(mut out, keys[i], bodies[i])
+        closing.raw(out)
+        closing.own(bodies[i])
+        closing.align(closing.at + doctored.tiff_layers.padding(bodies[i]))
+    }
+    closing.align(directory)
+    out.clear()
+    push16(mut out, order, d.count)
+    out.push_bytes(d.bytes)
+    push32(mut out, order, 0) // no next directory
+    closing.raw(out)
+    Layout { total, opening: opening.fields, middle: middle.fields, closing: closing.fields }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_layers_write.rs`. A `FileRecord` is a slice of one. 3 is a refusal; a trap answers 0.
+
+@export("drb_layered_spot_count")
+pub fn export_spot_count(count: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_spot_count(count), refusal)
+}
+
+/// `size` is a width and a height, `held` is the strip's length when the host has it whole, as `whole` says, and `out` takes the bytes of
+/// a pixel's colour and alpha and of the strip.
+@export("drb_layered_strip_plan")
+pub fn export_strip_plan(
+    size: [u32],
+    depth: u32,
+    color: u32,
+    held: u64,
+    whole: bool,
+    spots: [u64],
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = strip_plan(size[0], size[1], depth, color, if whole { .Some(held) } else { .None }, spots)?
+        out[0] = made[0]
+        out[1] = made[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `out` has room for a row of `width` pixels.
+@export("drb_layered_strip_row")
+pub fn export_strip_row(
+    row: [u8],
+    pixel: u64,
+    stored: [u16],
+    ends: [u64],
+    width: u64,
+    wide: bool,
+    mut out: [u8],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try strip_row(row, pixel, stored, ends, width, wide, mut out), refusal)
+}
+
+/// `fields` are three contexts, one for each part of the file.
+@export("drb_layered_tiff")
+pub fn export_layout(
+    file: [FileRecord],
+    keys: [[u8; 4]],
+    bodies: [u64],
+    mut total: u64,
+    fields: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = layout(file[0], keys, bodies)?
+        total = made.total
+        let _ = made.opening.handed(fields[0])
+        let _ = made.middle.handed(fields[1])
+        made.closing.handed(fields[2])
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

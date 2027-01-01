@@ -3,11 +3,11 @@
 namespace doctored.psd_spot
 
 /// A spot channel that is kept: its place among the saved channels, its name and its ink.
-struct Candidate {
-    index: u64
-    name: str
-    lab: [f64; 3]
-    solidity: u8
+pub struct Candidate {
+    pub index: u64
+    pub name: str
+    pub lab: [f64; 3]
+    pub solidity: u8
 }
 
 fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
@@ -60,7 +60,7 @@ fn bytes_of(run: [u8], place: Option<[u64; 2]>) -> [u8] from { run } {
 /// the channel caps of a canvas are loss lines;
 /// empty when nothing is kept. The PSD container and the flat TIFF
 /// (`tiff_spot`) share it, so both name a file's losses alike.
-fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], losses: u64) -> Vec<Candidate>
+pub fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], losses: u64) -> Vec<Candidate>
     needs { doctored.source.Source }
 {
     let display = resource(run, doctored.psd_spot_records.DISPLAY_INFO)
@@ -106,7 +106,7 @@ fn channel_limit_loss(n: u64) -> str { "$n spot channels exceed Doctored's chann
 
 /// The loss line for a file's spot channel planes that Doctored cannot
 /// read, for `reason`; shared by the PSD and TIFF spot readers.
-fn planes_unreadable_loss(reason: str) -> str {
+pub fn planes_unreadable_loss(reason: str) -> str {
     "Spot channel planes in this file are not readable ($reason); no spot channel is retained."
 }
 
@@ -233,7 +233,7 @@ fn spot_plane(composite: [u8], h: doctored.psd_container.Head, saved: u64, wide:
 // For `core/src/psd_spot.rs` and `core/src/tiff_spot.rs`. 3 is a refusal; a trap answers 0. `head` is one record, `losses` takes a text at a
 // time, and the kept channels are told: each one's index, name, L, a and b, and solidity.
 
-fn told(kept: [Candidate]) -> doctored.psd_descriptor.Told {
+pub fn told(kept: [Candidate]) -> doctored.psd_descriptor.Told {
     let out = doctored.psd_descriptor.Told.new()
     for c in kept {
         out.words.push(c.index)

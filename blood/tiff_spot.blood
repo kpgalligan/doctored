@@ -1,0 +1,214 @@
+// A TIFF's spot channels as its description keeps them, and what a TIFF that carries a document's own is charged, declares and is refused
+// for, ported from `core/src/tiff_spot.rs`, whose module doc has both directions and the layered form. The layout and the samples are
+// `tiff_spot_samples`', the resources `psd_spot_records`' and which channels are kept `psd_spot`'s; the decoder and the documents are there.
+namespace doctored.tiff_spot
+
+/// The ExtraSamples value this writer gives a spot channel's sample
+/// (take2: Photoshop's on every saved channel, "unspecified").
+const SPOT_EXTRA_SAMPLE: u16 = 0
+/// The ExtraSamples value of the transparency this writer writes: straight
+/// (unassociated) alpha, every Doctored TIFF's.
+const TRANSPARENCY_EXTRA_SAMPLE: u16 = 2
+
+/// A file's layout when it is an RGB or CMYK TIFF with saved channels described
+/// by a DisplayInfo in `run`.
+fn described_layout(bytes: [u8], run: [u8]) -> Option<doctored.tiff_spot_samples.Layout> {
+    let .Some(layout) = doctored.tiff_spot_samples.layout_of(bytes) else { return .None }
+    if layout.saved() == 0 { return .None }
+    let display = doctored.psd_container.resource_in(run, doctored.psd_spot_records.DISPLAY_INFO) catch {
+        doctored.refusal.Refused { .. } => return .None,
+    }
+    if display.is_some() { .Some(layout) } else { .None }
+}
+
+/// Whether the file's saved channels are described: whether `records` finds any reading of them.
+pub fn describes(bytes: [u8], run: [u8]) -> bool { described_layout(bytes, run).is_some() }
+
+/// What a file's saved channels give: the kept spot channels, the count of the others, and why none of those the description keeps
+/// is read, a reason the host's sentence has.
+struct Records {
+    layout: doctored.tiff_spot_samples.Layout
+    kept: Vec<doctored.psd_spot.Candidate>
+    alpha: u64
+    unread: Option<str>
+}
+
+/// The file's layout and its saved channels' reading (module doc), from the file's description alone: `None`
+/// when the bytes are not an RGB or CMYK TIFF with saved channels described
+/// by a DisplayInfo in `run` (the file's 8BIM run, `metadata::scan`'s
+/// `iptc`). Each loss line is handed to `losses`. With `held`, the image data is checked too:
+/// the import report, both opens and the layered container read
+/// these records, so none names a spot channel as opened from image data
+/// the file no longer holds (`saved_chunks_held`). No sample is decoded.
+fn records(bytes: [u8], run: [u8], held: bool, losses: u64) -> Option<Records> needs { doctored.source.Source } {
+    let .Some(layout) = described_layout(bytes, run) else { return .None }
+    let count = layout.saved()
+    // LEAD L1 (take2): with a transparency, every list leads with its entry.
+    let size = [layout.width, layout.height]
+    let candidates = doctored.psd_spot.spot_candidates(run, count, layout.transparency != 0, size, losses)
+    if candidates.is_empty() { return .Some(Records { layout, kept: [], alpha: count, unread: .None }) }
+    let unread = unread_reason(bytes, layout)
+    if unread.is_some() { return .Some(Records { layout, kept: [], alpha: count, unread }) }
+    if held && !doctored.tiff_spot_samples.saved_chunks_held(bytes, layout) {
+        doctored.psd_paths.say(losses, doctored.psd_spot.planes_unreadable_loss(doctored.tiff_spot_samples.CUT_SHORT))
+        return .Some(Records { layout, kept: [], alpha: count, unread: .None })
+    }
+    let alpha = count - candidates.len()
+    .Some(Records { layout, kept: candidates, alpha, unread: .None })
+}
+
+fn unread_reason(bytes: [u8], layout: doctored.tiff_spot_samples.Layout) -> Option<str> {
+    if layout.planar != 0 { return .Some("its samples are planar") }
+    if layout.upright == 0 {
+        // A number that is no orientation is told as 0.
+        let code = doctored.metadata_tiff.orientation_of_file(bytes) ?? 0
+        let orientation = if code <= 8 { code } else { 0 }
+        return .Some("it is stored rotated (Orientation $orientation)")
+    }
+    if layout.compression_read == 0 { return .Some("its compression is not one Doctored reads") }
+    .None
+}
+
+/// What an open that keeps `count` spot channels is charged for: the decoded samples and the kept
+/// planes.
+fn read_bytes(layout: doctored.tiff_spot_samples.Layout, count: u64, width: u32, height: u32) -> u64 {
+    let planes = count.saturating_mul(width.to_u64() * height.to_u64()).saturating_mul(2)
+    layout.read_bytes().saturating_add(planes)
+}
+
+/// The ExtraSamples of `count` spot channels (module doc, WRITE).
+fn extra_samples(count: u64, transparency: bool) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity(count + 1)
+    if transparency { out.push(TRANSPARENCY_EXTRA_SAMPLE) }
+    for _ in 0..count { out.push(SPOT_EXTRA_SAMPLE) }
+    out
+}
+
+/// The working memory a TIFF that keeps `count` spot channels adds to its
+/// save or export: the stored planes (u16 a sample), the file's spot
+/// samples at `sample_bytes`, the interleaved strip and its copies (at
+/// most three of `strip_bytes`, fewer for a canvas whose
+/// `colour_samples`, transparency and spots fit in less), and 512 bytes
+/// of resources a spot plus two bytes a UTF-16 unit of their names.
+fn scratch_bytes(count: u64, units: u64, pixels: u64, sample_bytes: u64, colour_samples: u64, strip_bytes: u64) -> u64 {
+    if count == 0 { return 0 }
+    let whole = pixels.saturating_mul(colour_samples + 1 + count).saturating_mul(sample_bytes)
+    let strip = std.num.min(whole, strip_bytes).saturating_mul(3)
+    count.saturating_mul(pixels)
+        .saturating_mul(2 + sample_bytes)
+        .saturating_add(strip)
+        .saturating_add(count.saturating_mul(512))
+        .saturating_add(units.saturating_mul(2))
+}
+
+/// A typed export request that keeps spot channels, on a CMYK document.
+const CMYK_KEEP_REFUSAL: str = "export request spot_channels \"keep\" is not available for a CMYK document; its TIFF save keeps the spot channels"
+
+/// What a document is, for `keeps_spots`.
+const CMYK: u32 = 1
+const SPOTS: u32 = 2
+
+/// Whether a typed export request that keeps spot channels can be
+/// written: not a CMYK document, which refuses (its TIFF save
+/// keeps them), nor spot channels the `FlatTiff` rule does not carry, whose sentence the host has for its other saves
+/// (`spot_channel::TIFF_REFUSAL`). `mode` is an inventory's flags (`psd_export_preflight`).
+fn keeps_spots(form: u32, mode: u32, sample_bytes: u64) -> bool fails { doctored.refusal.Refused } {
+    if form & CMYK != 0 { fail doctored.refusal.Refused { why: CMYK_KEEP_REFUSAL.clone() } }
+    form & SPOTS == 0 || doctored.psd_export_preflight.spots_written_for(mode, sample_bytes, true)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_spot.rs`. A trap answers 0. A layout is one record.
+
+/// The image data is checked when `held` is 1. `alpha` is how many saved channels are not kept, `losses` takes a text at a time, `unread` the reason when the channels kept by the
+/// description are not read, and the kept channels are told as `drb_spot_candidates` tells them.
+@export("drb_tiff_spot_records")
+pub fn export_records(
+    bytes: [u8],
+    run: [u8],
+    held: u32,
+    mut layout: [doctored.tiff_spot_samples.Layout],
+    mut alpha: u64,
+    mut found: bool,
+    context: u64,
+    losses: u64,
+    unread: u64,
+) -> i32 needs { doctored.source.Source } {
+    let made = records(bytes, run, held != 0, losses)
+    found = made.is_some()
+    let .Some(read) = made else { return 1 }
+    layout[0] = read.layout
+    alpha = read.alpha
+    if read.unread is .Some(reason) { doctored.psd_paths.say(unread, reason.clone()) }
+    doctored.psd_spot.told(read.kept).handed(context)
+}
+
+@export("drb_tiff_spot_read_bytes")
+pub fn export_read_bytes(layout: [doctored.tiff_spot_samples.Layout], count: u64, size: [u32], mut out: u64) -> i32 {
+    out = read_bytes(layout[0], count, size[0], size[1])
+    1
+}
+
+/// `out` is as long as there are extra samples.
+@export("drb_tiff_spot_extras")
+pub fn export_extras(count: u64, transparency: bool, mut out: [u16]) -> i32 {
+    let made = extra_samples(count, transparency)
+    for i in 0..made.len() { out[i] = made[i] }
+    1
+}
+
+@export("drb_tiff_spot_scratch")
+pub fn export_scratch(
+    count: u64,
+    units: u64,
+    size: [u32],
+    sample_bytes: u64,
+    colour_samples: u64,
+    strip_bytes: u64,
+    mut out: u64,
+) -> i32 {
+    out = scratch_bytes(count, units, size[0].to_u64() * size[1].to_u64(), sample_bytes, colour_samples, strip_bytes)
+    1
+}
+
+/// 3 is a refusal told. `form` has a bit for a CMYK document and one for a document with a spot channel.
+@export("drb_tiff_keep_checked")
+pub fn export_keep_checked(form: u32, mode: u32, sample_bytes: u64, mut kept: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        kept = keeps_spots(form, mode, sample_bytes)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// An 8-bit file's samples as a typed document's codes, widened where they are.
+@export("drb_tiff_spot_widened")
+pub fn export_widened(mut plane: [u16]) -> i32 {
+    for i in 0..plane.len() { plane[i] = plane[i].wrapping_mul(257) }
+    1
+}
+
+/// The same as a byte document's samples: their low bytes.
+@export("drb_tiff_spot_bytes")
+pub fn export_bytes(plane: [u16], mut out: [u8]) -> i32 {
+    for i in 0..plane.len() { out[i] = (plane[i] & 0xFF).to_u8() }
+    1
+}
+
+/// Whether a pixel of a run is not opaque: the
+/// transparency a kept-spot TIFF writes as its first extra sample.
+@export("drb_transparent16")
+pub fn export_transparent16(run: [[u16; 4]], mut out: bool) -> i32 {
+    out = std.slice.any(run, { p => p[3] < 65535 })
+    1
+}
+
+/// `drb_transparent16` of an 8-bit composite.
+@export("drb_transparent8")
+pub fn export_transparent8(run: [[u8; 4]], mut out: bool) -> i32 {
+    out = std.slice.any(run, { p => p[3] < 255 })
+    1
+}

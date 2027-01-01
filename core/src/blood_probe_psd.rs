@@ -123,8 +123,19 @@ pub fn comp_chain_styles(shmd: &[u8]) -> Result<Vec<Option<Vec<u8>>>, String> {
 
 pub type ResourceEntry<'a> = (u16, &'a [u8], &'a [u8]);
 
+/// Every image resource of an 8BIM run as `(id, Pascal name bytes, body)`, in file order.
 pub fn resource_entries(resources: &[u8]) -> Result<Vec<ResourceEntry<'_>>, String> {
-    crate::psd_container::resource_entries(resources)
+    let lists = listed(|context, refusal| {
+        crate::blood::container_resource_entries(resources, context, refusal)
+    })?;
+    let entry = |&[id, name, name_end, body, body_end]: &[usize; 5]| {
+        (
+            id as u16,
+            &resources[name..name_end],
+            &resources[body..body_end],
+        )
+    };
+    Ok(lists.counts.as_chunks().0.iter().map(entry).collect())
 }
 
 pub fn resource_in(resources: &[u8], wanted: u16) -> Result<Option<&[u8]>, String> {

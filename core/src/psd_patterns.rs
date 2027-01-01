@@ -288,8 +288,8 @@ pub(crate) fn tail_bytes_with<'a>(
 }
 
 /// `tail` as tagged blocks (`8BIM`, key, `u32` length, body, padded to a
-/// multiple of 4): what follows the global layer mask in a PSD/PSB and the
-/// `Layr`/`Lr16` block in a layered TIFF. Empty for an empty `tail`.
+/// multiple of 4): what follows the global layer mask in a PSD/PSB (a layered TIFF's
+/// are `tiff_layers_write`'s). Empty for an empty `tail`.
 pub(crate) fn encode_tail(tail: &[Block]) -> Vec<u8> {
     let mut out = Vec::new();
     for (key, body) in tail {

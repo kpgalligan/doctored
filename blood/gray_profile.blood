@@ -1,0 +1,159 @@
+// A Grayscale document's profile and depth edits, ported from `core/src/gray_profile.rs`, whose module doc has each edit, its plan and where
+// that was measured: what each edit is charged and refused for, what a depth change does, and the neutral-grid pass. The request's JSON, the
+// profiles, the conversions through them and the documents are there.
+namespace doctored.gray_profile
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// The depth op's refusal from 32 bits (module doc).
+const FLOAT_DEPTH_REFUSAL: str = "A 32-bit Grayscale document converts to 8 or 16 Bits/Channel through HDR Toning (hdr_toning with bit_depth 8 or 16)."
+
+/// A Gray document takes Gray
+/// profiles only: the refusal of an RGB or a CMYK one named `name`.
+fn non_gray_refusal(name: str, cmyk: bool) -> str {
+    let kind = if cmyk { "a CMYK" } else { "an RGB" }
+    "“$name” is $kind profile: a Grayscale document is assigned and converted to Gray profiles only."
+}
+
+/// What the edit does (module doc), as `core/src/gray_profile.rs` numbers it: a depth is its bits.
+const ASSIGN: u32 = 0
+const CONVERT: u32 = 1
+
+/// The menu item the op mirrors, for refusals that name it.
+fn menu_name(op: u32) -> str {
+    match op {
+        ASSIGN => "Assign Profile",
+        CONVERT => "Convert to Profile",
+        _ => "$op Bits/Channel",
+    }
+}
+
+/// Why `op` is not a Duotone document's, for good (`duotone_document`): every one but the
+/// depth it has and 16 → 8, which keeps the inks.
+fn duotone_refusal(op: u32, from: u32) -> Option<str> {
+    if op == 32 {
+        return .Some("32 Bits/Channel is unavailable in a Duotone document: the 32-bit modes are RGB and Grayscale.")
+    }
+    if op is ASSIGN | CONVERT || (op == 16 && from == 8) {
+        return .Some("${menu_name(op)} is not available in Duotone.")
+    }
+    .None
+}
+
+/// What a depth change from `from` to `to` bits does: nothing, only the
+/// declared depth (the codes already are 16-bit), every sample on the 8-bit grid, or the promotion to
+/// float of the twin.
+const SAME: u32 = 0
+const DECLARED: u32 = 1
+const ROUNDED: u32 = 2
+const PROMOTED: u32 = 3
+
+fn depth_step(from: u32, to: u32) -> u32 fails { doctored.refusal.Refused } {
+    if from == to { return SAME }
+    if from == 32 { fail refused(FLOAT_DEPTH_REFUSAL) }
+    if to == 32 { PROMOTED } else if from == 16 { ROUNDED } else { DECLARED }
+}
+
+// ------------------------------------------------------------- the plans --
+
+fn checked_mul(a: u64, b: u64) -> Option<u64> { if b != 0 && a > std.u64.MAX / b { .None } else { .Some(a * b) } }
+
+/// The larger of a 16 → 8 edit's stage (`pixels` raster pixels at 8 B and
+/// `planes` mask and channel samples at 2 B) and the result's display
+/// preparation (module doc, "Memory"), `per_pixel` of `gray_convert::TO_GRAY_BYTES_PER_PIXEL`.
+fn eight_terms(pixels: u64, planes: u64, per_pixel: u64) -> Option<u64> {
+    let .Some(raster) = checked_mul(pixels, 8) else { return .None }
+    let .Some(samples) = checked_mul(planes, 2) else { return .None }
+    if samples > std.u64.MAX - raster { return .None }
+    let .Some(display) = checked_mul(pixels, per_pixel) else { return .None }
+    .Some(std.num.max(raster + samples, display))
+}
+
+/// An edit's plan: the larger of its stage and the result's display preparation, twice `per_pixel` for a 32-bit result, plus
+/// the destination policy's bytes, `profile`, and bookkeeping.
+fn plan_bytes(stage: u64, pixels: u64, per_pixel: u64, float_result: bool, profile: u64) -> u64 {
+    std.num.max(stage, pixels.saturating_mul(if float_result { per_pixel * 2 } else { per_pixel }))
+        .saturating_add(profile)
+        .saturating_add(doctored.precision_image.BOOKKEEPING_BYTES)
+}
+
+// ------------------------------------------------------------ the pixels --
+
+/// An 8-bit grid code: `round(v / 257) · 257`.
+fn eight(v: u16) -> u16 { ((v.to_u32() + 128) / 257 * 257).to_u16() }
+
+/// A run of a u16 raster as `[r', r', r', a']` (module doc), on the 8-bit grid when `eight_bits`.
+fn neutral_run(run: [[u16; 4]], eight_bits: bool, mut out: [[u16; 4]]) {
+    for i in 0..run.len() {
+        let pixel = run[i]
+        let gray = if eight_bits { eight(pixel[0]) } else { pixel[0] }
+        out[i] = [gray, gray, gray, if eight_bits { eight(pixel[3]) } else { pixel[3] }]
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray_profile.rs`, and the last for `core/src/cmyk_profile.rs` too. 3 is a refusal; a trap answers 0.
+
+@export("drb_gray_foreign_profile")
+pub fn export_foreign_profile(name: [u8], cmyk: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, non_gray_refusal(std.text.from_utf8_lossy(name), cmyk))
+}
+
+/// The refusal of `op` without a profile or a space, or, when `mode`, on a document that is not Gray.
+@export("drb_gray_op_refusal")
+pub fn export_op_refusal(op: u32, mode: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    let name = menu_name(op)
+    doctored.refusal.handed(context, if mode { "$name requires a Grayscale document" } else { "$name needs a Gray profile or space" })
+}
+
+@export("drb_gray_duotone_checked")
+pub fn export_duotone_checked(op: u32, from: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    match duotone_refusal(op, from) {
+        .Some(why) => doctored.refusal.told(refusal, why),
+        .None => 1,
+    }
+}
+
+@export("drb_gray_depth_step")
+pub fn export_depth_step(from: u32, to: u32, mut step: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        step = depth_step(from, to)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_gray_eight_terms")
+pub fn export_eight_terms(pixels: u64, planes: u64, per_pixel: u64, mut out: u64, mut found: bool) -> i32 {
+    let made = eight_terms(pixels, planes, per_pixel)
+    found = made.is_some()
+    out = made ?? 0
+    1
+}
+
+@export("drb_gray_plan_bytes")
+pub fn export_plan_bytes(
+    stage: u64,
+    pixels: u64,
+    per_pixel: u64,
+    float_result: bool,
+    profile: u64,
+    mut out: u64,
+) -> i32 {
+    out = plan_bytes(stage, pixels, per_pixel, float_result, profile)
+    1
+}
+
+@export("drb_gray_neutral_run")
+pub fn export_neutral_run(run: [[u16; 4]], eight_bits: bool, mut out: [[u16; 4]]) -> i32 {
+    neutral_run(run, eight_bits, mut out)
+    1
+}
+
+/// Masks' and alpha channels' samples on the 8-bit grid.
+@export("drb_on_eight_grid")
+pub fn export_on_grid(run: [u16], mut out: [u16]) -> i32 {
+    for i in 0..run.len() { out[i] = eight(run[i]) }
+    1
+}

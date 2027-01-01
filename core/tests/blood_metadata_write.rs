@@ -365,7 +365,7 @@ fn same_run(blob: &[u8]) -> Option<Vec<u8>> {
     let got = live::iptc_filtered(blob);
     assert_eq!(got, oracle::iptc_filtered(blob), "{blob:?}");
     let keep = |id: u16| !PATHS.iter().any(|r| (r[0]..=r[1]).contains(&id));
-    let rest = live::filtered_run(blob, &PATHS);
+    let rest = live::without_paths(blob);
     assert_eq!(rest, oracle::filtered_run(blob, keep), "{blob:?}");
     assert_eq!(got.is_some(), rest.is_some());
     got

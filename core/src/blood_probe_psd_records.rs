@@ -305,14 +305,15 @@ pub fn spots(
 
 /// The spot channels of an 8BIM run alone, as a flat TIFF's are found.
 pub fn spot_candidates(run: &[u8], count: usize, merged: bool, canvas: (u32, u32)) -> Spots {
-    let mut out = crate::psd_spot::SpotRecords {
-        kept: Vec::new(),
-        alpha: count,
-        losses: Vec::new(),
-    };
-    let kept = crate::psd_spot::spot_candidates(run, count, merged, canvas, &mut out).into_iter();
-    let kept = kept.map(|(index, name, ink)| (index, name, ink.lab(), ink.solidity()));
-    (kept.collect(), out.alpha, out.losses)
+    let mut out = Vec::new();
+    let kept = crate::psd_spot::heard(&mut out, |context, losses| {
+        let (width, height) = canvas;
+        crate::blood::spot_candidates(run, count, merged, &[width, height], context, losses)
+    });
+    let kept = kept
+        .into_iter()
+        .map(|(index, name, ink)| (index, name, ink.lab(), ink.solidity()));
+    (kept.collect(), count, out)
 }
 
 pub fn native_name(name: &str) -> &str {

@@ -506,15 +506,20 @@ pub fn export_uuid_text(hash: [u64], context: u64) -> i32 needs { doctored.sourc
     doctored.refusal.handed(context, uuid_text(hash))
 }
 
-/// A tail block's twelve bytes before a body of `body_bytes` (`8BIM`, `key`, `u32` length), and how many zeros pad it to a multiple of 4:
+/// A tail block's twelve bytes before a body of `body_bytes` (`8BIM`, `key`, `u32` length):
 /// what follows the global layer mask in a PSD/PSB and the
 /// `Layr`/`Lr16` block in a layered TIFF.
-@export("drb_tail_head")
-pub fn export_tail_head(key: [u8], body_bytes: u64, mut head: [u8], mut padding: u64) -> i32 {
-    let out: Vec<u8> = []
+pub fn push_tail_head(mut out: Vec<u8>, key: [u8], body_bytes: u64) {
     out.push_bytes(b"8BIM")
     out.push_bytes(key)
     out.push_u32_be((body_bytes & 0xFFFF_FFFF).to_u32())
+}
+
+/// Those, and how many zeros pad the block to a multiple of 4.
+@export("drb_tail_head")
+pub fn export_tail_head(key: [u8], body_bytes: u64, mut head: [u8], mut padding: u64) -> i32 {
+    let out: Vec<u8> = []
+    push_tail_head(mut out, key, body_bytes)
     for i in 0..12 { head[i] = out[i] }
     padding = (body_bytes + 3) / 4 * 4 - body_bytes
     1

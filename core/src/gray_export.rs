@@ -21,21 +21,42 @@
 //!   bits are refused by the request's own validation.
 //! * **RGB** — profile `srgb`, `display-p3` or `file` runs the RGB stages
 //!   unchanged from the twin: an RGB file.
+//!
+//! The refusal, the plan's term and the channels themselves are Blood's (`blood/gray_export.blood`); the composite, the sidecar, the
+//! encoders and the stages' order are here.
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc_export::{output_dimensions, ExportRequest, ExportResult, OutputProfile};
 use crate::dr_image::Format;
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{reserved_vec, PrecisionImage, PrecisionRun};
+use crate::tiff_spot::{has_transparency, transparent8};
 
-/// Bytes an output pixel a kept-gray export charges beside the RGB stages'
-/// own plan, measured on the opaque cases: the gray buffer the encoder takes
-/// (2 B/px at L16) and a PNG's native-endian copy of it (2 B/px). A
-/// transparent 16-bit PNG (LA16, 4 + 4 B/px) rides on the shared convert and
-/// codec terms, which cover it many times over. Held by `scripts/gray-admission/measure.py` to ⌈1.25 × the measured
-/// peak⌉ (`export-gray-png16`, `export-gray-tiff8`, `export-gray-jpeg8`); a
-/// miss raises this term.
-pub(crate) const EXPORT_BYTES_PER_PIXEL: u64 = 4;
+/// What a kept-gray export of `pixels` output pixels charges beside the RGB stages' own plan.
+pub(crate) fn export_bytes(pixels: u64) -> u64 {
+    let mut out = 0;
+    blood::gray_export_bytes(pixels, &mut out);
+    out
+}
+
+/// The gray of an 8-bit composite of `channels` samples a pixel, and its alpha (the fourth) when it is kept, interleaved.
+pub(crate) fn gray8_samples(
+    composite: &[u8],
+    channels: usize,
+    alpha: bool,
+    job: JobContext<'_>,
+) -> Result<Vec<u8>, String> {
+    let length = composite.len() / channels * if alpha { 2 } else { 1 };
+    let mut samples = reserved_vec(length)?;
+    samples.resize(length, 0);
+    let job = blood::host(&job);
+    if blood::gray_samples8(composite, channels, alpha, &mut samples, job) == blood::CANCELLED {
+        return Err(CANCELLED.into());
+    }
+    Ok(samples)
+}
 
 impl PrecisionDocument {
     /// True when `request` keeps gray (module doc).
@@ -48,15 +69,8 @@ impl PrecisionDocument {
         if !self.keeps_gray(request) {
             return None;
         }
-        let one_channel = matches!(request.format, Format::Png | Format::Tiff | Format::Jpeg);
-        (!one_channel).then(|| {
-            format!(
-                "A Grayscale document exports one-channel PNG, TIFF or JPEG with profile \
-                 document; {} has no one-channel export in Doctored. Choose profile srgb, \
-                 display-p3 or file to export RGB.",
-                request.format_name()
-            )
-        })
+        let format = request.format_name().as_bytes();
+        refusable(|refusal| blood::gray_export_checked(format, refusal)).err()
     }
 
     /// The last stages of a kept-gray export (module doc) over `prepared`,
@@ -106,11 +120,7 @@ impl PrecisionDocument {
             if format == Format::Jpeg {
                 let flat = crate::dr_image::composite_over_white(&reduced);
                 drop(reduced);
-                let mut samples = reserved_vec(w as usize * h as usize)?;
-                for (i, pixel) in flat.pixels().enumerate() {
-                    job.every(i)?;
-                    samples.push(pixel[0]);
-                }
+                let samples = gray8_samples(flat.as_raw(), 3, false, job)?;
                 drop(flat);
                 job.report(0.9, 1)?;
                 crate::gray_encode::encode_gray8(
@@ -123,16 +133,8 @@ impl PrecisionDocument {
                     job,
                 )?
             } else {
-                let alpha = reduced.pixels().any(|pixel| pixel[3] < u8::MAX);
-                let per = if alpha { 2 } else { 1 };
-                let mut samples = reserved_vec(w as usize * h as usize * per)?;
-                for (i, pixel) in reduced.pixels().enumerate() {
-                    job.every(i)?;
-                    samples.push(pixel[0]);
-                    if alpha {
-                        samples.push(pixel[3]);
-                    }
-                }
+                let alpha = transparent8(&reduced);
+                let samples = gray8_samples(reduced.as_raw(), 4, alpha, job)?;
                 drop(reduced);
                 job.report(0.9, 1)?;
                 crate::gray_encode::encode_gray8(
@@ -169,25 +171,25 @@ fn gray16_samples(image: &PrecisionImage, job: JobContext<'_>) -> Result<(Vec<u1
             let PrecisionRun::Rgba16(run) = run else {
                 return Err(not_rgba16());
             };
-            alpha |= run.iter().any(|pixel| pixel[3] < u16::MAX);
+            alpha |= has_transparency(run);
         }
         if alpha {
             break;
         }
     }
     let per = if alpha { 2 } else { 1 };
-    let mut samples = reserved_vec(w as usize * h as usize * per)?;
+    let length = w as usize * h as usize * per;
+    let mut samples = reserved_vec(length)?;
+    samples.resize(length, 0);
+    let mut at = 0;
     for y in 0..h {
         for (_, run) in image.row_segments(y, 0, w) {
             let PrecisionRun::Rgba16(run) = run else {
                 return Err(not_rgba16());
             };
-            for pixel in run {
-                samples.push(pixel[0]);
-                if alpha {
-                    samples.push(pixel[3]);
-                }
-            }
+            let end = at + run.len() * per;
+            blood::gray_samples16(run.as_flattened(), alpha, &mut samples[at..end]);
+            at = end;
         }
         job.every(y as usize * w as usize)?;
     }

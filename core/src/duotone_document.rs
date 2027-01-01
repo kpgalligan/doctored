@@ -79,22 +79,6 @@ const FLOAT_REFUSAL: &str =
 /// The refusal of the view on any document but a Duotone one.
 const NOT_DUOTONE: &str = "the Duotone view takes a Duotone document";
 
-/// The refusal of 32 Bits/Channel on a Duotone document (`gray_profile`),
-/// for good, beside [`ASSIGN_REFUSAL`], [`CONVERT_REFUSAL`] and
-/// [`DEPTH16_REFUSAL`].
-pub(crate) const DEPTH32_REFUSAL: &str =
-    "32 Bits/Channel is unavailable in a Duotone document: the 32-bit modes are RGB and Grayscale.";
-
-/// The refusal of Assign Profile on a Duotone document (`gray_profile`).
-pub(crate) const ASSIGN_REFUSAL: &str = "Assign Profile is not available in Duotone.";
-
-/// The refusal of Convert to Profile on a Duotone document (`gray_profile`).
-pub(crate) const CONVERT_REFUSAL: &str = "Convert to Profile is not available in Duotone.";
-
-/// The refusal of 8 → 16 Bits/Channel on a Duotone document
-/// (`gray_profile`); 16 → 8 keeps the inks.
-pub(crate) const DEPTH16_REFUSAL: &str = "16 Bits/Channel is not available in Duotone.";
-
 /// Bytes a fitted thumbnail pixel charges after the fit: its view at u16
 /// (8) and its quantized RGBA8 (4), `lab_rgb`'s thumbnail shape.
 const THUMB_BYTES_PER_PIXEL: u64 = 12;

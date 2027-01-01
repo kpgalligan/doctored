@@ -40,9 +40,6 @@
 use crate::blood;
 use crate::blood_host::Lists;
 
-/// Image resource: the saved channels' DisplayInfo.
-pub(crate) const DISPLAY_INFO: u16 = 1077;
-
 /// One saved channel's DisplayInfo record, as stored.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

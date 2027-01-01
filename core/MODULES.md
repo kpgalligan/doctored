@@ -88,13 +88,13 @@ Detail belongs in the source file's own header comment.
 - `psd_framing.rs` — KERNEL (`blood/`), a leaf: the layered containers' widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
 - `psd_spot_records.rs` — KERNEL (`blood/`): the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`), a run at a time.
 - `psd_spot.rs` — PSD/PSB spot channels: the container read and loss lines (`blood/`), `with_psd_spots` at both depths, `psd_spot_planes` for the writers.
-- `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout, `saved_chunks_held` and the samples both ways (Blood's), the Multiband read and its check; `SpotCoverage`.
-- `tiff_spot.rs` — TIFF spot channels, flat and layered: records from tag 34377, `with_(layered_)tiff_spots`, planes, plan terms, keep refusal.
+- `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout and samples both ways (Blood's), the Multiband read and its check; `SpotCoverage`.
+- `tiff_spot.rs` — TIFF spot channels, flat and layered: `with_(layered_)tiff_spots`, planes; records, plan terms and keep refusal are `blood/tiff_spot.blood`'s.
 - `tiff_layers.rs` — Photoshop's layer block in a TIFF (tags 34377/34675/37724): `ByteOrder`, the locator over Blood's scan (8/16 bits, 32-bit float RGB); re-exports the writer.
 - `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF: Save's question for a TIFF opened flat; the walk is Blood's.
 - `psd_import_rules.rs` / `psd_import_report.rs` — what every PSD open asks alike (its kind, a record's fate, plans, refusals) and its report's lines: `blood/psd_import_*.blood`'s.
-- `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
-- `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
+- `tiff_layers_write.rs` — layered-TIFF writer: `write_with` (Blood plans and lays every byte but info, strip and bodies), `write`, `write_spots`, `Tail`.
+- `tiff_layers_order.rs` — a little-endian layered TIFF's big-endian form for the reader, and the 32-bit seam back; the ONE byte-order walk of a tag-37724 block is `blood/`'s.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD record walk, raster storage, the ONE `lspf` codec, masks: `blood/`'s; here the blocks' decoding.
 - `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
 - `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s.
@@ -386,7 +386,7 @@ Detail belongs in the source file's own header comment.
 - `clipping_path_native.rs` — native word 114: a path is the clipping path (its key rides in the PATH table's entry), checked both ways.
 - `subpath_ops_native.rs` — native word 116: a path or live vector mask holds per-subpath ops (each subpath's `op` in the PATH table's JSON), checked both ways.
 - `pattern_samples_native.rs` — native word 115: a stored pattern holds native samples (style or description JSON), both ways; the LSTY 16 MiB cap; CMYK ink map.
-- `tiff_paths.rs` — paths and the clipping path in every mode's flat TIFF tag 34377: the opens' read, `attach`, `canvas_moved`, a turned JPEG's drop, the losses' test.
+- `tiff_paths.rs` — paths in every mode's flat TIFF tag 34377: the opens' read, `attach`, `canvas_moved`, a turned JPEG's drop, the losses' test; which ids and edits: `blood/`'s.
 - `style_knockout_merge.rs` — what a MERGE punches through to at 8 bits (Phase 12E-3b, contract g): the knockout capture, the merge backdrop, and the one excluded set.
 - `precision_style_knockout.rs` — the TYPED twin of `style_knockout` (Phase 12E-3b), restating none of its rules and adding no pixel math; its one typed piece is the knockout SEED.
 - `style_instances.rs` — stacked effect instances: up to 10 of the five repeating kinds, the JSON sentences, native word 89 and its byte/typed predicates.
@@ -467,11 +467,11 @@ Detail belongs in the source file's own header comment.
 - `gray_style.rs` — a Gray document's style colours greyed (hex, wide, tiles), effect-mode and Blend If refusals, RGB → Gray's style pass, open check.
 - `gray_io.rs` — which gray PNG/TIFF/JPEG files open as Gray documents (header only) and `open_gray`; its plan. The walks, tags and samples are Blood's.
 - `gray_encode.rs` — KERNEL: one-channel encoders: PNG L8/LA8/L16/LA16 (16-bit bytes in `blood/`), TIFF gray (+ alpha) 8/16, JPEG L8, behind the export sidecar.
-- `gray_export.rs` — a Gray document's kept-gray export (profile document): R and alpha of the staged u16 composite, Gray ICC; refusals.
+- `gray_export.rs` — a Gray document's kept-gray export (profile document): its stages over the u16 composite, Gray ICC; channels, plan term and refusal: `blood/`'s.
 - `gray_convert.rs` — Image ▸ Mode ▸ Grayscale from RGB or Lab (u16 and float, tree carried), RGB Color back through Convert to Profile; plans, blockers.
 - `native_modes.rs` — what a colour-mode document's body must be for its native word (106 to 110), for reader and writer; the order and the sentences are in `blood/`.
 - `gray_native.rs` — the Gray document in the native format: word 106 in the CMYK slot and the `GRAY` table before LIDS.
-- `gray_profile.rs` — a Gray document's Assign / Convert to Profile Gray↔Gray and 8/16/32 Bits/Channel; plan, refusals.
+- `gray_profile.rs` — a Gray document's Assign / Convert to Profile Gray↔Gray and 8/16/32 Bits/Channel; the plan's sums, refusals and grid are `blood/gray_profile.blood`'s.
 - `gray_clipboard.rs` — the Gray clipboard payload and RZCB v5, the paste across modes, the one-channel pasteboard TIFF out and in.
 - `gray_comps.rs` — RGB → Gray's comp carry (recorded styles greyed, plan bytes) and the Apply skips of a mode or style Gray cannot hold.
 - `ffi_gray.rs` — every `dr_*gray*` export of the Grayscale mode: source query, open, New, both conversions and their plans.

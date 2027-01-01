@@ -8,10 +8,10 @@
 //! saved channels — the extra samples after the colour samples and the
 //! transparency — are described by its 8BIM run: those of kind spot with a
 //! Lab ink are KEPT, by the PSD reader's own rules and loss sentences
-//! (`psd_spot::spot_candidates`; the run's lists lead with "Transparency"
+//! (`psd_spot.spot_candidates`; the run's lists lead with "Transparency"
 //! when the file has one). Planar samples, an Orientation other than 1, a
 //! compression the decoder does not read and image data the file ends
-//! inside of (`tiff_spot_samples::saved_chunks_held`) are a loss line with
+//! inside of (`tiff_spot_samples.saved_chunks_held`) are a loss line with
 //! nothing kept. Every open site calls [`DrDocument::with_tiff_spots`] or
 //! [`PrecisionDocument::with_tiff_spots`]: the byte document keeps 8-bit
 //! coverage (a 16-bit file narrowed by `psd_export_cmyk::Depth`'s
@@ -52,33 +52,35 @@
 //! the first `spots_capacity` planes in place for
 //! `tiff_layers_write::write_spots`, their resources appended to the image
 //! resources, the transparency's entry leading (every layered TIFF has one).
+//!
+//! The records, the plan terms, the extra samples' values and which request keeps spots are Blood's (`blood/tiff_spot.blood`); the
+//! documents, the decoder's answers and the texts a document keeps are here.
 
 use std::sync::Arc;
 
 use image::GrayImage;
 
+use crate::blood;
+use crate::blood_host::{refusable, Lists};
 use crate::doc::DrDocument;
 use crate::doc_channel::{channels_fit_at, Channel};
 use crate::doc_export::ExportRequest;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, PrecisionImage};
 use crate::precision_mask::{PrecisionChannel, PrecisionPlane};
-use crate::psd_container::{resource_in, Container};
+use crate::psd_container::Container;
 use crate::psd_export_cmyk::Depth;
-use crate::psd_export_preflight::{spots_capacity, spots_written_for, SpotFile};
+use crate::psd_export_preflight::{mode_flags, spots_capacity};
 use crate::psd_spot::{
-    channel_limit_loss, native_name, planes_unreadable_loss, spot_candidates, SpotRecords,
+    channel_limit_loss, heard, native_name, planes_unreadable_loss, spot_inventory, SpotRecords,
 };
 use crate::psd_spot_records::encode_resources;
 use crate::spot_channel::{SpotInk, TIFF_REFUSAL};
 use crate::tiff_encode::{TiffSpotPlanes, SPOT_STRIP_BYTES};
 use crate::tiff_spot_samples::{
-    read_saved_planes, saved_chunks_held, saved_planes_decode, stored_run16, stored_run8,
-    SpotCoverage, TiffSpotLayout, SPOT_EXTRA_SAMPLE, TRANSPARENCY_EXTRA_SAMPLE,
+    read_saved_planes, saved_planes_decode, stored_run16, stored_run8, LayoutRecord, SpotCoverage,
+    TiffSpotLayout,
 };
-
-/// A typed export request that keeps spot channels, on a CMYK document.
-pub(crate) const CMYK_KEEP_REFUSAL: &str = "export request spot_channels \"keep\" is not available for a CMYK document; its TIFF save keeps the spot channels";
 
 /// The import report's lines are bounded by the typed document's own cap
 /// (`PrecisionDocument::with_import_warnings`).
@@ -89,84 +91,55 @@ const MAX_IMPORT_WARNINGS: usize = 64;
 /// by a DisplayInfo in `run` (the file's 8BIM run, `metadata::scan`'s
 /// `iptc`). The import report, both opens and the layered container read
 /// these records, so none names a spot channel as opened from image data
-/// the file no longer holds ([`saved_chunks_held`]). No sample is decoded.
+/// the file no longer holds. No sample is decoded.
 pub(crate) fn tiff_spot_records(
     bytes: &[u8],
     run: Option<&[u8]>,
 ) -> Option<(TiffSpotLayout, SpotRecords)> {
-    let (layout, mut out) = described_spot_records(bytes, run)?;
-    if !out.kept.is_empty() {
-        if let Err(e) = saved_chunks_held(bytes, &layout) {
-            out.losses.push(planes_unreadable_loss(&e));
-            out.alpha += out.kept.len();
-            out.kept.clear();
-        }
-    }
-    Some((layout, out))
+    records(bytes, run?, true)
 }
 
-/// [`tiff_spot_records`] from the file's description alone: what its
-/// resources and layout keep, before the image data is checked.
-fn described_spot_records(
-    bytes: &[u8],
-    run: Option<&[u8]>,
-) -> Option<(TiffSpotLayout, SpotRecords)> {
-    let layout = TiffSpotLayout::of(bytes)?;
-    let count = layout.saved();
-    let run = run?;
-    if count == 0 {
-        return None;
-    }
-    resource_in(run, crate::psd_spot_records::DISPLAY_INFO)
-        .ok()
-        .flatten()?;
-    let mut out = SpotRecords {
-        kept: Vec::new(),
-        alpha: count,
-        losses: Vec::new(),
-    };
-    // LEAD L1 (take2): with a transparency, every list leads with its entry.
-    let candidates = spot_candidates(
-        run,
-        count,
-        layout.transparency.is_some(),
-        (layout.width, layout.height),
-        &mut out,
-    );
-    if candidates.is_empty() {
-        return Some((layout, out));
-    }
-    let reason = if layout.planar {
-        Some("its samples are planar".to_string())
-    } else if !layout.upright {
-        let orientation =
-            crate::metadata_tiff::orientation_of_file(bytes).map_or(0, |o| o.to_exif());
-        Some(format!("it is stored rotated (Orientation {orientation})"))
-    } else if !layout.compression_read {
-        Some("its compression is not one Doctored reads".to_string())
-    } else {
-        None
-    };
-    if let Some(reason) = reason {
-        out.losses.push(format!(
-            "Spot channels in this TIFF are not read: {reason}."
-        ));
-        return Some((layout, out));
-    }
-    out.alpha = count - candidates.len();
-    out.kept = candidates;
-    Some((layout, out))
+/// The records (`tiff_spot.records`), from the file's description alone unless the image data is to be `held` too.
+fn records(bytes: &[u8], run: &[u8], held: bool) -> Option<(TiffSpotLayout, SpotRecords)> {
+    let (mut layout, mut found) = ([LayoutRecord::default()], false);
+    let (mut out, mut unread) = (SpotRecords::default(), Vec::new());
+    let SpotRecords { alpha, losses, .. } = &mut out;
+    out.kept = heard(losses, |context, losses| {
+        Lists::each_text(&mut unread, |unread| {
+            blood::tiff_spot_records(
+                bytes,
+                run,
+                held.into(),
+                &mut layout,
+                alpha,
+                &mut found,
+                context,
+                losses,
+                unread,
+            )
+        })
+    });
+    // A typed open keeps this sentence, and its document counts the room of one made so.
+    let sentence = |reason| format!("Spot channels in this TIFF are not read: {reason}.");
+    out.losses.extend(unread.into_iter().map(sentence));
+    let [layout] = layout;
+    found.then(|| (TiffSpotLayout::from_record(layout), out))
 }
 
 /// True when the file's every extra sample past its transparency is
-/// described as a kept spot channel ([`described_spot_records`]): the one
+/// described as a kept spot channel: the one
 /// case `precision_codec` admits a 16-bit RGB TIFF with extra samples. The
 /// description alone decides, so a file cut short is admitted and its
 /// decode reports the decoder's own error, not a refusal of samples the
 /// file does declare.
 pub(crate) fn tiff_spot_extras_accounted(bytes: &[u8]) -> bool {
     let run = crate::metadata::scan(bytes).metadata.iptc;
-    described_spot_records(bytes, run.as_deref())
+    run.is_some_and(|run| described(bytes, &run))
+}
+
+/// [`tiff_spot_extras_accounted`] of the file whose 8BIM run is `run`.
+pub(crate) fn described(bytes: &[u8], run: &[u8]) -> bool {
+    records(bytes, run, false)
         .is_some_and(|(layout, records)| layout.saved() > 0 && records.kept.len() == layout.saved())
 }
 
@@ -176,11 +149,8 @@ fn spot_planes(
     planes: Vec<Vec<u16>>,
     transparency: bool,
 ) -> TiffSpotPlanes {
-    let extra_samples = transparency
-        .then_some(TRANSPARENCY_EXTRA_SAMPLE)
-        .into_iter()
-        .chain(std::iter::repeat_n(SPOT_EXTRA_SAMPLE, inks.len()))
-        .collect();
+    let mut extra_samples = vec![0; inks.len() + usize::from(transparency)];
+    blood::tiff_spot_extras(inks.len(), transparency, &mut extra_samples);
     TiffSpotPlanes {
         // LEAD L1: the transparency's entry leads every list.
         resources: encode_resources(inks, transparency),
@@ -205,12 +175,21 @@ fn joined(mut warnings: Vec<String>, lines: Vec<String>) -> Vec<String> {
 pub(crate) fn transparent16(image: &PrecisionImage) -> bool {
     image
         .runs_rgba16()
-        .is_some_and(|mut runs| runs.any(|run| run.iter().any(|p| p[3] < u16::MAX)))
+        .is_some_and(|mut runs| runs.any(has_transparency))
+}
+
+/// [`transparent16`] of a run.
+pub(crate) fn has_transparency(run: &[[u16; 4]]) -> bool {
+    let mut found = false;
+    blood::transparent16(run, &mut found);
+    found
 }
 
 /// [`transparent16`] for an 8-bit composite.
 pub(crate) fn transparent8(image: &image::RgbaImage) -> bool {
-    image.pixels().any(|p| p[3] < 255)
+    let mut found = false;
+    blood::transparent8(image.as_raw().as_chunks::<4>().0, &mut found);
+    found
 }
 
 /// A layered TIFF container's saved channels' reading (module doc, LAYERED):
@@ -222,14 +201,7 @@ pub(crate) fn layered_spot_records(container: &Container<'_>) -> SpotRecords {
     container
         .tiff_file
         .and_then(|file| tiff_spot_records(file, Some(container.resources)))
-        .map_or(
-            SpotRecords {
-                kept: Vec::new(),
-                alpha: 0,
-                losses: Vec::new(),
-            },
-            |(_, records)| records,
-        )
+        .map_or_else(SpotRecords::default, |(_, records)| records)
 }
 
 /// [`layered_spot_records`] as the layered import report reads it (module
@@ -326,7 +298,9 @@ impl DrDocument {
             let data: Vec<u8> = if layout.bytes == 2 {
                 narrow.plane(plane.len(), std::iter::once(plane.as_slice()), false)
             } else {
-                plane.into_iter().map(|v| v as u8).collect()
+                let mut data = vec![0; plane.len()];
+                blood::tiff_spot_bytes(&plane, &mut data);
+                data
             };
             let data = GrayImage::from_raw(self.width, self.height, data)
                 .ok_or("a spot channel plane does not match the canvas")?;
@@ -459,15 +433,9 @@ impl PrecisionDocument {
         }
         if !records.kept.is_empty() {
             let disagree = (layout.width, layout.height) != (w, h);
-            let planes_bytes = (n as u64)
-                .saturating_mul(u64::from(w) * u64::from(h))
-                .saturating_mul(2);
-            admit(
-                self.retained_bytes(),
-                layout.read_bytes().saturating_add(planes_bytes),
-                other,
-                limit,
-            )?;
+            let mut read_bytes = 0;
+            blood::tiff_spot_read_bytes(&[layout.record()], n as u64, &[w, h], &mut read_bytes);
+            admit(self.retained_bytes(), read_bytes, other, limit)?;
             let saved: Vec<usize> = records.kept.iter().map(|(index, _, _)| *index).collect();
             let read = if disagree {
                 Err("the TIFF's dimensions disagree".to_string())
@@ -477,12 +445,10 @@ impl PrecisionDocument {
             match read {
                 Ok(planes) => {
                     let channels = Arc::make_mut(&mut self.channels);
-                    for ((_, name, ink), plane) in records.kept.iter().zip(planes) {
-                        let samples: Vec<u16> = if layout.bytes == 1 {
-                            plane.into_iter().map(|v| v * 257).collect()
-                        } else {
-                            plane
-                        };
+                    for ((_, name, ink), mut samples) in records.kept.iter().zip(planes) {
+                        if layout.bytes == 1 {
+                            blood::tiff_spot_widened(&mut samples);
+                        }
                         let mut channel = PrecisionChannel::new(
                             native_name(name),
                             PrecisionPlane::adopt(w, h, samples)?,
@@ -560,52 +526,38 @@ impl PrecisionDocument {
     /// of resources a spot plus two bytes a UTF-16 unit of their names.
     pub(crate) fn tiff_spot_scratch_bytes(&self, sample_bytes: u64, colour_samples: u64) -> u64 {
         let (w, h) = self.dimensions();
-        let pixels = u64::from(w) * u64::from(h);
-        let spots: Vec<&PrecisionChannel> = self
-            .channels
-            .iter()
-            .filter(|c| c.metadata.spot.is_some())
-            .collect();
-        let count = spots.len() as u64;
-        if count == 0 {
-            return 0;
-        }
-        let units: u64 = spots
-            .iter()
-            .map(|c| c.name().encode_utf16().count() as u64)
-            .sum();
-        let strip = pixels
-            .saturating_mul(colour_samples + 1 + count)
-            .saturating_mul(sample_bytes)
-            .min(SPOT_STRIP_BYTES)
-            .saturating_mul(3);
-        count
-            .saturating_mul(pixels)
-            .saturating_mul(2 + sample_bytes)
-            .saturating_add(strip)
-            .saturating_add(count.saturating_mul(512))
-            .saturating_add(units.saturating_mul(2))
+        let spots = self.channels.iter().filter(|c| c.metadata.spot.is_some());
+        let (count, units) = spot_inventory(spots.map(PrecisionChannel::name));
+        let mut out = 0;
+        blood::tiff_spot_scratch(
+            count,
+            units,
+            &[w, h],
+            sample_bytes,
+            colour_samples,
+            SPOT_STRIP_BYTES,
+            &mut out,
+        );
+        out
     }
 
     /// Why a typed export `request` that keeps spot channels cannot be
-    /// written: a CMYK document ([`CMYK_KEEP_REFUSAL`]; its TIFF save
+    /// written: a CMYK document (its TIFF save
     /// keeps them), or spot channels the `FlatTiff` rule does not carry
     /// ([`TIFF_REFUSAL`]). `None` for a request that does not keep them.
     pub(crate) fn tiff_keep_refusal(&self, request: &ExportRequest) -> Option<String> {
         if !request.keep_spots {
             return None;
         }
-        if self.is_cmyk() {
-            return Some(CMYK_KEEP_REFUSAL.into());
+        let form = u32::from(self.is_cmyk()) | u32::from(self.has_spot_channel()) << 1;
+        let mode = mode_flags(false, self.is_gray(), self.is_lab());
+        let (sample_bytes, mut kept) = (u64::from(request.bit_depth / 8), false);
+        let checked = refusable(|refusal| {
+            blood::tiff_keep_checked(form, mode, sample_bytes, &mut kept, refusal)
+        });
+        match checked {
+            Err(why) => Some(why),
+            Ok(_) => (!kept).then(|| TIFF_REFUSAL.into()),
         }
-        let sample_bytes = u64::from(request.bit_depth / 8);
-        (self.has_spot_channel()
-            && !spots_written_for(
-                self.is_lab(),
-                self.is_gray(),
-                sample_bytes,
-                SpotFile::FlatTiff,
-            ))
-        .then(|| TIFF_REFUSAL.into())
     }
 }

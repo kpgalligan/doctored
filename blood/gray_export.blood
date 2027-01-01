@@ -1,0 +1,75 @@
+// The one channel a Grayscale document's export keeps, ported from `core/src/gray_export.rs`, whose module doc has the stages around it and
+// which requests keep gray. The composite, its reduction to 8 bits, the sidecar and the encoders are there.
+namespace doctored.gray_export
+
+/// Bytes an output pixel a kept-gray export charges beside the RGB stages'
+/// own plan, measured on the opaque cases: the gray buffer the encoder takes
+/// (2 B/px at L16) and a PNG's native-endian copy of it (2 B/px). A
+/// transparent 16-bit PNG (LA16, 4 + 4 B/px) rides on the shared convert and
+/// codec terms, which cover it many times over. Held by `scripts/gray-admission/measure.py` to ⌈1.25 × the measured
+/// peak⌉ (`export-gray-png16`, `export-gray-tiff8`, `export-gray-jpeg8`); a
+/// miss raises this term.
+const EXPORT_BYTES_PER_PIXEL: u64 = 4
+
+/// Why a kept-gray request for a file of `format` cannot be written (module doc).
+fn refusal(format: str) -> Option<str> {
+    if format == "png" || format == "tiff" || format == "jpeg" { return .None }
+    .Some("A Grayscale document exports one-channel PNG, TIFF or JPEG with profile document; $format has no one-channel export in Doctored. Choose profile srgb, display-p3 or file to export RGB.")
+}
+
+/// R, and alpha when it is kept, of the pixels `from..to` of a composite of `channels`, the fourth its alpha.
+fn samples<T: Copy>(pixels: [T], channels: u64, from: u64, to: u64, alpha: bool, mut out: [T]) {
+    if alpha {
+        for i in from..to {
+            out[2 * i] = pixels[channels * i]
+            out[2 * i + 1] = pixels[channels * i + 3]
+        }
+    } else {
+        for i in from..to { out[i] = pixels[channels * i] }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray_export.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_gray_export_checked")
+pub fn export_checked(format: [u8], refusal_to: u64) -> i32 needs { doctored.source.Source } {
+    match refusal(std.text.from_utf8_lossy(format)) {
+        .Some(why) => doctored.refusal.told(refusal_to, why),
+        .None => 1,
+    }
+}
+
+@export("drb_gray_export_bytes")
+pub fn export_bytes(pixels: u64, mut out: u64) -> i32 {
+    // A composite has at most `MAX_PIXELS`.
+    out = pixels * EXPORT_BYTES_PER_PIXEL
+    1
+}
+
+/// A whole 8-bit composite's, with a check every 4,096 pixels; 2 is a host that stopped it. `out` has two samples a pixel with `alpha`,
+/// else one.
+@export("drb_gray_samples8")
+pub fn export_samples8(pixels: [u8], channels: u64, alpha: bool, mut out: [u8], host: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        let job = doctored.job.JobContext { host }
+        let count = pixels.len() / channels
+        let at: u64 = 0
+        while at < count {
+            job.every(at)?
+            let end = std.num.min(at + 4096, count)
+            samples(pixels, channels, at, end, alpha, mut out)
+            at = end
+        }
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// A run's of a 16-bit one.
+@export("drb_gray_samples16")
+pub fn export_samples16(run: [u16], alpha: bool, mut out: [u16]) -> i32 {
+    samples(run, 4, 0, run.len() / 4, alpha, mut out)
+    1
+}

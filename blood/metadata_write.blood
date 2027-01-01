@@ -473,9 +473,9 @@ fn iptc_filtered(blob: [u8], mut out: [u8]) -> Option<u64> {
 }
 
 /// The 8BIM run `blob` holding only the resources whose id `keep` accepts,
-/// each verbatim: `iptc_filtered`'s walk, and `tiff_paths::attach`'s.
+/// each verbatim: `iptc_filtered`'s walk, and `tiff_paths`'.
 /// `None` when the run is malformed. `out` is as long as `blob`; what is answered is how much of it is the run.
-fn filtered_run(blob: [u8], keep: u16 -> bool, mut out: [u8]) -> Option<u64> {
+pub fn filtered_run(blob: [u8], keep: u16 -> bool, mut out: [u8]) -> Option<u64> {
     let length: u64 = 0
     let walked = resources(blob, { r =>
         if keep(r.id) {
@@ -641,21 +641,6 @@ pub fn export_exif_normalized(
 @export("drb_iptc_filtered")
 pub fn export_iptc_filtered(blob: [u8], mut out: [u8], mut length: u64, mut found: bool) -> i32 {
     let made = iptc_filtered(blob, mut out)
-    found = made.is_some()
-    length = made ?? 0
-    1
-}
-
-/// The same without the resources whose id is in one of the ranges `dropped`, each its first id and its last.
-@export("drb_filtered_run")
-pub fn export_filtered_run(
-    blob: [u8],
-    dropped: [[u16; 2]],
-    mut out: [u8],
-    mut length: u64,
-    mut found: bool,
-) -> i32 {
-    let made = filtered_run(blob, { id => !std.slice.any(dropped, { r => id >= r[0] && id <= r[1] }) }, mut out)
     found = made.is_some()
     length = made ?? 0
     1

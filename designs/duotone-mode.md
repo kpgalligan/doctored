@@ -82,11 +82,11 @@ refused in Duotone, from the UI, over MCP and in Actions. No refusal or catalog 
 - **The gate.** `DuotoneDocument.refusal(tool:arguments:)`, asked by `DocumentPrecision.refusal` first, and
   `refuses(selector:proofColorsOn:)` in the Gray branch of `validatePrecisionItem`; anything else runs as Gray.
   Refused for good, "<tool> is not available in Duotone." (`DuotoneDocument.disabledTools`, `disabledFilters`,
-  `refusedSelectors`): Assign and Convert to Profile (the core refuses them too, `ASSIGN_REFUSAL`,
-  `CONVERT_REFUSAL`), Proof Setup, Proof Colors and `render_proof`, Content-Aware Fill, Puppet Warp, Perspective
+  `refusedSelectors`): Assign and Convert to Profile (the core refuses them too,
+  `gray_profile`), Proof Setup, Proof Colors and `render_proof`, Content-Aware Fill, Puppet Warp, Perspective
   Warp, Select Subject, Sky and Focus Area, Depth Blur, Super Zoom, JPEG Artifacts Removal and Colorize, and the filters
-  `develop_filter`, `lens_correction` and `tilt_shift`; 16 Bits/Channel (`DEPTH16_REFUSAL`) and 32 Bits/Channel
-  (`DEPTH32_REFUSAL`); 16 → 8 keeps the inks. **Proof Colors is let through while proofing is on**, so a
+  `develop_filter`, `lens_correction` and `tilt_shift`; 16 and 32 Bits/Channel;
+  16 → 8 keeps the inks. **Proof Colors is let through while proofing is on**, so a
   document converted into Duotone with Proof Colors on can turn it off; over MCP `set_proof_setup` is admitted
   when every key but `document_id` is `proof_colors` or `gamut_warning`, each false (`turnsProofingOff`). CMYK
   and Indexed admit Proof Colors, so only Duotone needed it. Merge to HDR is admitted as Gray admits it.

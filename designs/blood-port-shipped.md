@@ -261,3 +261,13 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     depth, 246 fixtures, 25,000 spoilings. No difference is excused. 26 drives pass; four fail
     where the all-Rust app does (PSD exchange, gradient fill, Duotone, 11F's F36 and F46).
   - Peak memory: as Rust's in every mode and at the caps; a Duotone's report less.
+
+- 4.16, TIFF layers, paths and spots, Gray's edits: `tiff_layers_order`, `tiff_layers_write`, `tiff_paths`, `tiff_spot`, `gray_profile`,
+  `gray_export`. The counts stay.
+  - Still Rust: documents, profiles, the `tiff` decoder, the deflate of a 32-bit plane, a Gray edit's JSON, files, and the three
+    sentences whose room a document counts.
+  - Tested: `core/tests/blood_tiff_{layers,writing,records}.rs`, `blood_gray_edits.rs` in the new `suite_blood_10`: every block kind, mode,
+    depth and order, 200,000 cuts, 1.7 million spoilings, 260,000 writes, every refusal and its order. Whole files, as the commit before:
+    39,000 generated, 1,100 documents in twelve modes with their saves, exports and Gray edits, 246 fixtures, 23,000 spoilings. No difference is
+    excused. @D@
+  - Peak memory: as Rust's for saves, flat opens and Gray's edits; a little-endian layered open less.

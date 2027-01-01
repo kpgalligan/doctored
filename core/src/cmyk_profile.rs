@@ -45,6 +45,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
+use crate::blood;
 use crate::cmyk_adjust_layer::DISPLAY_BYTES_PER_PIXEL;
 use crate::cmyk_color::{ink_key, require_encodable, CmykToCmyk, ConversionOptions};
 use crate::cmyk_composite::unit;
@@ -209,8 +210,7 @@ pub(crate) fn new_cmyk_scratch(pixels: u64, policy: &CmykPolicy) -> u64 {
         + BOOKKEEPING_BYTES
 }
 
-/// An 8-bit grid code: `round(v / 257) · 257` (shared with the Gray
-/// document's depth and convert edits, `gray_profile`).
+/// An 8-bit grid code: `round(v / 257) · 257`, for a walk over pixels; `gray_profile.eight` of Blood is a run's.
 pub(crate) fn eight(v: u16) -> u16 {
     ((u32::from(v) + 128) / 257 * 257) as u16
 }
@@ -315,21 +315,29 @@ pub(crate) fn channels_on_grid(
         .iter()
         .map(|channel| {
             let (w, h) = channel.plane().dimensions();
-            let mut pixels = crate::precision_image::reserved_vec(pixel_count(w, h)?)?;
-            pixels.extend(channel.plane().runs().flatten().map(|v| eight(*v)));
             let mut next = channel.clone();
-            next.plane = PrecisionPlane::adopt(w, h, pixels)?;
+            next.plane = PrecisionPlane::adopt(w, h, plane_on_grid(channel.plane())?)?;
             Ok(next)
         })
         .collect()
 }
 
+/// A plane's samples on the 8-bit grid (`gray_profile.eight`).
+fn plane_on_grid(plane: &PrecisionPlane) -> Result<Vec<u16>, String> {
+    let (w, h) = plane.dimensions();
+    let mut samples = crate::precision_image::reserved_vec(pixel_count(w, h)?)?;
+    for run in plane.runs() {
+        let at = samples.len();
+        samples.resize(at + run.len(), 0);
+        blood::on_eight_grid(run, &mut samples[at..]);
+    }
+    Ok(samples)
+}
+
 fn mask_on_grid(mask: &PrecisionMask) -> Result<PrecisionMask, String> {
     let (w, h) = mask.plane().dimensions();
-    let mut pixels = crate::precision_image::reserved_vec(pixel_count(w, h)?)?;
-    pixels.extend(mask.plane().runs().flatten().map(|v| eight(*v)));
     Ok(PrecisionMask {
-        plane: PrecisionPlane::adopt(w, h, pixels)?,
+        plane: PrecisionPlane::adopt(w, h, plane_on_grid(mask.plane())?)?,
         properties: mask.properties().clone(),
         enabled: mask.enabled(),
     })

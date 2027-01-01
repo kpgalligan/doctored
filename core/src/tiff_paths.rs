@@ -52,41 +52,39 @@
 //! operations under the even-odd rule, is not written, and one holding one
 //! operation on every subpath reopens as a fill rule; the flat save lists
 //! "paths" then too ([`DrDocument::tiff_keeps_paths`]).
+//!
+//! Which resources are a path's, the walks of a run, what moves the canvas and the run as written are Blood's (`blood/tiff_paths.blood`);
+//! the records are `psd_paths`'. The two sentences are made here: a document keeps one, and counts its room.
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::doc::DrDocument;
 use crate::doc_path::PathEntry;
 use crate::metadata::Metadata;
-use crate::metadata_write::{filtered_run, EncodeSidecar};
+use crate::metadata_write::EncodeSidecar;
+use crate::native_stream::gather;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_geometry::GeometryEdit;
-use crate::psd_container::resource_entries;
-use crate::psd_export_encode::resource_named;
-use crate::psd_paths::{
-    all_written, resources, run_paths, CLIPPING_PATH_RESOURCE, FIRST_SAVED, LAST_SAVED,
-    WORK_PATH_RESOURCE,
-};
+use crate::psd_export_encode::ResourceBlock;
+use crate::psd_paths::{all_written, resources, run_paths};
 use crate::tiff_directory::{bytes_reader, Directory};
-
-/// The image resources that are a path's or the clipping path's, as ranges of ids.
-const PATH_RESOURCES: [[u16; 2]; 3] = [
-    [WORK_PATH_RESOURCE; 2],
-    [CLIPPING_PATH_RESOURCE; 2],
-    [FIRST_SAVED, LAST_SAVED],
-];
-
-/// Whether image resource `id` is one of [`PATH_RESOURCES`].
-fn is_path_resource(id: u16) -> bool {
-    PATH_RESOURCES
-        .iter()
-        .any(|&[first, last]| (first..=last).contains(&id))
-}
 
 /// Whether the 8BIM `run` holds a path resource.
 fn holds_paths(run: Option<&[u8]>) -> bool {
-    run.and_then(|run| resource_entries(run).ok())
-        .is_some_and(|entries| entries.iter().any(|(id, _, _)| is_path_resource(*id)))
+    let mut held = false;
+    if let Some(run) = run {
+        blood::tiff_holds_paths(run, &mut held);
+    }
+    held
+}
+
+/// The other resources of a `run`, each verbatim; `None` when the walk cannot read it.
+pub(crate) fn other_resources(run: &[u8]) -> Option<Vec<u8>> {
+    let (mut out, mut length, mut found) = (vec![0; run.len()], 0, false);
+    blood::tiff_without_paths(run, &mut out, &mut length, &mut found);
+    out.truncate(length);
+    found.then_some(out)
 }
 
 /// `run` without its path resources: `None` when nothing else is left, and
@@ -96,7 +94,7 @@ fn without_paths(run: Option<Arc<[u8]>>) -> Option<Arc<[u8]>> {
     if !holds_paths(Some(&run[..])) {
         return Some(run);
     }
-    match filtered_run(&run, &PATH_RESOURCES) {
+    match other_resources(&run) {
         Some(rest) if rest.is_empty() => None,
         Some(rest) => Some(Arc::from(rest)),
         None => Some(run),
@@ -108,24 +106,28 @@ fn without_paths(run: Option<Arc<[u8]>>) -> Option<Arc<[u8]>> {
 /// transform moves no canvas point.
 pub(crate) fn moves_canvas(edit: &GeometryEdit) -> bool {
     use crate::doc_rotate::{rotation_kind, RotationKind};
-    match edit {
-        GeometryEdit::Crop { .. }
-        | GeometryEdit::CanvasSize { .. }
-        | GeometryEdit::Straighten { .. }
-        | GeometryEdit::Rotate90
-        | GeometryEdit::Rotate180
-        | GeometryEdit::Rotate270
-        | GeometryEdit::FlipHorizontal
-        | GeometryEdit::FlipVertical => true,
-        GeometryEdit::RotateCanvas { degrees, .. } => {
-            !matches!(rotation_kind(*degrees), Some((RotationKind::Identity, _)))
+    // `tiff_paths.blood` has the numbers.
+    let number = match edit {
+        GeometryEdit::Resize { .. } => 0,
+        GeometryEdit::RotateCanvas { degrees, .. }
+            if matches!(rotation_kind(*degrees), Some((RotationKind::Identity, _))) =>
+        {
+            1
         }
-        GeometryEdit::Resize { .. }
-        | GeometryEdit::Affine { .. }
+        GeometryEdit::Affine { .. }
         | GeometryEdit::Perspective { .. }
         | GeometryEdit::AffineSet { .. }
-        | GeometryEdit::PerspectiveSet { .. } => false,
-    }
+        | GeometryEdit::PerspectiveSet { .. } => 2,
+        GeometryEdit::RotateCanvas { .. } => 3,
+        GeometryEdit::Crop { .. } => 4,
+        GeometryEdit::CanvasSize { .. } => 5,
+        GeometryEdit::Straighten { .. } => 6,
+        GeometryEdit::Rotate90 | GeometryEdit::Rotate180 | GeometryEdit::Rotate270 => 7,
+        GeometryEdit::FlipHorizontal | GeometryEdit::FlipVertical => 8,
+    };
+    let mut moves = false;
+    blood::tiff_moves_canvas(number, &mut moves);
+    moves
 }
 
 /// `metadata` after an edit that moves the canvas other than by a scale
@@ -206,10 +208,23 @@ pub(crate) fn jpeg_report_line(run: Option<&[u8]>, orientation: u8) -> Option<St
 /// The 8BIM blocks a flat TIFF writes for `entries` on a `canvas`
 /// (`psd_paths::resources`, each block as a PSD writes it).
 fn run_of(entries: &[PathEntry], canvas: (u32, u32)) -> Vec<u8> {
-    resources(entries, canvas)
-        .iter()
-        .flat_map(|block| resource_named(block.id, &block.name, &block.body))
-        .collect()
+    blocks_run(&resources(entries, canvas))
+}
+
+/// `blocks`, one after another, as a PSD writes each.
+pub(crate) fn blocks_run(blocks: &[ResourceBlock]) -> Vec<u8> {
+    let (mut names, mut ends) = (Vec::new(), Vec::new());
+    for block in blocks {
+        names.extend_from_slice(block.name.as_bytes());
+        ends.push(names.len());
+    }
+    let ids: Vec<u16> = blocks.iter().map(|block| block.id).collect();
+    let bodies: Vec<usize> = blocks.iter().map(|block| block.body.len()).collect();
+    let own: Vec<&[u8]> = blocks.iter().map(|block| block.body.as_slice()).collect();
+    let layout = |fields, _| blood::tiff_path_run(&ids, &names, &ends, &bodies, fields);
+    let mut out = Vec::new();
+    gather(&mut out, layout, &own).expect("laying resources out refuses nothing");
+    out
 }
 
 /// `side` writing `paths` (this save's own path resources) after the
@@ -220,7 +235,7 @@ pub(crate) fn attach(side: &mut EncodeSidecar<'_>, paths: Vec<u8>) {
         side.iptc = side
             .iptc
             .take()
-            .and_then(|run| filtered_run(&run, &PATH_RESOURCES))
+            .and_then(|run| other_resources(&run))
             .filter(|run| !run.is_empty());
     }
     side.paths = paths;

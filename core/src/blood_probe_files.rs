@@ -297,7 +297,13 @@ pub type SpotFacts = (
 );
 
 pub fn spot(bytes: &[u8], saved: &[usize], decode: bool) -> Option<SpotFacts> {
-    let layout = TiffSpotLayout::of(bytes)?;
+    let (mut record, mut found, mut held) = ([spot::LayoutRecord::default()], false, true);
+    blood::spot_layout(bytes, &mut record, &mut found);
+    if !found {
+        return None;
+    }
+    blood::spot_chunks_held(bytes, &record, &mut held);
+    let layout = TiffSpotLayout::from_record(record[0]);
     let skipped = || Err("not decoded".to_string());
     Some((
         (
@@ -306,7 +312,11 @@ pub fn spot(bytes: &[u8], saved: &[usize], decode: bool) -> Option<SpotFacts> {
             layout.transparency,
             [layout.planar, layout.upright, layout.compression_read],
         ),
-        spot::saved_chunks_held(bytes, &layout),
+        if held {
+            Ok(())
+        } else {
+            Err("the file ends inside its image data".into())
+        },
         if decode {
             spot::saved_planes_decode(bytes, &layout, saved)
         } else {

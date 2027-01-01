@@ -577,7 +577,7 @@ pub(crate) struct InventoryRecord {
 }
 
 /// An inventory's first three flags: its colour mode, as the spot-channel rule asks for it too.
-fn mode_flags(cmyk: bool, gray: bool, lab: bool) -> u32 {
+pub(crate) fn mode_flags(cmyk: bool, gray: bool, lab: bool) -> u32 {
     u32::from(cmyk) | u32::from(gray) << 1 | u32::from(lab) << 2
 }
 

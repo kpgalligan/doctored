@@ -209,16 +209,6 @@ pub(crate) fn iptc_filtered(blob: &[u8]) -> Option<Vec<u8>> {
     found.then_some(out)
 }
 
-/// The 8BIM run `blob` without the resources whose id is in one of the ranges `dropped`, each its first id and its last; the
-/// others verbatim: [`iptc_filtered`]'s walk, and `tiff_paths::attach`'s.
-/// `None` when the run is malformed.
-pub(crate) fn filtered_run(blob: &[u8], dropped: &[[u16; 2]]) -> Option<Vec<u8>> {
-    let (mut out, mut length, mut found) = (vec![0; blob.len()], 0, false);
-    blood::filtered_run(blob, dropped, &mut out, &mut length, &mut found);
-    out.truncate(length);
-    found.then_some(out)
-}
-
 // ------------------------------------------------------------- builders --
 
 /// Consecutive APP13 segments, each `FF ED` + length + `Photoshop 3.0\0` + the next

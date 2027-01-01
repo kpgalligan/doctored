@@ -147,7 +147,7 @@ enum DuotoneDocument {
     static let depthRefusal = "32 Bits/Channel is unavailable in a Duotone document: "
         + "the 32-bit modes are RGB and Grayscale."
 
-    /// 16 Bits/Channel, for good (the core's `DEPTH16_REFUSAL`; 16 → 8 keeps the inks).
+    /// 16 Bits/Channel, for good (the core refuses it too; 16 → 8 keeps the inks).
     static let sixteenBitRefusal = "16 Bits/Channel is not available in Duotone."
 
     /// Save As / Save a Copy in a format other than `.doctored` (`CapturedSave`, `save_copy`).

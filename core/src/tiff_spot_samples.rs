@@ -27,7 +27,7 @@
 //! file is never copied.
 //!
 //! Whether the file still holds the image data that decode reads is
-//! [`saved_chunks_held`]'s answer, from the directory alone, so the records
+//! `saved_chunks_held`'s answer in Blood, from the directory alone, so the records
 //! the import report and every open read can say a cut-short file's planes
 //! are unreadable without decoding a sample. Whether a compressed chunk that
 //! starts inside the file decodes is [`saved_planes_decode`]'s answer, the
@@ -41,13 +41,6 @@ use tiff::decoder::{ChunkType, Decoder, DecodingResult, Limits};
 
 use crate::blood;
 use crate::tiff_directory::{bytes_reader, Directory, Overlay};
-
-/// The ExtraSamples value this writer gives a spot channel's sample
-/// (take2: Photoshop's on every saved channel, "unspecified").
-pub(crate) const SPOT_EXTRA_SAMPLE: u16 = 0;
-/// The ExtraSamples value of the transparency this writer writes: straight
-/// (unassociated) alpha, every Doctored TIFF's.
-pub(crate) const TRANSPARENCY_EXTRA_SAMPLE: u16 = 2;
 
 const COMPRESSION: u16 = 259;
 const PHOTOMETRIC: u16 = 262;
@@ -70,7 +63,7 @@ pub(crate) struct TiffSpotLayout {
     pub compression_read: bool,
 }
 
-/// A [`TiffSpotLayout`] as Blood holds it; a transparency of 0 is none.
+/// A [`TiffSpotLayout`] as Blood finds it (`tiff_spot_samples.layout_of`, from a file's first directory); a transparency of 0 is none.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LayoutRecord {
@@ -86,14 +79,8 @@ pub struct LayoutRecord {
 }
 
 impl TiffSpotLayout {
-    /// The first directory's layout: `None` for anything but a classic TIFF
-    /// in RGB (Photometric 2) or CMYK (5, InkSet absent or 1) with more
-    /// samples than colour samples, all 8 or all 16 bits, unsigned.
-    pub(crate) fn of(bytes: &[u8]) -> Option<Self> {
-        let (mut record, mut found) = ([LayoutRecord::default()], false);
-        blood::spot_layout(bytes, &mut record, &mut found);
-        let [r] = record;
-        found.then(|| TiffSpotLayout {
+    pub(crate) fn from_record(r: LayoutRecord) -> Self {
+        TiffSpotLayout {
             width: r.width,
             height: r.height,
             colour: r.colour as usize,
@@ -103,10 +90,10 @@ impl TiffSpotLayout {
             planar: r.planar != 0,
             upright: r.upright != 0,
             compression_read: r.compression_read != 0,
-        })
+        }
     }
 
-    fn record(&self) -> LayoutRecord {
+    pub(crate) fn record(&self) -> LayoutRecord {
         LayoutRecord {
             width: self.width,
             height: self.height,
@@ -195,33 +182,6 @@ pub(crate) fn stored_run16(run: &[u16], depth: u16, out: &mut Vec<u16>) {
     blood::spot_stored16(run, depth.into(), &mut out[from..]);
 }
 
-/// `Err` when `bytes` end before image data [`read_saved_planes`]' decode
-/// must read (module doc): the first directory's strips or tiles, chunky,
-/// checked against the file's length without decoding. It errs only on a
-/// failure that decode is certain to meet, so a file it passes is left to
-/// the decoder and a file the decoder reads always passes:
-///
-/// - An uncompressed chunk needs `(rows − 1)` whole chunk rows plus its last
-///   row's samples from its offset. The `tiff` decoder (0.11) reads each row
-///   with `read_exact` and only skips an edge tile's right padding, so that
-///   is the least it reads; StripByteCounts and TileByteCounts are never
-///   read, as the decoder ignores them here and a file that understates
-///   them still decodes.
-/// - A compressed chunk errs only when it starts at or past the end: its
-///   stream may end before its declared count, so a count that passes the
-///   end is not certain to fail, but a stream with no byte always does.
-///
-/// A table this cannot read, or one whose length is not the geometry's
-/// chunk count, is the decoder's to judge (`Ok`).
-pub(crate) fn saved_chunks_held(bytes: &[u8], layout: &TiffSpotLayout) -> Result<(), String> {
-    let mut held = true;
-    blood::spot_chunks_held(bytes, &[layout.record()], &mut held);
-    if !held {
-        return Err("the file ends inside its image data".into());
-    }
-    Ok(())
-}
-
 /// The decoder [`read_saved_planes`] and [`saved_planes_decode`] both read
 /// through, handed to `read`: the saved channels' range, the Photometric
 /// overlay (module doc), the limits and the stored dimensions checked
@@ -276,11 +236,11 @@ fn layout_depth(raw: &DecodingResult, bytes: usize) -> Result<(), String> {
 /// [`read_saved_planes`]' verdict on `saved`, holding one strip or tile at a
 /// time: the same decoder over the same bytes (`with_saved_decoder`), each
 /// compressed chunk decoded and dropped. A compressed chunk that starts
-/// inside the file but does not decode passes [`saved_chunks_held`] and
+/// inside the file but does not decode passes `saved_chunks_held` and
 /// fails here, as it fails the open's whole-image read: both expand every
 /// chunk through the decoder's one per-chunk reader, and the whole-image
 /// buffer limit is the image's own size. Uncompressed samples are
-/// [`saved_chunks_held`]'s to judge, from the directory: decoding them would
+/// `saved_chunks_held`'s to judge, from the directory: decoding them would
 /// copy the whole image (Doctored's own layered TIFF is one uncompressed
 /// strip) to learn what the file's length already says. The layered import
 /// report asks it (`tiff_spot::layered_report_records`), so the report names

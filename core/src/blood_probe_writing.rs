@@ -78,8 +78,9 @@ pub fn iptc_filtered(blob: &[u8]) -> Option<Vec<u8>> {
     write::iptc_filtered(blob)
 }
 
-pub fn filtered_run(blob: &[u8], dropped: &[[u16; 2]]) -> Option<Vec<u8>> {
-    write::filtered_run(blob, dropped)
+/// The run without its path resources.
+pub fn without_paths(blob: &[u8]) -> Option<Vec<u8>> {
+    crate::tiff_paths::other_resources(blob)
 }
 
 pub fn jpeg_app13_iptc(run: &[u8]) -> Vec<Vec<u8>> {

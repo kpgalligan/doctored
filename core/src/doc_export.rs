@@ -1699,7 +1699,7 @@ impl PrecisionDocument {
         let quantized = if request.bit_depth == 8 { out * 4 } else { 0 };
         // A kept-gray export's one-channel buffers (`gray_export`).
         let gray = if self.keeps_gray(request) {
-            out * crate::gray_export::EXPORT_BYTES_PER_PIXEL
+            crate::gray_export::export_bytes(out)
         } else {
             0
         };

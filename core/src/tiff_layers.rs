@@ -76,69 +76,18 @@
 //! TIFF's rule (`tiff_spot`). All live in `tiff_layers_write` and are
 //! re-exported here.
 //!
-//! The scan is Blood's (`blood/tiff_layers.blood`); the slices of the file and the byte order the writers and
-//! `tiff_layers_order` lay numbers in are here.
+//! The scan is Blood's (`blood/tiff_layers.blood`); the slices of the file are here.
 
 use crate::blood;
 use crate::blood_host::reading;
 use crate::metadata::Resolution;
 use crate::tiff_directory::open_reader;
 
-/// The fixed prefix of tag 37724's value.
-pub(crate) const BLOCK_HEADER: &[u8] = b"Adobe Photoshop Document Data Block\0";
-
-pub(crate) const TAG_RESOURCES: u16 = 34377;
-pub(crate) const TAG_ICC: u16 = 34675;
-pub(crate) const TAG_LAYERS: u16 = 37724;
-
 /// A TIFF's byte order (module doc): `MM` big-endian, `II` little-endian.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ByteOrder {
     Big,
     Little,
-}
-
-impl ByteOrder {
-    /// A u16 from the first two bytes; the caller guarantees them.
-    pub(crate) fn u16(self, bytes: &[u8]) -> u16 {
-        let pair = [bytes[0], bytes[1]];
-        match self {
-            Self::Big => u16::from_be_bytes(pair),
-            Self::Little => u16::from_le_bytes(pair),
-        }
-    }
-
-    /// A u32 from the first four bytes; the caller guarantees them.
-    pub(crate) fn u32(self, bytes: &[u8]) -> u32 {
-        let quad = [bytes[0], bytes[1], bytes[2], bytes[3]];
-        match self {
-            Self::Big => u32::from_be_bytes(quad),
-            Self::Little => u32::from_le_bytes(quad),
-        }
-    }
-
-    pub(crate) fn put16(self, value: u16) -> [u8; 2] {
-        match self {
-            Self::Big => value.to_be_bytes(),
-            Self::Little => value.to_le_bytes(),
-        }
-    }
-
-    pub(crate) fn put32(self, value: u32) -> [u8; 4] {
-        match self {
-            Self::Big => value.to_be_bytes(),
-            Self::Little => value.to_le_bytes(),
-        }
-    }
-
-    /// A four-character code as this order stores it: verbatim big-endian,
-    /// reversed little-endian (`8BIM` → `MIB8`).
-    pub(crate) fn code(self, code: [u8; 4]) -> [u8; 4] {
-        match self {
-            Self::Big => code,
-            Self::Little => [code[3], code[2], code[1], code[0]],
-        }
-    }
 }
 
 /// A layered TIFF's layer information as a PSD container reads it.
@@ -264,4 +213,6 @@ pub(crate) fn has_layers(path: &str) -> bool {
 }
 
 // The writer lives in `tiff_layers_write`; its callers reach it here.
-pub(crate) use crate::tiff_layers_write::{write, write_spots, write_with, LayeredTiff, Strip};
+pub(crate) use crate::tiff_layers_write::{
+    tails, write, write_spots, write_with, LayeredTiff, Strip, Tail,
+};

@@ -88,7 +88,7 @@ use crate::psd_export_preflight::{
 };
 use crate::psd_framing::LayeredContainer;
 use crate::style::GlobalLight;
-use crate::tiff_layers::{write_with, ByteOrder, LayeredTiff};
+use crate::tiff_layers::{tails, write_with, ByteOrder, LayeredTiff};
 
 /// Why ONE record has no 32-bit form in the layered mode, or `None`: a fill
 /// layer Photoshop has shown no 32-bit record for (a gradient or pattern;
@@ -380,7 +380,7 @@ impl PrecisionDocument {
                     icc: &twin,
                     resolution: self.resolution(),
                     resources: &resources,
-                    tail: &tail,
+                    tail: &tails(&tail),
                     order: ByteOrder::Big,
                     spots: 0,
                 },

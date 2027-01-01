@@ -294,6 +294,12 @@ fn orientation(t: doctored.tiff_view.Tiff, bytes: [u8]) -> Option<u8> {
     .None
 }
 
+/// The same of a whole TIFF file, a BigTIFF too.
+pub fn orientation_of_file(bytes: [u8]) -> Option<u8> {
+    let .Some(t) = doctored.tiff_view.file(bytes) else { return .None }
+    orientation(t, bytes)
+}
+
 /// True when a whole TIFF file's IFD0 declares its first extra sample an
 /// associated alpha (ExtraSamples, a SHORT array, led by 1): its colour
 /// samples are stored multiplied by that alpha. Header bytes only, classic

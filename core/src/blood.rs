@@ -124,6 +124,7 @@ use crate::tiff_directory::Entry as DirectoryEntry;
 use crate::tiff_encode::SpotLayout;
 use crate::tiff_float::PlanRecord as FloatPlanRecord;
 use crate::tiff_layers::Located;
+use crate::tiff_layers_write::FileRecord as LayeredTiffRecord;
 use crate::tiff_spot_samples::LayoutRecord as SpotLayoutRecord;
 use crate::tiff_view::Entry as IfdEntry;
 use crate::tile_pool::EntryRecord;
@@ -2975,8 +2976,6 @@ exports! {
     fn exif_normalized = drb_exif_normalized(
         slice blob: u8, val w: u32, val h: u32, slice dpi: f32, val srgb: bool, edit out: u8, out told: u32);
     fn iptc_filtered = drb_iptc_filtered(slice blob: u8, edit out: u8, out length: usize, out found: bool);
-    fn filtered_run = drb_filtered_run(
-        slice blob: u8, slice dropped: [u16; 2], edit out: u8, out length: usize, out found: bool);
     fn jpeg_app13_iptc = drb_jpeg_app13_iptc(slice run: u8, val context: u64);
     fn png_phys = drb_png_phys(slice dpi: f32, val context: u64);
     fn png_itxt_xmp = drb_png_itxt_xmp(slice xmp: u8, val context: u64);
@@ -3026,6 +3025,60 @@ exports! {
     fn float_tiff_encodes = drb_float_tiff_encodes(slice size: u32, val held: usize, val refusal: u64);
     fn halves_widened = drb_halves_widened(slice halves: u16, edit out: f32);
     fn halves_of = drb_halves_of(slice samples: f32, edit out: u16);
+
+    // `blood/tiff_layers_order.blood`, `blood/tiff_layers_write.blood`, `blood/tiff_paths.blood` and `blood/tiff_spot.blood`.
+    fn tiff_big_endian_blocks = drb_tiff_big_endian_blocks(
+        slice file: u8, slice resources: u8, val depth: u32, edit entries: u8, edit info: usize, val tail: u64, val refusal: u64);
+    fn tiff_little_endian_info = drb_tiff_little_endian_info(
+        edit entries: u8, edit info: usize, val context: u64, val refusal: u64);
+    fn tiff_turned32 = drb_tiff_turned32(slice samples: u8, edit out: u8);
+    fn layered_spot_count = drb_layered_spot_count(val count: usize, val refusal: u64);
+    fn layered_strip_plan = drb_layered_strip_plan(
+        slice size: u32, val depth: u32, val color: u32, val held: usize, val whole: bool, slice spots: usize,
+        edit out: usize, val refusal: u64);
+    fn layered_strip_row = drb_layered_strip_row(
+        slice row: u8, val pixel: usize, slice stored: u16, slice ends: usize, val width: usize, val wide: bool,
+        edit out: u8, val refusal: u64);
+    fn layered_tiff = drb_layered_tiff(
+        slice file: LayeredTiffRecord, slice keys: [u8; 4], slice bodies: usize, out total: usize, slice fields: u64,
+        val refusal: u64);
+    fn tiff_holds_paths = drb_tiff_holds_paths(slice run: u8, out out: bool);
+    fn tiff_without_paths = drb_tiff_without_paths(slice run: u8, edit out: u8, out length: usize, out found: bool);
+    fn tiff_moves_canvas = drb_tiff_moves_canvas(val edit: u32, out out: bool);
+    fn tiff_path_run = drb_tiff_path_run(
+        slice ids: u16, slice names: u8, slice ends: usize, slice bodies: usize, val fields: u64);
+    fn tiff_spot_records = drb_tiff_spot_records(
+        slice bytes: u8, slice run: u8, val held: u32, edit layout: SpotLayoutRecord, out alpha: usize,
+        out found: bool, val context: u64, val losses: u64, val unread: u64);
+    fn tiff_spot_read_bytes = drb_tiff_spot_read_bytes(
+        slice layout: SpotLayoutRecord, val count: u64, slice size: u32, out out: u64);
+    fn tiff_spot_extras = drb_tiff_spot_extras(val count: usize, val transparency: bool, edit out: u16);
+    fn tiff_spot_scratch = drb_tiff_spot_scratch(
+        val count: u64, val units: u64, slice size: u32, val sample_bytes: u64, val colour_samples: u64,
+        val strip_bytes: u64, out out: u64);
+    fn tiff_keep_checked = drb_tiff_keep_checked(
+        val form: u32, val mode: u32, val sample_bytes: u64, out kept: bool, val refusal: u64);
+    fn tiff_spot_widened = drb_tiff_spot_widened(edit plane: u16);
+    fn tiff_spot_bytes = drb_tiff_spot_bytes(slice plane: u16, edit out: u8);
+    fn transparent16 = drb_transparent16(slice run: [u16; 4], out out: bool);
+    fn transparent8 = drb_transparent8(slice run: [u8; 4], out out: bool);
+
+    // `blood/gray_profile.blood` and `blood/gray_export.blood`.
+    fn gray_foreign_profile = drb_gray_foreign_profile(slice name: u8, val cmyk: bool, val context: u64);
+    fn gray_op_refusal = drb_gray_op_refusal(val op: u32, val mode: bool, val context: u64);
+    fn gray_duotone_checked = drb_gray_duotone_checked(val op: u32, val from: u32, val refusal: u64);
+    fn gray_depth_step = drb_gray_depth_step(val from: u32, val to: u32, out step: u32, val refusal: u64);
+    fn gray_eight_terms = drb_gray_eight_terms(
+        val pixels: u64, val planes: u64, val per_pixel: u64, out out: u64, out found: bool);
+    fn gray_plan_bytes = drb_gray_plan_bytes(
+        val stage: u64, val pixels: u64, val per_pixel: u64, val float_result: bool, val profile: u64, out out: u64);
+    fn gray_neutral_run = drb_gray_neutral_run(slice run: [u16; 4], val eight_bits: bool, edit out: [u16; 4]);
+    fn on_eight_grid = drb_on_eight_grid(slice run: u16, edit out: u16);
+    fn gray_export_checked = drb_gray_export_checked(slice format: u8, val refusal: u64);
+    fn gray_export_bytes = drb_gray_export_bytes(val pixels: u64, out out: u64);
+    fn gray_samples8 = drb_gray_samples8(
+        slice pixels: u8, val channels: usize, val alpha: bool, edit out: u8, val job: u64);
+    fn gray_samples16 = drb_gray_samples16(slice run: u16, val alpha: bool, edit out: u16);
 
     // `blood/sha256.blood`, `blood/tile_pool_codec.blood` and `blood/tile_pool.blood`.
     fn sha256_new = drb_sha256_new(out hasher: Sha256);
@@ -3712,6 +3765,11 @@ pub mod probe_psd_export;
 #[doc(hidden)]
 #[path = "blood_probe_psd_import.rs"]
 pub mod probe_psd_import;
+
+/// A layered TIFF, a flat one's spot channels and paths, and a Gray document's figures, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_tiff.rs"]
+pub mod probe_tiff;
 
 /// The adjustment records, for their tests.
 #[doc(hidden)]

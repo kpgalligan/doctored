@@ -28,7 +28,7 @@
 //!   `channels_on_grid`, `rebuilt`, `seeding_vector_masks`); 8 → 16 changes
 //!   only the declared depth (the codes already are 16-bit); 8/16 → 32 is
 //!   `promote_to_float` of the twin, refusing with its plan's first blocked
-//!   row; 32 → 8/16 refuses ([`FLOAT_DEPTH_REFUSAL`]): it goes through HDR
+//!   row; 32 → 8/16 refuses: it goes through HDR
 //!   Toning, as Doctored's RGB 32 Bits/Channel does. The same
 //!   depth is `None`.
 //!
@@ -39,9 +39,7 @@
 //! already holds the profile and the depth.
 //!
 //! A Duotone document (#1, `designs/duotone-mode.md`) refuses Assign
-//! Profile, Convert to Profile, 8 → 16 and 32 Bits/Channel by name
-//! (`duotone_document`'s `ASSIGN_REFUSAL`, `CONVERT_REFUSAL`,
-//! `DEPTH16_REFUSAL` and `DEPTH32_REFUSAL`). 16 → 8 runs as above and the
+//! Profile, Convert to Profile, 8 → 16 and 32 Bits/Channel by name. 16 → 8 runs as above and the
 //! policy keeps the inks (`with_depth`).
 //!
 //! # Memory
@@ -55,12 +53,17 @@
 //! promotion's scratch and output for → 32. Held by
 //! `scripts/gray-admission/measure.py` (`assign-gray-16`, `convert-gray-16`,
 //! `depth-gray-8`, `depth-gray-32`); a miss raises `TO_GRAY_BYTES_PER_PIXEL`.
+//!
+//! The plan's sums, each refusal but the request parser's, what a depth change does and the pixels are Blood's
+//! (`blood/gray_profile.blood`); the request's JSON, the profiles, the RGB edits and the document are here.
 
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use crate::cmyk_profile::{channels_on_grid, eight, map_cmyk_tree};
+use crate::blood;
+use crate::blood_host::{refusable, Lists};
+use crate::cmyk_profile::{channels_on_grid, map_cmyk_tree};
 use crate::doc_color_policy::ConversionOptions;
 use crate::gray_convert::TO_GRAY_BYTES_PER_PIXEL;
 use crate::gray_document::{GrayDepth, GrayPolicy};
@@ -71,37 +74,48 @@ use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLay
 use crate::precision_image::{admit, pixel_count, PrecisionImage, PrecisionRun, BOOKKEEPING_BYTES};
 use crate::tile_store::TilePlane;
 
-/// The depth op's refusal from 32 bits (module doc).
-pub(crate) const FLOAT_DEPTH_REFUSAL: &str = "A 32-bit Grayscale document converts to 8 or 16 Bits/Channel through HDR Toning (hdr_toning with bit_depth 8 or 16).";
-
 /// `Some` for a parsable RGB or CMYK profile: a Gray document takes Gray
 /// profiles only.
 /// A matrix/TRC RGB profile is `IccProfile`'s; a LUT profile (RGB or CMYK)
 /// is `ProofProfile`'s.
 pub(crate) fn non_gray_refusal(icc: &[u8]) -> Option<String> {
-    let (name, kind) = match crate::icc::IccProfile::parse(icc) {
-        Some(profile) => (profile.name().to_string(), "an RGB"),
+    let (name, cmyk) = match crate::icc::IccProfile::parse(icc) {
+        Some(profile) => (profile.name().to_string(), false),
         None => {
             let profile = ProofProfile::parse(icc).ok()?;
-            let kind = match profile.device() {
-                DeviceSpace::Rgb => "an RGB",
-                DeviceSpace::Cmyk => "a CMYK",
+            let cmyk = match profile.device() {
+                DeviceSpace::Rgb => false,
+                DeviceSpace::Cmyk => true,
                 DeviceSpace::Gray => return None,
             };
-            (profile.name().to_string(), kind)
+            (profile.name().to_string(), cmyk)
         }
     };
-    Some(format!(
-        "“{name}” is {kind} profile: a Grayscale document is assigned and converted to Gray profiles only."
-    ))
+    Some(Lists::text(|context| {
+        blood::gray_foreign_profile(name.as_bytes(), cmyk, context)
+    }))
 }
 
 /// The larger of a 16 → 8 edit's stage (`pixels` raster pixels at 8 B and
 /// `planes` mask and channel samples at 2 B) and the result's display
 /// preparation (module doc, "Memory").
-fn eight_terms(pixels: u64, planes: u64) -> Option<u64> {
-    let stage = pixels.checked_mul(8)?.checked_add(planes.checked_mul(2)?)?;
-    Some(stage.max(pixels.checked_mul(TO_GRAY_BYTES_PER_PIXEL)?))
+pub(crate) fn eight_terms(pixels: u64, planes: u64) -> Option<u64> {
+    let (mut out, mut found) = (0, false);
+    blood::gray_eight_terms(
+        pixels,
+        planes,
+        TO_GRAY_BYTES_PER_PIXEL,
+        &mut out,
+        &mut found,
+    );
+    found.then_some(out)
+}
+
+/// An edit's plan from its stage, its raster `pixels`, whether its result is 32-bit, and its policy's bytes (module doc, "Memory").
+pub(crate) fn plan_bytes(stage: u64, pixels: u64, float_result: bool, profile: u64) -> u64 {
+    let (per_pixel, mut out) = (TO_GRAY_BYTES_PER_PIXEL, 0);
+    blood::gray_plan_bytes(stage, pixels, per_pixel, float_result, profile, &mut out);
+    out
 }
 
 /// The 16 → 8 plan's stage and display terms of a one-raster Gray document
@@ -119,6 +133,18 @@ pub(crate) fn policy_bytes(policy: &GrayPolicy) -> u64 {
         + crate::icc_transform::PrecisionToneEncoder::scratch_bytes()
 }
 
+/// What a depth change does (`gray_profile.depth_step`): every sample on the 8-bit grid, and the promotion to float. Of the others, 0
+/// changes nothing and 1 only the declared depth.
+const ROUNDED: u32 = 2;
+const PROMOTED: u32 = 3;
+
+/// What the change from `from` to `to` does, or its refusal (module doc).
+fn depth_step(from: GrayDepth, to: GrayDepth) -> Result<u32, String> {
+    let mut step = 0;
+    refusable(|refusal| blood::gray_depth_step(from.bits(), to.bits(), &mut step, refusal))?;
+    Ok(step)
+}
+
 /// What the edit does (module doc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum GrayOp {
@@ -128,15 +154,19 @@ enum GrayOp {
 }
 
 impl GrayOp {
-    /// The menu item the op mirrors, for refusals that name it.
-    fn menu_name(self) -> &'static str {
+    /// The op as Blood numbers it: a depth is its bits.
+    fn number(self) -> u32 {
         match self {
-            GrayOp::Assign => "Assign Profile",
-            GrayOp::Convert => "Convert to Profile",
-            GrayOp::Depth(GrayDepth::Eight) => "8 Bits/Channel",
-            GrayOp::Depth(GrayDepth::Sixteen) => "16 Bits/Channel",
-            GrayOp::Depth(GrayDepth::ThirtyTwo) => "32 Bits/Channel",
+            GrayOp::Assign => 0,
+            GrayOp::Convert => 1,
+            GrayOp::Depth(depth) => depth.bits(),
         }
+    }
+
+    /// The refusal of an op that was given no profile, or, when `mode`, of any on a document that is not Gray: both name the menu item
+    /// the op mirrors.
+    fn refusal(self, mode: bool) -> String {
+        Lists::text(|context| blood::gray_op_refusal(self.number(), mode, context))
     }
 }
 
@@ -244,10 +274,7 @@ impl PrecisionDocument {
                 GrayPolicy::new(bytes, current.depth())
             }
             (None, Some(space)) => GrayPolicy::for_space(space, current.depth()),
-            (None, None) => Err(format!(
-                "{} needs a Gray profile or space",
-                request.op.menu_name()
-            )),
+            (None, None) => Err(request.op.refusal(false)),
         }
     }
 
@@ -279,19 +306,10 @@ impl PrecisionDocument {
         // unavailable for good (`duotone_document`); 16 → 8 runs below and
         // keeps the description (module doc).
         if current.duotone().is_some() {
-            let refusal = match request.op {
-                GrayOp::Assign => Some(crate::duotone_document::ASSIGN_REFUSAL),
-                GrayOp::Convert => Some(crate::duotone_document::CONVERT_REFUSAL),
-                GrayOp::Depth(GrayDepth::ThirtyTwo) => {
-                    Some(crate::duotone_document::DEPTH32_REFUSAL)
-                }
-                GrayOp::Depth(GrayDepth::Sixteen) if current.depth() == GrayDepth::Eight => {
-                    Some(crate::duotone_document::DEPTH16_REFUSAL)
-                }
-                GrayOp::Depth(_) => None,
-            };
-            if let Some(reason) = refusal {
-                return (BOOKKEEPING_BYTES, Some(reason.into()), false);
+            let (op, from) = (request.op.number(), current.depth().bits());
+            if let Err(reason) = refusable(|refusal| blood::gray_duotone_checked(op, from, refusal))
+            {
+                return (BOOKKEEPING_BYTES, Some(reason), false);
             }
         }
         let pixels = Self::gray_raster_pixels(self.root_layers());
@@ -322,17 +340,16 @@ impl PrecisionDocument {
             }
             GrayOp::Depth(depth) => {
                 let from = current.depth();
-                let stage = match (from, depth) {
-                    _ if from == depth => 0,
-                    (GrayDepth::ThirtyTwo, _) => fail(FLOAT_DEPTH_REFUSAL.into()),
-                    (_, GrayDepth::ThirtyTwo) => match rgb.promote_to_float_plan() {
+                let stage = match depth_step(from, depth) {
+                    Err(reason) => fail(reason),
+                    Ok(PROMOTED) => match rgb.promote_to_float_plan() {
                         Ok(plan) => match plan.refusal() {
                             Some(reason) => fail(reason),
                             None => plan.scratch_bytes.saturating_add(plan.output_bytes),
                         },
                         Err(reason) => fail(reason),
                     },
-                    (GrayDepth::Sixteen, GrayDepth::Eight) => {
+                    Ok(ROUNDED) => {
                         let (w, h) = self.dimensions();
                         let planes = self.cmyk_mask_samples().saturating_add(
                             (self.channels().len() as u64)
@@ -340,7 +357,7 @@ impl PrecisionDocument {
                         );
                         eight_terms(pixels, planes).unwrap_or(u64::MAX)
                     }
-                    _ => 0,
+                    Ok(_) => 0,
                 };
                 (
                     stage,
@@ -350,17 +367,8 @@ impl PrecisionDocument {
                 )
             }
         };
-        let per_pixel = if float_result {
-            TO_GRAY_BYTES_PER_PIXEL * 2
-        } else {
-            TO_GRAY_BYTES_PER_PIXEL
-        };
-        let display = pixels.saturating_mul(per_pixel);
         let profile = destination.as_ref().map_or(0, policy_bytes);
-        let bytes = stage
-            .max(display)
-            .saturating_add(profile)
-            .saturating_add(BOOKKEEPING_BYTES);
+        let bytes = plan_bytes(stage, pixels, float_result, profile);
         (bytes, refusal, changes)
     }
 
@@ -386,7 +394,7 @@ impl PrecisionDocument {
         let request = GrayRequest::parse(request)?;
         let current = self
             .gray_policy()
-            .ok_or_else(|| format!("{} requires a Grayscale document", request.op.menu_name()))?
+            .ok_or_else(|| request.op.refusal(true))?
             .clone();
         let (scratch, refusal, _) = self.gray_profile_scratch(icc, &request);
         // Convert's RGB conversion begins the run itself (`convert_to_profile_with`),
@@ -472,14 +480,15 @@ impl PrecisionDocument {
             return Ok(None);
         }
         let policy = Arc::new(current.with_depth(depth));
-        let next = match (from, depth) {
-            (GrayDepth::ThirtyTwo, _) => return Err(FLOAT_DEPTH_REFUSAL.into()),
-            (_, GrayDepth::ThirtyTwo) => self
+        let next = match depth_step(from, depth)? {
+            PROMOTED => self
                 .without_gray()
                 .promote_to_float_with_context(limit, other, job)?,
-            (GrayDepth::Sixteen, GrayDepth::Eight) => self
-                .on_neutral_grid(true, true, job)?
-                .seeding_vector_masks(self.vector_mask_seeds(Clone::clone), limit, other),
+            ROUNDED => self.on_neutral_grid(true, true, job)?.seeding_vector_masks(
+                self.vector_mask_seeds(Clone::clone),
+                limit,
+                other,
+            ),
             _ => self.without_gray(),
         };
         Ok(Some(next.with_gray(policy)?))
@@ -523,7 +532,6 @@ fn neutral_grid(
 ) -> Result<PrecisionImage, String> {
     let (w, h) = image.dimensions();
     pixel_count(w, h)?;
-    let grid = |v: u16| if eight_bits { eight(v) } else { v };
     let plane = TilePlane::<[u16; 4]>::from_rows_with_job(
         w,
         h,
@@ -533,11 +541,9 @@ fn neutral_grid(
                 let PrecisionRun::Rgba16(run) = run else {
                     return Err("a Grayscale profile edit requires 16-bit storage".into());
                 };
-                for pixel in run {
-                    let gray = grid(pixel[0]);
-                    row[x] = [gray, gray, gray, grid(pixel[3])];
-                    x += 1;
-                }
+                let end = x + run.len();
+                blood::gray_neutral_run(run, eight_bits, &mut row[x..end]);
+                x = end;
             }
             job.every(y as usize * w as usize)
         },

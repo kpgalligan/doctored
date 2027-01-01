@@ -8,7 +8,7 @@ window and display projection are inside the interval). The gates are FIXED
 here before the drive runs; a miss is recorded in `receipt.json` and fails,
 and the answer to a miss is the plan's own per-pixel term
 (`gray_io::OPEN_BYTES_PER_PIXEL`, `gray_convert::TO_GRAY_BYTES_PER_PIXEL` or
-`gray_export::EXPORT_BYTES_PER_PIXEL`; for phase 2e's Art History Brush the Gray
+`gray_export.EXPORT_BYTES_PER_PIXEL` (`blood/`); for phase 2e's Art History Brush the Gray
 arm's `history_brush_plan` and `source_pixels·16` figures), never this bound
 and never a shared constant.
 

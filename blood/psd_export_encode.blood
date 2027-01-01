@@ -403,13 +403,25 @@ fn image_resources(
     // Colour samplers, only when the document holds any, so a
     // sampler-free export keeps the prior writer's bytes.
     if !samplers.is_empty() { push_resource(mut out, 1073, doctored.psd_samplers.encode(samplers)) }
-    let from: u64 = 0
-    for i in 0..ids.len() {
-        own_resource(mut out, mut fields, ids[i], names[from..name_ends[i]], bodies[i])
-        from = name_ends[i]
-    }
+    push_own_resources(mut out, mut fields, ids, names, name_ends, bodies)
     fields.raw(out)
     fields
+}
+
+/// Resources around bodies of the host's, each with a name that ends in `names` where `ends` says.
+pub fn push_own_resources(
+    mut out: Vec<u8>,
+    mut fields: doctored.native_stream.Fields,
+    ids: [u16],
+    names: [u8],
+    ends: [u64],
+    bodies: [u64],
+) {
+    let from: u64 = 0
+    for i in 0..ids.len() {
+        own_resource(mut out, mut fields, ids[i], names[from..ends[i]], bodies[i])
+        from = ends[i]
+    }
 }
 
 /// A number of degrees, rounded.

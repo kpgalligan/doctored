@@ -301,7 +301,7 @@ pub(crate) fn layer_info_counted_into(
 }
 
 /// A layer information's length with its padding.
-fn info_padded(unpadded: usize) -> usize {
+pub(crate) fn info_padded(unpadded: usize) -> usize {
     let mut len = 0;
     blood::psd_info_padded(unpadded, &mut len);
     len

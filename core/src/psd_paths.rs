@@ -72,12 +72,11 @@ use crate::psd_export_encode::ResourceBlock;
 use crate::psd_path_records::{decode, encode, encode_clipping, uniform_ops, DecodedRecord, Lent};
 
 /// The work path's resource.
-pub(crate) const WORK_PATH_RESOURCE: u16 = 1025;
-/// The first and last saved-path resources.
-pub(crate) const FIRST_SAVED: u16 = 2000;
-pub(crate) const LAST_SAVED: u16 = 2997;
+const WORK_PATH_RESOURCE: u16 = 1025;
+/// The first saved-path resource.
+const FIRST_SAVED: u16 = 2000;
 /// The clipping path's resource: the name of the saved path it designates.
-pub(crate) const CLIPPING_PATH_RESOURCE: u16 = 2999;
+const CLIPPING_PATH_RESOURCE: u16 = 2999;
 
 /// The file's paths and the import report's sentences about them.
 pub(crate) fn file_paths(container: &Container<'_>) -> (Vec<PathEntry>, Vec<String>) {

@@ -83,7 +83,6 @@ use crate::blood_host::{refusable, Lists};
 use crate::doc::DrDocument;
 use crate::icc::IccProfile;
 use crate::metadata::Resolution;
-use crate::psd_descriptor::listed;
 use crate::psd_framing::LayeredContainer;
 use crate::psd_samplers::SamplerImport;
 use crate::style::GlobalLight;
@@ -152,22 +151,6 @@ pub struct ContainerRecord {
 /// The place `range` of `bytes`.
 fn held(bytes: &[u8], range: [usize; 2]) -> &[u8] {
     &bytes[range[0]..range[1]]
-}
-
-/// One image resource: its id, its Pascal name's bytes and its body.
-pub(crate) type ResourceEntry<'a> = (u16, &'a [u8], &'a [u8]);
-
-/// Every image resource of an 8BIM run as `(id, Pascal name bytes, body)`,
-/// in file order — the walk [`resource_in`] makes, for the resources whose
-/// NAME is data (a saved path's, `psd_paths`).
-pub(crate) fn resource_entries(resources: &[u8]) -> Result<Vec<ResourceEntry<'_>>, String> {
-    let lists =
-        listed(|context, refusal| blood::container_resource_entries(resources, context, refusal))?;
-    let entry = |&[id, name, name_end, body, body_end]: &[usize; 5]| {
-        let (name, body) = ([name, name_end], [body, body_end]);
-        (id as u16, held(resources, name), held(resources, body))
-    };
-    Ok(lists.counts.as_chunks().0.iter().map(entry).collect())
 }
 
 /// Image resource `wanted`'s body in an 8BIM run (a PSD's resource section,

@@ -9,7 +9,7 @@ const WORK_PATH_RESOURCE: u16 = 1025
 const FIRST_SAVED: u16 = 2000
 const LAST_SAVED: u16 = 2997
 /// The clipping path's resource: the name of the saved path it designates.
-const CLIPPING_PATH_RESOURCE: u16 = 2999
+pub const CLIPPING_PATH_RESOURCE: u16 = 2999
 
 // What a document's list may hold (`core/src/doc_path.rs`, whose own copies its edits read).
 const MAX_PATHS: u64 = 256
@@ -86,7 +86,7 @@ fn Seen.insert(mut seen: Seen, name: str) -> bool {
     true
 }
 
-fn is_path(id: u16) -> bool { id == WORK_PATH_RESOURCE || (id >= FIRST_SAVED && id <= LAST_SAVED) }
+pub fn is_path(id: u16) -> bool { id == WORK_PATH_RESOURCE || (id >= FIRST_SAVED && id <= LAST_SAVED) }
 
 /// The paths' resources of `found`, the work path first, then the saved paths in id order.
 fn sorted(move found: Vec<doctored.psd_container.ResourceEntry>) -> Vec<doctored.psd_container.ResourceEntry> {

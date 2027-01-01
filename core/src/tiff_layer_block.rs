@@ -17,7 +17,7 @@
 //! Zero is the same two bytes in either byte order, so the answer does not
 //! depend on how the records after the count are laid out, in a model the
 //! layered open reads or one it does not. Each entry's signature says its order
-//! (`8BIM` big-endian, `MIB8` little-endian: [`ByteOrder::code`]), and its
+//! (`8BIM` big-endian, `MIB8` little-endian: `ByteOrder.code` of `blood/tiff_layers.blood`), and its
 //! key and length are read in that order.
 //!
 //! **Unknown answers true.** A value that begins with the block's prefix but

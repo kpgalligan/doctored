@@ -40,12 +40,27 @@ pub struct Layout {
     pub compression_read: u32
 }
 
+/// What a file that does not hold its image data is said to do.
+pub const CUT_SHORT: str = "the file ends inside its image data"
+
+/// The saved channels: every sample after the colour samples and the
+/// transparency (PLACE).
+pub fn Layout.saved(l: Layout) -> u64 {
+    l.samples.to_u64().saturating_sub(l.colour.to_u64() + (if l.transparency != 0 { 1 } else { 0 }))
+}
+
+/// The bytes the saved planes' decode holds: every sample of every
+/// pixel at the file's depth.
+pub fn Layout.read_bytes(l: Layout) -> u64 {
+    l.width.to_u64().saturating_mul(l.height.to_u64()).saturating_mul(l.samples.to_u64() * l.bytes.to_u64())
+}
+
 fn flag(on: bool) -> u32 { if on { 1 } else { 0 } }
 
 /// The first directory's layout: `None` for anything but a classic TIFF
 /// in RGB (Photometric 2) or CMYK (5, InkSet absent or 1) with more
 /// samples than colour samples, all 8 or all 16 bits, unsigned.
-fn layout_of(bytes: [u8]) -> Option<Layout> {
+pub fn layout_of(bytes: [u8]) -> Option<Layout> {
     let .Some(directory) = doctored.tiff_directory.first({ offset, length =>
         doctored.source.held_span(bytes, offset, length)
     }) else { return .None }
@@ -130,7 +145,7 @@ fn div_ceil(a: u64, b: u64) -> u64 { if a % b == 0 { a / b } else { a / b + 1 } 
 ///
 /// A table this cannot read, or one whose length is not the geometry's
 /// chunk count, is the decoder's to judge (true).
-fn saved_chunks_held(bytes: [u8], layout: Layout) -> bool {
+pub fn saved_chunks_held(bytes: [u8], layout: Layout) -> bool {
     let .Some(directory) = doctored.tiff_directory.first({ offset, length =>
         doctored.source.held_span(bytes, offset, length)
     }) else { return true }

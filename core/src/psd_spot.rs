@@ -49,6 +49,7 @@ use crate::tiff_spot::{layered_report_records, layered_spot_records};
 /// What a file's saved channels give (module doc): the kept spot channels
 /// as (saved index, name, ink), the count of saved channels NOT kept, and the
 /// report's loss lines.
+#[derive(Default)]
 pub(crate) struct SpotRecords {
     pub kept: Vec<(usize, String, SpotInk)>,
     pub alpha: usize,
@@ -89,7 +90,7 @@ pub(crate) fn native_name(name: &str) -> &str {
 }
 
 /// The kept spot channels Blood told, as [`SpotRecords::kept`] has them, and its losses after `losses`.
-fn heard(
+pub(crate) fn heard(
     losses: &mut Vec<String>,
     kernel: impl FnOnce(u64, u64) -> i32,
 ) -> Vec<(usize, String, SpotInk)> {
@@ -111,26 +112,6 @@ fn heard(
         }
     }
     kept
-}
-
-/// The spot channels among a file's `count` saved channels, read from its
-/// resources (1006, 1045, 1077, in the 8BIM `run`), as (saved index, name,
-/// ink): every channel of kind spot with a Lab ink `SpotInk::new` holds.
-/// `merged` lets the lists lead with the merged transparency's entry. A
-/// resource mismatch, a non-Lab ink, an ink past the range and a count past
-/// the channel caps of a `width` × `height` canvas are `out`'s loss lines;
-/// empty when nothing is kept. The PSD container and the flat TIFF
-/// (`tiff_spot`) share it, so both name a file's losses alike.
-pub(crate) fn spot_candidates(
-    run: &[u8],
-    count: usize,
-    merged: bool,
-    (width, height): (u32, u32),
-    out: &mut SpotRecords,
-) -> Vec<(usize, String, SpotInk)> {
-    heard(&mut out.losses, |context, losses| {
-        blood::spot_candidates(run, count, merged, &[width, height], context, losses)
-    })
 }
 
 /// The loss line for `n` spot channels a file holds but Doctored's channel
@@ -163,11 +144,7 @@ impl Container<'_> {
         if self.tiff_file.is_some() {
             return layered_spot_records(self);
         }
-        let mut out = SpotRecords {
-            kept: Vec::new(),
-            alpha: 0,
-            losses: Vec::new(),
-        };
+        let mut out = SpotRecords::default();
         let SpotRecords { alpha, losses, .. } = &mut out;
         out.kept = heard(losses, |context, losses| {
             blood::spot_records(

@@ -1,0 +1,68 @@
+// Paths in a flat TIFF's 8BIM run, ported from `core/src/tiff_paths.rs`, whose module doc has which opens read them, what moves the canvas
+// under them and who writes them. The records, their rules and their sentences are `psd_paths`'; the documents, their lists and the two
+// sentences a document may keep are there.
+namespace doctored.tiff_paths
+
+/// Whether image resource `id` is a path's or the clipping path's.
+fn is_path_resource(id: u16) -> bool {
+    doctored.psd_paths.is_path(id) || id == doctored.psd_paths.CLIPPING_PATH_RESOURCE
+}
+
+/// Whether the 8BIM `run` holds a path resource; one that does not read holds none.
+fn holds_paths(run: [u8]) -> bool {
+    let .Ok(entries) = try doctored.psd_container.resource_entries(run) else { return false }
+    std.slice.any(entries, { entry => is_path_resource(entry.id) })
+}
+
+/// Geometry edits, as `core/src/tiff_paths.rs` numbers them.
+const RESIZE: u32 = 0
+const WHOLE_TURN: u32 = 1
+const LAYER_TRANSFORM: u32 = 2
+
+/// Whether an edit moves the canvas other than by a scale (module doc, MOVE):
+/// every whole-canvas edit but Image Size and a whole turn. A per-layer
+/// transform moves no canvas point.
+fn moves_canvas(edit: u32) -> bool {
+    // The others are Crop, Canvas Size, Straighten, Rotate Canvas, a quarter or half turn and a flip.
+    !(edit is RESIZE | WHOLE_TURN | LAYER_TRANSFORM)
+}
+
+/// The 8BIM blocks a flat TIFF writes for its path resources, each
+/// as a PSD writes it: an id, a name that ends in `names` where `ends` says, and a body of the host's.
+fn run_of(ids: [u16], names: [u8], ends: [u64], bodies: [u64]) -> doctored.native_stream.Fields {
+    let fields = doctored.native_stream.Fields.new()
+    let out: Vec<u8> = []
+    doctored.psd_export_encode.push_own_resources(mut out, mut fields, ids, names, ends, bodies)
+    fields.raw(out)
+    fields
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_paths.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_tiff_holds_paths")
+pub fn export_holds_paths(run: [u8], mut out: bool) -> i32 {
+    out = holds_paths(run)
+    1
+}
+
+/// `run` without its path resources: `out` is as long as it, and `length` how much of it is the rest; not `found` for a run that
+/// does not read.
+@export("drb_tiff_without_paths")
+pub fn export_without_paths(run: [u8], mut out: [u8], mut length: u64, mut found: bool) -> i32 {
+    let made = doctored.metadata_write.filtered_run(run, { id => !is_path_resource(id) }, mut out)
+    found = made.is_some()
+    length = made ?? 0
+    1
+}
+
+@export("drb_tiff_moves_canvas")
+pub fn export_moves_canvas(edit: u32, mut out: bool) -> i32 {
+    out = moves_canvas(edit)
+    1
+}
+
+@export("drb_tiff_path_run")
+pub fn export_run_of(ids: [u16], names: [u8], ends: [u64], bodies: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
+    run_of(ids, names, ends, bodies).handed(fields)
+}

@@ -1,0 +1,475 @@
+// The ONE byte-order walk of a layered TIFF's tag-37724 block, in both directions, ported from `core/src/tiff_layers_order.rs`, whose module
+// doc has the little-endian form, each block's and each channel's rule and what is refused.
+//
+// Every field keeps its place and its length in either order, so the host lends its copy of the block and each is turned where it lies. The
+// one plane that changes length, a Raw 32-bit one of a file to be written little-endian, is told: its deflate is the host's.
+namespace doctored.tiff_layers_order
+
+/// A record's channel-count bound, as the PSD header's channel count.
+const MAX_CHANNELS: u16 = 56
+/// The entry walk's bound: Photoshop writes a handful of entries.
+const MAX_ENTRIES: u64 = 4096
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Why `thing` stops the walk, in the reader's words (from `.Little`)
+/// or the little-endian writer's (from `.Big`).
+fn refusal(from: doctored.tiff_layers.ByteOrder, thing: str) -> doctored.refusal.Refused {
+    match from {
+        .Little => refused("a little-endian (IBM PC) layered TIFF's $thing is not read; open it flat, or resave it from Photoshop with Macintosh byte order"),
+        .Big => refused("a little-endian layered TIFF does not carry a $thing"),
+    }
+}
+
+fn record_refusal(from: doctored.tiff_layers.ByteOrder, key: [u8; 4]) -> doctored.refusal.Refused {
+    refusal(from, "“${doctored.refusal.signature(key)}” record")
+}
+
+fn truncated() -> doctored.refusal.Refused { refused("the layered TIFF's layer block is truncated") }
+
+/// One pass over bytes in `from`'s order, which leaves them in the other.
+@derive(Copy)
+struct Reframe {
+    at: u64
+    from: doctored.tiff_layers.ByteOrder
+}
+
+/// Passes over the next `n` of `held` bytes, left as they are, and answers where they start.
+fn Reframe.take(mut walk: Reframe, held: u64, n: u64) -> u64 fails { doctored.refusal.Refused } {
+    if n > held - walk.at { fail truncated() }
+    let start = walk.at
+    walk.at += n
+    start
+}
+
+/// Turns the bytes `start..start + n`.
+fn turn(mut bytes: [u8], start: u64, n: u64) {
+    for i in 0..n / 2 {
+        let first = bytes[start + i]
+        bytes[start + i] = bytes[start + n - 1 - i]
+        bytes[start + n - 1 - i] = first
+    }
+}
+
+fn Reframe.u16(mut walk: Reframe, mut bytes: [u8]) -> u16 fails { doctored.refusal.Refused } {
+    let start = walk.take(bytes.len(), 2)?
+    let value = walk.from.u16(bytes[start..start + 2])
+    turn(mut bytes, start, 2)
+    value
+}
+
+fn Reframe.u32(mut walk: Reframe, mut bytes: [u8]) -> u32 fails { doctored.refusal.Refused } {
+    let start = walk.take(bytes.len(), 4)?
+    let value = walk.from.u32(bytes[start..start + 4])
+    turn(mut bytes, start, 4)
+    value
+}
+
+/// An eight-byte field (an f64).
+fn Reframe.u64(mut walk: Reframe, mut bytes: [u8]) fails { doctored.refusal.Refused } {
+    let start = walk.take(bytes.len(), 8)?
+    turn(mut bytes, start, 8)
+}
+
+/// A four-character code, returned in its big-endian (readable) form.
+fn Reframe.code(mut walk: Reframe, mut bytes: [u8]) -> [u8; 4] fails { doctored.refusal.Refused } {
+    let at = walk.take(bytes.len(), 4)?
+    let code = walk.from.code([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    turn(mut bytes, at, 4)
+    code
+}
+
+/// The keys whose bodies are single bytes or are never read.
+const VERBATIM: [[u8; 4]; 9] = [b"iOpa", b"clbl", b"infx", b"knko", b"LMsk", b"cinf", b"CAI ", b"GenI", b"FMsk"]
+/// The keys carried only when empty.
+const EMPTY: [[u8; 4]; 5] = [b"Patt", b"Pat2", b"Pat3", b"Mt16", b"Mt32"]
+
+fn among(key: [u8; 4], keys: [[u8; 4]]) -> bool { std.slice.any(keys, { known => doctored.tiff_layers.same(known, key) }) }
+
+/// One tagged block's body (record or document level) in the other order
+/// (module doc's key table).
+fn reframe_body(key: [u8; 4], mut body: [u8], from: doctored.tiff_layers.ByteOrder) fails { doctored.refusal.Refused } {
+    let walk = Reframe { at: 0, from }
+    if doctored.tiff_layers.same(key, b"luni") {
+        let count = walk.u32(mut body)?.to_u64()
+        for _ in 0..std.num.min(count, (body.len() - walk.at) / 2) { walk.u16(mut body)? }
+    } else if among(key, [b"lyid", b"lspf"]) {
+        let _ = walk.u32(mut body)?
+    } else if doctored.tiff_layers.same(key, b"lclr") {
+        for _ in 0..4 { walk.u16(mut body)? }
+    } else if doctored.tiff_layers.same(key, b"lsct") {
+        walk.u32(mut body)?
+        if body.len() - walk.at >= 8 {
+            walk.code(mut body)?
+            walk.code(mut body)?
+        }
+        if body.len() - walk.at >= 4 { let _ = walk.u32(mut body)? }
+    } else if doctored.tiff_layers.same(key, b"lnsr") {
+        let _ = walk.code(mut body)?
+    } else if doctored.tiff_layers.same(key, b"fxrp") {
+        walk.u64(mut body)?
+        walk.u64(mut body)?
+    } else if doctored.tiff_layers.same(key, b"shmd") {
+        metadata_items(mut walk, mut body)?
+    } else if !(among(key, VERBATIM) || (body.is_empty() && among(key, EMPTY))) {
+        fail record_refusal(from, key)
+    }
+}
+
+/// A `shmd` body's item heads in the other order, each item's data verbatim
+/// (module doc): the u32 count, then per item its `8BIM`, key, the copy
+/// byte and three pad bytes, and the u32 length (`psd_comp_records`' layout).
+fn metadata_items(mut walk: Reframe, mut body: [u8]) fails { doctored.refusal.Refused } {
+    for _ in 0..walk.u32(mut body)? {
+        if !doctored.tiff_layers.same(walk.code(mut body)?, b"8BIM") {
+            fail refused("a layer metadata item has an invalid signature")
+        }
+        walk.code(mut body)?
+        walk.take(body.len(), 4)?
+        let length = walk.u32(mut body)?.to_u64()
+        walk.take(body.len(), length)?
+    }
+}
+
+/// A plane's width and rows; none for a reversed rectangle.
+@derive(Copy)
+struct Size {
+    found: bool
+    width: u32
+    rows: u32
+}
+
+const NO_SIZE: Size = Size { found: false, width: 0, rows: 0 }
+
+/// One record's channel as the record walk found it: where its length field
+/// sits, the length, and the plane's size.
+@derive(Copy)
+struct Channel {
+    field: u64
+    length: u32
+    size: Size
+}
+
+/// A rectangle's width and rows.
+fn size_of(rect: [i32; 4]) -> Size {
+    let rows = rect[2].to_i64() - rect[0].to_i64()
+    let width = rect[3].to_i64() - rect[1].to_i64()
+    if rows < 0 || width < 0 { NO_SIZE } else { Size { found: true, width: width.to_u32(), rows: rows.to_u32() } }
+}
+
+fn Reframe.rect(mut walk: Reframe, mut bytes: [u8]) -> [i32; 4] fails { doctored.refusal.Refused } {
+    let out: [i32; 4] = [0; 4]
+    for i in 0..4 { out[i] = walk.u32(mut bytes)?.to_i32() }
+    out
+}
+
+fn channel_name(word: u16, depth: u32) -> str {
+    let form = match word {
+        0 => "Raw",
+        1 => "RLE",
+        2 => "ZIP",
+        _ => "compression $word",
+    }
+    "$form $depth-bit channel"
+}
+
+/// A channel's plane at `depth` in the other order (module doc, "Channel
+/// data"); the little-endian form below 32 bits is read, never written. Whether it is a Raw plane that the
+/// little-endian form holds as word 3, which its word then says already.
+fn reframe_channel(mut data: [u8], size: Size, from: doctored.tiff_layers.ByteOrder, depth: u32) -> bool
+    fails { doctored.refusal.Refused }
+{
+    if data.len() < 2 { fail truncated() }
+    let word = from.u16(data[0..2])
+    let payload = data.len() - 2
+    turn(mut data, 0, 2)
+    if (word == 0 && payload == 0) || (depth == 32 && word == 3) { return false }
+    if from == .Little {
+        if (depth == 8 && word is 0 | 2 | 3) || (depth == 16 && word is 0 | 3) { return false }
+        if depth == 8 && word == 1 {
+            // The row byte counts, one u16 per row, re-laid; the PackBits
+            // rows after them are bytes. The reader checks the rows' lengths.
+            let rows = size.rows.to_u64()
+            if !size.found || rows * 2 > payload { fail refused("an RLE channel does not match its rectangle") }
+            for row in 0..rows { turn(mut data, 2 + 2 * row, 2) }
+            return false
+        }
+    } else if depth == 32 && word == 0 {
+        if !size.found { fail refusal(from, channel_name(word, depth)) }
+        // Two u32s' product fits; four times it may not.
+        let samples = size.width.to_u64() * size.rows.to_u64()
+        if payload % 4 != 0 || samples != payload / 4 { fail refused("a Raw 32-bit channel does not match its rectangle") }
+        data[0] = 3
+        return true
+    }
+    fail refusal(from, channel_name(word, depth))
+}
+
+/// A Raw plane the host deflates: where its samples start and end, where its channel's length is, and its width.
+@derive(Copy)
+struct Plane {
+    start: u64
+    end: u64
+    field: u64
+    width: u64
+}
+
+/// The layer information — count, records, channel data — of a `depth`-bit
+/// file in the other byte order (module doc), and how many of its bytes that is. A refusal names what this walk
+/// does not carry.
+fn reframe_info(mut info: [u8], from: doctored.tiff_layers.ByteOrder, depth: u32, mut planes: Vec<Plane>) -> u64
+    fails { doctored.refusal.Refused }
+{
+    let walk = Reframe { at: 0, from }
+    let held = info.len()
+    let counted = walk.u16(mut info)?
+    let channels: Vec<Channel> = []
+    let ids: Vec<u16> = []
+    // The count is signed.
+    for _ in 0..(if counted >= 0x8000 { 0x1_0000 - counted.to_u32() } else { counted.to_u32() }) {
+        let bounds = walk.rect(mut info)?
+        let n = walk.u16(mut info)?
+        if n > MAX_CHANNELS { fail refused("a layer record declares too many channels") }
+        ids.clear()
+        let first = channels.len()
+        for _ in 0..n {
+            ids.push(walk.u16(mut info)?)
+            let field = walk.at
+            channels.push(Channel { field, length: walk.u32(mut info)?, size: NO_SIZE })
+        }
+        if !doctored.tiff_layers.same(walk.code(mut info)?, b"8BIM") { fail refused("a layer record has an invalid signature") }
+        walk.code(mut info)? // the blend key
+        walk.take(held, 4)? // opacity, clipping, flags, filler
+        let extra = walk.u32(mut info)?.to_u64()
+        let end = walk.at + extra
+        if end > held { fail truncated() }
+        let mask = NO_SIZE
+        let real = NO_SIZE
+        let length = walk.u32(mut info)?
+        if length is 20 | 36 {
+            mask = size_of(walk.rect(mut info)?)
+            let flags = walk.take(held, 2)?
+            if info[flags + 1] & 16 != 0 { fail refusal(from, "mask parameter block") }
+            // 20: two padding bytes; 36: the real flags and default,
+            // then the real rectangle.
+            walk.take(held, 2)?
+            if length == 36 { real = size_of(walk.rect(mut info)?) }
+        } else if length != 0 {
+            fail refusal(from, "mask")
+        }
+        let ranges = walk.u32(mut info)?.to_u64()
+        let start = walk.take(held, ranges)?
+        if !default_ranges(info[start..start + ranges]) { fail refusal(from, "non-default blending range") }
+        if walk.at >= held { fail truncated() }
+        // The name and its length byte, padded to 4.
+        walk.take(held, (1 + info[walk.at].to_u64() + 3) / 4 * 4)?
+        while walk.at < end {
+            if !doctored.tiff_layers.same(walk.code(mut info)?, b"8BIM") {
+                fail refused("a layer record's block has an invalid signature")
+            }
+            let key = walk.code(mut info)?
+            let bytes = walk.u32(mut info)?.to_u64()
+            let body = walk.take(held, bytes)?
+            reframe_body(key, mut info[body..body + bytes], from)?
+        }
+        if walk.at != end { fail truncated() }
+        for i in 0..ids.len() {
+            channels[first + i].size = match ids[i] {
+                0xFFFE => mask,
+                0xFFFD => real,
+                _ => size_of(bounds),
+            }
+        }
+    }
+    for channel in channels {
+        let length = channel.length.to_u64()
+        let start = walk.take(held, length)?
+        if reframe_channel(mut info[start..start + length], channel.size, from, depth)? {
+            planes.push(Plane {
+                start: start + 2,
+                end: start + length,
+                field: channel.field,
+                width: channel.size.width.to_u64(),
+            })
+        }
+    }
+    // At most the writer's padding follows the channel data.
+    if held - walk.at > 3 { fail refused("the layered TIFF's layer block has trailing data") }
+    walk.at
+}
+
+/// Whether every blending range is Photoshop's default, the same bytes in either order.
+fn default_ranges(ranges: [u8]) -> bool {
+    if ranges.len() % 4 != 0 { return false }
+    for i in 0..ranges.len() { if ranges[i] != (if i % 4 < 2 { 0x00 } else { 0xFF }) { return false } }
+    true
+}
+
+/// The layer-information key of a `depth`-bit file.
+fn info_key(depth: u32) -> [u8; 4] {
+    match depth {
+        8 => b"Layr",
+        16 => b"Lr16",
+        _ => b"Lr32",
+    }
+}
+
+/// The depth of a key.
+fn info_depth(key: [u8; 4]) -> Option<u32> {
+    for depth in [8u32, 16, 32] { if doctored.tiff_layers.same(info_key(depth), key) { return .Some(depth) } }
+    .None
+}
+
+/// An entry reframed: its key in the readable (big-endian) form, and where its body is. A layer information's is as long as what its
+/// walk kept, which may be odd.
+@derive(Copy)
+struct Block {
+    key: [u8; 4]
+    start: u64
+    end: u64
+}
+
+/// Tag 37724's entries after its prefix, each reframed (`reframe_info` for `Layr`, `Lr16` and
+/// `Lr32`, at the depth the key names), for `tiff_layers_write` to frame in the order it
+/// writes.
+fn reframe_entries(mut entries: [u8], from: doctored.tiff_layers.ByteOrder, mut planes: Vec<Plane>) -> Vec<Block>
+    fails { doctored.refusal.Refused }
+{
+    let walk = Reframe { at: 0, from }
+    let held = entries.len()
+    let out: Vec<Block> = []
+    while held - walk.at >= 12 {
+        if out.len() == MAX_ENTRIES { fail refused("the layered TIFF's block list has too many entries") }
+        if !doctored.tiff_layers.same(walk.code(mut entries)?, b"8BIM") {
+            fail refused("the layered TIFF's block list has an invalid signature")
+        }
+        let key = walk.code(mut entries)?
+        let length = walk.u32(mut entries)?.to_u64()
+        let start = walk.take(held, length)?
+        let end = start + length
+        if info_depth(key) is .Some(depth) {
+            let first = planes.len()
+            end = start + reframe_info(mut entries[start..end], from, depth, mut planes)?
+            for i in first..planes.len() {
+                planes[i].start += start
+                planes[i].end += start
+                planes[i].field += start
+            }
+        } else {
+            reframe_body(key, mut entries[start..end], from)?
+        }
+        out.push(Block { key, start, end })
+        // Every entry is padded to 4; the last one may end the list early.
+        walk.take(held, std.num.min(doctored.tiff_layers.padding(length), held - walk.at))?
+    }
+    out
+}
+
+fn no_info(wanted: [u8; 4]) -> doctored.refusal.Refused {
+    refused("the layered TIFF has no ${doctored.refusal.signature(wanted)} block")
+}
+
+/// The layer information of the little-endian layered TIFF `file` of `depth` bits in its big-endian form, and the other blocks with it
+/// (module doc): `entries` are its tag 37724's, and then one byte. A refusal names what this walk does not read; such a file opens flat.
+fn big_endian_blocks(file: [u8], resources: [u8], depth: u32, mut entries: [u8]) -> (Block, Vec<Block>)
+    fails { doctored.refusal.Refused }
+{
+    // Saved channels are read from the flat image's extra samples, which the
+    // layer-only form does not carry (module doc).
+    if depth != 32 && doctored.tiff_spot.describes(file, resources) { fail refusal(.Little, "spot or alpha channel data") }
+    let wanted = info_key(depth)
+    let info: Option<Block> = .None
+    let tail: Vec<Block> = []
+    let planes: Vec<Plane> = []
+    let length = entries.len() - 1
+    for block in reframe_entries(mut entries[0..length], .Little, mut planes)? {
+        let kept = block
+        kept.end = padded(mut entries, block)
+        if info.is_none() && doctored.tiff_layers.same(block.key, wanted) { info = .Some(kept) } else { tail.push(kept) }
+    }
+    let .Some(found) = info else { fail no_info(wanted) }
+    (found, tail)
+}
+
+/// Where a layer information ends with its padding to an even length, a zero put there: what was there is its entry's own padding, the
+/// trailing bytes of its own that it may have, or the byte after them all. Another block ends where it did.
+fn padded(mut entries: [u8], block: Block) -> u64 {
+    let length = block.end - block.start
+    let end = block.start + doctored.psd_export_encode.padded(length)
+    if info_depth(block.key).is_none() || end == block.end { return block.end }
+    entries[block.end] = 0
+    end
+}
+
+/// The layer information of a big-endian 32-bit layered TIFF as the little-endian one holds it but for its `planes`, which the host deflates.
+/// A refusal names a record or document-level block the little-endian form does not carry (an empty pattern table or
+/// `Mt32` is dropped).
+fn little_endian_info(mut entries: [u8], mut planes: Vec<Plane>) -> Block fails { doctored.refusal.Refused } {
+    let info: Option<Block> = .None
+    for block in reframe_entries(mut entries, .Big, mut planes)? {
+        if info.is_none() && doctored.tiff_layers.same(block.key, b"Lr32") {
+            info = .Some(block)
+        } else if block.start != block.end || !among(block.key, [b"Patt", b"Pat2", b"Pat3", b"Mt32"]) {
+            fail record_refusal(.Big, block.key)
+        }
+    }
+    let .Some(found) = info else { fail no_info(b"Lr32") }
+    found
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_layers_order.rs`. 3 is a refusal; a trap answers 0.
+
+/// `entries` are the blocks' bytes and one more, and `info` a start and an end. The other blocks are told, each its key, a start and an
+/// end, in the file's order.
+@export("drb_tiff_big_endian_blocks")
+pub fn export_big_endian_blocks(
+    file: [u8],
+    resources: [u8],
+    depth: u32,
+    mut entries: [u8],
+    mut info: [u64],
+    tail: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let (found, others) = big_endian_blocks(file, resources, depth, mut entries)?
+        info[0] = found.start
+        info[1] = found.end
+        let keys: Vec<u8> = []
+        let places: Vec<u64> = []
+        for block in others {
+            keys.push_bytes(block.key)
+            places.push(block.start)
+            places.push(block.end)
+        }
+        doctored.refusal.pieces_handed(tail, keys, places)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `info` is a start and an end, and each plane is told: a start, an end, the place of its channel's length and its width.
+@export("drb_tiff_little_endian_info")
+pub fn export_little_endian_info(mut entries: [u8], mut info: [u64], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let planes: Vec<Plane> = []
+        let found = little_endian_info(mut entries, mut planes)?
+        info[0] = found.start
+        info[1] = found.end
+        let told: Vec<u64> = []
+        for plane in planes { for v in [plane.start, plane.end, plane.field, plane.width] { told.push(v) } }
+        doctored.refusal.pieces_handed(context, [], told)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// Samples of four bytes in the other order; a last part of one is left.
+@export("drb_tiff_turned32")
+pub fn export_turned32(samples: [u8], mut out: [u8]) -> i32 {
+    for i in 0..samples.len() / 4 { for k in 0..4 { out[4 * i + k] = samples[4 * i + 3 - k] } }
+    1
+}

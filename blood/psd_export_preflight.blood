@@ -245,7 +245,7 @@ pub fn spots_written(of: InventoryRecord, container: doctored.psd_framing.Layere
 /// layered (the layered file's composite carries them as the
 /// flat file's trailing extra samples), of an RGB or CMYK document (not
 /// Gray, Duotone or Lab) at 8 or 16 bits. `mode` is an inventory's flags.
-fn spots_written_for(mode: u32, sample_bytes: u64, tiff: bool) -> bool {
+pub fn spots_written_for(mode: u32, sample_bytes: u64, tiff: bool) -> bool {
     mode & LAB == 0 && !(tiff && mode & GRAY != 0) && sample_bytes <= 2
 }
 

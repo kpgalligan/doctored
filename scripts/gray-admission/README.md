@@ -26,7 +26,7 @@ The cases and the plan each is held to are listed in `measure.py`'s docstring.
 The figures behind the plans are the per-pixel terms beside the code they charge:
 `gray_io::OPEN_BYTES_PER_PIXEL` (the opens and New Grayscale) and
 `gray_convert::TO_GRAY_BYTES_PER_PIXEL` (Mode ▸ Grayscale) and
-`gray_export::EXPORT_BYTES_PER_PIXEL` (the one-channel export's buffers, phase 1b,
+`gray_export.EXPORT_BYTES_PER_PIXEL` of `blood/` (the one-channel export's buffers, phase 1b,
 beside the typed export plan's own terms). Phase 4's two plans are the clipboard's:
 `ClipboardPayload::converted_to_gray`'s (bookkeeping + twice the Gray payload, held
 through the paste beside the converting arm's insertion and display term,
