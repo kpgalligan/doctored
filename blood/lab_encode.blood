@@ -2,9 +2,8 @@
 // encoding and what measured it.
 namespace doctored.lab_encode
 
-/// Lab white in the document's codes: L\* 100, a\* = b\* = 0. `core/src/lab_encode.rs` has the same three for
-/// `psd_import_lab`'s unmatte.
-const LAB_WHITE: [u16; 3] = [65535, 32896, 32896]
+/// Lab white in the document's codes: L\* 100, a\* = b\* = 0.
+pub const LAB_WHITE: [u16; 3] = [65535, 32896, 32896]
 
 /// How a Lab file stores its samples (module doc's reading).
 @derive(Copy, Eq)
@@ -65,7 +64,7 @@ pub fn matte_white(channel: u64, code: u16, alpha: u16) -> u16 {
 /// One stored sample of `channel` (0 L\*, 1 a\*, 2 b\*) as the document's
 /// ICC v4 u16 code (module doc). `bits` is 8 or 16; an 8-bit `sample` is
 /// its byte (0…255) and a signed sample arrives as its unsigned bits.
-fn storage_code(encoding: LabFileEncoding, bits: u16, channel: u64, sample: u16) -> u16 {
+pub fn storage_code(encoding: LabFileEncoding, bits: u16, channel: u64, sample: u16) -> u16 {
     let lightness = channel == 0
     if bits == 8 {
         let byte = sample & 0xFF

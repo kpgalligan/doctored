@@ -1,0 +1,153 @@
+// The order and the nesting of a PSD's layers, ported from `PsdTree` of `core/src/psd.rs` and the report's walk of its deep folders in
+// `core/src/psd_import.rs`. The host tells each layer's folder and each folder, and builds the document's entries as the steps here say.
+namespace doctored.psd_import_tree
+
+/// A folder as `psd_layer_records` read it: its id, from 1 in top-down order, the one it is in or 0, its own lock bits, and the flat
+/// `layers()` index its contents begin at.
+@repr(C) @derive(Copy)
+pub struct Folder {
+    pub id: u32
+    pub parent: u32
+    pub locks: u32
+    unused: u32
+    pub start: u64
+}
+
+/// One entry of the stack, bottom-first and a folder after what it holds: the layer's index, or the folder's id when `group`; its
+/// depth; and the lock bits of every dissolved folder it was in.
+@repr(C) @derive(Copy)
+pub struct Step {
+    node: u64
+    group: u32
+    depth: u32
+    locks: u32
+    unused: u32
+}
+
+/// One node with its TOP-DOWN sort key among its parent's: `(start, folders first, id)`.
+@derive(Copy)
+struct Keyed {
+    parent: u32
+    /// A layer's own flat index, or where a folder's contents begin.
+    start: u64
+    /// 1 = "after a group at the same index": the folder row comes
+    /// first in top-down order.
+    layer: bool
+    id: u32
+}
+
+fn order(a: Keyed, b: Keyed) -> Ordering {
+    if a.parent != b.parent { return a.parent.cmp(b.parent) }
+    if a.start != b.start { return a.start.cmp(b.start) }
+    if a.layer != b.layer { return if b.layer { .Less } else { .Greater } }
+    a.id.cmp(b.id)
+}
+
+/// The PSD's tree, rebuilt from each node's parent alone: each parent's children in
+/// BOTTOM-FIRST order, which is the order our stack wants.
+///
+/// The ordering key is each node's position in the reader's TOP-DOWN
+/// `layers()` list — a layer is at its own flat index, and a group's folder
+/// row sits immediately above its contents, so a group takes the flat index
+/// its descendants begin at, with groups before the layer at the same index
+/// and nested groups outermost first (ids are assigned in top-down OPEN
+/// order, so the outer folder gets the smaller id). Reversing that key gives
+/// bottom-first. An EMPTY group has its place too, though it has no descendants to be
+/// anchored by.
+///
+/// Here every node is in one list, in the parents' order.
+fn build(parents: [u32], folders: [Folder]) -> Vec<Keyed> {
+    let nodes: Vec<Keyed> = Vec.with_capacity(parents.len() + folders.len())
+    for i in 0..parents.len() { nodes.push(Keyed { parent: parents[i], start: i, layer: true, id: 0 }) }
+    for folder in folders { nodes.push(Keyed { parent: folder.parent, start: folder.start, layer: false, id: folder.id }) }
+    nodes.sort_by({ a, b => order(a, b) })
+    nodes
+}
+
+/// Where in `nodes` the children of `parent` are.
+fn children(nodes: [Keyed], parent: u32) -> (u64, u64) {
+    let from: u64 = 0
+    let to = nodes.len()
+    while from < to {
+        let middle = (from + to) / 2
+        if nodes[middle].parent < parent { from = middle + 1 } else { to = middle }
+    }
+    let end = from
+    while end < nodes.len() && nodes[end].parent == parent { end += 1 }
+    (from, end)
+}
+
+/// The folder `id`, of `folders` in their ids' order.
+fn folder_at(folders: [Folder], id: u32) -> Option<Folder> {
+    let from: u64 = 0
+    let to = folders.len()
+    while from < to {
+        let middle = (from + to) / 2
+        if folders[middle].id == id { return .Some(folders[middle]) }
+        if folders[middle].id < id { from = middle + 1 } else { to = middle }
+    }
+    .None
+}
+
+/// Walks `parent`'s children bottom-first, emitting each node — a group's
+/// descendants first, then the group's own record, which is exactly
+/// `doc_group`'s layout. A group that would push its children past
+/// `MAX_GROUP_DEPTH` is DISSOLVED: its children take the cap's depth as
+/// siblings and its folder row is dropped, so the invariant holds and only
+/// the container is lost. A dissolved folder's lock bits
+/// are not lost with it: a step's `locks` is the OR of every
+/// dissolved ancestor's bits, which the host adds to each node's own.
+/// A kept group is never inside a dissolved one, so only layers
+/// ever receive a nonzero value.
+fn emit(nodes: [Keyed], folders: [Folder], parent: u32, depth: u32, dissolved: u32, mut out: [Step], mut count: u64) {
+    let most = doctored.doc_group.MAX_GROUP_DEPTH
+    let (from, end) = children(nodes, parent)
+    let at = end
+    while at > from {
+        at -= 1
+        let node = nodes[at]
+        if node.layer {
+            out[count] = Step { node: node.start, group: 0, depth: std.num.min(depth, most), locks: dissolved, unused: 0 }
+            count += 1
+            continue
+        }
+        if depth >= most {
+            let locks = match folder_at(folders, node.id) {
+                .Some(folder) => folder.locks,
+                .None => 0,
+            }
+            emit(nodes, folders, node.id, most, dissolved | locks, mut out, mut count)
+            continue
+        }
+        emit(nodes, folders, node.id, depth + 1, dissolved, mut out, mut count)
+        out[count] = Step { node: node.id.to_u64(), group: 1, depth, locks: dissolved, unused: 0 }
+        count += 1
+    }
+}
+
+/// Whether the folder lies beyond the nesting limit, so that `emit` dissolves it.
+pub fn is_dissolved(folders: [Folder], folder: Folder) -> bool {
+    let most = doctored.doc_group.MAX_GROUP_DEPTH
+    let parent = folder.parent
+    let ancestors: u32 = 0
+    while parent != 0 {
+        ancestors += 1
+        if ancestors >= most { return true }
+        let .Some(above) = folder_at(folders, parent) else { return false }
+        parent = above.parent
+    }
+    false
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd.rs`. A trap answers 0.
+
+/// `parents` has each layer's folder or 0, and `folders` are in their ids' order. `out` has room for a step a node; `count` is how many
+/// there are, fewer than all when folders are dissolved.
+@export("drb_import_tree")
+pub fn export_tree(parents: [u32], folders: [Folder], mut out: [Step], mut count: u64) -> i32 {
+    let nodes = build(parents, folders)
+    count = 0
+    emit(nodes, folders, 0, 0, 0, mut out, mut count)
+    1
+}

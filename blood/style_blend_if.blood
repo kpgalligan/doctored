@@ -16,11 +16,12 @@ pub struct BlendIfRange {
     pub underlying: [u8; 4]
 }
 
-pub fn BlendIfRange.is_identity(r: BlendIfRange) -> bool { r.this_layer == FULL_RAMP && r.underlying == FULL_RAMP }
-
-fn BlendIfRange.channel_read(r: BlendIfRange) -> doctored.style_model.BlendIfChannel {
+pub fn BlendIfRange.channel_read(r: BlendIfRange) -> doctored.style_model.BlendIfChannel {
     doctored.style_model.BlendIfChannel.from_code(r.channel)
 }
+
+/// True when both ramps weight every value 1 (the channel is then moot).
+pub fn BlendIfRange.is_identity(r: BlendIfRange) -> bool { r.this_layer == FULL_RAMP && r.underlying == FULL_RAMP }
 
 /// Weight in `[0, 1]` multiplied into the layer pixel's alpha: the
 /// this-layer ramp evaluated on `source`'s channel × the underlying ramp on

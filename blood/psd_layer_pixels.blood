@@ -120,14 +120,9 @@ pub struct PeakInputs {
     pub planes: u64
 }
 
-/// Bound retained storage before any wrapper, codec channel copy or RGBA plane
-/// is allocated. Source bytes have already been read by the FFI; this is not an
-/// admission of that read or of unrelated documents retained by the host. It answers
-/// the peak the host holds to its envelope.
-///
-/// `inputs` comes with the groups as its `pixels` and the masks' largest plane and largest encoded channel.
-fn admit(layers: [Extent], mut inputs: PeakInputs) -> u64 fails { doctored.refusal.Refused } {
-    // `pixels` starts at the groups: native group placeholders are also stored
+/// Adds what the records decode to `inputs`: their pixels, and the largest plane and encoded channel among them. The layered opens' plans
+/// (`psd_import_plans`) count the same.
+pub fn count(layers: [Extent], mut inputs: PeakInputs) fails { doctored.refusal.Refused } {
     for layer in layers {
         // An omitted record becomes nothing; a canvas raster (a retained
         // pixel-less record, a carried fill) is the canvas, and its own
@@ -139,9 +134,20 @@ fn admit(layers: [Extent], mut inputs: PeakInputs) -> u64 fails { doctored.refus
             count = size[0].to_u64() * size[1].to_u64()
             inputs.encoded = std.num.max(inputs.encoded, layer.encoded)
         }
-        inputs.pixels += count
+        inputs.pixels = inputs.pixels.saturating_add(count)
         inputs.largest = std.num.max(inputs.largest, count)
     }
+}
+
+/// Bound retained storage before any wrapper, codec channel copy or RGBA plane
+/// is allocated. Source bytes have already been read by the FFI; this is not an
+/// admission of that read or of unrelated documents retained by the host. It answers
+/// the peak the host holds to its envelope.
+///
+/// `inputs` comes with the groups as its `pixels` and the masks' largest plane and largest encoded channel.
+fn admit(layers: [Extent], mut inputs: PeakInputs) -> u64 fails { doctored.refusal.Refused } {
+    // `pixels` starts at the groups: native group placeholders are also stored
+    count(layers, mut inputs)?
     if inputs.pixels > doctored.drdc_capacity.MAX_TOTAL_LAYER_PIXELS {
         fail refused("PSD aggregate layer pixels exceed the 400 MP native limit")
     }
@@ -196,7 +202,7 @@ fn unpack_rows(plane: [u8], rows: u64, row_bytes: u64, large: bool, mut out: [u8
 }
 
 /// Where a channel's samples go in a pixel whose transparency is its last component.
-fn component(kind: i16, last: u64) -> u64 { if kind == -1 { last } else { kind.to_u64() } }
+pub fn component(kind: i16, last: u64) -> u64 { if kind == -1 { last } else { kind.to_u64() } }
 
 /// A plane's samples into straight RGBA8, without alpha multiplication or clipping. A gray file's channel 0 is all three colours.
 fn place8(plane: [u8], kind: i16, gray: bool, mut out: [[u8; 4]]) {
@@ -218,7 +224,7 @@ fn place16(plane: [u8], kind: i16, mut out: [[u16; 4]]) {
 }
 
 /// Sample `i` of a plane as a u16 code: an 8-bit sample is its code ×257.
-fn sample(plane: [u8], i: u64, sample_bytes: u64) -> u16 {
+pub fn sample(plane: [u8], i: u64, sample_bytes: u64) -> u16 {
     if sample_bytes == 2 { doctored.tiff_directory.u16_of(true, plane[2 * i..2 * i + 2]) } else { plane[i].to_u16() * 257 }
 }
 

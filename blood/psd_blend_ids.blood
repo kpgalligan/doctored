@@ -1,6 +1,6 @@
 // A Photoshop descriptor's blend modes, both ways, ported from `core/src/psd_layer_effects_fx.rs` and `core/src/psd.rs`
 // (`map_psd_blend`) for the layer effects (`psd_layer_effects_fx`), the style libraries and the layer comps, whose recorded modes they are
-// (`psd_comp_records`). `psd.rs` keeps the one of the numbers.
+// (`psd_comp_records`), and for the layer records themselves, whose keys `psd_layer_records` numbers.
 namespace doctored.psd_blend_ids
 
 /// The `BlnM` enum ids, entry `i` being

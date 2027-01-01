@@ -253,10 +253,20 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
   - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 62 drives of
     the Release app pass; Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does.
 
-- 4.19, the typed native file, reading: `precision_native_read` (the words, the body's head, records, channels) and
-  `precision_native_attach` (what a table may give a record, what the words claim, the sums and what is retained). The counts stay.
-  - Still Rust: the tables' order, `LayerStyle`, JSON, profiles, preparing, layers and planes. A file that binds a source to a record it
-    declares and lacks panics in both, as before ("internal error").
-  - Tested: `core/tests/blood_typed_read.rs` in the new `suite_blood_7`: files of eight modes with every word alone, in pairs and together,
-    each cut, byte, chain, limit and cancel. Whole files beside the commit before: RESULTS. No difference is excused.
-  - Peak memory: as Rust's at 24 to 100 megapixels in every mode and at the caps; 1,024 records take 0.35 MB more while layers are made.
+- 4.15, PSD reading: `psd`'s tree and blend keys; of `psd_import` and its modes' files which records an open keeps, the blend and Blend If rules,
+  the plans, the 32-bit and Lab planes and composites, every sentence; `float_document::sanitize`, the documents' blend lists.
+  - Still Rust: each layer's build, whether a document holds a style or an adjustment, `gray_meta`, profiles, renders, the order of the
+    admissions, the report's JSON, `fingerprint`, the 32-bit repair warnings (`retained_bytes` counts a text's room).
+  - Tested: `core/tests/blood_psd_import{,_report}.rs` in `suite_blood_8`. Whole files, as the commit before: 23,000 generated in every mode and
+    depth, 246 fixtures, 25,000 spoilings. No difference is excused. 26 drives pass; four fail
+    where the all-Rust app does (PSD exchange, gradient fill, Duotone, 11F's F36 and F46).
+  - Peak memory: as Rust's in every mode and at the caps; a Duotone's report less.
+
+- 4.19, the typed native file, reading: `precision_native_read` (the words, the head, records, channels) and `precision_native_attach` (what
+  a table may give a record, what the words claim, the sums). The counts stay.
+  - Still Rust: the tables' order, `LayerStyle`, JSON, profiles, layers, planes. A source bound to a record that is declared and not there
+    panics in both, as before.
+  - Tested: `core/tests/blood_typed_read.rs` in the new `suite_blood_7`. Whole files beside the commit before: 48,900 of every mode saved and
+    read back, 5.6 million cuts, 5.3 million chains of words, 350,000 stopped, limited or shrunk, 107,000 spoilt, and what nine suites
+    read. No difference is excused.
+  - Peak memory: as Rust's in every mode and at the caps; 1,024 records take 0.35 MB more.

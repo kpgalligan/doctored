@@ -1,0 +1,84 @@
+// Which blend modes each colour mode's document offers, ported from `core/src/gray_document.rs`, `core/src/lab_document.rs`,
+// `core/src/float_document.rs` and `core/src/psd_import16.rs`, whose docs have what measured each list. An RGB or a CMYK document offers
+// every mode; Pass Through is a group's, whose own rule decides.
+namespace doctored.blend_offered
+
+/// The 21 blend modes of a Grayscale document.
+const GRAY_BLEND_MODES: [doctored.blend.BlendMode; 21] = [
+    .Normal, .Dissolve, .Darken, .Multiply, .ColorBurn, .LinearBurn, .Lighten, .Screen, .ColorDodge, .Addition, .Overlay, .SoftLight,
+    .HardLight, .VividLight, .LinearLight, .PinLight, .HardMix, .Difference, .Exclusion, .Subtract, .Divide,
+]
+
+/// Every mode a Lab document composites. Darker Color,
+/// Lighter Color and the four HSL modes joined in phase 3, when
+/// `lab_blend_take.py`'s take2 confirmed an arm for each.
+const LAB_BLEND_MODES: [doctored.blend.BlendMode; 19] = [
+    .Normal, .Dissolve, .Multiply, .LinearBurn, .DarkerColor, .Screen, .Addition, .LighterColor, .Overlay, .SoftLight, .HardLight,
+    .VividLight, .LinearLight, .PinLight, .HardMix, .Hue, .Saturation, .Color, .Luminosity,
+]
+
+/// The blend modes a Lab document does not offer at 8 or 16 bits, in menu
+/// order, measured against Photoshop 26.10.0 by phase 2's take: they refuse
+/// for good (`lab_refusal`'s for-good sentence).
+const LAB_NOT_OFFERED: [doctored.blend.BlendMode; 8] = [
+    .Darken, .ColorBurn, .Lighten, .ColorDodge, .Difference, .Exclusion, .Subtract, .Divide,
+]
+
+/// The blend modes a float document admits: `float_document::admitted_blend`, which says why of each.
+const FLOAT_BLEND_MODES: [doctored.blend.BlendMode; 18] = [
+    .Normal, .Multiply, .Darken, .Lighten, .Difference, .Dissolve, .DarkerColor, .Addition, .LighterColor, .Subtract, .Hue, .Saturation,
+    .Color, .Luminosity, .LinearBurn, .LinearLight, .PinLight, .Divide,
+]
+
+fn holds(modes: [doctored.blend.BlendMode], mode: doctored.blend.BlendMode) -> bool {
+    std.slice.any(modes, { held => held == mode })
+}
+
+pub fn gray(mode: doctored.blend.BlendMode) -> bool { holds(GRAY_BLEND_MODES, mode) }
+
+pub fn float(mode: doctored.blend.BlendMode) -> bool { holds(FLOAT_BLEND_MODES, mode) }
+
+/// `mode`'s refusal on a Lab document, or `None` for Pass Through (a
+/// group's rule decides) and a mode of `LAB_BLEND_MODES`. A mode of
+/// `LAB_NOT_OFFERED` refuses for good. Every other mode is in
+/// the list; a mode in neither (none today) would refuse because Doctored
+/// does not yet composite it in Lab.
+pub fn lab_refusal(mode: doctored.blend.BlendMode) -> Option<str> {
+    if mode == .PassThrough || holds(LAB_BLEND_MODES, mode) { return .None }
+    let name = title(mode)
+    .Some(if holds(LAB_NOT_OFFERED, mode) {
+        "The $name blend mode is unavailable in a Lab Color document."
+    } else {
+        "The $name blend mode is unavailable in a Lab Color document; Doctored does not yet composite it in Lab."
+    })
+}
+
+/// A mode of `LAB_NOT_OFFERED` as the Layers menu spells it (`cmyk_document::mode_name`, which has them all); the others are spelled as
+/// they are named.
+fn title(mode: doctored.blend.BlendMode) -> str {
+    match mode {
+        .ColorBurn => "Color Burn",
+        .ColorDodge => "Color Dodge",
+        _ => doctored.psd_export_words.mode_name(mode),
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. A mode crosses as its `DrBlendMode` value. A trap answers 0.
+
+/// `document` is 0 for a Grayscale one and 1 for a float one.
+@export("drb_blend_offered")
+pub fn export_offered(mode: i32, document: u32, mut out: bool) -> i32 {
+    let .Some(asked) = doctored.blend.BlendMode.from_c(mode) else { return 0 }
+    out = if document == 0 { gray(asked) } else { float(asked) }
+    1
+}
+
+/// Hands nothing over for a mode a Lab document offers.
+@export("drb_blend_lab_refusal")
+pub fn export_lab_refusal(mode: i32, mut refused: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    let .Some(asked) = doctored.blend.BlendMode.from_c(mode) else { return 0 }
+    let made = lab_refusal(asked)
+    refused = made.is_some()
+    doctored.refusal.handed(context, made ?? "")
+}

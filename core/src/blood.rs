@@ -78,6 +78,7 @@ use crate::precision_blend_native::Blended;
 use crate::precision_clipboard_codec::Head as ClipboardHead;
 use crate::precision_native::{Pending as TypedPending, Plan as TypedPlan, Record as TypedRecord};
 use crate::precision_native_plan::{Counts as TypedCounts, Node as TypedNode};
+use crate::psd::{Folder, Step};
 use crate::psd_comp_limits::Weight;
 use crate::psd_comp_records::StateRecord;
 use crate::psd_comps::Tally;
@@ -89,6 +90,8 @@ use crate::psd_export_preflight::{
 };
 use crate::psd_feature_markers::FeatureMarkers;
 use crate::psd_group_records::{ChannelSpan, RawRecord};
+use crate::psd_import_report::RecordFacts;
+use crate::psd_import_rules::Asked as ImportPlan;
 use crate::psd_layer_pixels::{Extent as RasterExtent, PeakInputs};
 use crate::psd_path_records::DecodedRecord;
 use crate::psd_raster_masks::{ChannelHead, Classified as ClassifiedMask, MaskBudget};
@@ -2624,7 +2627,7 @@ exports! {
     fn spot_unreadable_loss = drb_spot_unreadable_loss(slice reason: u8, val context: u64);
     fn spot_observation = drb_spot_observation(slice names: u8, slice ends: usize, val context: u64);
     fn record_note = drb_record_note(
-        slice bytes: u8, slice words: u64, val losses: u64, val observations: u64);
+        slice bytes: u8, slice words: u64, val record: u64, val losses: u64, val observations: u64);
     fn record_names = drb_record_names(slice names: u8, slice ends: usize, edit out: Shared);
     fn record_label = drb_record_label(
         slice name: u8, val group: bool, slice shared: Shared, val context: u64);
@@ -2707,6 +2710,52 @@ exports! {
         val effects: u64, val small: u64, val ranges: u64, val ink: bool, out out: u64);
     fn psd_gray_form = drb_psd_gray_form(slice key: u8, out flags: u8, edit ranges: u8, edit body: u8);
 
+    // The PSD imports: `blood/psd_import_{rules,tree,plans,planes,words,report}.blood`, `blood/blend_offered.blood` and `sanitize` of
+    // `blood/float_document.blood`. A `kind` is an `ImportKind`'s code, a `head`, a plan's `of` and the `dividers` slices of one; `losses` and
+    // `observations` take a line at a time, with its record's number (`ReportLines::hear`).
+    fn import_kind = drb_import_kind(slice head: ContainerHead, out out: u32);
+    fn import_fate = drb_import_fate(val facts: u32, val kind: u32, out out: u32);
+    fn import_blend = drb_import_blend(val number: i32, out out: i32);
+    fn import_typed_blend = drb_import_typed_blend(val mode: i32, val group: u32, out found: bool);
+    fn import_blend_if = drb_import_blend_if(slice ranges: BlendIfRange, val lab: bool, edit out: u32);
+    fn blend_offered = drb_blend_offered(val mode: i32, val document: u32, out out: bool);
+    fn blend_lab_refusal = drb_blend_lab_refusal(val mode: i32, out refused: bool, val context: u64);
+    fn import_tree = drb_import_tree(slice parents: u32, slice folders: Folder, edit out: Step, out count: usize);
+    fn import_composite_plan = drb_import_composite_plan(slice of: ImportPlan, val float: bool, edit out: u64);
+    fn import_layered_plan = drb_import_layered_plan(
+        slice of: ImportPlan, slice layers: RasterExtent, slice masks: MaskBudget, val storage: u32, edit out: u64,
+        val refusal: u64);
+    fn import_place32 = drb_import_place32(slice plane: u8, val kind: i16, val gray: bool, edit out: [f32; 4]);
+    fn import_composite32 = drb_import_composite32(slice planes: u8, slice head: ContainerHead, edit image: [f32; 4]);
+    fn import_lab_composite = drb_import_lab_composite(
+        slice planes: u8, slice head: ContainerHead, edit image: [u16; 4]);
+    fn import_lab_codes8 = drb_import_lab_codes8(slice pixels: [u8; 4], edit out: [u16; 4]);
+    fn import_lab_codes16 = drb_import_lab_codes16(edit samples: [u16; 4]);
+    fn import_widened = drb_import_widened(slice pixels: [u8; 4], edit out: [u16; 4]);
+    fn import_below_full8 = drb_import_below_full8(slice pixels: [u8; 4], out out: bool);
+    fn import_below_full16 = drb_import_below_full16(slice pixels: [u16; 4], out out: bool);
+    fn import_below_full32 = drb_import_below_full32(slice pixels: [f32; 4], out out: bool);
+    fn import_plane_below_full = drb_import_plane_below_full(slice plane: u8, val bytes: usize, out out: bool);
+    fn float_sanitize = drb_float_sanitize(
+        edit samples: f32, val channels: usize, out non_finite: u64, out clamped: u64);
+    fn import_words = drb_import_words(val kind: u32, val duotone: bool, val context: u64);
+    fn import_duotone_worded = drb_import_duotone_worded(slice text: u8, val context: u64);
+    fn import_duotone_inks = drb_import_duotone_inks(slice inks: u8, val context: u64);
+    fn import_refusal = drb_import_refusal(val which: u32, slice path: u8, slice detail: u8, val context: u64);
+    fn import_unsupported = drb_import_unsupported(slice path: u8, val color: u32, val depth: u32, val refusal: u64);
+    fn import_float_fill = drb_import_float_fill(slice label: u8, slice kind: u8, val context: u64);
+    fn import_unused_profile = drb_import_unused_profile(slice name: u8, val context: u64);
+    fn import_record_lines = drb_import_record_lines(
+        slice head: ContainerHead, slice layers: RecordFacts, slice groups: RecordFacts, slice bytes: u8, slice words: u64,
+        slice names: u8, val split: usize, val losses: u64, val observations: u64);
+    fn import_last_lines = drb_import_last_lines(
+        slice dividers: FeatureMarkers, slice folders: Folder, val losses: u64, val observations: u64);
+    fn import_file_lines = drb_import_file_lines(
+        slice head: ContainerHead, val flags: u32, val extra: u64, slice texts: u8, val split: usize, val losses: u64,
+        val observations: u64);
+    fn import_last_file_lines = drb_import_last_file_lines(
+        slice head: ContainerHead, val flags: u32, slice resources: u8, val losses: u64, val observations: u64);
+
     // The PSD styles: `blood/psd_{layer_effects,pattern_fill,patterns,fill_layer}.blood`, `blood/asl.blood` and `blood/asl_write.blood`. A `mode`
     // is the file's colour mode (`FxColours::mode`), a `table` and its `places` its patterns (`PatternTable::names`), and `bytes` and
     // `words` a `Told`.
@@ -2782,6 +2831,7 @@ exports! {
     fn container_support = drb_container_support(slice head: ContainerHead, val refusal: u64);
     fn container_cmyk_admission = drb_container_cmyk_admission(
         slice head: ContainerHead, val composite: bool, val refusal: u64);
+    fn container_lab_admission = drb_container_lab_admission(slice head: ContainerHead, val refusal: u64);
     fn container_color_name = drb_container_color_name(val color: u32, val context: u64);
     fn container_resolution = drb_container_resolution(
         slice body: u8, edit out: f32, val refusal: u64);
@@ -3687,6 +3737,11 @@ pub mod probe_psd_styles;
 #[doc(hidden)]
 #[path = "blood_probe_psd_export.rs"]
 pub mod probe_psd_export;
+
+/// A PSD's import, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_psd_import.rs"]
+pub mod probe_psd_import;
 
 /// The adjustment records, for their tests.
 #[doc(hidden)]

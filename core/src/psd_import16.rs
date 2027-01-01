@@ -13,31 +13,28 @@
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Metadata;
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, PrecisionImage};
-use crate::psd::{Node, PsdTree};
+use crate::psd::{steps, Node};
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
+use crate::psd_import_rules::{composite_plan, layered_plan, OpenRefusal, Storage};
 use crate::psd_layer_effects::StyleBody;
-use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
 use crate::psd_layer_records::{Psd, PsdLayer};
-use crate::psd_raster_masks::MaskBudget;
-use crate::psd_record_notes::{word, Note, Record, ReportLines};
 use crate::style::LayerStyle;
 use crate::style_cache::RenderCache;
 
 /// The typed equivalent of one PSD blend key, or `None` when the native typed
-/// model has no representation for it (`precision_layer_blend`'s frozen set).
-/// Pass Through exists only on a folder.
+/// model has no representation for it: it has every mode (`precision_layer_blend`'s frozen set), and
+/// Pass Through only on a folder (`psd_import_rules.typed_blend` of Blood).
 pub(crate) fn typed_blend(mode: BlendMode, group: bool) -> Option<BlendMode> {
-    match mode {
-        BlendMode::PassThrough => group.then_some(BlendMode::PassThrough),
-        mode if crate::precision_layer_blend::COLOR_MODES.contains(&mode) => Some(mode),
-        _ => None,
-    }
+    let mut found = false;
+    blood::import_typed_blend(mode.to_c(), u32::from(group), &mut found);
+    found.then_some(mode)
 }
 
 /// Why the 16-bit model cannot carry this style, or `None`. The typed
@@ -68,10 +65,32 @@ pub(crate) fn typed_style_refusal(style: &LayerStyle, plane: (u32, u32)) -> Opti
         .or_else(|| crate::precision_blend_if::validate(style.blend_if, false).err())
 }
 
+/// [`typed_style_refusal`] of a record's body.
+pub(crate) fn style_refusal(body: &StyleBody, plane: (u32, u32)) -> Option<String> {
+    match body {
+        StyleBody::Carried(carried) => typed_style_refusal(&carried.style, plane),
+        _ => None,
+    }
+}
+
+/// The plane a record's style is checked against: a carried adjustment and
+/// a fill are canvas-sized, a raster its rectangle.
+pub(crate) fn record_plane(
+    records: &GroupRecords<'_>,
+    index: usize,
+    canvas: (u32, u32),
+) -> (u32, u32) {
+    if records.carried(index).is_some() || records.fill(index).is_some() {
+        canvas
+    } else {
+        style_plane(Some(&records.layers[index]), canvas)
+    }
+}
+
 /// The plane `PrecisionDocumentLayer::style_plane` will report for one
 /// imported record: a raster's own rectangle, the canvas for an empty record
 /// and for a folder.
-pub(crate) fn style_plane(
+fn style_plane(
     raw: Option<&crate::psd_layer_pixels::LayerPixels<'_>>,
     canvas: (u32, u32),
 ) -> (u32, u32) {
@@ -82,7 +101,7 @@ pub(crate) fn style_plane(
 }
 
 /// One built typed layer with its carried style attached, or untouched when
-/// the 16-bit model refuses it — exactly the records `typed_losses` names.
+/// the 16-bit model refuses it — exactly the records the report names.
 pub(crate) fn with_carried_style(
     built: PrecisionDocumentLayer,
     body: &StyleBody,
@@ -99,143 +118,11 @@ pub(crate) fn with_carried_style(
     built.with_layer_style(Some(&style), canvas)
 }
 
-/// The lines a 16-bit layered import adds to the shared report: each kept
-/// record's layer style, carried or (when the typed model cannot hold it)
-/// discarded, and an unrepresentable blend key. Clipping is retained on
-/// rasters and folders at both depths.
-pub(crate) fn typed_losses(
-    psd: &Psd,
-    records: &GroupRecords<'_>,
-    container: &Container<'_>,
-    lines: &mut ReportLines,
-) {
-    let canvas = (container.width, container.height);
-    let mut style = |body: &StyleBody, record: Record, plane: (u32, u32)| {
-        let refusal = match body {
-            StyleBody::Carried(carried) => typed_style_refusal(&carried.style, plane),
-            _ => None,
-        };
-        match refusal {
-            Some(reason) => word(
-                record,
-                &[Note::StyleRefused {
-                    document: "a 16-bit document",
-                    reason: &reason,
-                }],
-                lines,
-            ),
-            None => word(record, &[Note::Style(body)], lines),
-        }
-    };
-    for index in 0..psd.layers().len() {
-        if records.omitted(index) {
-            continue;
-        }
-        // A carried adjustment is canvas-sized and carries a style, and so is
-        // a carried pattern fill.
-        let plane = if records.carried(index).is_some() || records.fill(index).is_some() {
-            canvas
-        } else {
-            style_plane(Some(&records.layers[index]), canvas)
-        };
-        style(&records.layer_styles[index], Record::Layer(index), plane);
-    }
-    // A group of either kind carries one (a Pass Through one composited
-    // isolated).
-    for (index, styles) in records
-        .group_styles
-        .iter()
-        .enumerate()
-        .take(records.groups.len())
-    {
-        style(styles, Record::Group(index as u32 + 1), canvas);
-    }
-    for (index, layer) in psd.layers().iter().enumerate() {
-        // An omitted adjustment/fill record is not imported at all, so it has
-        // no clipping or blend key left to lose.
-        if records.omitted(index) {
-            continue;
-        }
-        let blend = crate::psd::map_psd_blend(layer.blend_mode());
-        if typed_blend(blend, false).is_none() {
-            lines.loss(
-                Record::Layer(index),
-                format!(
-                    "has the blend key {blend:?}, which a 16-bit document cannot represent; it is imported as Normal."
-                ),
-            );
-        }
-    }
-    for (index, group) in records.groups.iter().enumerate() {
-        if typed_blend(group.blend, true).is_none() {
-            lines.loss(
-                Record::Group(index as u32 + 1),
-                format!(
-                    "has the blend key {:?}, which a 16-bit document cannot represent; it is imported as Normal.",
-                    group.blend
-                ),
-            );
-        }
-    }
-    lines.file_observation(
-        "This file opens as a 16-bit document, including through Import Layers.".into(),
-    );
-}
-
-/// What a typed layered import of these records retains and decodes, counted
-/// before a single plane is allocated: `(raster pixels, mask budget, largest
-/// plane, largest encoded channel)`. A pixel-less record retains nothing when
-/// omitted, and a canvas raster (`GroupRecords::canvas_raster`) is the
-/// canvas — the byte walk's arithmetic.
-/// Shared by the 16-bit RGB budget here and the CMYK plan
-/// (`psd_import_cmyk::layered_plan`).
-pub(crate) fn layered_counts(
-    container: &Container<'_>,
-    records: &GroupRecords<'_>,
-) -> Result<(u64, MaskBudget, u64, u64), String> {
-    let mut masks = MaskBudget::default();
-    let canvas_pixels = u64::from(container.width) * u64::from(container.height);
-    for mask in records
-        .masks
-        .iter()
-        .chain(records.groups.iter().map(|g| &g.mask))
-    {
-        masks.add(*mask, canvas_pixels)?;
-    }
-    let (mut pixels, mut largest, mut encoded) = (0u64, masks.largest, masks.encoded);
-    for (index, layer) in records.layers.iter().enumerate() {
-        // Exactly the byte walk's arithmetic: an omitted record retains
-        // nothing, a canvas raster (`GroupRecords::canvas_raster`: a retained
-        // pixel-less record, a carried fill) is the canvas.
-        if records.omitted(index) {
-            continue;
-        }
-        if records.canvas_raster(index) {
-            pixels = pixels.saturating_add(canvas_pixels);
-            largest = largest.max(canvas_pixels);
-            continue;
-        }
-        let (w, h) = layer.dimensions()?;
-        let count = u64::from(w) * u64::from(h);
-        pixels = pixels.saturating_add(count);
-        largest = largest.max(count);
-        encoded = encoded.max(
-            layer
-                .channels
-                .iter()
-                .map(|c| c.bytes.len() as u64)
-                .max()
-                .unwrap_or(0),
-        );
-    }
-    Ok((pixels, masks, largest, encoded))
-}
-
 /// The peak decode forecast and retained size of this file's layered import at
-/// 16 bits, evaluated before a single plane is allocated. The forecast is the
+/// 16 bits, evaluated before a single plane is allocated (`psd_import_plans.layered_plan`). The forecast is the
 /// SAME `peak_forecast` the byte importer and the export preflight share,
 /// plus a carried solid's render scratch in `profile`, the document's one
-/// handle (`GroupRecords::fill_scratch_bytes`). The gray open
+/// handle (`GroupRecords::fill_scratch_bytes`). The kept spot planes are retained too (`with_psd_spots`). The gray open
 /// (`psd_import_gray`, #1 phase 3a) charges the same plan with its twin.
 pub(crate) fn budget(
     container: &Container<'_>,
@@ -243,27 +130,16 @@ pub(crate) fn budget(
     source_bytes: usize,
     profile: &IccProfile,
 ) -> Result<(u64, u64), String> {
-    let (pixels, masks, largest, encoded) = layered_counts(container, records)?;
-    let canvas_pixels = u64::from(container.width) * u64::from(container.height);
-    // The kept spot planes are retained too (`with_psd_spots`), counted
-    // here as CMYK's `layered_plan` counts them.
-    let retained = pixels
-        .saturating_mul(8)
-        .saturating_add(masks.pixels.saturating_mul(2))
-        .saturating_add(container.spot_retained_bytes(2));
-    let scratch = peak_forecast(PeakInputs {
-        source_bytes: source_bytes as u64,
-        metadata_bytes: records.metadata_byte_count() as u64,
-        pixels: pixels.saturating_add(records.groups.len() as u64),
-        mask_pixels: masks.pixels,
-        largest,
-        encoded,
-        canvas_pixels,
-        sample_bytes: 2,
-        planes: 4,
-    })
-    .saturating_add(records.fill_scratch_bytes(Some(profile)));
-    Ok((retained, scratch))
+    let spot_bytes = container.spot_retained_bytes(2);
+    let fills = (records.fill_scratch_bytes(Some(profile)), false);
+    layered_plan(
+        container,
+        records,
+        source_bytes,
+        Storage::Rgba16,
+        spot_bytes,
+        fills,
+    )
 }
 
 /// How a record's planes become RGBA16 samples (`raster_layer`).
@@ -424,7 +300,7 @@ pub(crate) fn group_layer(
 }
 
 /// The ONE typed tree build both typed layered opens share (16-bit RGB here,
-/// CMYK in `psd_import_cmyk`): `PsdTree::emit` is postorder with a depth, so
+/// CMYK in `psd_import_cmyk`): `psd::steps` is postorder with a depth, so
 /// one accumulator per level rebuilds the nested stack — a folder takes
 /// whatever accumulated one level below it. Groups dissolved past the depth
 /// cap emit no folder row, and their contents stay at the cap as siblings.
@@ -441,61 +317,25 @@ pub(crate) fn emit_typed_tree(
         Vec<PrecisionDocumentLayer>,
     ) -> Result<PrecisionDocumentLayer, String>,
 ) -> Result<Vec<PrecisionDocumentLayer>, String> {
-    let tree = PsdTree::build(psd);
     let mut levels: Vec<Vec<PrecisionDocumentLayer>> = Vec::new();
-    let mut failure: Option<String> = None;
-    let group_locks = |id: u32| records.groups[id as usize - 1].features.locks();
-    tree.emit(None, 0, 0, &group_locks, &mut |node, depth, dissolved| {
-        if failure.is_some() {
-            return;
-        }
+    for (node, depth, dissolved) in steps(psd, records) {
         let depth = depth as usize;
         while levels.len() <= depth + 1 {
             levels.push(Vec::new());
         }
         let built = match node {
-            Node::Layer(index) => match leaf(index, dissolved) {
-                Ok(Some(layer)) => Ok(layer),
-                Ok(None) => return,
-                Err(reason) => Err(reason),
+            Node::Layer(index) => match leaf(index, dissolved)? {
+                Some(layer) => layer,
+                None => continue,
             },
             Node::Group(id) => {
                 let children = std::mem::take(&mut levels[depth + 1]);
-                group(id, children)
+                group(id, children)?
             }
         };
-        match built {
-            Ok(layer) => levels[depth].push(layer),
-            Err(reason) => failure = Some(reason),
-        }
-    });
-    if let Some(reason) = failure {
-        return Err(reason);
+        levels[depth].push(built);
     }
     Ok(levels.into_iter().next().unwrap_or_default())
-}
-
-/// The stored composite's plan, `(retained, scratch)`, admitted on its own
-/// budget before a single sample is decoded: one retained canvas of RGBA16
-/// plus the decode forecast for a canvas-sized 16-bit plane set. Shared by
-/// [`open16`] and the gray open (`psd_import_gray`, #1 phase 3a), whose
-/// document stores RGBA16 at both depths.
-pub(crate) fn composite_plan(width: u32, height: u32, source_bytes: usize) -> (u64, u64) {
-    let canvas_pixels = u64::from(width) * u64::from(height);
-    (
-        canvas_pixels.saturating_mul(8),
-        peak_forecast(PeakInputs {
-            source_bytes: source_bytes as u64,
-            metadata_bytes: 0,
-            pixels: canvas_pixels,
-            mask_pixels: 0,
-            largest: canvas_pixels,
-            encoded: 0,
-            canvas_pixels,
-            sample_bytes: 2,
-            planes: 4,
-        }),
-    )
 }
 
 /// 0 imports the supported layer subset; 1 opens only the saved composite. A
@@ -516,33 +356,28 @@ pub(crate) fn open16(
     let _run = control.map(DrJobControl::begin).transpose()?;
     let job = control.map_or(JobContext::NONE, JobContext::new);
     if !matches!(mode, 0 | 1) {
-        return Err("unknown PSD import mode; use 0 (layers) or 1 (stored composite)".into());
+        return Err(OpenRefusal::Mode.of(path, ""));
     }
-    let container = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+    let container = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     if let Some(reason) = container.support_refusal() {
-        return Err(format!("PSD {path}: {reason}"));
+        return Err(OpenRefusal::Reason.of(path, &reason));
     }
     if container.color == 1 {
         // A gray file opens as a Grayscale document (#1 phase 3a).
-        return Err(format!(
-            "PSD {path}: this is a Grayscale file; open it as a Grayscale document"
-        ));
+        return Err(OpenRefusal::Gray.of(path, ""));
     }
     if container.depth != 16 {
-        return Err(format!(
-            "PSD {path}: this is an {}-bit file; open it as an 8-bit document",
-            container.depth
-        ));
+        return Err(OpenRefusal::NotDeep.of(path, &container.depth.to_string()));
     }
     // ONE profile handle for the document and every plane it will hold:
     // `PrecisionDocument::from_parts` requires pointer equality.
     let profile = container
         .profile()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_else(IccProfile::srgb);
     let resolution = container
         .resolution()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_default();
     let (cw, ch) = (container.width, container.height);
     // The file's light becomes the document's own on both paths, as the byte
@@ -554,12 +389,12 @@ pub(crate) fn open16(
 
     let composite = |job: JobContext<'_>| -> Result<PrecisionDocument, String> {
         job.check()?;
-        let (retained, scratch) = composite_plan(cw, ch, bytes.len());
+        let (retained, scratch) = composite_plan(cw, ch, bytes.len(), false);
         let retained = retained.saturating_add(container.spot_retained_bytes(2));
         admit(retained, scratch, other, limit)?;
         let pixels = container
             .composite16()
-            .map_err(|e| format!("PSD {path}: {e}"))?;
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         let image = PrecisionImage::from_rgba16_decoded(cw, ch, pixels, profile.clone(), None)?;
         let mut document = PrecisionDocument::from_image(image, Metadata::default(), resolution)?;
         document.global_light = light;
@@ -577,7 +412,7 @@ pub(crate) fn open16(
     }
 
     let (psd, records) = crate::psd_import::parse(bytes, &container)
-        .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
+        .map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
     let (retained, scratch) = budget(&container, &records, bytes.len(), &profile)?;
     admit(retained, scratch, other, limit)?;
     if records.retains_nothing() {
@@ -659,11 +494,9 @@ pub(crate) fn open16(
             )
         },
     )
-    .map_err(|reason| {
-        format!("PSD {path}: {reason}; explicitly choose the stored composite if available")
-    })?;
+    .map_err(|reason| OpenRefusal::Composite.of(path, &reason))?;
     if roots.is_empty() {
-        return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+        return Err(OpenRefusal::NoPixels.of(path, ""));
     }
     let mut document = PrecisionDocument::from_parts(
         cw,

@@ -188,10 +188,13 @@ pub fn admit(
 ) -> Result<(), String> {
     let [source, metadata, canvas, sample_bytes, planes, scratch] = sizes;
     let (source, metadata) = (source as usize, metadata as usize);
+    let flag = |flags: &[bool], index: usize| flags.get(index).copied().unwrap_or(false);
+    let extent = |(index, layer): (usize, &LayerPixels<'_>)| {
+        crate::psd_layer_pixels::Extent::of(layer, flag(flags[0], index), flag(flags[1], index))
+    };
+    let extents: Vec<_> = layers.iter().enumerate().map(extent).collect();
     crate::psd_layer_pixels::admit(
-        layers,
-        flags[0],
-        flags[1],
+        &extents,
         groups,
         source,
         metadata,

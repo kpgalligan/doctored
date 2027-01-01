@@ -180,6 +180,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::icc_transform::PrecisionToneEncoder;
@@ -411,35 +412,8 @@ impl FloatPolicy {
 /// `channels` is the file's samples per pixel; the alpha sample is the
 /// second of two or the fourth of four, and 1/3 samples have none.
 pub fn sanitize(samples: &mut [f32], channels: usize) -> (u64, u64) {
-    let (mut non_finite, mut clamped) = (0_u64, 0_u64);
-    let alpha_slot = match channels {
-        2 => Some(1),
-        4 => Some(3),
-        _ => None,
-    };
-    for (index, value) in samples.iter_mut().enumerate() {
-        if value.is_nan() {
-            *value = 0.0;
-            non_finite += 1;
-        } else if value.is_infinite() {
-            *value = if *value > 0.0 {
-                FLOAT_RANGE_MAX
-            } else {
-                -FLOAT_RANGE_MAX
-            };
-            non_finite += 1;
-        }
-        let is_alpha = alpha_slot.is_some_and(|slot| index % channels == slot);
-        let bounded = if is_alpha {
-            (*value).clamp(0.0, 1.0)
-        } else {
-            (*value).clamp(-FLOAT_RANGE_MAX, FLOAT_RANGE_MAX)
-        };
-        if bounded != *value {
-            *value = bounded;
-            clamped += 1;
-        }
-    }
+    let (mut non_finite, mut clamped) = (0, 0);
+    blood::float_sanitize(samples, channels, &mut non_finite, &mut clamped);
     (non_finite, clamped)
 }
 
@@ -457,27 +431,9 @@ pub fn sanitize(samples: &mut [f32], channels: usize) -> (u64, u64) {
 /// inverts about white or divides by `1 − v` stay refused
 /// ([`BLEND_NO_MEANING`]).
 pub fn admitted_blend(mode: BlendMode) -> bool {
-    matches!(
-        mode,
-        BlendMode::Normal
-            | BlendMode::Multiply
-            | BlendMode::Darken
-            | BlendMode::Lighten
-            | BlendMode::Difference
-            | BlendMode::Dissolve
-            | BlendMode::DarkerColor
-            | BlendMode::Addition
-            | BlendMode::LighterColor
-            | BlendMode::Subtract
-            | BlendMode::Hue
-            | BlendMode::Saturation
-            | BlendMode::Color
-            | BlendMode::Luminosity
-            | BlendMode::LinearBurn
-            | BlendMode::LinearLight
-            | BlendMode::PinLight
-            | BlendMode::Divide
-    )
+    let mut offered = false;
+    blood::blend_offered(mode.to_c(), 1, &mut offered);
+    offered
 }
 
 /// Why the nine refused blend modes refuse (decision B) — on a layer,

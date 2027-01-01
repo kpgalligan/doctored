@@ -92,6 +92,7 @@ Detail belongs in the source file's own header comment.
 - `tiff_spot.rs` — TIFF spot channels, flat and layered: records from tag 34377, `with_(layered_)tiff_spots`, planes, plan terms, keep refusal.
 - `tiff_layers.rs` — Photoshop's layer block in a TIFF (tags 34377/34675/37724): `ByteOrder`, the locator over Blood's scan (8/16 bits, 32-bit float RGB); re-exports the writer.
 - `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF: Save's question for a TIFF opened flat; the walk is Blood's.
+- `psd_import_rules.rs` / `psd_import_report.rs` — what every PSD open asks alike (its kind, a record's fate, plans, refusals) and its report's lines: `blood/psd_import_*.blood`'s.
 - `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD record walk, raster storage, the ONE `lspf` codec, masks: `blood/`'s; here the blocks' decoding.
@@ -99,11 +100,11 @@ Detail belongs in the source file's own header comment.
 - `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s.
 - `psd_adjustment.rs` — the ONE adjustment-record codec, `blood/psd_adjustment*.blood`'s: kinds' names, metas, and a colour through a profile here. `json_value.rs`: how an op's params cross.
 - `psd_descriptor.rs` — the ONE descriptor codec is `blood/`'s, its tree too: here its grammar, and `Told` and `Hear`, the flat form of what crosses.
-- `psd_import_cmyk.rs` — layered CMYK PSD/PSB/TIFF import as a CMYK document (`PtFl`/`SoCo`/`GdFl` as fill layers), its plan and the CMYK report lines.
-- `psd_import_float.rs` — 32-bit RGB PSD/PSB (`Lr32`) open as a float document: f32 decode, un-matted composite, profile rule, linear twin → built-in, float losses, plan.
-- `psd_import_gray.rs` — 8/16-bit Grayscale PSD/PSB/layered TIFF open as a Gray document: policy (32-bit twin relabel), `Grsc` styles, Blend If copy rule, report lines.
+- `psd_import_cmyk.rs` — layered CMYK PSD/PSB/TIFF import as a CMYK document (`PtFl`/`SoCo`/`GdFl` as fill layers) and the CMYK terms of its plan.
+- `psd_import_float.rs` — 32-bit RGB PSD/PSB (`Lr32`) open as a float document: profile rule, linear twin → built-in, float rules, plan; planes and composite `blood/`'s.
+- `psd_import_gray.rs` — 8/16-bit Grayscale PSD/PSB/layered TIFF open as a Gray document: policy (32-bit twin relabel), `Grsc` styles, which styles and adjustments it holds.
 - `psd_import_gray32.rs` — 32-bit Grayscale PSD/PSB open as a 32-bit Gray document: f32 gray decode, the gray rules in float form, composite, float plans.
-- `psd_import_lab.rs` — 8/16-bit Lab PSD/PSB/layered TIFF open as a Lab document: admission, white-unmatted composite, `LbCl`, Blend If copy rule, report lines.
+- `psd_import_lab.rs` — 8/16-bit Lab PSD/PSB/layered TIFF open as a Lab document: admission, composite and codes (`blood/`), `LbCl`, which styles and adjustments it holds.
 - `psd_layer_effects.rs` / `psd_layer_effects_fx.rs` — the ONE codec for PSD layer effects and blending options, `blood/`'s: here the style JSON of a record, its colours, a style told.
 - `psd_patterns.rs` / `psd_pattern_fill.rs` — Pattern Overlay in PSD, over `blood/`: the `Patt`/`Pat2` table's tiles (CMYK too), `PtFl`'s; `patternFill`; every `fxrp`.
 - `psd_fill_layer.rs` — Pattern, Solid Color, Gradient fill layers `PtFl`/`SoCo`/`GdFl` in PSD both ways, RGB and CMYK: every form read and re-rendered; written in Photoshop's form.

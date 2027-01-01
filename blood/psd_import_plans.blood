@@ -1,0 +1,165 @@
+// What each open of a PSD is admitted at, before a single plane is allocated: ported from `core/src/psd_import16.rs`,
+// `core/src/psd_import_float.rs` and `core/src/psd_import_cmyk.rs`, whose docs have what each term covers and how it was measured. The
+// admission is the host's, and so is what a fill's render prepares in a profile.
+namespace doctored.psd_import_plans
+
+/// The canvas term of a CMYK layered open's plan: the host's display
+/// preparation of the opened document (its view render and display bytes,
+/// `cmyk_io::OPEN_BYTES_PER_PIXEL`'s ≈ 27 B/px) beside the stack scratch the
+/// first render builds. Declared before measuring;
+/// `scripts/cmyk-admission/measure.py`'s `open-psd-layers-16` holds the plan
+/// to ⌈1.25 × its measured peak⌉, and a miss raises this term.
+const LAYERED_OPEN_BYTES_PER_PIXEL: u64 = 27
+
+/// A CMYK document's CMYKA16 pixel (`cmyk_image::CMYK_BYTES_PER_PIXEL`).
+const CMYK_BYTES_PER_PIXEL: u64 = 10
+
+/// A file and what its open adds.
+@repr(C) @derive(Copy)
+pub struct Asked {
+    width: u32
+    height: u32
+    source_bytes: u64
+    /// The exact framed record metadata, and the folders.
+    metadata_bytes: u64
+    groups: u64
+    /// A CMYK file's bytes a sample; the other opens decode at their document's width.
+    sample_bytes: u64
+    /// The kept spot planes, which are retained too.
+    spot_bytes: u64
+    /// What a carried fill's render adds: an RGB one's encoders (`GroupRecords::fill_scratch_bytes`), or the largest pattern fill's ink
+    /// level in a CMYK file (a solid has none), since the fills render one at a time.
+    fill_bytes: u64
+    /// Whether a record of a CMYK file carries a fill.
+    fills: u32
+    unused: u32
+}
+
+fn Asked.pixels(of: Asked) -> u64 { of.width.to_u64() * of.height.to_u64() }
+
+/// What an open retains, and what it holds beside that.
+@derive(Copy)
+struct Plan {
+    retained: u64
+    scratch: u64
+}
+
+/// The forecast's inputs for a canvas plane set at `sample_bytes` a sample and four planes.
+fn canvas_inputs(of: Asked, sample_bytes: u64) -> doctored.psd_layer_pixels.PeakInputs {
+    let canvas_pixels = of.pixels()
+    doctored.psd_layer_pixels.PeakInputs {
+        source_bytes: of.source_bytes, metadata_bytes: 0, pixels: canvas_pixels, mask_pixels: 0, largest: canvas_pixels, encoded: 0,
+        canvas_pixels, sample_bytes, planes: 4,
+    }
+}
+
+/// The stored composite's plan, admitted on its own
+/// budget before a single sample is decoded: one retained canvas of RGBA16
+/// plus the decode forecast for a canvas-sized 16-bit plane set. Shared by
+/// the 16-bit RGB, the gray and the Lab open, whose
+/// documents store RGBA16 at both depths.
+///
+/// At 32 bits (`float`) it is one canvas of 16 B a pixel and the shared decode forecast for
+/// a canvas plane set at 4 bytes a sample and four planes (`psd_import_float`'s module doc has the
+/// measurement). A Gray file decodes at most two of those four planes.
+fn composite_plan(of: Asked, float: bool) -> Plan {
+    Plan {
+        retained: of.pixels().saturating_mul(if float { 16 } else { 8 }),
+        scratch: doctored.psd_layer_pixels.peak_forecast(canvas_inputs(of, if float { 4 } else { 2 })),
+    }
+}
+
+/// How a layered open stores its document.
+@derive(Copy, Eq)
+enum Storage {
+    /// RGBA16 at both depths: 16-bit RGB, Grayscale and Lab.
+    Rgba16
+    Rgba32
+    Cmyka16
+}
+
+/// The peak decode forecast and retained size of a file's layered import,
+/// evaluated before a single plane is allocated. The forecast is the
+/// SAME `peak_forecast` the byte importer and the export preflight share,
+/// plus what a carried fill's render adds.
+///
+/// Retained: `Rgba16` 8 B a raster pixel, `Rgba32` 16 (a 32-bit file's spot channels are not kept), `Cmyka16` 10; 2 B a mask pixel; and the
+/// kept spot planes. `Cmyka16`'s scratch is the forecast at five planes and
+/// `LAYERED_OPEN_BYTES_PER_PIXEL` a canvas pixel,
+/// plus, when a record carries a fill, one fill's render at a time: its
+/// assembled canvas samples (10 B a pixel) and the largest pattern fill's
+/// ink level (`pattern_tile::ink_scratch_bytes`).
+fn layered_plan(
+    of: Asked,
+    layers: [doctored.psd_layer_pixels.Extent],
+    masks: doctored.psd_raster_masks.MaskBudget,
+    storage: Storage,
+) -> Plan fails { doctored.refusal.Refused } {
+    let inputs = canvas_inputs(of, match storage {
+        .Rgba16 => 2,
+        .Rgba32 => 4,
+        .Cmyka16 => of.sample_bytes,
+    })
+    inputs.metadata_bytes = of.metadata_bytes
+    inputs.pixels = 0
+    inputs.mask_pixels = masks.pixels
+    inputs.largest = masks.largest
+    inputs.encoded = masks.encoded
+    doctored.psd_layer_pixels.count(layers, mut inputs)?
+    if storage == .Cmyka16 {
+        let _ = doctored.precision_image.pixel_count(of.width, of.height)?
+        inputs.planes = 5
+    }
+    let retained = inputs.pixels
+        .saturating_mul(match storage {
+            .Rgba16 => 8,
+            .Rgba32 => 16,
+            .Cmyka16 => CMYK_BYTES_PER_PIXEL,
+        })
+        .saturating_add(masks.pixels.saturating_mul(2))
+        .saturating_add(of.spot_bytes)
+    inputs.pixels = inputs.pixels.saturating_add(of.groups)
+    let scratch = doctored.psd_layer_pixels.peak_forecast(inputs)
+    if storage != .Cmyka16 { return Plan { retained, scratch: scratch.saturating_add(of.fill_bytes) } }
+    let fills = if of.fills == 0 { 0 } else { of.pixels().saturating_mul(CMYK_BYTES_PER_PIXEL).saturating_add(of.fill_bytes) }
+    Plan {
+        retained,
+        scratch: scratch.saturating_add(of.pixels().saturating_mul(LAYERED_OPEN_BYTES_PER_PIXEL)).saturating_add(fills),
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. `of` is one, and `out` two: what is retained, and the scratch. 3 is a refusal; a trap answers 0.
+
+@export("drb_import_composite_plan")
+pub fn export_composite_plan(of: [Asked], float: bool, mut out: [u64]) -> i32 {
+    let made = composite_plan(of[0], float)
+    out[0] = made.retained
+    out[1] = made.scratch
+    1
+}
+
+/// `masks` is one, and `storage` 0 for RGBA16, 1 for RGBA32 and 2 for CMYKA16.
+@export("drb_import_layered_plan")
+pub fn export_layered_plan(
+    of: [Asked],
+    layers: [doctored.psd_layer_pixels.Extent],
+    masks: [doctored.psd_raster_masks.MaskBudget],
+    storage: u32,
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let stored: Storage = match storage {
+        0 => .Rgba16,
+        1 => .Rgba32,
+        _ => .Cmyka16,
+    }
+    try {
+        let made = layered_plan(of[0], layers, masks[0], stored)?
+        out[0] = made.retained
+        out[1] = made.scratch
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

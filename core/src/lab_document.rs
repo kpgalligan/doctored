@@ -33,8 +33,8 @@
 //! - **Colours as codes.** Every ink, fill, stroke and pad colour is authored
 //!   sRGB and stored by Mode ▸ Lab Color's rule
 //!   (`precision_paint::prepare_colors`, `lab_artwork`).
-//! - **Blend modes.** [`LAB_BLEND_MODES`] is every mode a Lab document
-//!   offers, each with a Lab arm; [`LAB_NOT_OFFERED`] refuses for good.
+//! - **Blend modes.** `LAB_BLEND_MODES` is every mode a Lab document
+//!   offers, each with a Lab arm; `LAB_NOT_OFFERED` refuses for good.
 //! - **Selections.** `alpha`, `color` (the planes), every Color Range range,
 //!   `quick`, `refine_edge`, the Magic Wand and Select ▸ Similar and Grow
 //!   (`lab_select`) are admitted at both depths; `luminance` answers
@@ -58,6 +58,8 @@ use std::sync::{Arc, OnceLock};
 use serde_json::{Map, Value};
 
 use crate::blend::BlendMode;
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::icc::IccProfile;
 use crate::lab_blend::LabGrid;
 use crate::metadata::{Metadata, Resolution};
@@ -159,6 +161,12 @@ const ADMITTED_EDITS: &[&str] = &[
     "import_channel",
 ];
 
+/// `mode`'s refusal on a Lab document, or `None` for Pass Through (a
+/// group's rule decides) and a mode of `LAB_BLEND_MODES`. A mode of
+/// `LAB_NOT_OFFERED` refuses for good. Every other mode is in
+/// the list; a mode in neither (none today) would refuse because Doctored
+/// does not yet composite it in Lab.
+///
 /// The blend modes a Lab document offers, Normal first, in the layer menu's
 /// order: every mode offered at both 8 and 16 bits, measured against
 /// Photoshop 26.10.0 by phase 2's take (`scripts/photoshop-probe/lab_mode_take.py`,
@@ -169,60 +177,10 @@ const ADMITTED_EDITS: &[&str] = &[
 /// Through is a group's, as in RGB. A Lab document composites them through
 /// the one compositor's Lab arms (`lab_blend`, beside `blend.rs`) on the
 /// L\*a\*b\* codes, each arm measured against Photoshop (`lab_blend`).
-pub(crate) const LAB_BLEND_MODES: &[BlendMode] = &[
-    BlendMode::Normal,
-    BlendMode::Dissolve,
-    BlendMode::Multiply,
-    BlendMode::LinearBurn,
-    BlendMode::DarkerColor,
-    BlendMode::Screen,
-    BlendMode::Addition,
-    BlendMode::LighterColor,
-    BlendMode::Overlay,
-    BlendMode::SoftLight,
-    BlendMode::HardLight,
-    BlendMode::VividLight,
-    BlendMode::LinearLight,
-    BlendMode::PinLight,
-    BlendMode::HardMix,
-    BlendMode::Hue,
-    BlendMode::Saturation,
-    BlendMode::Color,
-    BlendMode::Luminosity,
-];
-
-/// The blend modes a Lab document does not offer at 8 or 16 bits, in menu
-/// order, measured against Photoshop 26.10.0 by phase 2's take: they refuse
-/// for good ([`blend_refusal`]'s for-good sentence).
-pub(crate) const LAB_NOT_OFFERED: &[BlendMode] = &[
-    BlendMode::Darken,
-    BlendMode::ColorBurn,
-    BlendMode::Lighten,
-    BlendMode::ColorDodge,
-    BlendMode::Difference,
-    BlendMode::Exclusion,
-    BlendMode::Subtract,
-    BlendMode::Divide,
-];
-
-/// `mode`'s refusal on a Lab document, or `None` for Pass Through (a
-/// group's rule decides) and a mode of [`LAB_BLEND_MODES`]. A mode of
-/// [`LAB_NOT_OFFERED`] refuses for good. Every other mode is in
-/// the list; a mode in neither (none today) would refuse because Doctored
-/// does not yet composite it in Lab.
 pub(crate) fn blend_refusal(mode: BlendMode) -> Option<String> {
-    if mode == BlendMode::PassThrough || LAB_BLEND_MODES.contains(&mode) {
-        return None;
-    }
-    let name = crate::cmyk_document::mode_name(mode);
-    Some(if LAB_NOT_OFFERED.contains(&mode) {
-        format!("The {name} blend mode is unavailable in a Lab Color document.")
-    } else {
-        format!(
-            "The {name} blend mode is unavailable in a Lab Color document; Doctored does not \
-             yet composite it in Lab."
-        )
-    })
+    let mut refused = false;
+    let why = Lists::text(|context| blood::blend_lab_refusal(mode.to_c(), &mut refused, context));
+    refused.then_some(why)
 }
 
 /// `value[key]` as a blend mode's refusal; an absent or unknown mode is left
@@ -267,14 +225,14 @@ fn scalar_target_refusal(op: &str) -> String {
 /// layer's blend mode, a Brush stroke, Fill or a selection's Stroke…
 /// (`paint_blend`), a Paint Bucket (`bucket_fill`), a Gradient or a layer
 /// edge's Stroke… (`stroke_layer_edge`, 2f's second part) in
-/// [`LAB_BLEND_MODES`], the mode-less
+/// `LAB_BLEND_MODES`, the mode-less
 /// `paint` and `erase_native` (phase 2a; every ink becomes Lab codes in
 /// `precision_paint::prepare_colors`) and the legacy `erase`, `clone` and
 /// `heal` (phase 6a-ii), the selected pixels of any target (phase 6a-ii
 /// adds the planes), the retouch tools and Content-Aware
 /// Fill (phase 2e: Dodge and Burn, the Blur, Sharpen, Smudge and Sponge
 /// brushes, Healing, Spot Healing, Content-Aware Fill, and a Clone Stamp in
-/// [`LAB_BLEND_MODES`]; Red Eye since 2f's third part), each of them on a colour
+/// `LAB_BLEND_MODES`; Red Eye since 2f's third part), each of them on a colour
 /// or alpha plane too (phase 2e), the `alpha`, `color`, `color_range`
 /// (phases 4b-i to 6b-i), `quick` and `refine_edge` (phase 6b-ii) source
 /// selections, `magic_wand` and `similar` (`lab_select`, at both depths), a

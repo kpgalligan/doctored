@@ -1,0 +1,220 @@
+// A PSD's 32-bit and Lab planes as a document's pixels, and the reading of a saved composite's alpha, ported from
+// `core/src/psd_import.rs`, `core/src/psd_import_gray.rs` and `core/src/psd_import_{float,gray32,lab,cmyk}.rs`. The planes of the other modes
+// are `psd_layer_pixels`' and `psd_container`'s. A plane is the host's, which inflates it and frees it as soon as it is placed.
+namespace doctored.psd_import_planes
+
+/// Big-endian f32 `i` of a plane.
+fn float_at(plane: [u8], i: u64) -> f32 {
+    std.f32.from_bits(doctored.tiff_directory.u32_of(true, plane[4 * i..4 * i + 4]))
+}
+
+// ------------------------------------------------------------- a record's --
+
+/// One channel of a 32-bit RGB raster record into straight RGBA32 samples: a colour or alpha plane
+/// as big-endian f32, hidden RGB kept.
+fn place32(plane: [u8], kind: i16, mut out: [[f32; 4]]) {
+    let at = doctored.psd_layer_pixels.component(kind, 3)
+    for i in 0..std.num.min(out.len(), plane.len() / 4) { out[i][at] = float_at(plane, i) }
+}
+
+/// One channel of a 32-bit gray raster record into RGBA32 with R = G = B:
+/// channel 0 is the gray plane, `-1` the transparency.
+fn place_gray32(plane: [u8], kind: i16, mut out: [[f32; 4]]) {
+    for i in 0..std.num.min(out.len(), plane.len() / 4) {
+        let value = float_at(plane, i)
+        if kind == 0 {
+            out[i] = [value, value, value, out[i][3]]
+        } else {
+            out[i][3] = value
+        }
+    }
+}
+
+/// A Lab raster's 8-bit samples as the document's codes: the L, a, b
+/// planes through `storage_code`'s PSD arm, the transparency an 8-bit code ×257.
+fn lab_codes8(pixels: [[u8; 4]], mut out: [[u16; 4]]) {
+    for i in 0..out.len() {
+        let pixel = pixels[i]
+        for c in 0..doctored.psd_container.LAB_PLANES { out[i][c] = lab_code(8, c, pixel[c].to_u16()) }
+        out[i][3] = pixel[3].to_u16() * 257
+    }
+}
+
+/// The same of 16-bit samples, in place, the transparency as it is.
+fn lab_codes16(mut samples: [[u16; 4]]) {
+    for i in 0..samples.len() {
+        for c in 0..doctored.psd_container.LAB_PLANES { samples[i][c] = lab_code(16, c, samples[i][c]) }
+    }
+}
+
+fn lab_code(bits: u16, channel: u64, sample: u16) -> u16 {
+    doctored.lab_encode.storage_code(doctored.lab_encode.LabFileEncoding.Psd, bits, channel, sample)
+}
+
+// ------------------------------------------------------ a saved composite's --
+
+/// The stored composite of a 32-bit RGB file as straight RGBA32: its colour
+/// planes and verified merged alpha, the white
+/// matte removed as `(m − (1 − a)) / a`, a zero alpha's colour the canonical
+/// 0, no merged alpha opaque. Not sanitised here: the open does that once. A
+/// 32-bit Grayscale file (colour mode 1, #1 phase 3c) has one colour plane,
+/// which fills R = G = B, and its merged alpha at plane 1.
+fn composite32(planes: [u8], h: doctored.psd_container.Head, mut image: [[f32; 4]]) {
+    let pixels = image.len()
+    for index in 0..pixels {
+        let pixel: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 1.0f32]
+        for component in 0..h.base() { pixel[component] = float_at(planes, component * pixels + index) }
+        // A gray file's plane 0 is every colour component.
+        if h.base() == 1 { pixel = [pixel[0], pixel[0], pixel[0], pixel[3]] }
+        if h.alpha() {
+            pixel[3] = float_at(planes, h.base() * pixels + index)
+            unmatte32(mut pixel)
+        }
+        image[index] = pixel
+    }
+}
+
+/// A pixel blended against white under its own alpha, without the white.
+fn unmatte32(mut pixel: [f32; 4]) {
+    let a = pixel[3]
+    if a == 1.0f32 { return }
+    if a <= 0.0f32 || std.f32.is_nan(a) {
+        pixel = [0.0f32, 0.0f32, 0.0f32, a]
+        return
+    }
+    let wide = a.to_f64()
+    for c in 0..3 { pixel[c] = ((pixel[c].to_f64() - (1.0 - wide)) / wide).to_f32() }
+}
+
+/// A Lab file's saved composite as the document's straight codes: the three
+/// planes through `storage_code`'s PSD arm and the verified merged alpha
+/// (an 8-bit code ×257). Merged transparency was stored against Lab white,
+/// linearly in the codes, so it is unmatted against `LAB_WHITE` (widened
+/// arithmetic, nearest rounding, saturation); alpha 0 is canonical white-less
+/// `[0, 32896, 32896, 0]`.
+fn lab_composite(planes: [u8], h: doctored.psd_container.Head, mut image: [[u16; 4]]) {
+    let pixels = image.len()
+    let bytes = h.depth.to_u64() / 8
+    let alpha = h.merged_alpha != 0 && h.channels.to_u64() > doctored.psd_container.LAB_PLANES
+    for index in 0..pixels {
+        let pixel: [u16; 4] = [0, 0, 0, 65535]
+        for c in 0..doctored.psd_container.LAB_PLANES {
+            let at = c * pixels + index
+            let stored = if bytes == 2 { doctored.psd_layer_pixels.sample(planes, at, 2) } else { planes[at].to_u16() }
+            pixel[c] = lab_code(h.depth.to_u16(), c, stored)
+        }
+        if alpha {
+            pixel[3] = doctored.psd_layer_pixels.sample(planes, doctored.psd_container.LAB_PLANES * pixels + index, bytes)
+            unmatte_lab(mut pixel)
+        }
+        image[index] = pixel
+    }
+}
+
+fn unmatte_lab(mut pixel: [u16; 4]) {
+    let white = doctored.lab_encode.LAB_WHITE
+    let a = pixel[3].to_i64()
+    if a == 65535 { return }
+    if a == 0 {
+        pixel = [0, white[1], white[2], 0]
+        return
+    }
+    for c in 0..3 {
+        let numerator = std.num.max(pixel[c].to_i64() * 65535 - white[c].to_i64() * (65535 - a), 0)
+        pixel[c] = std.num.min((numerator + a / 2) / a, 65535).to_u16()
+    }
+}
+
+/// An 8-bit gray composite as the RGBA16 a Gray document stores: each code ×257.
+fn widened(pixels: [[u8; 4]], mut out: [[u16; 4]]) {
+    for i in 0..out.len() {
+        for c in 0..4 { out[i][c] = pixels[i][c].to_u16() * 257 }
+    }
+}
+
+// --------------------------------------------------------- merged alpha --
+// Whether any alpha is below full: a saved composite's merged alpha holds a translucent sample.
+
+fn is_below_full8(pixels: [[u8; 4]]) -> bool { std.slice.any(pixels, { p => p[3] < 255 }) }
+
+fn is_below_full16(pixels: [[u16; 4]]) -> bool { std.slice.any(pixels, { p => p[3] < 65535 }) }
+
+/// An incomparable (NaN) float counts as below.
+fn is_below_full32(pixels: [[f32; 4]]) -> bool { std.slice.any(pixels, { p => !(p[3] >= 1.0f32) }) }
+
+/// The same of a CMYK file's alpha plane, `bytes` a sample. The plane is stored as the alpha
+/// itself, opaque = the depth's maximum (not inverted as the inks are;
+/// `psd_export_cmyk`'s `cmyk_composite_planes` writes it so).
+fn is_plane_below_full(plane: [u8], bytes: u64) -> bool {
+    if bytes != 2 { return std.slice.any(plane, { a => a < 255 }) }
+    for i in 0..plane.len() / 2 {
+        if doctored.psd_layer_pixels.sample(plane, i, 2) < 65535 { return true }
+    }
+    false
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. A trap answers 0.
+
+@export("drb_import_place32")
+pub fn export_place32(plane: [u8], kind: i16, gray: bool, mut out: [[f32; 4]]) -> i32 {
+    if gray { place_gray32(plane, kind, mut out) } else { place32(plane, kind, mut out) }
+    1
+}
+
+/// `head` is one, and `image` the canvas.
+@export("drb_import_composite32")
+pub fn export_composite32(planes: [u8], head: [doctored.psd_container.Head], mut image: [[f32; 4]]) -> i32 {
+    composite32(planes, head[0], mut image)
+    1
+}
+
+@export("drb_import_lab_composite")
+pub fn export_lab_composite(planes: [u8], head: [doctored.psd_container.Head], mut image: [[u16; 4]]) -> i32 {
+    lab_composite(planes, head[0], mut image)
+    1
+}
+
+/// `out` is as long as `pixels`.
+@export("drb_import_lab_codes8")
+pub fn export_lab_codes8(pixels: [[u8; 4]], mut out: [[u16; 4]]) -> i32 {
+    lab_codes8(pixels, mut out)
+    1
+}
+
+@export("drb_import_lab_codes16")
+pub fn export_lab_codes16(mut samples: [[u16; 4]]) -> i32 {
+    lab_codes16(mut samples)
+    1
+}
+
+/// `out` is as long as `pixels`.
+@export("drb_import_widened")
+pub fn export_widened(pixels: [[u8; 4]], mut out: [[u16; 4]]) -> i32 {
+    widened(pixels, mut out)
+    1
+}
+
+@export("drb_import_below_full8")
+pub fn export_below_full8(pixels: [[u8; 4]], mut out: bool) -> i32 {
+    out = is_below_full8(pixels)
+    1
+}
+
+@export("drb_import_below_full16")
+pub fn export_below_full16(pixels: [[u16; 4]], mut out: bool) -> i32 {
+    out = is_below_full16(pixels)
+    1
+}
+
+@export("drb_import_below_full32")
+pub fn export_below_full32(pixels: [[f32; 4]], mut out: bool) -> i32 {
+    out = is_below_full32(pixels)
+    1
+}
+
+@export("drb_import_plane_below_full")
+pub fn export_plane_below_full(plane: [u8], bytes: u64, mut out: bool) -> i32 {
+    out = is_plane_below_full(plane, bytes)
+    1
+}

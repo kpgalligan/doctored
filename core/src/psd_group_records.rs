@@ -28,8 +28,9 @@ use crate::psd_adjustment::{self, AdjustmentBody, Carried};
 use crate::psd_comps::CompStates;
 use crate::psd_descriptor::Hear;
 use crate::psd_feature_markers::FeatureMarkers;
+use crate::psd_import_rules::{self as rules, Fate, ImportKind};
 use crate::psd_layer_effects::{self, RecordStyle, StyleBody};
-use crate::psd_layer_pixels::{Channel, LayerPixels};
+use crate::psd_layer_pixels::{Channel, Extent, LayerPixels};
 use crate::psd_layer_records::Psd;
 use crate::psd_raster_masks::{Classified, MaskBudget, MaskRecord};
 
@@ -565,30 +566,52 @@ impl<'a> GroupRecords<'a> {
         self.fills.get(index)?.as_ref()
     }
 
-    /// THE one predicate for "this retained record imports as a canvas-sized
-    /// raster at the origin", which admission charges as the canvas, never
-    /// as its rectangle: a pixel-less record that is not omitted (an empty
-    /// transparent raster, or a carried adjustment), and a carried fill layer
-    /// whatever its rectangle (`psd_fill_layer`; Photoshop's own form has
-    /// the mask's): a Pattern Fill, a Solid Color Fill or a Gradient
-    /// Fill (`GdFl`); a fill kind carried later is charged here too.
-    pub fn canvas_raster(&self, index: usize) -> bool {
-        !self.omitted(index)
-            && (self.layers.get(index).is_some_and(LayerPixels::is_empty)
-                || self.fill(index).is_some())
-    }
-
     /// THE one predicate for "this record is dropped by Import Layers": a
     /// pixel-less record carrying an adjustment or fill key whose body is not
     /// carried. Photoshop's adjustment and fill layers are exactly that.
     pub fn omitted(&self, index: usize) -> bool {
-        self.layers.get(index).is_some_and(LayerPixels::is_empty)
-            && self
-                .layer_features
-                .get(index)
-                .is_some_and(|features| features.adjustment_key().is_some())
-            && self.carried(index).is_none()
-            && self.fill(index).is_none()
+        self.fate(index).omitted()
+    }
+
+    /// What the walk found record `index` to be, for the import's rules.
+    pub(crate) fn facts(&self, index: usize) -> u32 {
+        let empty = self.layers.get(index).is_some_and(LayerPixels::is_empty);
+        let keyed = |features: &FeatureMarkers| features.adjustment_key().is_some();
+        let set = |on: bool, fact: u32| if on { fact } else { 0 };
+        set(empty, rules::EMPTY)
+            | set(
+                self.layer_features.get(index).is_some_and(keyed),
+                rules::KEY,
+            )
+            | set(self.carried(index).is_some(), rules::CARRIED)
+            | set(self.fill(index).is_some(), rules::FILL)
+    }
+
+    /// What every open makes of it, whatever its document.
+    fn fate(&self, index: usize) -> Fate {
+        Fate::of(self.facts(index), ImportKind::Byte)
+    }
+
+    /// Each record as the decode's charges count it.
+    pub(crate) fn extents(&self) -> Vec<Extent> {
+        let extent = |(index, layer): (usize, &LayerPixels<'_>)| {
+            let fate = self.fate(index);
+            Extent::of(layer, fate.omitted(), fate.canvas_raster())
+        };
+        self.layers.iter().enumerate().map(extent).collect()
+    }
+
+    /// The masks an import retains, refused past the native limit.
+    pub(crate) fn mask_budget(
+        &self,
+        container: &crate::psd_container::Container<'_>,
+    ) -> Result<MaskBudget, String> {
+        let mut masks = MaskBudget::default();
+        let canvas_pixels = u64::from(container.width) * u64::from(container.height);
+        for mask in self.masks.iter().chain(self.groups.iter().map(|g| &g.mask)) {
+            masks.add(*mask, canvas_pixels)?;
+        }
+        Ok(masks)
     }
 
     /// True when a layered import would retain no record at all — every record
@@ -630,19 +653,9 @@ impl<'a> GroupRecords<'a> {
         source_bytes: usize,
         profile: Option<&crate::icc::IccProfile>,
     ) -> Result<(), String> {
-        let mut masks = MaskBudget::default();
-        let canvas_pixels = u64::from(container.width) * u64::from(container.height);
-        for mask in self.masks.iter().chain(self.groups.iter().map(|g| &g.mask)) {
-            masks.add(*mask, canvas_pixels)?;
-        }
-        let omitted: Vec<bool> = (0..self.layers.len()).map(|i| self.omitted(i)).collect();
-        let canvas: Vec<bool> = (0..self.layers.len())
-            .map(|i| self.canvas_raster(i))
-            .collect();
+        let masks = self.mask_budget(container)?;
         crate::psd_layer_pixels::admit(
-            &self.layers,
-            &omitted,
-            &canvas,
+            &self.extents(),
             self.groups.len(),
             source_bytes,
             self.metadata_bytes,

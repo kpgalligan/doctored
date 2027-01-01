@@ -600,6 +600,9 @@ pub struct Place {
 
 pub fn start() -> Place { Place { word: 0, byte: 0 } }
 
+/// The place of what was told after so many words and bytes.
+pub fn place(word: u64, byte: u64) -> Place { Place { word, byte } }
+
 pub fn hear_word(words: [u64], mut at: Place) -> u64 {
     let word = words[at.word]
     at.word += 1

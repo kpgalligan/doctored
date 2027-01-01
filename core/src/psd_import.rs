@@ -24,7 +24,7 @@
 //! the layered choice (`psd_import_float::layered_refusal`), a carried
 //! adjustment the float rules refuse (`psd_import_float::adjustment_refusal`)
 //! gets the omission loss, and its other float losses and observation come
-//! from `psd_import_float::float_report_lines`.
+//! from `psd_import_report`.
 //!
 //! A CMYK file (colour mode 4, #1 phase 3) runs through the SAME record walk
 //! with its own admission (`Container::cmyk_layered_admission`), profile
@@ -58,35 +58,31 @@
 //! A Duotone file (colour mode 8) at 8 or 16 bits (#1 Duotone phase 1b)
 //! reports as the Gray file it stores (`Container::duotone_gray`,
 //! `import_precision` `"gray"`) under its own name: `"color_mode"`
-//! `"Duotone"`, `psd_import_gray::DUOTONE_FIRST_LIMITATION` first among the
+//! `"Duotone"`, its own first limitation first among the
 //! general limitations, and every sentence that names a Grayscale document or
-//! layer reworded (`psd_import_gray::duotone_worded`), whether or not its
+//! layer reworded (`psd_import_rules::duotone_worded`), whether or not its
 //! specification reads. A readable one adds a first observation naming the
 //! inks and `"duotone"` the normalized options; a specification
 //! `duotone_ado` cannot read refuses both choices.
+//!
+//! The lines are told and heard through `psd_import_report`, and what a report of each mode always says is `psd_import_rules::import_words`';
+//! both are worded in Blood. Here are the order of the admissions, the profiles and the report's JSON.
 
 use std::hash::{Hash, Hasher};
 
 use serde_json::{json, Value};
 
 use crate::authored_color::AuthoredColors;
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::doc::DrDocument;
-use crate::doc_group::MAX_GROUP_DEPTH;
 use crate::job_control::JobContext;
-use crate::psd_adjustment::AdjustmentBody;
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
+use crate::psd_import_report::{self as said, Importer};
+use crate::psd_import_rules::{duotone_worded, import_words, ImportKind, OpenRefusal};
 use crate::psd_layer_records::Psd;
-use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
-
-const GENERAL_LIMITATIONS: &[&str] = &[
-    "Layer styles arrive as Photoshop layer effects (lfx2, lfxs on a group, or lmfx for stacked instances: up to 10 each of Drop Shadow, Inner Shadow, Stroke, Color Overlay and Gradient Overlay), fill opacity (iOpa) and Blend If blending ranges, and are carried as one Doctored layer style whose parameters are mapped onto Doctored's own renderer; a Pattern Overlay (patternFill) and a Stroke filled with a pattern (FrFX PntT Ptrn) arrive with their pattern from the file's Patt table (8- or 16-bit RGB or Gray tiles up to 512 px); contours with their Anti-aliased (TrnS, MpgS), the glows' Range and the bevel's Contour sub-panel are carried too, and so is the shadows' and glows' Noise (Nose), the glows' gradient fill and Jitter (Grad, ShdN) and the bevel's Texture (useTexture, with its pattern from the same table); legacy effects (lrFX) and the glows' technique are not imported, and an effect Doctored cannot render is discarded with its reason. Text/shape descriptions, smart objects and other live Photoshop constructs are not imported as editable state. Photoshop Invert, Threshold, Posterize, Levels, Curves, Color Balance, Hue/Saturation, Photo Filter, Exposure, Vibrance, Black & White, Channel Mixer, Selective Color and Brightness/Contrast adjustment layers are carried as Doctored adjustment layers with their parameters mapped onto Doctored's own arithmetic, so their appearance can differ from Photoshop's; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted from Import Layers, reported per record; the stored composite keeps their appearance. Knockout (knko: shallow or deep) and Blend interior effects as group (infx) are carried on that same layer style at both depths; clbl is not interpreted.",
-    "Layer/group masks retain ordinary 20-byte -2 Raw/RLE/ZIP masks with default0/255 and enabled state. Mask rectangles are read as canvas coordinates; the PSD position-relative flag is recorded but not applied, matching Photoshop. Imported masks are independent (unlinked); PSD linkage, extended masks and density/feather parameters are not retained. A vector mask (vmsk) with no raster mask beside it, whose path neither starts from all pixels nor subtracts or intersects its subpaths, is retained as the layer's vector mask — a shape layer's as its fill layer under the path (at 32 bits a Solid Color one only; a Gradient or Pattern shape layer keeps its pixels), unless its fill does not decode or it has an enabled stroke — while the file's paths and vector masks fit the document's 65,536-anchor cap, and every other vector mask is not. The file's paths (the work path and each saved path) are retained on both import choices. Saved alpha channels are not retained; spot channels are, at 8 and 16 bits.",
-    "Group folder opacity, visibility, open/closed state, clipping and recognized blend keys are retained; both depths evaluate clipping. Blending ranges restricting gray, red, green or blue are imported as Blend If, one range per restricted channel; ranges on alpha, advanced masks and other advanced Photoshop blending options are not.",
-    "Layer locks (lspf) are carried: transparency, pixels, position and Lock All. A folder dissolved beyond the 10-level nesting limit adds its locks to each layer it held. Photoshop's artboard-nesting lock, a Background layer's implicit transparency and position locks and the legacy header protection flag are not. Guides, ruler origin and capture metadata are not imported. Embedded RGB ICC and print resolution are retained. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility; a comp's recorded position and appearance are not imported.",
-    "Full admitted raster rectangles and signed offsets are retained, including hidden RGB and off-canvas pixels. Reversed or one-side-zero raster rectangles, incomplete color channels, unsupported compression and exceeded decode limits refuse layers — Raw, RLE and ZIP/ZIP-with-prediction channels are read at both depths, including from the `Lr16` tail block Photoshop's 16-bit files keep their records in, from a large-document PSB (up to 300000 pixels per side) and from the Photoshop layer block of a big-endian 8- or 16-bit RGB TIFF or of a 32-bit float RGB TIFF in either byte order (a little-endian one's descriptor blocks, such as layer effects, fills and adjustments, refuse layers by name); a PSB layer record holding a 64-bit-length block refuses layers, and a layered TIFF has no stored composite here because its flat image opens as an ordinary TIFF; a rectangle that is zero on both sides carries no pixels and is an adjustment/fill or empty record, handled per record; groups deeper than 10 levels are dissolved.",
-    "These are general importer limits, not a claim that this file contains every listed feature. The bounded record walk additionally recognizes a finite set of style, adjustment/fill, text, smart/placed, vector and blending metadata markers. Marker presence does not establish active settings or matching appearance; descriptor payloads other than the carried adjustment kinds, unknown keys and global additional-info blocks are not interpreted.",
-];
+use crate::psd_record_notes::ReportLines;
 
 pub(crate) fn parse<'a>(
     bytes: &[u8],
@@ -200,13 +196,12 @@ pub(crate) fn parse_with<'a>(
     Ok((psd, records))
 }
 
-/// Whether any of `alphas` is below `full`: a saved composite's merged alpha
+/// Whether any pixel's alpha is below full: a saved composite's merged alpha
 /// holds a translucent sample. An incomparable (NaN) float counts as below.
-fn below_full<T: Copy + PartialOrd>(mut alphas: impl Iterator<Item = T>, full: T) -> bool {
-    alphas.any(|a| {
-        a.partial_cmp(&full)
-            .is_none_or(|order| order == std::cmp::Ordering::Less)
-    })
+fn below_full<P>(pixels: &[P], scan: fn(&[P], &mut bool) -> i32) -> bool {
+    let mut below = false;
+    scan(pixels, &mut below);
+    below
 }
 
 pub(crate) fn fingerprint(bytes: &[u8]) -> String {
@@ -221,9 +216,9 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     // file's own. A block that walk does not read is this report's error, so
     // the file opens flat.
     let converted = crate::tiff_layers_order::big_endian_form(original)
-        .map_err(|e| format!("PSD {path}: {e}"))?;
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     let bytes = converted.as_deref().unwrap_or(original);
-    let read = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+    let read = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     // A Bitmap file (colour mode 0, #1 Bitmap phase 1c) has its own report
     // (`bitmap_psd`): one 1-bit composite, no layers.
     // Neither walks a record, so neither has a record code.
@@ -248,18 +243,19 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     let container = read.duotone_gray().unwrap_or(read);
     // A CMYK file (#1 phase 3) takes its own admission and profile policy
     // in place of `support_refusal` and `profile`, which are RGB/gray only.
-    let cmyk = container.color == 4;
+    let kind = ImportKind::of(&container);
+    let cmyk = kind == ImportKind::Cmyk;
     // A Grayscale file at 8, 16 or 32 bits (#1 phases 3a and 3c) opens as
     // a Gray document: its policy decodes its records, and its profile is not
     // `Container::profile`'s.
-    let gray = container.color == 1 && matches!(container.depth, 8 | 16 | 32);
+    let gray = kind == ImportKind::Gray;
     // A Lab file at 8 or 16 bits (#1 Lab phase 3a) opens as a Lab document:
     // its own admission, no profile, its own composite and lines.
-    let lab = container.color == 9 && matches!(container.depth, 8 | 16);
+    let lab = kind == ImportKind::Lab;
     // An RGB file at 32 bits opens as a float document, and an RGB or gray
     // file at 16 as a typed one; any other file at those depths is refused by
     // `support_refusal` and must not report a precision it cannot open as.
-    let float = container.color == 3 && container.depth == 32;
+    let float = kind == ImportKind::Float;
     let duotone_refusal = duotone
         .as_ref()
         .and_then(|inks| inks.as_ref().err().cloned());
@@ -357,21 +353,22 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     } else if lab {
         common_refusal.is_none().then(|| {
             crate::psd_import_lab::lab_composite(&container)
-                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), u16::MAX))
+                .map(|pixels| below_full(&pixels, blood::import_below_full16))
         })
     } else if common_refusal.is_none() {
         Some(if container.depth == 16 {
             container
                 .composite16()
-                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), u16::MAX))
+                .map(|pixels| below_full(&pixels, blood::import_below_full16))
         } else if container.depth == 32 {
             // A 32-bit RGB or gray file (#1 phase 3c).
             crate::psd_import_float::composite32(&container)
-                .map(|pixels| below_full(pixels.iter().map(|p| p[3]), 1.0))
+                .map(|pixels| below_full(&pixels, blood::import_below_full32))
         } else {
-            container
-                .composite()
-                .map(|image| below_full(image.pixels().map(|p| p[3]), u8::MAX))
+            container.composite().map(|image| {
+                let pixels = image.as_flat_samples().samples.as_chunks().0;
+                below_full(pixels, blood::import_below_full8)
+            })
         })
     } else {
         None
@@ -389,321 +386,84 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         // Every line of the walk and the importers' lines, named and joined
         // per record by `finish` (`psd_record_notes`).
         let mut lines = ReportLines::default();
-        // The 8-bit RGB report words each record's style here; a 16- or
-        // 32-bit RGB file's styles are worded by its typed lines
-        // (`typed_losses`, `float_report_lines`, which know which the typed
-        // document refuses), and a CMYK, gray or Lab file's by its own lines
-        // (`cmyk_report_lines`, `gray_report_lines`, `lab_report_lines`).
-        let styled = container.color == 3 && container.depth == 8;
         // A 32-bit file's document profile, for the float rules' adjustment
-        // refusal: the file's profile (or sRGB) as the open relabels it, the
-        // same fallback `float_report_lines` takes below.
-        let float_profile = float.then(|| {
-            crate::psd_import_float::document_profile(
-                profile
-                    .as_ref()
-                    .ok()
-                    .and_then(Clone::clone)
-                    .unwrap_or_else(crate::icc::IccProfile::srgb),
-            )
-        });
-        for (index, layer) in psd.layers().iter().enumerate() {
-            let raw = &records.layers[index];
-            let record = Record::Layer(index);
-            if let Some(carried) = records.carried(index) {
-                // An adjustment the document's table refuses is omitted by its
-                // open: a gray file's the Gray table refuses (#1 phase 3a), a
-                // Lab file's the Lab table refuses (#1 Lab phase 3a) and a
-                // 32-bit file's the float rules refuse.
-                let refusal = if gray {
-                    crate::psd_import_gray::adjustment_refusal(layer, carried, gray_float)
-                        .map(|reason| ("a Grayscale document", reason))
-                } else if lab {
-                    crate::psd_import_lab::adjustment_refusal(carried)
-                        .map(|reason| ("a Lab Color document", reason))
-                } else {
-                    float_profile
-                        .as_ref()
-                        .and_then(|p| {
-                            crate::psd_import_float::adjustment_refusal(layer, carried, p)
-                        })
-                        .map(|reason| ("a 32-bit float document", reason))
-                };
-                if let Some((document, reason)) = refusal {
-                    word(
-                        record,
-                        &[Note::AdjustmentRefused {
-                            kind: carried.kind,
-                            document,
-                            reason: &reason,
-                        }],
-                        &mut lines,
-                    );
-                    continue;
-                }
-                // Carried at the origin as a canvas-sized adjustment layer,
-                // so the outside-canvas observation cannot apply to it. Its
-                // effects, Fill and Blend If ride along as the adjustment
-                // layer's style, reported as a raster's are.
-                let mut notes = vec![Note::Adjustment(carried)];
-                if styled {
-                    notes.push(Note::Style(&records.layer_styles[index]));
-                }
-                notes.push(Note::Mask(records.masks[index]));
-                word(record, &notes, &mut lines);
-                continue;
-            }
-            if let Some(fill) = records.fill(index) {
-                // A gray file's fill layers are omitted (#1 phase 3a), and so
-                // are a Lab file's (#1 Lab phase 3a).
-                let refused = if gray {
-                    Some("a Grayscale document")
-                } else if lab {
-                    Some("a Lab Color document")
-                } else {
-                    None
-                };
-                if let Some(document) = refused {
-                    word(
-                        record,
-                        &[Note::FillRefused {
-                            kind: fill.kind_name(),
-                            document,
-                        }],
-                        &mut lines,
-                    );
-                    continue;
-                }
-                // Carried at the origin as a canvas-sized pattern, solid color
-                // or gradient fill layer (`psd_fill_layer`), as
-                // an adjustment is, in whichever form the record took.
-                let mut notes = vec![Note::Fill(fill)];
-                if styled {
-                    notes.push(Note::Style(&records.layer_styles[index]));
-                }
-                notes.push(Note::Mask(records.masks[index]));
-                word(record, &notes, &mut lines);
-                continue;
-            }
-            if records.omitted(index) {
-                // The record is dropped whole, so its mask and its rectangle
-                // have nothing left to disclose.
-                let note = match &records.adjustments[index] {
-                    AdjustmentBody::Declined { key, reason, .. }
-                        if crate::psd_fill_layer::is_key(*key) =>
-                    {
-                        Note::FillDeclined { key: *key, reason }
-                    }
-                    AdjustmentBody::Declined { kind, reason, .. } => {
-                        Note::AdjustmentDeclined { kind, reason }
-                    }
-                    _ => Note::UnknownRecord,
-                };
-                word(record, &[note], &mut lines);
-                continue;
-            }
-            let mut notes = Vec::new();
-            if styled {
-                notes.push(Note::Style(&records.layer_styles[index]));
-            }
-            notes.push(Note::Mask(records.masks[index]));
-            word(record, &notes, &mut lines);
-            if raw.is_empty() {
-                // Created at the origin, so the outside-canvas observation
-                // below cannot apply to it either.
-                lines.observation(
-                    record,
-                    "has no pixels; layered import creates it as an empty canvas-sized layer."
-                        .into(),
-                );
-                continue;
-            }
-            let [top, left, bottom, right] = raw.bounds;
-            if left < 0
-                || top < 0
-                || i64::from(right) > i64::from(container.width)
-                || i64::from(bottom) > i64::from(container.height)
-            {
-                lines.observation(record, "extends outside the canvas; layered import retains its complete raster rectangle and signed offset.".into());
-            }
-        }
-        if !psd.groups().is_empty() {
-            lines.file_observation(format!("{} layer groups detected. Folder opacity, visibility, open/closed state and recognized blend keys are retained within the supported nesting limit; unsupported group options can still change appearance.", psd.groups().len()));
-            for (index, group) in records.groups.iter().enumerate() {
-                let record = Record::Group(index as u32 + 1);
-                let mut notes = Vec::new();
-                if styled {
-                    notes.push(Note::Style(&records.group_styles[index]));
-                }
-                notes.push(Note::Mask(group.mask));
-                word(record, &notes, &mut lines);
-                if group.scene {
-                    lines.loss(
-                        record,
-                        "has a nonstandard scene subtype; layered import retains only the ordinary folder."
-                            .into(),
-                    );
-                }
-            }
-        }
-        let nothing = if gray {
-            crate::psd_import_gray::imports_nothing(psd, records, gray_float)
-        } else if lab {
-            crate::psd_import_lab::imports_nothing(psd, records)
-        } else {
-            records.retains_nothing()
+        // refusal: the file's profile (or sRGB) as the open relabels it.
+        let file = profile.as_ref().ok().and_then(Clone::clone);
+        let file = file.unwrap_or_else(crate::icc::IccProfile::srgb);
+        let document =
+            float.then(|| crate::psd_import_float::document_profile(std::sync::Arc::clone(&file)));
+        let importer = Importer {
+            kind,
+            float: document.as_ref().or(gray_float),
         };
-        if nothing && !psd.layers().is_empty() {
-            lines.file_observation("Every layer record is an adjustment or fill layer with no pixels; Import Layers opens the stored composite as a single layer.".into());
+        let relabelled = document
+            .as_ref()
+            .filter(|document| !std::sync::Arc::ptr_eq(&file, document))
+            .map(|document| (file.name(), document.name()));
+        importer
+            .walk(psd, records, &container)
+            .say(&container, relabelled, &mut lines);
+        layered_plan_bytes = match kind {
+            ImportKind::Cmyk => {
+                crate::psd_import_cmyk::layered_plan(&container, records, bytes.len()).ok()
+            }
+            ImportKind::Lab => {
+                crate::psd_import_lab::layered_plan(&container, records, bytes.len()).ok()
+            }
+            _ => None,
         }
-        if cmyk {
-            crate::psd_import_cmyk::cmyk_report_lines(psd, records, &container, &mut lines);
-            layered_plan_bytes =
-                crate::psd_import_cmyk::layered_plan(&container, records, bytes.len())
-                    .ok()
-                    .map(|(retained, scratch)| retained.saturating_add(scratch));
-        } else if gray {
-            crate::psd_import_gray::gray_report_lines(
-                psd, records, &container, gray_float, &mut lines,
-            );
-        } else if lab {
-            crate::psd_import_lab::lab_report_lines(psd, records, &container, &mut lines);
-            layered_plan_bytes =
-                crate::psd_import_lab::layered_plan(&container, records, bytes.len())
-                    .ok()
-                    .map(|(retained, scratch)| retained.saturating_add(scratch));
-        } else if container.depth == 16 {
-            crate::psd_import16::typed_losses(psd, records, &container, &mut lines);
-        } else if float {
-            let profile = profile
-                .as_ref()
-                .ok()
-                .and_then(Clone::clone)
-                .unwrap_or_else(crate::icc::IccProfile::srgb);
-            crate::psd_import_float::float_report_lines(
-                psd,
-                records,
-                &profile,
-                (container.width, container.height),
-                &mut lines,
-            );
+        .map(|(retained, scratch)| retained.saturating_add(scratch));
+        if float {
             float_refusal = crate::psd_import_float::layered_refusal(psd, records);
-        }
-        // Each record's metadata markers, after everything else the record's
-        // bullet says, every layer's then every group's.
-        for (index, features) in records
-            .layer_features
-            .iter()
-            .enumerate()
-            .take(psd.layers().len())
-        {
-            let (marker_losses, marker_observations) = features.predicates();
-            for predicate in marker_losses {
-                lines.loss(Record::Layer(index), predicate);
-            }
-            for predicate in marker_observations {
-                lines.observation(Record::Layer(index), predicate);
-            }
-        }
-        for (index, group) in records.groups.iter().enumerate() {
-            let record = Record::Group(index as u32 + 1);
-            let (marker_losses, marker_observations) = group.features.predicates();
-            for predicate in marker_losses {
-                lines.loss(record, predicate);
-            }
-            for predicate in marker_observations {
-                lines.observation(record, predicate);
-            }
         }
         // Layer comps (resource 1065 and each record's `cmls`), which every
         // layered open imports (`psd_comps`).
         for loss in crate::psd_comps::report_losses(&container, records) {
             lines.file_loss(loss);
         }
-        let (divider_losses, divider_observations) = records.divider_features.predicates();
-        for predicate in divider_losses {
-            lines.file_loss(format!("PSD bounding-divider metadata {predicate}"));
-        }
-        for predicate in divider_observations {
-            lines.file_observation(format!("PSD bounding-divider metadata {predicate}"));
-        }
-        // Every group is visited (in id order, so the report is stable): the
-        // "deeper than 10" loss once, then one loss per dissolved folder that
-        // holds locks, which `PsdTree::emit` adds to each layer it held.
-        let mut ids: Vec<u32> = psd.groups().keys().copied().collect();
-        ids.sort_unstable();
-        let mut dissolved_any = false;
-        for id in ids {
-            let mut parent = psd.groups()[&id].parent_id();
-            let mut ancestors = 0;
-            while let Some(parent_id) = parent {
-                ancestors += 1;
-                if ancestors >= MAX_GROUP_DEPTH as usize {
-                    break;
-                }
-                parent = psd.groups().get(&parent_id).and_then(|g| g.parent_id());
-            }
-            if ancestors < MAX_GROUP_DEPTH as usize {
-                continue;
-            }
-            if !dissolved_any {
-                dissolved_any = true;
-                lines.file_loss("Groups deeper than 10 levels are present; those extra folder rows are dissolved.".into());
-            }
-            if records.groups[id as usize - 1].features.locks() != 0 {
-                lines.loss(Record::Group(id), "is locked and lies beyond the 10-level nesting limit; its folder row is dissolved and its locks are added to each layer it held.".into());
-            }
-        }
+        let folders = crate::psd::folders(psd, records);
+        lines.hear(|losses, observations| {
+            let dividers = [records.divider_features];
+            blood::import_last_lines(&dividers, &folders, losses, observations)
+        });
         (losses, observations) = lines.finish(psd);
     }
-    if cmyk {
-        crate::psd_import_cmyk::cmyk_file_lines(
-            &container,
-            policy.as_ref().and_then(|p| p.as_ref().ok()),
-            translucent_composite,
-            &mut losses,
-            &mut observations,
-        );
-    } else if gray {
-        crate::psd_import_gray::gray_file_lines(
-            &container,
-            gray_policy.as_ref().and_then(|p| p.as_ref().ok()),
-            duotone.is_some(),
-            translucent_composite,
-            &mut losses,
-            &mut observations,
-        );
-    } else if lab {
-        crate::psd_import_lab::lab_file_lines(
-            &container,
-            translucent_composite,
-            &mut losses,
-            &mut observations,
-        );
-    } else {
-        // Only a saved composite that opens, with a merged alpha sample below
-        // full: an opaque merged alpha (Doctored's own writer declares one on
-        // every export) leaves nothing faint to lose.
-        if translucent_composite {
-            observations.push(MERGED_TRANSPARENCY.into());
+    let flag = |on: bool, flag: u32| if on { flag } else { 0 };
+    let mut flags = flag(translucent_composite, said::TRANSLUCENT);
+    let mut texts = [String::new(), String::new()];
+    match (&policy, &gray_policy) {
+        (Some(policy), _) => {
+            let sentence = policy
+                .as_ref()
+                .ok()
+                .and_then(|(_, sentence)| sentence.clone());
+            texts = [
+                sentence.unwrap_or_default(),
+                crate::cmyk_io::MERGED_ALPHA.into(),
+            ];
         }
-        let spots = container.report_spot_records();
-        let extra = spots.alpha;
-        if extra > 0 && matches!(container.color, 1 | 3) {
-            losses.push(format!("{extra} additional saved channels detected in the header; neither import choice retains them as editable channels."));
+        (None, Some(policy)) => {
+            let policy = policy.as_ref().ok();
+            let untagged = policy.is_some_and(|(_, sentence)| sentence.is_some());
+            let names = crate::psd_import_gray::relabelled(&container, policy);
+            flags |= flag(duotone.is_some(), said::DUOTONE) | flag(untagged, said::UNTAGGED);
+            if let Some((file, built_in)) = names {
+                flags |= said::NAMED;
+                texts = [file, built_in];
+            }
         }
-        losses.extend(spots.losses.iter().cloned());
-        observations.extend(spots.observation());
-        if profile.as_ref().is_ok_and(|p| p.is_none()) {
-            observations.push("No embedded ICC profile was found; imported RGB values are explicitly assumed to be sRGB.".into());
+        (None, None) if lab => {
+            if let Some(name) = crate::psd_import_lab::unused_profile(&container) {
+                flags |= said::NAMED;
+                texts[0] = name;
+            }
         }
-        // Image resource 1073: both import choices carry the samplers, so
-        // their sentences are the file's, not one choice's.
-        if let Ok(samplers) = container.color_samplers() {
-            losses.extend(samplers.losses);
-            observations.extend(samplers.observations);
-        }
+        (None, None) => flags |= flag(matches!(profile, Ok(None)), said::PLAIN),
     }
+    let (file_losses, file_observations) =
+        said::file_lines(&container, flags, texts.each_ref().map(String::as_str));
+    losses.extend(file_losses);
+    observations.extend(file_observations);
     // Resources 1025 and 2000–2997: every importer carries the paths on both
     // choices (`psd_paths`), so their sentences are the file's too.
     losses.extend(crate::psd_paths::file_paths(&container).1);
@@ -733,7 +493,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
     let profile_name = match (&policy, &gray_policy) {
         (Some(policy), _) => policy.as_ref().ok().map(|(p, _)| p.name().to_string()),
         // An untagged gray file names no profile: the working Gray is the
-        // open's (`gray_file_lines`).
+        // open's.
         (None, Some(policy)) => policy
             .as_ref()
             .ok()
@@ -746,17 +506,45 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         Some(Ok((psd, records))) => crate::psd_record_notes::record_codes(psd, records),
         _ => json!([]),
     };
+    let words = import_words(kind, duotone.is_some());
+    let color_mode = match duotone {
+        // A Duotone file's report names the Duotone document it opens as,
+        // whether or not its specification reads: its own first limitation,
+        // and every Gray sentence reworded (`duotone_worded`).
+        Some(_) => {
+            for list in [&mut losses, &mut observations] {
+                for text in list {
+                    *text = duotone_worded(std::mem::take(text));
+                }
+            }
+            layer_error = layer_error.map(duotone_worded);
+            "Duotone".to_string()
+        }
+        None => container.color_name(),
+    };
+    let composite_error = match duotone {
+        Some(_) => composite_error.map(duotone_worded),
+        None => composite_error,
+    };
+    // Only a readable specification names its inks; an unreadable one
+    // refuses both choices.
+    let inks = duotone.as_ref().and_then(|inks| inks.as_ref().ok());
+    if let Some(inks) = inks {
+        let name = inks.type_name();
+        let sentence = Lists::text(|context| blood::import_duotone_inks(name.as_bytes(), context));
+        observations.insert(0, sentence);
+    }
     let mut out = json!({
         "format": container.kind.name(), "path": path, "source_fingerprint": fingerprint(original), "width": container.width, "height": container.height,
-        "depth": container.depth, "color_mode": container.color_name(),
-        "import_precision": if cmyk { "cmyk" } else if gray { "gray" } else if lab { "lab" } else if container.color == 3 && container.depth == 16 { "rgba16" } else if float { "rgba32" } else { "rgba8" },
+        "depth": container.depth, "color_mode": color_mode,
+        "import_precision": words.precision,
         "layer_count": layer_count, "group_count": group_count,
         "layered_available": layer_error.is_none(), "layered_refusal": layer_error,
-        "layered_note": "Availability means bounded raster/mask extents, channel/row framing, decode memory and the existing metadata parser were admitted. Pixel decoding can still refuse; it never substitutes a composite implicitly.",
+        "layered_note": words.layered_note,
         "stored_composite_available": composite_error.is_none(), "stored_composite_refusal": composite_error,
-        "stored_composite_note": if cmyk { crate::psd_import_cmyk::STORED_COMPOSITE_NOTE } else if gray { crate::psd_import_gray::STORED_COMPOSITE_NOTE } else if lab { crate::psd_import_lab::STORED_COMPOSITE_NOTE } else { "Uses the file's saved composite, including reconstruction from white when it has merged transparency. It is a single raster layer; editable layers, masks and descriptions are intentionally discarded. The saved composite may reflect an older save by the authoring application." },
+        "stored_composite_note": words.composite_note,
         "verified_losses": losses, "observations": observations, "record_codes": record_codes,
-        "general_limitations": if cmyk { crate::psd_import_cmyk::CMYK_GENERAL_LIMITATIONS } else if gray { crate::psd_import_gray::GRAY_GENERAL_LIMITATIONS } else if lab { crate::psd_import_lab::LAB_GENERAL_LIMITATIONS } else { GENERAL_LIMITATIONS },
+        "general_limitations": words.limitations,
         "profile": profile_name,
         "resolution": resolution.ok().flatten().map(|r| json!({"x": r.x, "y": r.y})),
         "metadata_captured": false,
@@ -768,48 +556,8 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
         // Layers against.
         out["layered_plan_bytes"] = json!(layered_plan_bytes);
     }
-    if let Some(inks) = &duotone {
-        // A Duotone file's report names the Duotone document it opens as,
-        // whether or not its specification reads: its own first limitation,
-        // and every Gray sentence reworded (`duotone_worded`).
-        out["color_mode"] = json!("Duotone");
-        let worded = crate::psd_import_gray::duotone_worded;
-        let mut limits = vec![crate::psd_import_gray::DUOTONE_FIRST_LIMITATION.to_string()];
-        limits.extend(
-            crate::psd_import_gray::GRAY_GENERAL_LIMITATIONS[1..]
-                .iter()
-                .map(|text| worded(text)),
-        );
-        out["general_limitations"] = json!(limits);
-        for key in ["verified_losses", "observations"] {
-            if let Some(items) = out[key].as_array_mut() {
-                for item in items.iter_mut() {
-                    if let Some(text) = item.as_str().map(worded) {
-                        *item = json!(text);
-                    }
-                }
-            }
-        }
-        for key in [
-            "stored_composite_note",
-            "layered_refusal",
-            "stored_composite_refusal",
-        ] {
-            if let Some(text) = out[key].as_str().map(worded) {
-                out[key] = json!(text);
-            }
-        }
-        // Only a readable specification names its inks; an unreadable one
-        // refuses both choices.
-        if let Ok(inks) = inks {
-            out["duotone"] = inks.to_json();
-            if let Some(observations) = out["observations"].as_array_mut() {
-                observations.insert(0, json!(format!(
-                    "This file opens as a Duotone document: its {} inks are kept, and its gray channel opens as a Grayscale file's does.",
-                    inks.type_name()
-                )));
-            }
-        }
+    if let Some(inks) = inks {
+        out["duotone"] = inks.to_json();
     }
     Ok(out)
 }
@@ -834,35 +582,31 @@ fn open_checked(
     job: JobContext<'_>,
 ) -> Result<DrDocument, String> {
     job.check()?;
-    let container = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+    let container = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     if let Some(reason) = container.support_refusal() {
-        return Err(format!("PSD {path}: {reason}"));
+        return Err(OpenRefusal::Reason.of(path, &reason));
     }
     if container.depth == 16 {
         // Never a silent depth conversion: the typed importer owns this file.
-        return Err(format!(
-            "PSD {path}: 16-bit PSD opens only as a 16-bit document"
-        ));
+        return Err(OpenRefusal::Deep.of(path, ""));
     }
     if container.depth == 32 {
         // …and the float importer owns this one.
-        return Err(format!(
-            "PSD {path}: 32-bit PSD opens only as a 32-bit float document"
-        ));
+        return Err(OpenRefusal::Float.of(path, ""));
     }
     container
         .profile()
-        .map_err(|e| format!("PSD {path}: {e}"))?;
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     let composite = || {
         job.check()?;
         container
             .composite()
-            .map_err(|e| format!("PSD {path}: {e}"))
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))
     };
     let doc = match mode {
         0 => {
-            let (psd, records) = parse(bytes, &container)
-                .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
+            let (psd, records) =
+                parse(bytes, &container).map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
             job.check()?;
             if records.retains_nothing() {
                 DrDocument::from_pixels(composite()?)
@@ -871,8 +615,10 @@ fn open_checked(
             }
         }
         1 => DrDocument::from_pixels(composite()?),
-        _ => return Err("unknown PSD import mode; use 0 (layers) or 1 (stored composite)".into()),
+        _ => return Err(OpenRefusal::Mode.of(path, "")),
     };
     job.check()?;
-    container.tag(doc).map_err(|e| format!("PSD {path}: {e}"))
+    container
+        .tag(doc)
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))
 }

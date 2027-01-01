@@ -113,7 +113,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   needs its bytes. A count is checked against its cap before anything is made for it; caps are `drdc_capacity`'s. Where a crate or
   `serde_json` answers in mid-record (a PNG's size, a comp's JSON), the parse is an export before it and one after (`drdc_read.layer_start`
   and `layer_rest`, `comps_native.opened` and `check_comp`).
-- **A list the Rust made with room for a stated count** is made so still: a document's plans count a `Vec`'s room, not its length.
+- **A list the Rust made with room for a stated count** is made so still: a document's plans count a `Vec`'s room, not its length. A text a
+  document keeps uncopied stays `format!`'s for the same reason (the 32-bit open's warnings, `Repairs::warnings`).
 - **A search through a list for every entry of it** has no way out of its loop (`comps_native.is_listed`), so that it is compared several
   at a time: with an early return, or `std.slice.any`, it took ten times as long as Rust's.
 - **A native record is laid out as `native_stream.Fields`** and put field by field by the writer's own `append` (`put_fields`), so
@@ -174,7 +175,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
-  typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader) and `suite_blood_8.rs` (4.14).
+  typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader) and `suite_blood_8.rs` (4.14,
+  4.15).
   A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the

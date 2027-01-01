@@ -370,7 +370,11 @@ impl Named {
 const FORMS: [Form; 3] = [Form::PixelLess, Form::Irrelevant, Form::Unflagged];
 
 fn worded(record: Record, note: &PlainNote, lines: &mut ReportLines) {
-    let mut word = |note: Note<'_>| notes::word(record, &[note], lines);
+    noted(note, &mut |note| notes::word(record, &[note], lines));
+}
+
+/// Hands `word` the note of such parts.
+pub(crate) fn noted(note: &PlainNote, word: &mut dyn FnMut(Note<'_>)) {
     match note {
         PlainNote::Style(style, effects, [fill, ranges, knockout, interior]) => {
             word(Note::Style(&StyleBody::Carried(effects::Carried {
