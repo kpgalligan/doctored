@@ -33,7 +33,7 @@
 //!
 //! **Vector masks.** A `vmsk` is that layer's vector mask (`set_vector_mask`),
 //! enabled and linked from its flags, when its path is one Doctored holds
-//! exactly ([`vmsk_shape`], per-subpath operations included: [`vmsk_holds`]),
+//! exactly (`vmsk_shape`, per-subpath operations included: `vmsk_holds`),
 //! it fits the document's anchor cap beside the
 //! file's paths and the masks before it ([`MaskRoom`]), and its record's mask
 //! channels are a form the import reads (`psd_raster_masks::VectorMaskRole`):
@@ -55,19 +55,21 @@
 //! (`psd_vector_mask_bake::undrawn`). The writers write a live
 //! vector mask with NO raster part as a `vmsk` and no mask channel, the
 //! authored form, when a `vmsk` holds it so that Doctored reads the same
-//! mask back ([`vmsk_holds`], the one rule both directions call); one with a
+//! mask back (`vmsk_holds`, the one rule both directions call); one with a
 //! raster part, or any other, keeps its baked mask and a sentence.
+//!
+//! What is kept of a file's paths, the sentences both ways and the rule of a `vmsk` are `blood/psd_paths.blood`'s. The list a document
+//! holds, the shapes and the layers are here.
 
-use std::collections::HashSet;
-
-use crate::doc_path::{
-    ClippingPath, PathEntry, PathKind, MAX_CLIPPING_TAIL_BYTES, MAX_PATHS, MAX_PATH_NAME_BYTES,
-    WORK_PATH_NAME,
-};
-use crate::path_geometry::{FillRule, PathShape, SubpathOp};
-use crate::psd_container::{resource_entries, Container};
+use crate::artwork_ops_coverage::codes;
+use crate::blood;
+use crate::blood_host::Lists;
+use crate::doc_path::{ClippingPath, PathEntry, PathKind};
+use crate::path_geometry::{FillRule, PathShape, Records};
+use crate::psd_container::Container;
+use crate::psd_descriptor::Hear;
 use crate::psd_export_encode::ResourceBlock;
-use crate::psd_path_records::{decode, decode_clipping, encode, encode_clipping, uniform_ops};
+use crate::psd_path_records::{decode, encode, encode_clipping, uniform_ops, DecodedRecord, Lent};
 
 /// The work path's resource.
 pub(crate) const WORK_PATH_RESOURCE: u16 = 1025;
@@ -88,85 +90,25 @@ pub(crate) fn file_paths(container: &Container<'_>) -> (Vec<PathEntry>, Vec<Stri
 /// TIFF's (`tiff_paths`).
 pub(crate) fn run_paths(run: &[u8], canvas: (u32, u32)) -> (Vec<PathEntry>, Vec<String>) {
     let mut losses = Vec::new();
-    let Ok(resources) = resource_entries(run) else {
-        return (Vec::new(), losses);
-    };
-    let clipping = resources
-        .iter()
-        .find(|(id, _, _)| *id == CLIPPING_PATH_RESOURCE)
-        .map(|(_, _, body)| *body);
-    let mut found: Vec<(u16, &[u8], &[u8])> = resources
-        .into_iter()
-        .filter(|(id, _, _)| *id == WORK_PATH_RESOURCE || (FIRST_SAVED..=LAST_SAVED).contains(id))
-        .collect();
-    // The work path first, then the saved paths in id order.
-    found.sort_by_key(|(id, _, _)| (*id != WORK_PATH_RESOURCE, *id));
+    let mut told = Lists::default();
+    Lists::each_text(&mut losses, |losses| {
+        // Taking lists refuses nothing.
+        let (answer, lists) =
+            Lists::taken(|context| blood::run_paths(run, &[canvas.0, canvas.1], context, losses))
+                .unwrap_or_default();
+        told = lists;
+        answer
+    });
+    let mut hear = Hear::new(&told);
     let mut entries: Vec<PathEntry> = Vec::new();
-    let mut names = HashSet::new();
-    let mut anchors = 0usize;
-    for (id, name, body) in found {
-        let work = id == WORK_PATH_RESOURCE;
-        let name = if work {
-            WORK_PATH_NAME.to_string()
-        } else {
-            String::from_utf8_lossy(name).trim().to_string()
-        };
-        let label = if work {
-            "The work path".to_string()
-        } else {
-            format!("Path “{name}”")
-        };
-        let decoded = match decode(body, canvas) {
-            Ok(decoded) => decoded,
-            Err(reason) => {
-                losses.push(format!(
-                    "{label} could not be read ({reason}); it is not imported."
-                ));
-                continue;
-            }
-        };
-        if decoded.inverted {
-            losses.push(format!("{label} starts from all pixels; Doctored keeps its outline, which fills the inside instead."));
-        }
-        if decoded.unheld {
-            losses.push(format!("{label} names a subpath operation Doctored does not know; Doctored keeps its outline under one fill rule (nonzero)."));
-        }
-        // The shape first, so a path dropped for its shape claims no name.
-        let shape = match decoded.shape.validated() {
-            Ok(shape) => shape,
-            Err(reason) => {
-                losses.push(format!("{label} is not imported: {reason}."));
-                continue;
-            }
-        };
-        let refusal = if !work && name.is_empty() {
-            Some("it has no name".to_string())
-        } else if !work && name == WORK_PATH_NAME {
-            Some(format!("its name is “{WORK_PATH_NAME}”, the work path's"))
-        } else if !work && name.len() > MAX_PATH_NAME_BYTES {
-            Some(format!(
-                "its name is longer than {MAX_PATH_NAME_BYTES} bytes"
-            ))
-        } else if !work && !names.insert(name.clone()) {
-            Some("another path has its name".to_string())
-        } else if entries.len() >= MAX_PATHS {
-            Some(format!("a document holds at most {MAX_PATHS} paths"))
-        } else {
-            None
-        };
-        if let Some(reason) = refusal {
-            losses.push(format!("{label} is not imported: {reason}."));
+    while !hear.is_done() {
+        let (work, name) = (hear.flag(), hear.text());
+        let body = &run[hear.word()..hear.word()];
+        let (marked, tail) = (hear.flag(), hear.word()..hear.word());
+        // Blood has read it, and the model admits it.
+        let Ok(shape) = decode(body, canvas).and_then(|decoded| decoded.shape.validated()) else {
             continue;
-        }
-        let held = anchors.saturating_add(shape.anchor_count());
-        if held > crate::doc_path::MAX_DOCUMENT_PATH_ANCHORS {
-            losses.push(format!(
-                "{label} is not imported: {}.",
-                crate::doc_path::anchor_cap_sentence()
-            ));
-            continue;
-        }
-        anchors = held;
+        };
         entries.push(PathEntry {
             id: 0,
             name,
@@ -176,41 +118,12 @@ pub(crate) fn run_paths(run: &[u8], canvas: (u32, u32)) -> (Vec<PathEntry>, Vec<
                 PathKind::Saved
             },
             shape,
-            clipping: None,
+            clipping: marked.then(|| ClippingPath {
+                tail: run[tail].to_vec(),
+            }),
         });
     }
-    if let Some(body) = clipping {
-        if let Some(loss) = mark_clipping(&mut entries, body) {
-            losses.push(loss);
-        }
-    }
     (crate::doc_path::normalized(entries), losses)
-}
-
-/// Marks the saved path resource 2999's `body` names as the clipping path,
-/// its tail kept (`doc_path::ClippingPath`); the report's sentence when it
-/// cannot.
-fn mark_clipping(entries: &mut [PathEntry], body: &[u8]) -> Option<String> {
-    let Some((name, tail)) = decode_clipping(body) else {
-        return Some(
-            "The clipping path resource could not be read; no clipping path is set.".into(),
-        );
-    };
-    // Decoded as a saved path's name is (above).
-    let name = String::from_utf8_lossy(name).trim().to_string();
-    if tail.len() > MAX_CLIPPING_TAIL_BYTES {
-        return Some(format!("The clipping path “{name}” carries more than {MAX_CLIPPING_TAIL_BYTES} bytes after its name; no clipping path is set."));
-    }
-    let Some(entry) = entries
-        .iter_mut()
-        .find(|e| e.kind == PathKind::Saved && e.name == name)
-    else {
-        return Some(format!("The clipping path names “{name}”, which is not one of the file's imported paths; no clipping path is set."));
-    };
-    entry.clipping = Some(ClippingPath {
-        tail: crate::psd_path_records::kept_clipping_tail(tail),
-    });
-    None
 }
 
 /// The path resources a writer writes for `entries` on a `canvas`
@@ -260,34 +173,17 @@ pub(crate) fn resources(entries: &[PathEntry], canvas: (u32, u32)) -> Vec<Resour
 pub(crate) fn export_losses(entries: &[PathEntry], canvas: (u32, u32)) -> Vec<String> {
     let mut losses = Vec::new();
     for entry in entries {
-        let label = match entry.kind {
-            PathKind::Work => "The work path".to_string(),
-            PathKind::Saved => format!("Path “{}”", entry.name),
-        };
-        let lost = if entry.shape.ops.is_some() && entry.shape.fill_rule == FillRule::EvenOdd {
-            Some(format!("{label} holds per-subpath operations under the even-odd rule, which a PSD path cannot hold; it is not written."))
-        } else if encode(&entry.shape, canvas, false).is_err() {
-            Some(format!("{label} reaches past the range a PSD path can hold (128 times the canvas); it is not written."))
-        } else {
-            // Written: one operation on every subpath reopens as its rule.
-            let rule = match uniform_ops(&entry.shape) {
-                Some(SubpathOp::Unite) => Some(("unite", "nonzero")),
-                Some(SubpathOp::Exclude) => Some(("exclude", "even-odd")),
-                _ => None,
-            };
-            if let Some((op, rule)) = rule {
-                losses.push(format!("{label} holds {op} on every subpath, which a PSD path holds as its {rule} fill rule; it is written, and reopens under that rule without its operations."));
-            }
-            None
-        };
-        if let Some(sentence) = lost {
-            losses.push(sentence);
-            if entry.clipping.is_some() {
-                losses.push(format!(
-                    "{label} is the clipping path; the file names no clipping path."
-                ));
-            }
-        }
+        let shape = &entry.shape;
+        let ops = shape.ops.as_deref().map(codes);
+        let form = u32::from(entry.kind == PathKind::Work)
+            | u32::from(ops.is_some()) << 1
+            | u32::from(shape.fill_rule == FillRule::EvenOdd) << 2
+            | u32::from(entry.clipping.is_some()) << 3
+            | u32::from(encode(shape, canvas, false).is_ok()) << 4;
+        let (name, ops) = (entry.name.as_bytes(), ops.unwrap_or_default());
+        Lists::each_text(&mut losses, |losses| {
+            blood::path_export_losses(name, &ops, form, losses)
+        });
     }
     losses
 }
@@ -351,48 +247,35 @@ impl MaskRoom {
     }
 }
 
-/// Whether a `vmsk` holds `shape` so that Doctored reads the same mask back:
-/// a shape without `ops`; or one with `ops` under the nonzero rule (the
-/// only rule a PSD path's words hold them under, `psd_path_records`), not
-/// one operation on every subpath (`uniform_ops`, which reads back as a
-/// fill rule) and with every subpath of two or more anchors (the bake skips
-/// a subpath of one, `psd_vector_mask_bake`, which the fold would not). THE
-/// rule both directions call: [`vmsk_shape`] carries only such a mask and
-/// [`vmsk_body`] writes only such a mask.
-pub(crate) fn vmsk_holds(shape: &PathShape) -> bool {
-    shape.ops.is_none()
-        || (shape.fill_rule == FillRule::NonZero
-            && uniform_ops(shape).is_none()
-            && shape
-                .subpaths
-                .iter()
-                .all(|subpath| subpath.anchors.len() >= 2))
-}
-
-/// A `vmsk` body's shape and flags when Doctored holds its path exactly as a
-/// vector mask: it decodes, names only known operations
-/// (`Decoded::unheld`), the model admits the shape, a `vmsk` holds it
-/// ([`vmsk_holds`]), and the path does not start from all pixels (flag bit
-/// 0, or an initial fill record of 1). `None` for every other body.
-pub(crate) fn vmsk_shape(body: &[u8], canvas: (u32, u32)) -> Option<(PathShape, u32)> {
-    let (decoded, flags) = crate::psd_path_records::decode_vmsk(body, canvas).ok()?;
-    if flags & 1 != 0 || decoded.inverted || decoded.unheld {
-        return None;
-    }
-    let shape = decoded.shape.validated().ok()?;
-    vmsk_holds(&shape).then_some((shape, flags))
+/// A `vmsk` body's shape and whether it is enabled and linked, when Doctored holds its path exactly as a
+/// vector mask (`psd_paths.vmsk_shape`, which the record walk weighs it by). `None` for every other body.
+pub(crate) fn vmsk_shape(body: &[u8], canvas: (u32, u32)) -> Option<(PathShape, bool, bool)> {
+    let mut lent = Lent::of(body.len());
+    let mut read = DecodedRecord::default();
+    let (mut state, mut found) = (0, false);
+    blood::vmsk_shape(
+        body,
+        &[canvas.0, canvas.1],
+        &mut lent.anchors,
+        &mut lent.subpaths,
+        &mut lent.ops,
+        &mut read,
+        &mut state,
+        &mut found,
+    );
+    found.then(|| (lent.read(&read), state & 1 != 0, state & 2 != 0))
 }
 
 /// The record a vector mask imported from `body` installs on a `canvas`
 /// already holding `held` path anchors, as `(shape, enabled, linked)`. The
-/// walk carried `body` only when [`vmsk_shape`] holds it within the cap
+/// walk carried `body` only when `vmsk_shape` holds it within the cap
 /// ([`MaskRoom`]), so `None` here is a guard that leaves the layer unmasked.
 fn imported_shape(body: &[u8], canvas: (u32, u32), held: usize) -> Option<(PathShape, bool, bool)> {
-    let (shape, flags) = vmsk_shape(body, canvas)?;
+    let (shape, enabled, linked) = vmsk_shape(body, canvas)?;
     if crate::vector_mask_common::anchor_refusal(held, &shape).is_some() {
         return None;
     }
-    Some((shape, flags & 4 == 0, flags & 2 == 0))
+    Some((shape, enabled, linked))
 }
 
 impl crate::doc::DrDocument {
@@ -524,7 +407,7 @@ pub(crate) fn stamp_vector_masks(
 
 /// A layer's `vmsk` body for a live vector mask with no raster part, or
 /// `None` when it cannot be written as one (module doc): a shape a `vmsk`
-/// does not hold so that Doctored reads it back ([`vmsk_holds`]), or one
+/// does not hold so that Doctored reads it back (`psd_paths.vmsk_holds`), or one
 /// past the fixed-point range.
 pub(crate) fn vmsk_body(
     shape: &PathShape,
@@ -532,9 +415,21 @@ pub(crate) fn vmsk_body(
     linked: bool,
     canvas: (u32, u32),
 ) -> Option<Vec<u8>> {
-    if !vmsk_holds(shape) {
+    let records = Records::from(shape);
+    let ops = shape.ops.as_deref().map(codes);
+    let form = u32::from(ops.is_some()) | u32::from(shape.fill_rule == FillRule::EvenOdd) << 1;
+    let state = u32::from(enabled) | u32::from(linked) << 1;
+    let (mut flags, mut found) = (0, false);
+    blood::vmsk_written(
+        &records.subpaths,
+        &ops.unwrap_or_default(),
+        form,
+        state,
+        &mut flags,
+        &mut found,
+    );
+    if !found {
         return None;
     }
-    let flags = u32::from(!linked) << 1 | u32::from(!enabled) << 2;
     crate::psd_path_records::encode_vmsk(shape, canvas, flags).ok()
 }

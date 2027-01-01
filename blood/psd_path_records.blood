@@ -1,6 +1,6 @@
 // Adobe's 26-byte path records, both ways, the clipping path's reference and a vector mask's header, ported from
 // `core/src/psd_path_records.rs`, whose module doc has the records, the fixed-point fractions, the operation words and the
-// flatness. The shape, its names and the refusals' sentences are there.
+// flatness. The shape and its names are there.
 //
 // A shape is the records `path_geometry` has it cross as; its operations are their codes (`artwork_ops_coverage`).
 namespace doctored.psd_path_records
@@ -12,19 +12,21 @@ const FIXED_LIMIT: f64 = 128.0
 /// 2²⁴.
 const ONE: f64 = 16_777_216.0
 
-const TOO_FEW_KNOTS: i32 = 3
-const NO_LENGTH_RECORD: i32 = 4
-const OTHER_KIND: i32 = 5
-const UNKNOWN_SELECTOR: i32 = 6
-const OPS_UNDER_EVEN_ODD: i32 = 7
-const TOO_MANY_ANCHORS: i32 = 8
-const OUT_OF_RANGE: i32 = 9
+const TOO_FEW_KNOTS: str = "a path subpath has fewer knots than its length record"
+const NO_LENGTH_RECORD: str = "a path knot has no subpath length record"
+const OTHER_KIND: str = "a path knot does not match its subpath's kind"
+const UNKNOWN_SELECTOR: str = "a path record has an unknown selector"
+const OPS_UNDER_EVEN_ODD: str = "a PSD path holds per-subpath operations only under the nonzero rule"
+const TOO_MANY_ANCHORS: str = "a path subpath has too many anchors for a PSD path"
+const OUT_OF_RANGE: str = "a path coordinate lies outside the range a PSD path can hold"
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
 
 /// How a decoded path's operation words read (`Decoded`).
-const EVEN_ODD: u32 = 0
-const NON_ZERO: u32 = 1
-const HELD: u32 = 2
-const UNHELD: u32 = 3
+pub const EVEN_ODD: u32 = 0
+pub const NON_ZERO: u32 = 1
+pub const HELD: u32 = 2
+pub const UNHELD: u32 = 3
 
 /// What the records of a path say beside its anchors, subpaths and operation words, which are in the slices `decode` fills
 /// as far as these count.
@@ -57,7 +59,7 @@ fn decode(
     mut operations: [i16],
     mut ops: [u8],
     mut out: Decoded,
-) -> i32 {
+) fails { doctored.refusal.Refused } {
     let knots: u64 = 0
     let paths: u64 = 0
     let pending: u64 = 0
@@ -67,16 +69,16 @@ fn decode(
         let selector = word(record, 0)
         match selector {
             0 | 3 => {
-                if pending != 0 { return TOO_FEW_KNOTS }
+                if pending != 0 { fail refused(TOO_FEW_KNOTS) }
                 pending = word(record, 2).to_u64()
                 operations[paths] = word(record, 4).to_i16()
                 subpaths[paths] = doctored.path_geometry.Subpath { count: 0, closed: if selector == 0 { 1 } else { 0 } }
                 paths += 1
             }
             1 | 2 | 4 | 5 => {
-                if paths == 0 || pending == 0 { return NO_LENGTH_RECORD }
+                if paths == 0 || pending == 0 { fail refused(NO_LENGTH_RECORD) }
                 let closed = selector is 1 | 2
-                if (subpaths[paths - 1].closed != 0) != closed { return OTHER_KIND }
+                if (subpaths[paths - 1].closed != 0) != closed { fail refused(OTHER_KIND) }
                 anchors[knots] = doctored.path_geometry.Anchor {
                     handle_in: point(record, 2, w, h),
                     point: point(record, 10, w, h),
@@ -89,17 +91,48 @@ fn decode(
             }
             8 => { inverted = word(record, 2) == 1 }
             6 | 7 => {}
-            _ => return UNKNOWN_SELECTOR,
+            _ => fail refused(UNKNOWN_SELECTOR),
         }
     }
-    if pending != 0 { return TOO_FEW_KNOTS }
+    if pending != 0 { fail refused(TOO_FEW_KNOTS) }
     out = Decoded {
         anchors: knots,
         subpaths: paths,
         inverted: if inverted { 1 } else { 0 },
         reading: reading(operations[0..paths], mut ops),
     }
-    1
+}
+
+/// A path's records read: `decode`'s lists, each as long as what it counted, `operations` each subpath's word and `ops` its
+/// operation's code when `read.reading` is `HELD`, else empty.
+pub struct Path {
+    pub anchors: Vec<doctored.path_geometry.Anchor>
+    pub subpaths: Vec<doctored.path_geometry.Subpath>
+    pub operations: Vec<i16>
+    pub ops: Vec<u8>
+    pub read: Decoded
+}
+
+/// `decode` into lists of its own, on a canvas of `canvas`'s width and height.
+pub fn read(bytes: [u8], canvas: [u32; 2]) -> Path fails { doctored.refusal.Refused } {
+    let records = bytes.len() / RECORD
+    let none: [f64; 2] = [0.0, 0.0]
+    let path = Path {
+        anchors: Vec.filled(records, doctored.path_geometry.Anchor.corner(none)),
+        subpaths: Vec.filled(records, doctored.path_geometry.Subpath { count: 0, closed: 0 }),
+        operations: Vec.filled(records, 0),
+        ops: Vec.filled(records, 0),
+        read: Decoded { anchors: 0, subpaths: 0, inverted: 0, reading: NON_ZERO },
+    }
+    decode(
+        bytes, canvas[0].to_f64(), canvas[1].to_f64(),
+        mut path.anchors, mut path.subpaths, mut path.operations, mut path.ops, mut path.read,
+    )?
+    path.anchors.truncate(path.read.anchors)
+    path.subpaths.truncate(path.read.subpaths)
+    path.operations.truncate(path.read.subpaths)
+    path.ops.truncate(if path.read.reading == HELD { path.read.subpaths } else { 0 })
+    path
 }
 
 /// A knot's point at `at`: vertical, then horizontal.
@@ -123,7 +156,7 @@ fn reading(operations: [i16], mut ops: [u8]) -> u32 {
 /// `exclude`: the list `encode` writes as every word 1 or every word 0,
 /// which `decode` reads back as a fill rule with no `ops` (module doc).
 /// `None` for an empty list and any other list.
-fn uniform_ops(ops: [u8]) -> Option<u8> {
+pub fn uniform_ops(ops: [u8]) -> Option<u8> {
     if ops.len() == 0 { return .None }
     let first = ops[0]
     let written = first == doctored.artwork_ops_coverage.UNITE || first == doctored.artwork_ops_coverage.EXCLUDE
@@ -145,7 +178,7 @@ fn encode(
     w: f64,
     h: f64,
     mut out: [u8],
-) -> i32 {
+) fails { doctored.refusal.Refused } {
     let rule_word: i16 = if even_odd { 0 } else { 1 }
     put16(mut out, 0, 6)
     put16(mut out, RECORD, 8)
@@ -154,7 +187,7 @@ fn encode(
     let from: u64 = 0
     for index in 0..subpaths.len() {
         let subpath = subpaths[index]
-        if subpath.count > std.u16.MAX.to_u64() { return TOO_MANY_ANCHORS }
+        if subpath.count > std.u16.MAX.to_u64() { fail refused(TOO_MANY_ANCHORS) }
         // Each subpath's word: its own operation's, else the rule's. `ops`
         // holds one per subpath (`PathShape::validated`).
         let operation = if index < ops.len() { doctored.vector_mask_combine.word_of(ops[index]) } else { rule_word }
@@ -167,8 +200,8 @@ fn encode(
             let anchor = anchors[from + k]
             let points: [[f64; 2]; 3] = [anchor.handle_in, anchor.point, anchor.handle_out]
             for i in 0..3 {
-                let .Some(down) = to_fixed(points[i][1], h) else { return OUT_OF_RANGE }
-                let .Some(across) = to_fixed(points[i][0], w) else { return OUT_OF_RANGE }
+                let .Some(down) = to_fixed(points[i][1], h) else { fail refused(OUT_OF_RANGE) }
+                let .Some(across) = to_fixed(points[i][0], w) else { fail refused(OUT_OF_RANGE) }
                 put32(mut out, at + 2 + 8 * i, down)
                 put32(mut out, at + 6 + 8 * i, across)
             }
@@ -182,7 +215,6 @@ fn encode(
         }
         from += subpath.count
     }
-    1
 }
 
 fn to_fixed(value: f64, side: f64) -> Option<i32> {
@@ -204,7 +236,7 @@ fn put32(mut out: [u8], at: u64, v: i32) {
 
 /// Where the name of resource 2999's body ends, the tail starting there (module doc). `None` for a
 /// body that ends inside its Pascal string.
-fn decode_clipping(body: [u8]) -> Option<u64> {
+pub fn decode_clipping(body: [u8]) -> Option<u64> {
     if body.len() == 0 { return .None }
     let end = 1 + body[0].to_u64()
     if end > body.len() { return .None }
@@ -218,7 +250,7 @@ const CLIPPING_TAIL_NONE: [u8; 6] = [0, 0, 0, 0, 0, 1]
 /// How much of a file's `tail` a document keeps: nothing of the authored
 /// no-flatness tail, the form a mark made in Doctored keeps (so a mark's
 /// round trip through a file is itself), else every byte.
-fn kept_clipping_tail(tail: [u8]) -> u64 {
+pub fn kept_clipping_tail(tail: [u8]) -> u64 {
     if doctored.tiff_layers.same(tail, CLIPPING_TAIL_NONE) { 0 } else { tail.len() }
 }
 
@@ -312,7 +344,7 @@ fn encode_clipping(name: [u8], tail: [u8], mut out: [u8]) -> Option<u64> {
 
 /// The flags of a vector mask's `vmsk` body: version 3, the flags word, the records.
 /// `flags` bit 0 inverted, bit 1 not linked, bit 2 disabled.
-fn vmsk_flags(body: [u8]) -> Option<u32> {
+pub fn vmsk_flags(body: [u8]) -> Option<u32> {
     if body.len() < 8 || doctored.tiff_directory.u32_of(true, body[0..4]) != 3 { return .None }
     .Some(doctored.tiff_directory.u32_of(true, body[4..8]))
 }
@@ -322,7 +354,7 @@ fn vmsk_flags(body: [u8]) -> Option<u32> {
 fn vmsk_length(records: u64) -> u64 { (8 + records + 3) / 4 * 4 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/psd_path_records.rs`. Each answers 1, or a refusal above; a trap answers 0.
+// For `core/src/psd_path_records.rs`. 3 is a refusal; a trap answers 0.
 
 /// `canvas` is its width and height.
 @export("drb_path_records_decode")
@@ -334,10 +366,12 @@ pub fn export_decode(
     mut operations: [i16],
     mut ops: [u8],
     mut out: Decoded,
-) -> i32 {
-    decode(
-        bytes, canvas[0].to_f64(), canvas[1].to_f64(),
-        mut anchors, mut subpaths, mut operations, mut ops, mut out,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let (w, h) = (canvas[0].to_f64(), canvas[1].to_f64())
+    doctored.refusal.checked(
+        try decode(bytes, w, h, mut anchors, mut subpaths, mut operations, mut ops, mut out),
+        refusal,
     )
 }
 
@@ -364,11 +398,13 @@ pub fn export_encode(
     form: u32,
     canvas: [u32],
     mut out: [u8],
-) -> i32 {
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
     let even_odd = form & 1 != 0
-    if form & 4 != 0 && even_odd { return OPS_UNDER_EVEN_ODD }
+    if form & 4 != 0 && even_odd { return doctored.refusal.told(refusal, OPS_UNDER_EVEN_ODD) }
     let inverted: u16 = if form & 2 != 0 { 1 } else { 0 }
-    encode(anchors, subpaths, ops, even_odd, inverted, canvas[0].to_f64(), canvas[1].to_f64(), mut out)
+    let (w, h) = (canvas[0].to_f64(), canvas[1].to_f64())
+    doctored.refusal.checked(try encode(anchors, subpaths, ops, even_odd, inverted, w, h, mut out), refusal)
 }
 
 @export("drb_clipping_decode")

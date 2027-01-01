@@ -65,21 +65,20 @@
 //! own. The patterns the written comp styles name join the file's pattern
 //! table (`psd_comp_limits::recorded_styles`). A document with no comp
 //! writes neither block, so its file is the prior writer's.
+//!
+//! What is kept of a file's comps, the counts and the sentences of its report, and a record's settings are `blood/psd_comps.blood`'s.
+//! The document's comps, layers and styles are here.
+
+use std::cell::RefCell;
 
 use crate::blend::BlendMode;
-use crate::doc_comps::{
-    refuse_duplicate_name, validated_comment, validated_name, CompAppearance, CompCaptures,
-    LayerComp, LayerCompEntry, MAX_LAYER_COMPS,
-};
-use crate::psd_comp_limits::{
-    keys_of, parsed, weights, with_layer_keys, Keys, APPEARANCE_BYTES, ENTRY_BYTES,
-};
-use crate::psd_comp_records::{
-    read_comps, settings_unreadable, write_comps, write_shmd, ChainState, FileComp, Setting,
-    CAPTURES_APPEARANCE, CAPTURES_POSITION, CAPTURES_VISIBILITY,
-};
+use crate::blood;
+use crate::blood_host::{refusable, Hosted, Lists, TakeLists, Values};
+use crate::doc_comps::{CompAppearance, CompCaptures, LayerComp, LayerCompEntry};
+use crate::psd_comp_limits::{keys_of, parsed, style_bytes, weights, with_layer_keys, Keys};
+use crate::psd_comp_records::{settings_unreadable, ChainState, StateRecord, States};
 use crate::psd_container::Container;
-use crate::psd_descriptor::Item;
+use crate::psd_descriptor::{Hear, Told};
 use crate::psd_export_encode::{Record, ResourceBlock};
 use crate::psd_group_records::{CompChain, GroupRecords};
 
@@ -127,16 +126,81 @@ impl Owner {
     }
 }
 
-/// One kept comp: the file's, its imported name and comment, its flags.
-type KeptComp = (FileComp, String, String, CompCaptures);
+/// One kept comp: its compID, its imported name and comment, and its flags.
+struct KeptComp {
+    id: i32,
+    name: String,
+    comment: String,
+    captures: CompCaptures,
+}
 
-/// A record's chain state, its style read as JSON (`psd_group_records`).
-type State = ChainState<Result<Option<String>, String>>;
+/// A record's chain, each state's style read as JSON (`psd_group_records`).
+pub(crate) type CompStates = States<Result<Option<String>, String>>;
 
-/// A writer's comp style as `Lefx` items through its effects codec and
-/// colours, `None` for a style the codec refuses (`stamp_records`).
-pub(crate) type CompStyles<'a> =
-    &'a dyn Fn(&crate::style::LayerStyle) -> Option<Vec<(Vec<u8>, Item)>>;
+impl CompStates {
+    pub(crate) fn of(chain: Vec<ChainState<Result<Option<String>, String>>>) -> Self {
+        let mut out = Self {
+            records: Vec::with_capacity(chain.len()),
+            ids: Vec::with_capacity(chain.iter().map(|state| state.comps.len()).sum()),
+            styles: Vec::with_capacity(chain.len()),
+        };
+        for state in chain {
+            out.records.push(StateRecord {
+                offset: [state.offset.0, state.offset.1],
+                opacity: state.opacity,
+                fill: state.fill,
+                first: out.ids.len(),
+                count: state.comps.len(),
+                style_bytes: match &state.style {
+                    Ok(Some(json)) => style_bytes(json),
+                    _ => 0,
+                },
+                applied: state.applied,
+                blend: state.blend.to_c() as u32,
+                visible: state.visible.into(),
+                unread: state.unread.into(),
+                style: match &state.style {
+                    Ok(None) => 0,
+                    Ok(Some(_)) => 1,
+                    Err(_) => 2,
+                },
+                unused: 0,
+            });
+            out.ids.extend(state.comps);
+            out.styles.push(state.style);
+        }
+        out
+    }
+
+    /// The place of the state that applies to comp `id`.
+    fn state_for(&self, id: i32) -> Option<usize> {
+        let (mut place, mut found) = (0, false);
+        blood::comps_state(&self.records, &self.ids, id, &mut place, &mut found);
+        found.then_some(place)
+    }
+}
+
+/// How many layers record for a kept comp what the import does not keep, as Blood counts them (`psd_comps.Tally`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tally {
+    moved: u64,
+    styles: u64,
+    unread: u64,
+    id: i32,
+    captured: i32,
+}
+
+/// A writer's comp style through its effects codec and
+/// colours, its effects as Blood's writers hear them, `None` for a style that cannot be told (`stamp_records`).
+pub(crate) type CompStyles<'a> = &'a dyn Fn(&crate::style::LayerStyle) -> Option<Told>;
+
+/// A comp's flags as `capturedInfo` has them: 1 visibility, 2 position, 4 appearance.
+fn captured(captures: CompCaptures) -> i32 {
+    i32::from(captures.visibility)
+        | i32::from(captures.position) << 1
+        | i32::from(captures.appearance) << 2
+}
 
 /// The file's comps after the model's rules, each with its imported name,
 /// comment and capture flags, and the sentences the import report states for
@@ -146,96 +210,54 @@ fn file_comps(
     records: &GroupRecords<'_>,
 ) -> (Vec<KeptComp>, Vec<String>) {
     let mut losses = Vec::new();
-    let body = match container.resource(1065) {
-        Ok(Some(body)) => body,
-        _ => return (Vec::new(), losses),
+    let Ok(Some(body)) = container.resource(1065) else {
+        return (Vec::new(), losses);
     };
-    let comps = match read_comps(body) {
-        Ok(comps) => comps,
-        Err(reason) => {
-            losses.push(format!("The file's layer comps (image resource 1065) could not be read: {reason}; none is imported."));
-            return (Vec::new(), losses);
-        }
+    // Blood asks for the weight of each compID once it has read the list of them.
+    let weighed = RefCell::new(Vec::new());
+    let ask = |given: Lists| *weighed.borrow_mut() = weights(&given.counts, records);
+    let answer = |from: usize, out: &mut [f64]| {
+        out.copy_from_slice(&weighed.borrow()[from..from + out.len()]);
     };
-    let mut kept = Vec::new();
-    let mut models: Vec<LayerComp> = Vec::new();
-    let weights = weights(records);
-    let cap = crate::comps_native::MAX_COMPS_JSON_LEN;
-    let mut held = 0u64;
-    for comp in comps.into_iter().filter(|c| c.id != 0) {
-        let label = comp.name.trim().to_string();
-        let mut captures = CompCaptures {
-            visibility: comp.captured & CAPTURES_VISIBILITY != 0,
-            position: comp.captured & CAPTURES_POSITION != 0,
-            appearance: comp.captured & CAPTURES_APPEARANCE != 0,
-        };
-        if captures.is_empty() {
-            losses.push(format!(
-                "Layer comp “{label}” records nothing; it is not imported."
-            ));
-            continue;
-        }
-        if kept.len() >= MAX_LAYER_COMPS {
-            losses.push(format!("Layer comp “{label}” is past Doctored's {MAX_LAYER_COMPS}-comp limit; it is not imported."));
-            continue;
-        }
-        let name = match validated_name(&comp.name) {
-            Ok(name) => name,
-            Err(_) if label.is_empty() => {
-                losses.push("A layer comp with no name is not imported.".into());
-                continue;
-            }
-            Err(_) => {
-                let mut end = crate::doc_comps::MAX_COMP_NAME_LEN;
-                while !label.is_char_boundary(end) {
-                    end -= 1;
-                }
-                losses.push(format!("Layer comp “{label}” has a name longer than {} bytes; it is imported under its first {end} bytes.", crate::doc_comps::MAX_COMP_NAME_LEN));
-                label[..end].trim().to_string()
-            }
-        };
-        if refuse_duplicate_name(&models, &name, None).is_err() {
-            losses.push(format!("A second layer comp named “{name}” is not imported; comp names are unique in Doctored."));
-            continue;
-        }
-        let comment = match validated_comment(&comp.comment) {
-            Ok(comment) => comment,
-            Err(_) => {
-                let mut end = crate::doc_comps::MAX_COMP_COMMENT_LEN;
-                while !comp.comment.is_char_boundary(end) {
-                    end -= 1;
-                }
-                losses.push(format!("Layer comp “{name}” has a comment longer than {} bytes; its first {end} bytes are imported.", crate::doc_comps::MAX_COMP_COMMENT_LEN));
-                comp.comment[..end].to_string()
-            }
-        };
-        // The payload cap (module doc), last: a comp another rule drops
-        // weighs nothing.
-        let (entries, styles) = weights.get(&comp.id).copied().unwrap_or_default();
-        let bare = 2 * (name.len() + comment.len()) as u64 + ENTRY_BYTES * (1 + entries);
-        let appearance = styles + APPEARANCE_BYTES * entries;
-        let whole = bare + if captures.appearance { appearance } else { 0 };
-        let mib = cap >> 20;
-        if held + whole <= cap {
-            held += whole;
-        } else if captures.appearance
-            && (captures.visibility || captures.position)
-            && held + bare <= cap
-        {
-            losses.push(format!("Layer comp “{name}” is imported without the appearance it records: with it, the file's layer comps are past the {mib} MiB a document's layer comps may hold."));
-            captures.appearance = false;
-            held += bare;
-        } else {
-            losses.push(format!("Layer comp “{name}” is not imported: the file's layer comps are past the {mib} MiB a document's layer comps may hold."));
-            continue;
-        }
-        models.push(LayerComp {
-            name: name.clone(),
-            comment: comment.clone(),
-            captures,
-            entries: Vec::new(),
+    let hosts = (
+        Hosted::<TakeLists>::new(&ask),
+        Hosted::<Values>::new(&answer),
+    );
+    let mut told = Lists::default();
+    let read = refusable(|refusal| {
+        Lists::each_text(&mut losses, |losses| {
+            // Taking lists refuses nothing.
+            let (answer, lists) = Lists::taken(|context| {
+                let (asked, weighed) = (hosts.0.context(), hosts.1.context());
+                blood::comps_file(body, asked, weighed, context, losses, refusal)
+            })
+            .unwrap_or_default();
+            told = lists;
+            answer
+        })
+    });
+    // Weighing refuses nothing either, but it may panic.
+    let _ = (hosts.0.failed(), hosts.1.failed());
+    if let Err(reason) = read {
+        Lists::each_text(&mut losses, |losses| {
+            blood::comps_unread(reason.as_bytes(), losses)
         });
-        kept.push((comp, name, comment, captures));
+        return (Vec::new(), losses);
+    }
+    let mut hear = Hear::new(&told);
+    let mut kept = Vec::new();
+    while !hear.is_done() {
+        let (id, captured) = (hear.long(), hear.long());
+        kept.push(KeptComp {
+            id,
+            name: hear.text(),
+            comment: hear.text(),
+            captures: CompCaptures {
+                visibility: captured & 1 != 0,
+                position: captured & 2 != 0,
+                appearance: captured & 4 != 0,
+            },
+        });
     }
     (kept, losses)
 }
@@ -249,11 +271,6 @@ fn source_chain<'r>(records: &'r GroupRecords<'_>, source: CompSource) -> &'r Co
             .get((id as usize).wrapping_sub(1))
             .unwrap_or(&NONE),
     }
-}
-
-/// Each compID's chain state of a decoded chain.
-fn states_for(chain: &[State], id: i32) -> Option<&State> {
-    chain.iter().find(|state| state.comps.contains(&id))
 }
 
 /// The import report's comp sentences for a layered file (module doc): the
@@ -273,47 +290,27 @@ pub(crate) fn report_losses(container: &Container<'_>, records: &GroupRecords<'_
         .flatten()
         .filter(|body| settings_unreadable(body))
         .count();
-    if unreadable != 0 {
-        losses.push(if unreadable == 1 {
-            "1 layer record carries layer comp settings that could not be read; that layer is hidden by every imported comp.".to_string()
-        } else {
-            format!("{unreadable} layer records carry layer comp settings that could not be read; those layers are hidden by every imported comp.")
-        });
+    Lists::each_text(&mut losses, |losses| {
+        blood::comps_unreadable(unreadable, losses)
+    });
+    let mut tallies: Vec<Tally> = kept
+        .iter()
+        .map(|comp| Tally {
+            id: comp.id,
+            captured: captured(comp.captures),
+            ..Tally::default()
+        })
+        .collect();
+    for (chains, group) in [(&records.layer_comps, false), (&records.group_comps, true)] {
+        for chain in chains.iter().flatten().flatten() {
+            blood::comps_tally(&chain.records, &chain.ids, group, &mut tallies);
+        }
     }
-    for (comp, name, _, captures) in &kept {
-        let (mut moved, mut styles, mut unread) = (0usize, 0usize, 0usize);
-        for chain in records.layer_comps.iter() {
-            let Some(Ok(chain)) = chain else { continue };
-            let (Some(state), now) = (states_for(chain, comp.id), states_for(chain, 0)) else {
-                continue;
-            };
-            let at_rest = now.map_or((0.0, 0.0), |s| s.offset);
-            if captures.position && state.offset != at_rest {
-                moved += 1;
-            }
-            if captures.appearance && state.style.is_err() {
-                styles += 1;
-            }
-            unread += usize::from(state.unread);
-        }
-        for chain in records.group_comps.iter() {
-            let Some(Ok(chain)) = chain else { continue };
-            if let Some(state) = states_for(chain, comp.id) {
-                if captures.appearance && state.style.is_err() {
-                    styles += 1;
-                }
-                unread += usize::from(state.unread);
-            }
-        }
-        if moved != 0 {
-            losses.push(format!("Layer comp “{name}” records a position for {moved} layer{}; Doctored does not import the positions a PSD's layer comps record, so applying it leaves {} in place.", if moved == 1 { "" } else { "s" }, if moved == 1 { "it" } else { "them" }));
-        }
-        if styles != 0 {
-            losses.push(format!("Layer comp “{name}” records a layer style that could not be read for {styles} layer{}; applying the comp keeps {} current style.", if styles == 1 { "" } else { "s" }, if styles == 1 { "that layer's" } else { "those layers'" }));
-        }
-        if unread != 0 {
-            losses.push(format!("Layer comp “{name}” records settings beyond visibility, position, opacity, fill, mode and style for {unread} layer{}; they are not imported.", if unread == 1 { "" } else { "s" }));
-        }
+    for (comp, tally) in kept.iter().zip(&tallies) {
+        let (name, tally) = (comp.name.as_bytes(), std::slice::from_ref(tally));
+        Lists::each_text(&mut losses, |losses| {
+            blood::comps_tally_losses(name, tally, losses)
+        });
     }
     losses
 }
@@ -344,10 +341,10 @@ pub(crate) fn imported(
         .collect();
     let mut comps: Vec<LayerComp> = kept
         .into_iter()
-        .map(|(comp, name, comment, captures)| LayerComp {
-            name,
-            comment,
-            captures,
+        .map(|comp| LayerComp {
+            name: comp.name,
+            comment: comp.comment,
+            captures: comp.captures,
             entries: built
                 .iter()
                 .flatten()
@@ -355,8 +352,8 @@ pub(crate) fn imported(
                     let Some(Ok(chain)) = source_chain(records, *source) else {
                         return None;
                     };
-                    let state = states_for(chain, comp.id)?;
-                    Some(entry(layer, keys, state, captures))
+                    let state = chain.state_for(comp.id)?;
+                    Some(entry(layer, keys, chain, state, comp.captures))
                 })
                 .collect(),
         })
@@ -371,17 +368,24 @@ pub(crate) fn imported(
 }
 
 /// One layer's entry in an imported comp (module doc).
-fn entry(layer: &BuiltLayer, keys: &Keys, state: &State, captures: CompCaptures) -> LayerCompEntry {
+fn entry(
+    layer: &BuiltLayer,
+    keys: &Keys,
+    chain: &CompStates,
+    state: usize,
+    captures: CompCaptures,
+) -> LayerCompEntry {
+    let (record, style) = (&chain.records[state], &chain.styles[state]);
     LayerCompEntry {
         layer_id: layer.id,
         layer_name: layer.name.clone(),
-        visible: captures.visibility.then_some(state.visible),
+        visible: captures.visibility.then_some(record.visible != 0),
         // Position is not imported (module doc).
         offset: None,
         appearance: captures.appearance.then(|| CompAppearance {
-            opacity: (state.opacity / 100.0).clamp(0.0, 1.0) as f32,
-            blend: state.blend.to_c() as u32,
-            style: match &state.style {
+            opacity: record.applied,
+            blend: record.blend,
+            style: match style {
                 Ok(style) => with_layer_keys(style.as_deref(), keys),
                 Err(_) => layer.style.clone(),
             },
@@ -394,32 +398,17 @@ pub(crate) fn resource(comps: &[LayerComp]) -> Vec<ResourceBlock> {
     if comps.is_empty() {
         return Vec::new();
     }
-    let list: Vec<FileComp> = comps
-        .iter()
-        .enumerate()
-        .map(|(k, comp)| FileComp {
-            name: comp.name.clone(),
-            comment: comp.comment.clone(),
-            id: k as i32 + 1,
-            captured: (if comp.captures.visibility {
-                CAPTURES_VISIBILITY
-            } else {
-                0
-            }) | (if comp.captures.position {
-                CAPTURES_POSITION
-            } else {
-                0
-            }) | (if comp.captures.appearance {
-                CAPTURES_APPEARANCE
-            } else {
-                0
-            }),
-        })
-        .collect();
+    let mut told = Told::default();
+    told.words.push(comps.len() as u64);
+    for comp in comps {
+        told.piece(comp.name.as_bytes());
+        told.piece(comp.comment.as_bytes());
+        told.long(captured(comp.captures));
+    }
     vec![ResourceBlock {
         id: 1065,
         name: String::new(),
-        body: write_comps(&list),
+        body: Lists::bytes(|context| blood::comps_resource(&told.bytes, &told.words, context)),
     }]
 }
 
@@ -454,25 +443,31 @@ pub(crate) fn typed_owners(
     }
 }
 
-/// A comp's recorded style as its fill percent and `Lefx` items through
-/// `styles` (the writer's effects codec and colours): 100 % and no item for
-/// no style, no item for a style the codec refuses, and both for any style
-/// of a `rasterized` record, whose pixels hold it (module doc).
-fn style_setting(
-    style: Option<&str>,
-    rasterized: bool,
-    styles: CompStyles<'_>,
-) -> (f64, Vec<(Vec<u8>, Item)>) {
-    let Some(style) = parsed(style).filter(|_| !rasterized) else {
-        return (100.0, Vec::new());
-    };
-    let fill = f64::from(style.fill_opacity) * 100.0;
-    (fill, styles(&style).unwrap_or_default())
+/// Tells a comp's recorded style through
+/// `styles` (the writer's effects codec and colours): none for
+/// no style and for any style
+/// of a `rasterized` record, whose pixels hold it (module doc). One the codec refuses is written as none.
+fn tell_style(told: &mut Told, style: Option<&str>, rasterized: bool, styles: CompStyles<'_>) {
+    let style = parsed(style).filter(|_| !rasterized);
+    told.flag(style.is_some());
+    if let Some(style) = style {
+        told.number(f64::from(style.fill_opacity));
+        let effects = styles(&style);
+        told.flag(effects.is_some());
+        if let Some(effects) = effects {
+            told.append(effects);
+        }
+    }
+}
+
+fn tell_point(told: &mut Told, (x, y): (i32, i32)) {
+    told.long(x);
+    told.long(y);
 }
 
 /// Adds the `lyid` and `shmd` blocks to every record of a layered file
 /// (module doc). `owners[r]` is record `r`'s layer, `None` for a closing
-/// divider; `styles` writes a style as `Lefx` items. A no-op when the
+/// divider; `styles` tells a style. A no-op when the
 /// document has no comp.
 pub(crate) fn stamp_records(
     records: &mut [Record],
@@ -491,70 +486,59 @@ pub(crate) fn stamp_records(
         let Some(owner) = owner else {
             continue;
         };
-        let (fill, effects) = style_setting(owner.style.as_deref(), owner.rasterized(), styles);
-        // A stamp is Normal at 100 % whatever its layer is, in every setting.
-        let current = if owner.stamped {
-            (100.0, 100.0, BlendMode::Normal)
-        } else {
-            (f64::from(owner.opacity) * 100.0, fill, owner.blend)
-        };
-        let mut settings: Vec<Setting> = comps
+        // `psd_comps.stamped` hears it in this order.
+        let mut told = Told::default();
+        told.long(lyid);
+        told.flag(owner.visible);
+        told.flag(owner.pixel);
+        told.flag(owner.stamped);
+        tell_point(&mut told, owner.offset);
+        told.number(f64::from(owner.opacity));
+        told.long(owner.blend.to_c());
+        tell_style(
+            &mut told,
+            owner.style.as_deref(),
+            owner.rasterized(),
+            styles,
+        );
+        let entries: Vec<(usize, &LayerCompEntry)> = comps
             .iter()
             .enumerate()
             .filter_map(|(k, comp)| {
                 let entry = comp.entries.iter().find(|e| e.layer_id == owner.id)?;
-                let offset = entry
-                    .offset
-                    .filter(|_| owner.pixel)
-                    .map_or((0.0, 0.0), |at| {
-                        (
-                            f64::from(at.0) - f64::from(owner.offset.0),
-                            f64::from(at.1) - f64::from(owner.offset.1),
-                        )
-                    });
-                let (blend, effects) = match &entry.appearance {
-                    Some(_) if owner.stamped => (current, Some(Vec::new())),
-                    Some(appearance) => {
-                        let (fill, effects) =
-                            style_setting(appearance.style.as_deref(), owner.rasterized(), styles);
-                        let mode =
-                            BlendMode::from_c(appearance.blend as i32).unwrap_or(BlendMode::Normal);
-                        (
-                            (f64::from(appearance.opacity) * 100.0, fill, mode),
-                            Some(effects),
-                        )
-                    }
-                    None => (current, None),
-                };
-                Some(Setting {
-                    comps: vec![k as i32 + 1],
-                    enabled: entry.visible.unwrap_or(owner.visible),
-                    offset: Some(offset),
-                    blend: Some(blend),
-                    effects,
-                })
+                Some((k, entry))
             })
             .collect();
-        settings.push(Setting {
-            comps: vec![0],
-            enabled: owner.visible,
-            offset: Some((0.0, 0.0)),
-            blend: Some(current),
-            effects: Some(effects),
-        });
-        record
-            .blocks
-            .push((*b"shmd", write_shmd(lyid, (0.0, 0.0), settings)));
+        told.words.push(entries.len() as u64);
+        for (k, entry) in entries {
+            told.long(k as i32 + 1);
+            told.words.push(entry.visible.map_or(2, u64::from));
+            told.flag(entry.offset.is_some());
+            if let Some(at) = entry.offset {
+                tell_point(&mut told, at);
+            }
+            told.flag(entry.appearance.is_some());
+            if let Some(appearance) = &entry.appearance {
+                told.number(f64::from(appearance.opacity));
+                told.long(appearance.blend as i32);
+                let style = appearance.style.as_deref();
+                tell_style(&mut told, style, owner.rasterized(), styles);
+            }
+        }
+        let shmd = Lists::bytes(|context| blood::comps_stamp(&told.bytes, &told.words, context));
+        record.blocks.push((*b"shmd", shmd));
     }
 }
 
-/// [`stamp_records`]' `styles` for a writer: `style` as the `Lefx` items of
-/// `psd_layer_effects::effect_items` under the document's `light` and the
-/// writer's `colours`, or `None` for a style the codec refuses.
+/// [`stamp_records`]' `styles` for a writer: `style` as
+/// `psd_layer_effects::told_effects` tells it under the document's `light` and the
+/// writer's `colours`.
 pub(crate) fn effect_style_items(
     style: &crate::style::LayerStyle,
     light: crate::style::GlobalLight,
     colours: crate::psd_layer_effects::FxColours<'_>,
-) -> Option<Vec<(Vec<u8>, Item)>> {
-    crate::psd_layer_effects::effect_items(style, light, colours).ok()
+) -> Option<Told> {
+    Some(crate::psd_layer_effects::told_effects(
+        style, light, colours,
+    ))
 }

@@ -68,8 +68,8 @@ fn is_white(c: u32) -> bool {
         || c is 0x20 | 0x85 | 0xA0 | 0x1680 | 0x2028 | 0x2029 | 0x202F | 0x205F | 0x3000
 }
 
-/// `text` as Rust's `trim_end` leaves it, or with `both` its `trim`.
-fn cut(text: str, both: bool) -> str {
+/// Where what Rust's `trim` leaves of `text` starts and ends.
+fn kept_of(text: str) -> (u64, u64) {
     let first: Option<u64> = .None
     let kept: u64 = 0
     let at: u64 = 0
@@ -80,12 +80,24 @@ fn cut(text: str, both: bool) -> str {
         if first.is_none() { first = .Some(from) }
         kept = at
     }
-    let start = if both { first ?? 0 } else { 0 }
-    text[start..kept].clone()
+    (first ?? 0, kept)
 }
 
 /// Rust's `trim`: `std`'s trims ASCII alone.
-pub fn trimmed(text: str) -> str { cut(text, true) }
+pub fn trimmed(text: str) -> str {
+    let (start, end) = kept_of(text)
+    text[start..end].clone()
+}
+
+/// The same of a text that is not kept: itself when there is nothing to trim.
+pub fn trimmed_of(move text: str) -> str {
+    let (start, end) = kept_of(text)
+    if start == 0 && end == text.len() { text } else { text[start..end].clone() }
+}
 
 /// A signature of a file as a sentence names it: Rust's `String::from_utf8_lossy(bytes).trim_end()`.
-pub fn signature(bytes: [u8]) -> str { cut(std.text.from_utf8_lossy(bytes), false) }
+pub fn signature(bytes: [u8]) -> str {
+    let text = std.text.from_utf8_lossy(bytes)
+    let (_, end) = kept_of(text)
+    text[0..end].clone()
+}

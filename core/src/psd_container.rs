@@ -212,7 +212,7 @@ impl<'a> Container<'a> {
     }
 
     /// The header for Blood.
-    fn head(&self) -> [Head; 1] {
+    pub(crate) fn head(&self) -> [Head; 1] {
         [Head {
             kind: self.kind as u32,
             width: self.width,

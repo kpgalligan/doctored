@@ -127,7 +127,7 @@ fn described_spot_records(
     };
     // LEAD L1 (take2): with a transparency, every list leads with its entry.
     let candidates = spot_candidates(
-        |id| resource_in(run, id).ok().flatten(),
+        run,
         count,
         layout.transparency.is_some(),
         (layout.width, layout.height),

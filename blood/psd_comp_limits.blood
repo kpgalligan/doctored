@@ -1,0 +1,107 @@
+// What each layer comp of a PSD weighs against the `LCMP` payload's cap, ported from `core/src/psd_comp_limits.rs`, whose module doc has
+// the import's weighing. What of a comp's style the file cannot hold is there, among the styles.
+namespace doctored.psd_comp_limits
+
+/// What one imported entry is weighed as: the `LCMP` payload's braces, its
+/// `id`, `name` and `visible` keys with their values (40 bytes with an id of
+/// six digits) and a layer name of 24 bytes.
+pub const ENTRY_BYTES: u64 = 64
+/// What an entry's appearance adds beside its style: the `opacity`, `blend`
+/// and `style` keys and the two numbers (under 50 bytes), with the same
+/// again for a longer name.
+pub const APPEARANCE_BYTES: u64 = 64
+
+/// Of a compID, how many records' settings name it and the bytes of style those settings record.
+@repr(C) @derive(Copy)
+pub struct Weight {
+    pub id: i64
+    pub entries: u64
+    pub styles: u64
+}
+
+/// The bytes of a style's JSON as the `LCMP` payload holds a style (a JSON
+/// string, so each quote and backslash is two bytes).
+fn style_bytes(json: [u8]) -> u64 {
+    let out = json.len()
+    for b in json { out += if b is '"' | '\\' { 1 } else { 0 } }
+    out
+}
+
+/// The place of comp `id` among `weights`, which are in the order of their ids.
+fn place_of(weights: [Weight], id: i32) -> Option<u64> {
+    let low: u64 = 0
+    let high = weights.len()
+    while low < high {
+        let middle = (low + high) / 2
+        let there = weights[middle].id
+        if there == id.to_i64() { return .Some(middle) }
+        if there < id.to_i64() { low = middle + 1 } else { high = middle }
+    }
+    .None
+}
+
+pub fn weight_of(weights: [Weight], id: i32) -> (u64, u64) {
+    let .Some(i) = place_of(weights, id) else { return (0, 0) }
+    (weights[i].entries, weights[i].styles)
+}
+
+/// Adds one record's chain: what
+/// `psd_comps.file_comps` weighs a comp by, from the records alone. A style that does not decode
+/// is weighed as the record's own, `own` bytes, which the entry then holds, and a record
+/// whose own style carries a Blend If or knockout adds an allowance, `keys`, for the
+/// copy each entry takes.
+fn weigh(states: [doctored.psd_comps.State], ids: [i32], own: u64, keys: u64, mut weights: [Weight]) {
+    for state in states {
+        let style = if state.style == doctored.psd_comps.UNREAD_STYLE { own } else { state.style_bytes }
+        for k in state.first..state.first + state.count {
+            let .Some(i) = place_of(weights, ids[k]) else { continue }
+            weights[i].entries += 1
+            weights[i].styles += style + keys
+        }
+    }
+}
+
+/// What each of a file's comps weighs, by its compID. The records are the host's: `asked` takes the compIDs, each once and in order, as
+/// counts (an i64's bits), and `weighed` then answers each one's entries and bytes of style.
+pub fn weights(comps: [doctored.psd_comp_records.FileComp], asked: u64, weighed: u64) -> Vec<Weight>
+    needs { doctored.source.Source }
+{
+    let found: Vec<i64> = []
+    for comp in comps { found.push(comp.id.to_i64()) }
+    found.sort()
+    let ids: Vec<u64> = []
+    for i in 0..found.len() {
+        if i == 0 || found[i] != found[i - 1] { ids.push(found[i].to_u64()) }
+    }
+    // The host keeps what stops it, and resumes it once this is done.
+    let _ = doctored.refusal.pieces_handed(asked, [], ids)
+    let numbers = Vec.filled<f64>(2 * ids.len(), 0.0)
+    let _ = doctored.source.Source.values(weighed, 0, mut numbers)
+    let out: Vec<Weight> = Vec.with_capacity(ids.len())
+    for i in 0..ids.len() {
+        out.push(Weight { id: ids[i].to_i64(), entries: numbers[2 * i].to_u64(), styles: numbers[2 * i + 1].to_u64() })
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_comp_limits.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_comp_style_bytes")
+pub fn export_style_bytes(json: [u8], mut out: u64) -> i32 {
+    out = style_bytes(json)
+    1
+}
+
+/// `weights` has one for each of the compIDs asked for, in their order.
+@export("drb_comp_weigh")
+pub fn export_weigh(
+    states: [doctored.psd_comps.State],
+    ids: [i32],
+    own: u64,
+    keys: u64,
+    mut weights: [Weight],
+) -> i32 {
+    weigh(states, ids, own, keys, mut weights)
+    1
+}

@@ -83,15 +83,15 @@ what goes on around a third-party call.
 ## Phase 4
 
 The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.12 have shipped.
+files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.13 have shipped.
 
 ## What Phases 4 to 7 inherit
 
 `blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
 them:
 
-- **Phase 4, what waits for a format's own port.** The resource
-  blocks, the name cut and `psd_export_cmyk::Depth` around the spot records.
+- **Phase 4, what waits for the PSD writers (4.14).** The resource blocks, the name cut (`truncated_name`) and `psd_export_cmyk::Depth`
+  around the spot records, and the blend keys' second table (`PSD_BLEND_KEYS`).
 - **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
   (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
   `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
@@ -103,7 +103,7 @@ them:
 
 ## Shipped runs
 
-[blood-port-shipped.md](blood-port-shipped.md) has the batches since 3p; [blood-port.md](blood-port.md) is the settled record of 3a to 3o.
+[blood-port-shipped.md](blood-port-shipped.md) has the batches since Phase 3; [blood-port.md](blood-port.md) is the settled record of Phase 3.
 
 ## Open, upstream
 

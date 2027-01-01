@@ -53,17 +53,13 @@
 //! fill among them) is an `Err` reason the caller states as one loss
 //! sentence and imports no setting of that record from.
 //!
-//! Both directions are `blood/psd_comp_records.blood`'s. A chain's styles come back as descriptors, which the caller's codec decodes here.
+//! Both directions are `blood/psd_comp_records.blood`'s. A chain's styles come back as their settings (`psd_layer_effects::comp_style`).
 
 use crate::blend::BlendMode;
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
-use crate::psd_descriptor::{listed, Descriptor, Hear, Item, Told};
-
-/// `capturedInfo`'s bits.
-pub(crate) const CAPTURES_VISIBILITY: i32 = 1;
-pub(crate) const CAPTURES_POSITION: i32 = 2;
-pub(crate) const CAPTURES_APPEARANCE: i32 = 4;
+use crate::psd_descriptor::{listed, Hear};
+use crate::psd_patterns::PatternTable;
 
 /// One comp of resource 1065.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,21 +68,6 @@ pub struct FileComp {
     pub comment: String,
     pub id: i32,
     pub captured: i32,
-}
-
-/// One entry of a record's `layerSettings` as the writer writes it: every
-/// key the entry sets.
-pub struct Setting {
-    /// The compIDs it applies to.
-    pub comps: Vec<i32>,
-    pub enabled: bool,
-    /// `FXRefPoint`.
-    pub offset: Option<(f64, f64)>,
-    /// `blendOptions`: opacity and fill in percent, and the mode.
-    pub blend: Option<(f64, f64, BlendMode)>,
-    /// `Lefx`'s items (`psd_layer_effects::effect_items`), or `Some(empty)`
-    /// for no style (written with `masterFXSwitch` off).
-    pub effects: Option<Vec<(Vec<u8>, Item)>>,
 }
 
 /// The state after one `layerSettings` entry ([`chain`]).
@@ -99,11 +80,39 @@ pub struct ChainState<S> {
     pub opacity: f64,
     /// Percent.
     pub fill: f64,
+    /// The opacity as a layer's.
+    pub applied: f32,
     pub blend: BlendMode,
     /// The caller's reading of the style the chain holds.
     pub style: S,
     /// The entry, or one before it, set a key the chain does not read.
     pub unread: bool,
+}
+
+/// One state as Blood weighs, counts and finds it (`psd_comps.State`): its compIDs are `count` of its chain's from `first`, `style_bytes` what
+/// its style takes in the `LCMP` payload, and `style` 1 for one it has and 2 for one that does not decode.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct StateRecord {
+    pub offset: [f64; 2],
+    pub opacity: f64,
+    pub fill: f64,
+    pub first: usize,
+    pub count: usize,
+    pub style_bytes: u64,
+    pub applied: f32,
+    pub blend: u32,
+    pub visible: u32,
+    pub unread: u32,
+    pub style: u32,
+    pub unused: u32,
+}
+
+/// A chain as the import keeps it: each state, the compIDs of all of them, and each one's style.
+pub struct States<S> {
+    pub records: Vec<StateRecord>,
+    pub ids: Vec<i32>,
+    pub styles: Vec<S>,
 }
 
 /// Resource 1065's comps, in file order.
@@ -123,7 +132,7 @@ pub(crate) fn read_comps(body: &[u8]) -> Result<Vec<FileComp>, String> {
 
 /// Resource 1065's body for `comps`, in Photoshop's key order (module doc).
 pub(crate) fn write_comps(comps: &[FileComp]) -> Vec<u8> {
-    let mut told = Told::default();
+    let mut told = crate::psd_descriptor::Told::default();
     told.words.push(comps.len() as u64);
     for comp in comps {
         told.piece(comp.name.as_bytes());
@@ -145,91 +154,81 @@ pub(crate) fn cmls(shmd: &[u8]) -> Result<Option<&[u8]>, String> {
 /// Whether a record's `shmd` body carries `cmls` settings that do not
 /// decode: what the import report counts.
 pub(crate) fn settings_unreadable(shmd: &[u8]) -> bool {
-    chain(shmd, |_, _| ()).is_err()
+    refusable(|refusal| blood::comp_settings_read(shmd, refusal)).is_err()
 }
 
 /// The `cmls` settings of a record's `shmd` body read as the CHAIN (module
 /// doc): the state after each `layerSettings` entry, in file order, `None`
 /// when the body holds no `cmls` item. `style(effects, fill)` reads the
-/// chain's `Lefx` (`None` before any entry set one) at the chain's fill
-/// percent for each entry, so the caller's codec decodes the style.
+/// chain's `Lefx` for each entry, out of what it told in a file of colour `mode` with the pattern table `patterns` (`None` before any
+/// entry set one), at the chain's fill opacity (`None` for its default), so the caller's codec makes the style.
 pub(crate) fn chain<S>(
     shmd: &[u8],
-    mut style: impl FnMut(Option<&Descriptor>, f64) -> S,
+    mode: u32,
+    patterns: &PatternTable,
+    mut style: impl FnMut(Option<&mut Hear>, Option<f32>) -> S,
 ) -> Result<Option<Vec<ChainState<S>>>, String> {
-    let lists = listed(|context, refusal| blood::comp_chain(shmd, context, refusal))?;
+    let (table, places) = (&patterns.names.bytes, &patterns.names.words);
+    let lists =
+        listed(|context, refusal| blood::comp_chain(shmd, mode, table, places, context, refusal))?;
     let mut hear = Hear::new(&lists);
     if !hear.flag() {
         return Ok(None);
     }
-    let mut named = 0;
-    let states: Vec<(usize, ChainState<()>)> = (0..hear.word())
+    let states: Vec<(usize, Option<f32>, ChainState<()>)> = (0..hear.word())
         .map(|_| {
             let count = hear.word();
             let comps = (0..count).map(|_| hear.long()).collect();
             let visible = hear.flag();
             let offset = (hear.number(), hear.number());
             let (opacity, fill) = (hear.number(), hear.number());
+            let applied = hear.number() as f32;
+            let (filled, fraction) = (hear.flag(), hear.number() as f32);
             let blend = BlendMode::from_c(hear.word() as i32).unwrap_or(BlendMode::Normal);
-            named = hear.word();
+            let named = hear.word();
             let state = ChainState {
                 comps,
                 visible,
                 offset,
                 opacity,
                 fill,
+                applied,
                 blend,
                 style: (),
                 unread: hear.flag(),
             };
-            (named, state)
+            (named, filled.then_some(fraction), state)
         })
         .collect();
-    let styles: Vec<Descriptor> = (0..named).map(|_| hear.descriptor()).collect();
-    let styled = |(of, state): (usize, ChainState<()>)| ChainState {
-        style: style(of.checked_sub(1).map(|i| &styles[i]), state.fill),
-        comps: state.comps,
-        visible: state.visible,
-        offset: state.offset,
-        opacity: state.opacity,
-        fill: state.fill,
-        blend: state.blend,
-        unread: state.unread,
+    // The styles lie in the order the states name them, each once: a state after the first to name one reads it again.
+    let (mut at, mut reading) = (0, None);
+    let styled = |(named, fill, state): (usize, Option<f32>, ChainState<()>)| {
+        if named != at {
+            reading = Some(hear.clone());
+            at = named;
+        }
+        let read = match &reading {
+            None => style(None, fill),
+            Some(from) => {
+                let mut told = from.clone();
+                let read = style(Some(&mut told), fill);
+                hear = told;
+                read
+            }
+        };
+        ChainState {
+            style: read,
+            comps: state.comps,
+            visible: state.visible,
+            offset: state.offset,
+            opacity: state.opacity,
+            fill: state.fill,
+            applied: state.applied,
+            blend: state.blend,
+            unread: state.unread,
+        }
     };
     Ok(Some(states.into_iter().map(styled).collect()))
-}
-
-/// A `shmd` body holding one `cmls` item: record `layer` (its `lyid`),
-/// `origin` its `origFXRefPoint`, and `settings` in order (module doc).
-pub(crate) fn write_shmd(layer: i32, origin: (f64, f64), settings: Vec<Setting>) -> Vec<u8> {
-    let mut told = Told::default();
-    told.long(layer);
-    told.number(origin.0);
-    told.number(origin.1);
-    told.words.push(settings.len() as u64);
-    for setting in settings {
-        told.words.push(setting.comps.len() as u64);
-        for id in setting.comps {
-            told.long(id);
-        }
-        told.flag(setting.enabled);
-        told.flag(setting.offset.is_some());
-        if let Some((h, v)) = setting.offset {
-            told.number(h);
-            told.number(v);
-        }
-        told.flag(setting.blend.is_some());
-        if let Some((opacity, fill, mode)) = setting.blend {
-            told.number(opacity);
-            told.number(fill);
-            told.words.push(mode.to_c() as u64);
-        }
-        told.flag(setting.effects.is_some());
-        if let Some(effects) = setting.effects {
-            told.entries(&effects);
-        }
-    }
-    Lists::bytes(|context| blood::comp_shmd_write(&told.bytes, &told.words, context))
 }
 
 /// `read_comps` then `write_comps`: the codec-identity seam a black-box test
@@ -249,19 +248,21 @@ pub type ChainedSetting = (Vec<i32>, bool, (f64, f64), f64, f64, i32);
 
 #[doc(hidden)]
 pub fn chained_settings(shmd: &[u8]) -> Result<Option<Vec<ChainedSetting>>, String> {
-    Ok(chain(shmd, |_, _| ())?.map(|states| {
-        states
-            .into_iter()
-            .map(|s| {
-                (
-                    s.comps,
-                    s.visible,
-                    s.offset,
-                    s.opacity,
-                    s.fill,
-                    s.blend.to_c(),
-                )
-            })
-            .collect()
-    }))
+    Ok(
+        chain(shmd, 3, &PatternTable::default(), |_, _| ())?.map(|states| {
+            states
+                .into_iter()
+                .map(|s| {
+                    (
+                        s.comps,
+                        s.visible,
+                        s.offset,
+                        s.opacity,
+                        s.fill,
+                        s.blend.to_c(),
+                    )
+                })
+                .collect()
+        }),
+    )
 }

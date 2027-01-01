@@ -75,11 +75,16 @@ use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
 use crate::precision_clipboard_codec::Head as ClipboardHead;
+use crate::psd_comp_limits::Weight;
+use crate::psd_comp_records::StateRecord;
+use crate::psd_comps::Tally;
 use crate::psd_container::{ContainerRecord, Head as ContainerHead};
 use crate::psd_feature_markers::FeatureMarkers;
+use crate::psd_group_records::{ChannelSpan, RawRecord};
 use crate::psd_layer_pixels::{Extent as RasterExtent, PeakInputs};
 use crate::psd_path_records::DecodedRecord;
 use crate::psd_raster_masks::{ChannelHead, Classified as ClassifiedMask, MaskBudget};
+use crate::psd_record_notes::Shared;
 use crate::psd_spot_records::{DisplayInfo, InkRecord};
 use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
@@ -2523,22 +2528,16 @@ exports! {
         slice raw: u16, val samples: usize, val sample: usize, edit out: u16);
 
     // `blood/psd_spot_records.blood`, `blood/psd_framing.blood` and `blood/psd_comp_records.blood`.
-    fn spot_unicode_names = drb_spot_unicode_names(
-        slice body: u8, edit units: u16, edit ends: usize, out count: usize);
-    fn spot_pascal_names = drb_spot_pascal_names(slice body: u8, edit ends: usize, out count: usize);
-    fn spot_display_records = drb_spot_display_records(
-        slice body: u8, edit out: DisplayInfo, out count: usize);
-    fn spot_set_aside = drb_spot_set_aside(
-        val names: usize, val records: usize, val count: usize, val merged_alpha: bool,
-        out out: usize);
+    fn spot_read_saved = drb_spot_read_saved(
+        slice pascal: u8, slice unicode: u8, slice display: u8, val held: u32, val count: usize,
+        val merged_alpha: bool, val context: u64, val refusal: u64);
     fn spot_lab = drb_spot_lab(
         slice display: DisplayInfo, edit lab: f64, out solidity: u8, out found: bool);
     fn spot_resources = drb_spot_resources(
         slice inks: InkRecord, val led: bool, slice shorts: u8, slice short_ends: usize,
         slice units: u16, slice unit_ends: usize, edit pascal: u8, edit unicode: u8,
         edit display: u8, edit identifiers: u8);
-    fn psd_stored8 = drb_psd_stored8(edit run: u8);
-    fn psd_stored16 = drb_psd_stored16(edit run: u8);
+    fn psd_stored_samples = drb_psd_stored_samples(edit run: u8, val wide: bool);
     fn psd_stored_run = drb_psd_stored_run(slice run: u16, val eight: bool, edit out: u8);
     // `psd_framing` and `psd_comp_records`: `kind` is a `LayeredContainer`'s code, and words are `psd_descriptor::Told`'s.
     fn container_large = drb_container_large(val kind: u32, out out: bool);
@@ -2557,8 +2556,74 @@ exports! {
     fn comps_write = drb_comps_write(slice bytes: u8, slice words: u64, val context: u64);
     fn comp_cmls = drb_comp_cmls(
         slice shmd: u8, edit span: usize, out found: bool, val refusal: u64);
-    fn comp_chain = drb_comp_chain(slice shmd: u8, val context: u64, val refusal: u64);
-    fn comp_shmd_write = drb_comp_shmd_write(slice bytes: u8, slice words: u64, val context: u64);
+    fn comp_chain = drb_comp_chain(
+        slice shmd: u8, val mode: u32, slice table: u8, slice places: u64, val context: u64,
+        val refusal: u64);
+    fn comp_settings_read = drb_comp_settings_read(slice shmd: u8, val refusal: u64);
+    fn comp_chain_styles = drb_comp_chain_styles(slice shmd: u8, val context: u64, val refusal: u64);
+
+    // The PSD records: `blood/psd_{group_records,comps,comp_limits,paths,vector_mask_bake,spot,record_notes,background}.blood`. `losses` and
+    // `observations` take a text at a time (`Lists::each_text`), a `head` is one record and `canvas` a width and a height.
+    fn group_records_count = drb_group_records_count(slice info: u8, out count: usize, val refusal: u64);
+    fn group_records_read = drb_group_records_read(
+        slice info: u8, val sample_bytes: u64, val large: bool, val color: u32, slice canvas: u32,
+        val path_anchors: usize, edit records: RawRecord, val refusal: u64);
+    fn group_record_channels = drb_group_record_channels(
+        slice info: u8, slice record: RawRecord, val large: bool, edit out: ChannelSpan);
+    fn group_view_length = drb_group_view_length(
+        val records: usize, val metadata_bytes: usize, out out: usize);
+    fn group_view = drb_group_view(slice info: u8, slice metadata: [usize; 2], edit out: u8);
+    fn comps_file = drb_comps_file(
+        slice body: u8, val asked: u64, val weighed: u64, val context: u64, val losses: u64,
+        val refusal: u64);
+    fn comps_unread = drb_comps_unread(slice reason: u8, val losses: u64);
+    fn comps_unreadable = drb_comps_unreadable(val count: usize, val losses: u64);
+    fn comps_tally = drb_comps_tally(
+        slice states: StateRecord, slice ids: i32, val group: bool, edit comps: Tally);
+    fn comps_tally_losses = drb_comps_tally_losses(slice name: u8, slice of: Tally, val losses: u64);
+    fn comps_state = drb_comps_state(
+        slice states: StateRecord, slice ids: i32, val id: i32, out place: usize, out found: bool);
+    fn comps_resource = drb_comps_resource(slice bytes: u8, slice words: u64, val context: u64);
+    fn comps_stamp = drb_comps_stamp(slice bytes: u8, slice words: u64, val context: u64);
+    fn comp_style_bytes = drb_comp_style_bytes(slice json: u8, out out: u64);
+    fn comp_weigh = drb_comp_weigh(
+        slice states: StateRecord, slice ids: i32, val own: u64, val keys: u64, edit weights: Weight);
+    fn run_paths = drb_run_paths(slice run: u8, slice canvas: u32, val context: u64, val losses: u64);
+    fn path_export_losses = drb_path_export_losses(
+        slice name: u8, slice ops: u8, val form: u32, val losses: u64);
+    fn vmsk_shape = drb_vmsk_shape(
+        slice body: u8, slice canvas: u32, edit anchors: AnchorRecord, edit subpaths: SubpathRecord,
+        edit ops: u8, out out: DecodedRecord, out state: u32, out found: bool);
+    fn vmsk_written = drb_vmsk_written(
+        slice subpaths: SubpathRecord, slice ops: u8, val form: u32, val state: u32, out flags: u32,
+        out found: bool);
+    fn vmsk_bakes = drb_vmsk_bakes(slice body: u8, slice canvas: u32, out out: bool);
+    fn vmsk_bake = drb_vmsk_bake(
+        slice body: u8, slice canvas: u32, edit anchors: AnchorRecord, edit subpaths: SubpathRecord,
+        edit ops: u8, edit counts: usize, out state: u32, out found: bool);
+    fn coverage_invert = drb_coverage_invert(edit coverage: u16);
+    fn coverage_bytes = drb_coverage_bytes(slice coverage: u16, edit out: u8);
+    fn spot_candidates = drb_spot_candidates(
+        slice run: u8, val count: usize, val merged: bool, slice canvas: u32, val context: u64,
+        val losses: u64);
+    fn spot_records = drb_spot_records(
+        slice resources: u8, slice composite: u8, slice head: ContainerHead, out alpha: usize,
+        val context: u64, val losses: u64);
+    fn spot_plane = drb_spot_plane(
+        slice composite: u8, slice head: ContainerHead, val saved: usize, val wide: bool,
+        edit out: u8, val refusal: u64);
+    fn spot_native_end = drb_spot_native_end(slice name: u8, out out: usize);
+    fn spot_limit_loss = drb_spot_limit_loss(val n: usize, val context: u64);
+    fn spot_unreadable_loss = drb_spot_unreadable_loss(slice reason: u8, val context: u64);
+    fn spot_observation = drb_spot_observation(slice names: u8, slice ends: usize, val context: u64);
+    fn record_note = drb_record_note(
+        slice bytes: u8, slice words: u64, val losses: u64, val observations: u64);
+    fn record_names = drb_record_names(slice names: u8, slice ends: usize, edit out: Shared);
+    fn record_label = drb_record_label(
+        slice name: u8, val group: bool, slice shared: Shared, val context: u64);
+    fn record_bullets = drb_record_bullets(slice records: u64, edit out: usize);
+    fn background_decide = drb_background_decide(val form: u32, out out: u32);
+    fn background_lspf = drb_background_lspf(slice keys: [u8; 4], out place: usize, out replaces: bool);
 
     // The PSD styles: `blood/psd_{layer_effects,pattern_fill,patterns,fill_layer}.blood`, `blood/asl.blood` and `blood/asl_write.blood`. A `mode`
     // is the file's colour mode (`FxColours::mode`), a `table` and its `places` its patterns (`PatternTable::names`), and `bytes` and
@@ -2567,14 +2632,9 @@ exports! {
         slice effects: u8, slice stacked: u8, slice fill: u8, slice knockout: u8, slice interior: u8,
         slice ranges: u8, val mode: u32, slice table: u8, slice places: u64, slice reference: u8,
         slice corner: i32, val context: u64, val refusal: u64);
-    fn style_comp = drb_style_comp(
-        slice bytes: u8, slice words: u64, val fill_percent: f64, val mode: u32, slice table: u8,
-        slice places: u64, out opacity: f32, out filled: bool, val context: u64, val refusal: u64);
     fn effects_bake = drb_effects_bake(slice kinds: u32, slice sizes: f32, val refusal: u64);
     fn effect_block = drb_effect_block(
         slice bytes: u8, slice words: u64, out stacked: bool, val context: u64, val refusal: u64);
-    fn effect_items = drb_effect_items(
-        slice bytes: u8, slice words: u64, val context: u64, val refusal: u64);
     fn blend_ranges = drb_blend_ranges(
         slice channels: u32, slice ramps: [u8; 8], val cmyk: bool, edit out: u8);
     fn fill_byte = drb_fill_byte(
@@ -2623,10 +2683,9 @@ exports! {
 
     // The PSD containers: `blood/psd_{descriptor,container,zip,samplers,layer_pixels,raster_masks,feature_markers,locks}.blood`.
     // A `head` or an `inputs` is one record, a `span` a start and an end; a context takes lists.
-    fn descriptor_read = drb_descriptor_read(
-        slice body: u8, val references: bool, out used: usize, val context: u64, val refusal: u64);
-    fn descriptor_write = drb_descriptor_write(
-        slice bytes: u8, slice words: u64, slice string_ids: [u8; 4], val context: u64);
+    fn descriptor_rewritten = drb_descriptor_rewritten(
+        slice body: u8, val references: bool, slice string_ids: [u8; 4], out used: usize,
+        val context: u64, val refusal: u64);
     fn container_read = drb_container_read(
         slice bytes: u8, edit out: ContainerRecord, val refusal: u64);
     fn container_layer_info = drb_container_layer_info(
@@ -2728,13 +2787,14 @@ exports! {
     // `blood/psd_path_records.blood`.
     fn path_records_decode = drb_path_records_decode(
         slice bytes: u8, slice canvas: u32, edit anchors: AnchorRecord,
-        edit subpaths: SubpathRecord, edit operations: i16, edit ops: u8, out out: DecodedRecord);
+        edit subpaths: SubpathRecord, edit operations: i16, edit ops: u8, out out: DecodedRecord,
+        val refusal: u64);
     fn path_records_uniform = drb_path_records_uniform(slice ops: u8, out out: u8, out found: bool);
     fn path_records_length = drb_path_records_length(
         val anchors: usize, val subpaths: usize, out out: usize);
     fn path_records_encode = drb_path_records_encode(
         slice anchors: AnchorRecord, slice subpaths: SubpathRecord, slice ops: u8, val form: u32,
-        slice canvas: u32, edit out: u8);
+        slice canvas: u32, edit out: u8, val refusal: u64);
     fn clipping_decode = drb_clipping_decode(slice body: u8, out end: usize, out found: bool);
     fn clipping_kept = drb_clipping_kept(slice tail: u8, out out: usize);
     fn clipping_flatness = drb_clipping_flatness(slice tail: u8, out out: f64);
@@ -3387,6 +3447,11 @@ pub mod probe_records;
 #[doc(hidden)]
 #[path = "blood_probe_psd.rs"]
 pub mod probe_psd;
+
+/// A PSD's records, comps, paths, spot channels and report sentences, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_psd_records.rs"]
+pub mod probe_psd_records;
 
 /// A PSD's styles, patterns and fill records, and the style libraries, for their tests.
 #[doc(hidden)]

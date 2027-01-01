@@ -2,9 +2,8 @@
 // the grammar, the reader's discipline and the writer's rules. It is framing only: its callers own the meaning of every class
 // and key.
 //
-// A body is read into a `Descriptor`, a tree, and written from one. Ported code keeps the tree here (`read(body)?`, then
-// `d.long(key)?` and the rest). Rust code that still reads or writes one is handed it, and hands it back, as a `Told`: the tree
-// flat, in file order.
+// A body is read into a `Descriptor`, a tree, and written from one: `read(body)?`, then `d.long(key)?` and the rest. The tree stays
+// here; what a codec read of one, or writes one of, crosses to Rust as a `Told`.
 namespace doctored.psd_descriptor
 
 /// A class, a key or an enum's id. Nearly every one is four bytes, which lie in the tree itself: a file may hold millions, and a
@@ -556,9 +555,8 @@ pub fn write_with_string_ids(descriptor: Descriptor, string_ids: [[u8; 4]]) -> V
 
 // ------------------------------------------------------- between languages --
 
-/// Trees flat, for the other language: their bytes (classes, keys, ids, units and texts, in UTF-8) one after another, and their
-/// numbers the same way. A descriptor is its class's length, its count and its items; an item its key's length and its value;
-/// a value its kind (`code`) and then its number, its lengths, or its count and what it counts. An f64 is its bits.
+/// Values for the other language in the order both know: their bytes (names, ids and texts, in UTF-8) one after another, and their
+/// numbers the same way: a piece's length, a list's count, a flag, an f64 as its bits.
 /// `core/src/psd_descriptor.rs` has the same `Told`.
 pub struct Told {
     pub bytes: Vec<u8>
@@ -566,23 +564,6 @@ pub struct Told {
 }
 
 pub fn Told.new() -> Told { Told { bytes: [], words: [] } }
-
-/// A list's place among the kinds of a value, which both languages number so.
-fn Item.code(item: Item) -> u64 {
-    match item {
-        .Long(_) => 0,
-        .Double(_) => 1,
-        .Bool(_) => 2,
-        .Text(_) => 3,
-        .Object(_) => 4,
-        .Unit(_, _) => 5,
-        .Enum(_, _) => 6,
-        .EnumStringId(_, _) => 7,
-        .List(_) => 8,
-        .Other => 9,
-        .Reference(_) => 10,
-    }
-}
 
 /// Bytes of a length the other side does not know.
 pub fn Told.piece(mut told: Told, bytes: [u8]) {
@@ -604,58 +585,6 @@ pub fn Told.append(mut told: Told, more: Told) {
 
 /// Its bits, as a u32's.
 pub fn Told.long(mut told: Told, value: i32) { told.words.push(value.to_u32().to_u64()) }
-
-pub fn Told.descriptor(mut told: Told, d: Descriptor) {
-    told.piece(d.class.bytes())
-    told.entries(d.items)
-}
-
-pub fn Told.entries(mut told: Told, items: [Entry]) {
-    told.words.push(items.len())
-    for entry in items {
-        told.piece(entry.key.bytes())
-        told.item(entry.item)
-    }
-}
-
-fn Told.item(mut told: Told, item: Item) {
-    told.words.push(item.code())
-    match item {
-        .Long(value) => told.long(value),
-        .Double(value) => told.number(value),
-        .Bool(value) => told.flag(value),
-        .Text(text) => told.text(text),
-        .Object(d) => told.descriptor(d),
-        .Unit(unit, value) => {
-            told.bytes.push_bytes(unit)
-            told.number(value)
-        }
-        .Enum(type_id, enum_id) => {
-            told.piece(type_id.bytes())
-            told.piece(enum_id.bytes())
-        }
-        .EnumStringId(type_id, enum_id) => {
-            told.piece(type_id.bytes())
-            told.piece(enum_id.bytes())
-        }
-        .List(values) => {
-            told.words.push(values.len())
-            for value in values { told.item(value) }
-        }
-        .Other => {}
-        .Reference(items) => {
-            told.words.push(items.len())
-            for named in items {
-                told.flag(!(named is .Other))
-                if named is .Enumerated { class, kind, value } {
-                    told.piece(class.bytes())
-                    told.piece(kind.bytes())
-                    told.piece(value.bytes())
-                }
-            }
-        }
-    }
-}
 
 /// Hands the host what is told (`psd_descriptor::Told::taken`). The export answers what this answers.
 pub fn Told.handed(told: Told, context: u64) -> i32 needs { doctored.source.Source } {
@@ -689,100 +618,60 @@ pub fn hear_piece(bytes: [u8], words: [u64], mut at: Place) -> Vec<u8> {
     bytes[start..at.byte].to_vec()
 }
 
-fn hear_id(bytes: [u8], words: [u64], mut at: Place) -> Id {
-    let start = at.byte
-    at.byte += hear_word(words, mut at)
-    id(bytes[start..at.byte])
-}
-
 /// A text, which is UTF-8 in either language.
 pub fn hear_text(bytes: [u8], words: [u64], mut at: Place) -> str {
     std.text.from_utf8_lossy(hear_piece(bytes, words, mut at))
 }
 
-pub fn hear_descriptor(bytes: [u8], words: [u64], mut at: Place) -> Descriptor {
-    let class = hear_id(bytes, words, mut at)
-    Descriptor { class, items: hear_entries(bytes, words, mut at) }
-}
+// -------------------------------------------------------------- the export --
+// For the tests alone: what reads or writes a descriptor of a file is ported, and calls `read` and `write`. 3 is a refusal; a trap
+// answers 0.
 
-pub fn hear_entries(bytes: [u8], words: [u64], mut at: Place) -> Vec<Entry> {
-    let items: Vec<Entry> = []
-    for _ in 0..hear_word(words, mut at) {
-        let key = hear_id(bytes, words, mut at)
-        items.push(Entry { key, item: hear_item(bytes, words, mut at) })
-    }
-    items
-}
-
-fn hear_item(bytes: [u8], words: [u64], mut at: Place) -> Item {
-    match hear_word(words, mut at) {
-        0 => .Long(hear_long(words, mut at)),
-        1 => .Double(hear_number(words, mut at)),
-        2 => .Bool(hear_flag(words, mut at)),
-        3 => .Text(hear_text(bytes, words, mut at)),
-        4 => .Object(hear_descriptor(bytes, words, mut at)),
-        5 => {
-            let unit = at.byte
-            at.byte += 4
-            .Unit([bytes[unit], bytes[unit + 1], bytes[unit + 2], bytes[unit + 3]], hear_number(words, mut at))
-        }
-        6 => {
-            let type_id = hear_id(bytes, words, mut at)
-            .Enum(type_id, hear_id(bytes, words, mut at))
-        }
-        7 => {
-            let type_id = hear_id(bytes, words, mut at)
-            .EnumStringId(type_id, hear_id(bytes, words, mut at))
-        }
-        8 => {
-            let values: Vec<Item> = []
-            for _ in 0..hear_word(words, mut at) { values.push(hear_item(bytes, words, mut at)) }
-            .List(values)
-        }
-        9 => .Other,
-        _ => {
-            let items: Vec<RefItem> = []
-            for _ in 0..hear_word(words, mut at) { items.push(hear_reference_item(bytes, words, mut at)) }
-            .Reference(items)
-        }
+/// A value's kind, in the order of `Item`.
+fn Item.code(item: Item) -> u64 {
+    match item {
+        .Long(_) => 0,
+        .Double(_) => 1,
+        .Bool(_) => 2,
+        .Text(_) => 3,
+        .Object(_) => 4,
+        .Unit(_, _) => 5,
+        .Enum(_, _) => 6,
+        .EnumStringId(_, _) => 7,
+        .List(_) => 8,
+        .Other => 9,
+        .Reference(_) => 10,
     }
 }
 
-fn hear_reference_item(bytes: [u8], words: [u64], mut at: Place) -> RefItem {
-    if !hear_flag(words, mut at) { return .Other }
-    let class = hear_id(bytes, words, mut at)
-    let kind = hear_id(bytes, words, mut at)
-    let value = hear_id(bytes, words, mut at)
-    .Enumerated { class, kind, value }
+/// The kind of each value of a tree in its order, what is skipped among them: a reference's items are 11 for one read and 12 for one skipped.
+fn kinds(item: Item, mut out: Vec<u64>) {
+    out.push(item.code())
+    match item {
+        .Object(d) => { for entry in d.items { kinds(entry.item, mut out) } }
+        .List(values) => { for value in values { kinds(value, mut out) } }
+        .Reference(items) => { for named in items { out.push(if named is .Other { 12 } else { 11 }) } }
+        _ => {}
+    }
 }
 
-// ------------------------------------------------------------- the exports --
-// For `core/src/psd_descriptor.rs`. 3 is a refusal; a trap answers 0.
-
-/// A descriptor told, freed before the host makes its own of it.
-fn told_of(move d: Descriptor) -> Told {
-    let told = Told.new()
-    told.descriptor(d)
-    told
-}
-
-@export("drb_descriptor_read")
-pub fn export_read(body: [u8], references: bool, mut used: u64, context: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
-{
+/// A body read, whole or with its references, and written again; as counts, its values' kinds. `used` is how many bytes of it were read.
+@export("drb_descriptor_rewritten")
+pub fn export_rewritten(
+    body: [u8],
+    references: bool,
+    string_ids: [[u8; 4]],
+    mut used: u64,
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
     try {
         used = 0
-        told_of(read_at(body, mut used, references)?).handed(context)
+        let d = read_at(body, mut used, references)?
+        let found: Vec<u64> = []
+        for entry in d.items { kinds(entry.item, mut found) }
+        doctored.refusal.pieces_handed(context, write_with_string_ids(d, string_ids), found)
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
     }
-}
-
-@export("drb_descriptor_write")
-pub fn export_write(bytes: [u8], words: [u64], string_ids: [[u8; 4]], context: u64) -> i32
-    needs { doctored.source.Source }
-{
-    let at = start()
-    let out = write_with_string_ids(hear_descriptor(bytes, words, mut at), string_ids)
-    doctored.refusal.bytes_handed(context, out)
 }

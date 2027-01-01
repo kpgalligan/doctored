@@ -1,0 +1,156 @@
+// What the bake of a PSD vector mask Doctored does not carry draws, ported from `core/src/psd_vector_mask_bake.rs`, whose module doc has
+// what is baked, where the mask starts from and the caps. The rasterizer is called, and its refusals worded, there.
+namespace doctored.psd_vector_mask_bake
+
+/// A `vmsk` body as the bake draws it: its shape holds its subpaths of two or
+/// more anchors with their operations (one per subpath, nonzero), its head
+/// rewritten (`folded`), or is empty, which is the constant `full`.
+pub struct Bake {
+    pub anchors: Vec<doctored.path_geometry.Anchor>
+    pub subpaths: Vec<doctored.path_geometry.Subpath>
+    pub ops: Vec<u8>
+    /// Whether the mask starts from all pixels.
+    pub full: bool
+    /// Whether its flags invert it last.
+    pub invert: bool
+    /// The file's subpaths and anchors, a skipped subpath among them.
+    pub counts: [u64; 2]
+}
+
+/// `None` for a body that does not decode, names an unknown operation
+/// or is disabled (flag bit 2: it masks nothing).
+fn read(body: [u8], canvas: [u32; 2]) -> Option<Bake> {
+    let .Some(flags) = doctored.psd_path_records.vmsk_flags(body) else { return .None }
+    let .Ok(path) = try doctored.psd_path_records.read(body[8..body.len()], canvas) else { return .None }
+    if flags & 4 != 0 { return .None }
+    // The file's words, never `path.ops`, which a file whose
+    // every word is 0 or every word is 1 does not hold.
+    let operations: Vec<u8> = Vec.with_capacity(path.operations.len())
+    for word in path.operations {
+        let .Some(op) = doctored.vector_mask_combine.op_from_word(word) else { return .None }
+        operations.push(op)
+    }
+    let counts = [path.subpaths.len(), path.anchors.len()]
+    // From all pixels for an initial fill of 1, or a first subpath (of
+    // any anchor count) that subtracts (`vector_mask_combine`).
+    let first = operations.len() > 0 && operations[0] == doctored.artwork_ops_coverage.SUBTRACT
+    let full = path.read.inverted != 0 || first
+    folded(full, mut path, mut operations)
+    .Some(Bake {
+        anchors: std.mem.take(mut path.anchors),
+        subpaths: std.mem.take(mut path.subpaths),
+        ops: operations,
+        full,
+        invert: flags & 1 != 0,
+        counts,
+    })
+}
+
+/// Whether an operation at the head changes nothing, from all pixels or from none.
+fn is_idle(full: bool, op: u8) -> bool {
+    if full { return op == doctored.artwork_ops_coverage.UNITE }
+    op == doctored.artwork_ops_coverage.SUBTRACT || op == doctored.artwork_ops_coverage.INTERSECT
+}
+
+/// The fold from `full` (all pixels, or none) over the subpaths of two or more anchors in order, as
+/// one shape whose own start (`artwork_ops_coverage`: everything exactly
+/// when its first subpath subtracts) gives the same region. Only the head is
+/// rewritten, by identities of regions. From all pixels a leading unite is
+/// dropped (all ∪ S is all) and the rule repeats on the next; a subtract
+/// stays; an intersect becomes a unite (all ∩ S is S); an exclude becomes a
+/// subtract (all ⊕ S is all \ S). From none a leading subtract or intersect
+/// is dropped (none \ S and none ∩ S are none) and the rule repeats; a unite
+/// or an exclude stays (none ∪ S and none ⊕ S are S, and the routine starts
+/// from none). Every subpath after the first kept is unchanged. When none is
+/// kept the shape is empty and the mask the constant `full`.
+///
+/// What is kept moves to the front of the lists, which are cut there.
+fn folded(full: bool, mut path: doctored.psd_path_records.Path, mut operations: Vec<u8>) {
+    let kept: u64 = 0
+    let to: u64 = 0
+    let from: u64 = 0
+    for i in 0..operations.len() {
+        let count = path.subpaths[i].count
+        let start = from
+        from += count
+        let op = operations[i]
+        if count < 2 || (kept == 0 && is_idle(full, op)) { continue }
+        if kept == 0 && full {
+            if op == doctored.artwork_ops_coverage.INTERSECT {
+                op = doctored.artwork_ops_coverage.UNITE
+            } else if op == doctored.artwork_ops_coverage.EXCLUDE {
+                op = doctored.artwork_ops_coverage.SUBTRACT
+            }
+        }
+        for k in 0..count { path.anchors[to + k] = path.anchors[start + k] }
+        to += count
+        path.subpaths[kept] = path.subpaths[i]
+        operations[kept] = op
+        kept += 1
+    }
+    path.anchors.truncate(to)
+    path.subpaths.truncate(kept)
+    operations.truncate(kept)
+}
+
+/// Whether a `vmsk` body bakes: it decodes, is enabled
+/// (flag bit 2 clear), names only known operations and is within one
+/// shape's caps (`MAX_SUBPATHS`, `MAX_PATH_ANCHORS`), counted
+/// over the file's subpaths, a skipped one among them. Nothing else is
+/// checked: the one window is the canvas (the Rust module's assert), and the row
+/// work the rasterizer may refuse is known only by drawing it.
+pub fn bakes(body: [u8], canvas: [u32; 2]) -> bool {
+    let .Some(bake) = read(body, canvas) else { return false }
+    bake.counts[0] <= doctored.artwork_ops_coverage.MAX_SUBPATHS
+        && bake.counts[1] <= doctored.path_geometry.MAX_PATH_ANCHORS
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_vector_mask_bake.rs`. A trap answers 0. `canvas` is a width and a height.
+
+@export("drb_vmsk_bakes")
+pub fn export_bakes(body: [u8], canvas: [u32], mut out: bool) -> i32 {
+    out = bakes(body, [canvas[0], canvas[1]])
+    1
+}
+
+/// What to draw, when it is `found`: the lists hold one for each of the body's records, of which `counts` says how many anchors and subpaths
+/// there are. `state` is 1 for a mask from all pixels and 2 more for one inverted last.
+@export("drb_vmsk_bake")
+pub fn export_bake(
+    body: [u8],
+    canvas: [u32],
+    mut anchors: [doctored.path_geometry.Anchor],
+    mut subpaths: [doctored.path_geometry.Subpath],
+    mut ops: [u8],
+    mut counts: [u64],
+    mut state: u32,
+    mut found: bool,
+) -> i32 {
+    let made = read(body, [canvas[0], canvas[1]])
+    found = made.is_some()
+    let .Some(bake) = made else { return 1 }
+    for i in 0..bake.anchors.len() { anchors[i] = bake.anchors[i] }
+    for i in 0..bake.subpaths.len() {
+        subpaths[i] = bake.subpaths[i]
+        ops[i] = bake.ops[i]
+    }
+    counts[0] = bake.anchors.len()
+    counts[1] = bake.subpaths.len()
+    state = (if bake.full { 1 } else { 0 }) | (if bake.invert { 2 } else { 0 })
+    1
+}
+
+/// A mask's coverage inverted where it is.
+@export("drb_coverage_invert")
+pub fn export_invert(mut coverage: [u16]) -> i32 {
+    for i in 0..coverage.len() { coverage[i] = std.u16.MAX - coverage[i] }
+    1
+}
+
+/// Coverage as bytes, rounded to nearest (`doc_vector_mask`'s rule, `core/src/doc_vector_mask.rs`).
+@export("drb_coverage_bytes")
+pub fn export_bytes(coverage: [u16], mut out: [u8]) -> i32 {
+    for i in 0..coverage.len() { out[i] = ((coverage[i].to_u32() * 255 + 32767) / 65535).to_u8() }
+    1
+}

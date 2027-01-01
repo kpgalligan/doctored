@@ -1,12 +1,18 @@
 // A PSD's saved-channel resources both ways and the polarity a spot channel's samples are stored in, ported from
 // `core/src/psd_spot_records.rs`, whose module doc has the four resources, the merged transparency's entry and the
-// polarity. The names as text, the refusals' sentences and the resource blocks around the four bodies are there.
+// polarity. The names to write as text and the resource blocks around the four bodies are there.
 namespace doctored.psd_spot_records
 
+/// Image resource: the saved channels' Pascal names.
+pub const NAMES: u16 = 1006
+/// Image resource: the saved channels' Unicode names.
+pub const UNICODE_NAMES: u16 = 1045
+/// Image resource: the saved channels' DisplayInfo.
+pub const DISPLAY_INFO: u16 = 1077
 /// DisplayInfo's colour space for Lab (take1: every spot ink).
-const LAB_SPACE: u16 = 7
+pub const LAB_SPACE: u16 = 7
 /// DisplayInfo's kind for a spot channel (take1: every spot channel).
-const KIND_SPOT: u8 = 2
+pub const KIND_SPOT: u8 = 2
 
 /// The only DisplayInfo version Photoshop writes and this reader accepts.
 const DISPLAY_VERSION: u32 = 1
@@ -15,8 +21,7 @@ const DISPLAY_RECORD: u64 = 13
 /// The identifier Photoshop gave the first saved channel (take1).
 const FIRST_IDENTIFIER: u32 = 3
 
-const TRUNCATED: i32 = 3
-const UNKNOWN_VERSION: i32 = 4
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
 
 /// One saved channel's DisplayInfo record, as stored.
 @repr(C) @derive(Copy)
@@ -26,6 +31,12 @@ pub struct DisplayInfo {
     pub opacity: u16
     pub kind: u8
     pub unused: u8
+}
+
+/// One saved channel: its name and its DisplayInfo.
+pub struct SavedChannel {
+    pub name: str
+    pub display: DisplayInfo
 }
 
 /// The merged transparency's entry (module doc).
@@ -47,62 +58,76 @@ fn be_u32(bytes: [u8], at: u64) -> Option<u32> {
 
 fn be_u16(bytes: [u8], at: u64) -> u16 { doctored.tiff_directory.u16_of(true, bytes[at..at + 2]) }
 
-/// 1045's names, trailing NUL units stripped: each name's units, one after another, and where each ends among them.
-fn unicode_names(body: [u8], mut units: [u16], mut ends: [u64], mut count: u64) -> i32 {
+/// The end of 1045's name at `at`, its count first.
+fn unicode_end(body: [u8], at: u64) -> u64 fails { doctored.refusal.Refused } {
+    let counted = doctored.refusal.given(be_u32(body, at), "truncated unicode channel name")?
+    let end = at + 4 + counted.to_u64() * 2
+    if end > body.len() { fail refused("truncated unicode channel name") }
+    end
+}
+
+/// The end of 1006's name at `at`, its length first.
+fn pascal_end(body: [u8], at: u64) -> u64 fails { doctored.refusal.Refused } {
+    let end = at + 1 + body[at].to_u64()
+    if end > body.len() { fail refused("truncated channel name") }
+    end
+}
+
+/// How many names a body has: a list of millions is made at its length.
+fn names_in(body: [u8], unicode: bool) -> u64 fails { doctored.refusal.Refused } {
     let at: u64 = 0
-    let from: u64 = 0
-    let names: u64 = 0
+    let count: u64 = 0
     while at < body.len() {
-        let .Some(counted) = be_u32(body, at) else { return TRUNCATED }
+        at = if unicode { unicode_end(body, at)? } else { pascal_end(body, at)? }
+        count += 1
+    }
+    count
+}
+
+/// 1045's names, trailing NUL units stripped.
+fn unicode_names(body: [u8]) -> Vec<str> fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let names: Vec<str> = Vec.with_capacity(names_in(body, true)?)
+    while at < body.len() {
         let start = at + 4
-        let end = start + counted.to_u64() * 2
-        if end > body.len() { return TRUNCATED }
-        let kept = counted.to_u64()
-        while kept > 0 && be_u16(body, start + 2 * (kept - 1)) == 0 { kept -= 1 }
-        for i in 0..kept { units[from + i] = be_u16(body, start + 2 * i) }
-        from += kept
-        ends[names] = from
-        names += 1
+        let end = unicode_end(body, at)?
+        let kept = end
+        while kept > start && be_u16(body, kept - 2) == 0 { kept -= 2 }
+        names.push(doctored.icc.utf16_lossy(body[start..kept]))
         at = end
     }
-    count = names
-    1
+    names
 }
 
-/// 1006's names, a byte per code point: where each ends in `body`, after the length byte it starts with.
-fn pascal_names(body: [u8], mut ends: [u64], mut count: u64) -> i32 {
+/// 1006's names, a byte per code point.
+fn pascal_names(body: [u8]) -> Vec<str> fails { doctored.refusal.Refused } {
     let at: u64 = 0
-    let names: u64 = 0
+    let names: Vec<str> = Vec.with_capacity(names_in(body, false)?)
     while at < body.len() {
-        let length = body[at].to_u64()
-        if at + 1 + length > body.len() { return TRUNCATED }
-        at += 1 + length
-        ends[names] = at
-        names += 1
+        let end = pascal_end(body, at)?
+        names.push(doctored.icc.latin1(body[at + 1..end]))
+        at = end
     }
-    count = names
-    1
+    names
 }
 
-/// 1077's records, as many as `out` has room for or fewer, and how many.
-fn display_records(body: [u8], mut out: [DisplayInfo], mut count: u64) -> i32 {
-    let version = be_u32(body, 0)
-    if !(version is .Some(DISPLAY_VERSION)) { return UNKNOWN_VERSION }
+fn display_records(body: [u8]) -> Vec<DisplayInfo> fails { doctored.refusal.Refused } {
+    if be_u32(body, 0) != .Some(DISPLAY_VERSION) { fail refused("unknown DisplayInfo version") }
     let records = body[4..]
-    if records.len() % DISPLAY_RECORD != 0 { return TRUNCATED }
+    if records.len() % DISPLAY_RECORD != 0 { fail refused("truncated DisplayInfo record") }
     let held = records.len() / DISPLAY_RECORD
+    let out: Vec<DisplayInfo> = Vec.with_capacity(held)
     for k in 0..held {
         let r = records[k * DISPLAY_RECORD..(k + 1) * DISPLAY_RECORD]
-        out[k] = DisplayInfo {
+        out.push(DisplayInfo {
             color_space: be_u16(r, 0),
             color: [be_u16(r, 2), be_u16(r, 4), be_u16(r, 6), be_u16(r, 8)],
             opacity: be_u16(r, 10),
             kind: r[12],
             unused: 0,
-        }
+        })
     }
-    count = held
-    1
+    out
 }
 
 /// How many entries lead the lists and are set aside, for a file of `count` saved channels: with `merged_alpha`, lists
@@ -114,10 +139,41 @@ fn set_aside(names: u64, records: u64, count: u64, merged_alpha: bool) -> Option
     .Some(extra)
 }
 
+/// The bodies of a file's 1006, 1045 and 1077, those it has: `held` has a bit for each, in that order.
+@derive(Copy)
+pub struct Lists {
+    pascal: [u8]
+    unicode: [u8]
+    display: [u8]
+    held: u32
+}
+
+pub fn lists(pascal: [u8], unicode: [u8], display: [u8], held: u32) -> Lists from { pascal, unicode, display } {
+    Lists { pascal, unicode, display, held }
+}
+
+/// The file's `count` saved channels, named from 1045 (else 1006) and
+/// described by 1077. With `merged_alpha`, lists carrying `count + 1`
+/// entries lead with the merged transparency's, which is set aside (module
+/// doc). Refused when 1077 or both name lists are absent, a list is
+/// malformed, or a list does not hold exactly that many entries.
+pub fn read_saved(of: Lists, count: u64, merged_alpha: bool) -> Vec<SavedChannel> fails { doctored.refusal.Refused } {
+    if of.held & 3 == 0 { fail refused("no channel names") }
+    let names = if of.held & 2 != 0 { unicode_names(of.unicode)? } else { pascal_names(of.pascal)? }
+    if of.held & 4 == 0 { fail refused("no DisplayInfo") }
+    let records = display_records(of.display)?
+    let .Some(led) = set_aside(names.len(), records.len(), count, merged_alpha) else {
+        fail refused("the saved-channel lists differ from the channel count")
+    }
+    let out: Vec<SavedChannel> = Vec.with_capacity(count)
+    for k in led..names.len() { out.push(SavedChannel { name: std.mem.take(mut names[k]), display: records[k] }) }
+    out
+}
+
 /// A spot ink's D50 Lab and Solidity from its record: colour space 7 and an
 /// opacity of at most 100, else `None`. The Lab range is the caller's
 /// (`SpotInk::new`).
-fn spot_lab(display: DisplayInfo) -> Option<([f64; 3], u8)> {
+pub fn spot_lab(display: DisplayInfo) -> Option<([f64; 3], u8)> {
     if display.color_space != LAB_SPACE || display.opacity > 100 { return .None }
     let c = display.color
     let lab: [f64; 3] = [signed(c[0]), signed(c[1]), signed(c[2])]
@@ -201,38 +257,47 @@ fn put32(mut out: [u8], at: u64, v: u32) {
 /// and a stored sample as coverage, `max − v`.
 pub fn stored(coverage: u16, max: u16) -> u16 { if coverage > max { 0 } else { max - coverage } }
 
+/// The same of a run of samples, turned where they are: bytes, or big-endian words when `wide`, a last odd byte of which is left.
+pub fn stored_run(mut run: [u8], wide: bool) {
+    if !wide {
+        for i in 0..run.len() { run[i] = stored(run[i].to_u16(), 255).to_u8() }
+        return
+    }
+    for i in 0..run.len() / 2 {
+        let v = stored(be_u16(run, 2 * i), 65535)
+        put16(mut run, 2 * i, v)
+    }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/psd_spot_records.rs`. Each answers 1, or a refusal above; a trap answers 0.
+// For `core/src/psd_spot_records.rs`. 3 is a refusal; a trap answers 0.
 
-/// `units` holds one for each two bytes of `body` and `ends` one for each four.
-@export("drb_spot_unicode_names")
-pub fn export_unicode_names(body: [u8], mut units: [u16], mut ends: [u64], mut count: u64) -> i32 {
-    unicode_names(body, mut units, mut ends, mut count)
-}
-
-/// `ends` holds one for each byte of `body`.
-@export("drb_spot_pascal_names")
-pub fn export_pascal_names(body: [u8], mut ends: [u64], mut count: u64) -> i32 {
-    pascal_names(body, mut ends, mut count)
-}
-
-/// `out` holds one for each 13 bytes of `body`.
-@export("drb_spot_display_records")
-pub fn export_display_records(body: [u8], mut out: [DisplayInfo], mut count: u64) -> i32 {
-    display_records(body, mut out, mut count)
-}
-
-@export("drb_spot_set_aside")
-pub fn export_set_aside(
-    names: u64,
-    records: u64,
+/// Each saved channel told: its name, and its record's colour space, four words, opacity and kind. For the tests: what reads a file calls
+/// `read_saved`.
+@export("drb_spot_read_saved")
+pub fn export_read_saved(
+    pascal: [u8],
+    unicode: [u8],
+    display: [u8],
+    held: u32,
     count: u64,
     merged_alpha: bool,
-    mut out: u64,
-) -> i32 {
-    let .Some(extra) = set_aside(names, records, count, merged_alpha) else { return TRUNCATED }
-    out = extra
-    1
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let told = doctored.psd_descriptor.Told.new()
+        for channel in read_saved(lists(pascal, unicode, display, held), count, merged_alpha)? {
+            told.text(channel.name)
+            told.words.push(channel.display.color_space.to_u64())
+            for v in channel.display.color { told.words.push(v.to_u64()) }
+            told.words.push(channel.display.opacity.to_u64())
+            told.words.push(channel.display.kind.to_u64())
+        }
+        told.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
 }
 
 /// `display` is one and `lab` three.
@@ -268,20 +333,9 @@ pub fn export_resources(
     1
 }
 
-/// A run of 8-bit samples, turned where they are.
-@export("drb_psd_stored8")
-pub fn export_stored8(mut run: [u8]) -> i32 {
-    for i in 0..run.len() { run[i] = stored(run[i].to_u16(), 255).to_u8() }
-    1
-}
-
-/// A run of big-endian 16-bit samples, turned where they are; a last odd byte is left.
-@export("drb_psd_stored16")
-pub fn export_stored16(mut run: [u8]) -> i32 {
-    for i in 0..run.len() / 2 {
-        let v = stored(be_u16(run, 2 * i), 65535)
-        put16(mut run, 2 * i, v)
-    }
+@export("drb_psd_stored_samples")
+pub fn export_stored_samples(mut run: [u8], wide: bool) -> i32 {
+    stored_run(mut run, wide)
     1
 }
 

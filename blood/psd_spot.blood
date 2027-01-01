@@ -1,0 +1,301 @@
+// A PSD's or a PSB's spot channels read, ported from `core/src/psd_spot.rs`, whose module doc has which files hold any, which are kept and
+// what is said of the rest. The four resources are `psd_spot_records`', and a document's channels, both ways, are there.
+namespace doctored.psd_spot
+
+/// A spot channel that is kept: its place among the saved channels, its name and its ink.
+struct Candidate {
+    index: u64
+    name: str
+    lab: [f64; 3]
+    solidity: u8
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// True for the files whose spot channels are read: colour mode 1, 3, 4 or
+/// 8 at 8 or 16 bits, in a PSD or PSB.
+fn reads_spots(h: doctored.psd_container.Head) -> bool {
+    h.color is 1 | 3 | 4 | 8 && h.depth is 8 | 16 && h.container() != .Tiff
+}
+
+fn base_planes(color: u32) -> u64 {
+    match color {
+        3 => 3,
+        4 => 4,
+        _ => 1,
+    }
+}
+
+/// The first saved plane and the saved channels' count (module doc).
+fn saved_span(h: doctored.psd_container.Head) -> (u64, u64) {
+    let base = base_planes(h.color)
+    let channels = h.channels.to_u64()
+    let first = base + (if h.merged_alpha != 0 && channels > base { 1 } else { 0 })
+    (first, channels.saturating_sub(first))
+}
+
+/// Where `name` is cut to the native name limit on a character boundary.
+fn native_end(name: str) -> u64 { name.floor_char_boundary(std.num.min(name.len(), doctored.drdc_capacity.MAX_NAME_LEN)) }
+
+/// Whether an ink is one Doctored holds (`SpotInk::new`): D50 Lab, L 0..=100, a and b −128..=127. Its solidity is at most 100.
+fn is_ink(lab: [f64; 3]) -> bool {
+    lab[0] >= 0.0 && lab[0] <= 100.0 && lab[1] >= -128.0 && lab[1] <= 127.0 && lab[2] >= -128.0 && lab[2] <= 127.0
+}
+
+/// The body of image resource `id` in `run`, or `None` for none that reads.
+fn resource(run: [u8], id: u16) -> Option<[u64; 2]> {
+    doctored.psd_container.resource_in(run, id) catch { doctored.refusal.Refused { .. } => .None }
+}
+
+fn bytes_of(run: [u8], place: Option<[u64; 2]>) -> [u8] from { run } {
+    let at = place ?? [0, 0]
+    run[at[0]..at[1]]
+}
+
+/// The spot channels among a file's `count` saved channels, read from the
+/// resources (1006, 1045, 1077) of an 8BIM `run`, as (saved index, name,
+/// ink): every channel of kind spot with a Lab ink Doctored holds.
+/// `merged` lets the lists lead with the merged transparency's entry. A
+/// resource mismatch, a non-Lab ink, an ink past the range and a count past
+/// the channel caps of a canvas are loss lines;
+/// empty when nothing is kept. The PSD container and the flat TIFF
+/// (`tiff_spot`) share it, so both name a file's losses alike.
+fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], losses: u64) -> Vec<Candidate>
+    needs { doctored.source.Source }
+{
+    let display = resource(run, doctored.psd_spot_records.DISPLAY_INFO)
+    if display.is_none() { return [] }
+    let pascal = resource(run, doctored.psd_spot_records.NAMES)
+    let unicode = resource(run, doctored.psd_spot_records.UNICODE_NAMES)
+    let lists = doctored.psd_spot_records.lists(
+        bytes_of(run, pascal), bytes_of(run, unicode), bytes_of(run, display),
+        (if pascal.is_some() { 1 } else { 0 }) | (if unicode.is_some() { 2 } else { 0 }) | 4,
+    )
+    let .Ok(saved) = move try doctored.psd_spot_records.read_saved(lists, count, merged) else {
+        doctored.psd_paths.say(losses, "This file's saved-channel resources (1006, 1045, 1077) do not match its $count saved channels; no spot channel is retained.")
+        return []
+    }
+    let candidates: Vec<Candidate> = []
+    for index in 0..saved.len() {
+        let display = saved[index].display
+        let name = std.mem.take(mut saved[index].name)
+        if display.kind != doctored.psd_spot_records.KIND_SPOT { continue }
+        if display.color_space != doctored.psd_spot_records.LAB_SPACE {
+            doctored.psd_paths.say(losses, "Spot channel “$name” stores its ink in colour space ${display.color_space}, which Doctored does not read; it is not retained.")
+            continue
+        }
+        if doctored.psd_spot_records.spot_lab(display) is .Some(ink) {
+            if is_ink(ink.0) {
+                candidates.push(Candidate { index, name, lab: ink.0, solidity: ink.1 })
+                continue
+            }
+        }
+        doctored.psd_paths.say(losses, "Spot channel “$name” stores an ink Doctored cannot hold; it is not retained.")
+    }
+    let n = candidates.len()
+    if n > 0 && !doctored.drdc_capacity.channels_fit_at(canvas[0], canvas[1], n) {
+        doctored.psd_paths.say(losses, channel_limit_loss(n))
+        return []
+    }
+    candidates
+}
+
+/// The loss line for `n` spot channels a file holds but Doctored's channel
+/// limits cannot admit; shared by the PSD and TIFF spot readers.
+fn channel_limit_loss(n: u64) -> str { "$n spot channels exceed Doctored's channel limits; none is retained." }
+
+/// The loss line for a file's spot channel planes that Doctored cannot
+/// read, for `reason`; shared by the PSD and TIFF spot readers.
+fn planes_unreadable_loss(reason: str) -> str {
+    "Spot channel planes in this file are not readable ($reason); no spot channel is retained."
+}
+
+/// The import observation naming every kept spot channel, of which there is one. Each name ends in `names` where `ends` says. A name may
+/// be most of a file, so the text is made in one buffer.
+fn observation(names: [u8], ends: [u64]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(names.len() + 8 * ends.len() + 128)
+    out.push_str("${ends.len()} spot channels open as spot channels with their names, inks (D50 Lab) and solidity: ")
+    let from: u64 = 0
+    for i in 0..ends.len() {
+        if i > 0 { out.push_str(", ") }
+        out.push_str("“")
+        out.push_bytes(names[from..ends[i]])
+        out.push_str("”")
+        from = ends[i]
+    }
+    out.push_str(".")
+    out
+}
+
+/// The saved channels' reading of a PSD or a PSB (module doc): the kept ones, and how many are not. No
+/// plane is decoded, so every open's plan reads it.
+fn spot_records(resources: [u8], composite: [u8], h: doctored.psd_container.Head, mut alpha: u64, losses: u64)
+    -> Vec<Candidate> needs { doctored.source.Source }
+{
+    let (first, count) = saved_span(h)
+    alpha = count
+    if count == 0 || !reads_spots(h) { return [] }
+    let merged = first > base_planes(h.color)
+    let candidates = spot_candidates(resources, count, merged, [h.width, h.height], losses)
+    if candidates.is_empty() { return candidates }
+    let n = candidates.len()
+    match try spot_framing(composite, h, first, candidates) {
+        .Ok(true) => {}
+        .Ok(false) => {
+            doctored.psd_paths.say(losses, "This file's stored composite is ZIP-compressed; its $n spot channels are not read.")
+            return []
+        }
+        .Err(e) => {
+            doctored.psd_paths.say(losses, planes_unreadable_loss(e.why))
+            return []
+        }
+    }
+    alpha = count - n
+    candidates
+}
+
+fn compression(composite: [u8]) -> u16 fails { doctored.refusal.Refused } {
+    if composite.len() < 2 { fail refused("truncated PSD composite") }
+    doctored.tiff_directory.u16_of(true, composite[0..2])
+}
+
+/// A depth's bytes a sample.
+fn sample_bytes(h: doctored.psd_container.Head) -> u64 { (h.depth / 8).to_u64() }
+
+/// The kept planes' framing (module doc): `false` for a ZIP
+/// composite, whose planes are not read.
+fn spot_framing(composite: [u8], h: doctored.psd_container.Head, first: u64, kept: [Candidate]) -> bool
+    fails { doctored.refusal.Refused }
+{
+    let channels = h.channels.to_u64()
+    let height = h.height.to_u64()
+    match compression(composite)? {
+        0 => {
+            // A canvas has at most `MAX_PIXELS`, so its 56 planes do not wrap.
+            if composite.len() != h.pixels() * channels * sample_bytes(h) + 2 {
+                fail refused("PSD raw composite length mismatch")
+            }
+            true
+        }
+        1 => {
+            let plane = composite[2..composite.len()]
+            let next = doctored.psd_framing.rle_framed(plane, channels * height, h.large())?
+            let row_bytes = h.width.to_u64() * sample_bytes(h)
+            for row in 0..channels * height {
+                let place = doctored.psd_framing.rle_row(plane, h.large(), row, mut next)
+                let of = row / height
+                // The kept planes are in the file's order, each once.
+                if std.slice.any(kept, { c => first + c.index == of }) {
+                    doctored.psd_framing.validate_packbits(plane[place[0]..place[1]], row_bytes)?
+                }
+            }
+            true
+        }
+        2 | 3 => false,
+        _ => fail refused("PSD stored composite uses unsupported compression"),
+    }
+}
+
+/// Saved channel `saved`'s plane as COVERAGE at the file's depth
+/// (`wide` for big-endian words), the polarity undone, into `out`.
+fn spot_plane(composite: [u8], h: doctored.psd_container.Head, saved: u64, wide: bool, mut out: [u8])
+    fails { doctored.refusal.Refused }
+{
+    let (first, count) = saved_span(h)
+    if saved >= count { fail refused("the saved channel is out of range") }
+    let plane = first + saved
+    let height = h.height.to_u64()
+    match compression(composite)? {
+        0 => {
+            let start = 2 + plane * out.len()
+            if start + out.len() > composite.len() { fail refused("PSD raw composite length mismatch") }
+            for i in 0..out.len() { out[i] = composite[start + i] }
+        }
+        1 => {
+            let rows = composite[2..composite.len()]
+            let next = doctored.psd_framing.rle_framed(rows, h.channels.to_u64() * height, h.large())?
+            let row_bytes = h.width.to_u64() * (if wide { 2 } else { 1 })
+            for row in 0..(plane + 1) * height {
+                let place = doctored.psd_framing.rle_row(rows, h.large(), row, mut next)
+                if row < plane * height { continue }
+                let at = (row - plane * height) * row_bytes
+                let encoded = rows[place[0]..place[1]]
+                doctored.psd_framing.validate_packbits(encoded, row_bytes)?
+                doctored.psd_framing.unpack_packbits(encoded, mut out[at..at + row_bytes])
+            }
+        }
+        _ => fail refused("PSD spot planes are read only from a Raw or RLE composite"),
+    }
+    doctored.psd_spot_records.stored_run(mut out, wide)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_spot.rs` and `core/src/tiff_spot.rs`. 3 is a refusal; a trap answers 0. `head` is one record, `losses` takes a text at a
+// time, and the kept channels are told: each one's index, name, L, a and b, and solidity.
+
+fn told(kept: [Candidate]) -> doctored.psd_descriptor.Told {
+    let out = doctored.psd_descriptor.Told.new()
+    for c in kept {
+        out.words.push(c.index)
+        out.text(c.name)
+        for v in c.lab { out.number(v) }
+        out.words.push(c.solidity.to_u64())
+    }
+    out
+}
+
+/// `canvas` is a width and a height.
+@export("drb_spot_candidates")
+pub fn export_candidates(run: [u8], count: u64, merged: bool, canvas: [u32], context: u64, losses: u64) -> i32
+    needs { doctored.source.Source }
+{
+    told(spot_candidates(run, count, merged, [canvas[0], canvas[1]], losses)).handed(context)
+}
+
+/// `alpha` is how many saved channels are not kept.
+@export("drb_spot_records")
+pub fn export_records(
+    resources: [u8],
+    composite: [u8],
+    head: [doctored.psd_container.Head],
+    mut alpha: u64,
+    context: u64,
+    losses: u64,
+) -> i32 needs { doctored.source.Source } {
+    told(spot_records(resources, composite, head[0], mut alpha, losses)).handed(context)
+}
+
+/// `out` is the plane, a sample two bytes when `wide`.
+@export("drb_spot_plane")
+pub fn export_plane(
+    composite: [u8],
+    head: [doctored.psd_container.Head],
+    saved: u64,
+    wide: bool,
+    mut out: [u8],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try spot_plane(composite, head[0], saved, wide, mut out), refusal)
+}
+
+@export("drb_spot_native_end")
+pub fn export_native_end(name: [u8], mut out: u64) -> i32 {
+    out = native_end(std.text.from_utf8_lossy(name))
+    1
+}
+
+@export("drb_spot_limit_loss")
+pub fn export_limit_loss(n: u64, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, channel_limit_loss(n))
+}
+
+@export("drb_spot_unreadable_loss")
+pub fn export_unreadable_loss(reason: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, planes_unreadable_loss(std.text.from_utf8_lossy(reason)))
+}
+
+/// Each name ends in `names` where `ends` says.
+@export("drb_spot_observation")
+pub fn export_observation(names: [u8], ends: [u64], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, observation(names, ends))
+}

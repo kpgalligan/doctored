@@ -99,7 +99,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   by the first one and a count, and one export then takes the whole model. The Rust type owns the lists and keeps its methods.
 - **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
   out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
-  (`Lists::texts`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
+  (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
 - **A crate's call in the middle of a walk** is asked of the host as a `find_span` whose bytes stay there (`metadata.scan_png`'s
   inflate), or cuts the walk in two: what Blood says last waits for what the crate answered (`metadata_tiff.closing`).
   Tags only the crate's decoder reads are asked for as spans too, one at a time, so each check stays between the reads it stood between
@@ -124,9 +124,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   file's conditional words is `drdc.WORDS`.
 - **A PSD descriptor is a tree in Blood** (`psd_descriptor`): a kernel takes the body's bytes, `read(body)?`, asks `d.long(key)?`,
   `d.object(key)?` and the rest, and builds one with `entry(key, item)`, `object(class, items)` and, for an id, `id(b"…")`, for `write`.
-  A key or a class is compared with `key.is(b"…")`, never lent: four bytes lie in the tree itself. Rust that still reads or
-  writes one is handed a tree flat as a `Told`, bytes and u64 words in file order, an f64 as its bits; anything else that holds
-  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.13).
+  A key or a class is compared with `key.is(b"…")`, never lent: four bytes lie in the tree itself. No tree crosses: what a codec read, or
+  writes one of, goes flat in a `Told`, bytes and u64 words in an order both know, an f64 as its bits (`Hear` in Rust).
 - **A parsed style crosses as its settings** (`psd_style_settings`): an object of the style JSON's own keys, each number raw, told flat. Rust
   makes the JSON of it, which its parser clamps, quantizes and refuses as every style's. What only a document can finish crosses as
   what it is made of: a colour as the file's numbers, a pattern as its place in the file's table. A refusal Rust met after that parse is
@@ -150,7 +149,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   cuts out of the file it holds. A text the Rust side keeps as `&'static str` is known by its place in Blood's list, which Rust asks for
   once (`psd_raster_masks::loss`).
 - **Names out of a file key a sorted list, not a `Map`** (`xmp_rdf.Names`): `std.Map` hashes without a seed, so a crafted file's could
-  all meet in one slot, and `std.SecureMap` needs the system's random numbers.
+  all meet in one slot, and `std.SecureMap` needs the system's random numbers. Names kept as a walk goes lie on shelves (`psd_paths.Seen`):
+  one list moves half of itself for each, and a crafted file has a million.
+- **A name may be most of a file**: move it on (`std.mem.take`, `refusal.trimmed_of`, `std.text.into_bytes`) where Rust moved it, since
+  `std.bytes.of_str` and `clone` copy, and count a list of millions before it is made.
+- **Sums over the host's records that a kernel needs midway** are asked for: what to add up goes out as lists, and a `Values` context
+  answers (`psd_comp_limits.weights`), so the file is parsed once.
 - **A crate the port replaces** stays a dev-dependency, its parity test's oracle as it is (`psd_layer_records`): only what the core used
   of it is ported, with its license notice at the head of the file and in the app's acknowledgements. Where it panicked and a caller
   caught that, the port refuses with the caller's sentence, at the same point.
@@ -160,9 +164,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
-  `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 on) and `suite_blood_5.rs` (the native file's reader, and
-  what comes after it in lane A). A suite's limit is 600 s. Another program that flushes the
-  disk holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
+  `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, and
+  what comes after it in lane A) and `suite_blood_6.rs` (4.13 on). A suite's limit is 600 s. Another program that flushes the disk
+  holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`

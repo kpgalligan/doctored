@@ -1,55 +1,7 @@
 # Blood port: shipped runs
 
-The settled record of the batches since 3p; [blood-port-status.md](blood-port-status.md) has the plan, the decisions in force and what is open,
-and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.md`.
-
-- 3p, image files: `png_declared`, `png_rows8`, `png_rows8_read`, `flat_png`, `tiff_directory`, `tiff_layer_block`,
-  `tiff_layers`, `tiff_pages`, `tiff_spot_samples`, `exr_float`, `radiance_hdr`, `bitmap_codec`, `jxl_encode`. With them, what
-  they call: `tiff_view`'s header, directory and data range, `gray_io`'s chunk walk, `psd_spot_records`' polarity.
-  - Still Rust in them: the codecs and what is asked of them (all of `exr_float` but its count of non-finite samples; all of
-    `jxl_encode` but its alpha test and its three channels), the row loops around the PNG compressors, streams, sinks, tiles
-    and files, the sentences, the ICC tags and names of a declared profile, a Radiance line's eight numbers as text, and a
-    Gray profile's check, made after Blood has read the rest of a header. `ByteOrder`'s reads of one number stay in
-    both languages, as `from_be_bytes` is.
-  - None ran on more than one thread. No difference from Rust is excused.
-  - For later batches: a parser takes `read(offset, length)`, over a file (`source.find_span`, `blood_host::reading`) or bytes in memory
-    (`source.held_span`); `source.span` is a stored payload's read, which may refuse; `tiff_directory.u16_of`, `u32_of` and
-    `u64_of` read a number in either order.
-  - Tested: `core/tests/blood_{tiff,png,image}_files.rs` in `suite_blood_2` (about 1.4 million spoilt files, small files cut
-    at every length, each limit from both sides, the reads made, and written files whole), `make gate`, and on the Release
-    app the TIFF pages, layered TIFF note, spot channel, export (depth, workspace, production), save interruption, mode loss,
-    CMYK export, batch, 9D, HDR merge, duplicate, Indexed, Bitmap, Grayscale and Lab drives (Lab without its fixture checks).
-    PSD exchange (AUTHORED), Duotone, 11D, v1 formats and 11F (F36, F46; its other gates pass, F43 needs a photo) each fail at
-    a check the all-Rust app fails too. The CMYK files drive did not run (its take was absent), and no decoder here reads a
-    JPEG XL file, so its bytes are the parity test's to hold.
-  - Time against Rust, best of 9 on 1.5 megapixels: the row filters 15 (24 ms), so an 8-bit PNG 5 (29 ms); a TIFF's first directory 2.8
-    (1.4 µs), a 1-bit plane's flip 1.7, a spot plane written 1.5 and read 0.8, JPEG XL 1.4, the count 1.2, the layer scan and
-    a chain of pages 1.2, a Radiance header 1.0.
-
-- 3q, files, the rest: `psd_framing`, `psd_comp_records`, `psd_path_records`, `psd_spot_records`, `file_info`, `file_info_legacy`,
-  `sha256`, `tile_pool`, `tile_pool_codec`; what they call, `metadata_xmp`'s byte search and attribute value; and what the check of
-  every kernel module found left: `pattern_tile`'s levels (its samplers moved with 3c) and the depth at Depth Blur's focal point.
-  - Still Rust in them: the containers' limits; the descriptors; names and values as text, and the sentences; `psd_export_encode`'s
-    resource blocks; the XMP scan, its removals and its writing; the stored form's choice around deflate; the pool's files, flushes,
-    order, maps and memo, unchanged.
-  - The spot polarity crosses a run at a time (`stored_run`, `stored_words`), and the pool's samples a tile at a time
-    (`PoolSample::from_le` takes the payload). An RLE plane's rows are walked 1,024 at a time, so the import's plan holds.
-  - None ran on more than one thread. No difference from Rust is excused.
-  - Tested: `core/tests/blood_{psd_records,file_info,tile_pool,pattern_levels}.rs` in `suite_blood_2`: bodies cut at every length
-    and spoilt, each limit from both sides, bytes written, and the pool's own files after appends, damage, reopening and
-    collection; `make gate`; and on the Release app the history, both recovery, save interruption, spot channel, layer comp, path
-    (combine, operations, v1, shape layers), pattern (overlay, define, fill layer), masks and fills, solid fill, brush dynamics,
-    TIFF pages, layered TIFF note, 11A export, production, CMYK export and artwork, mode loss, Indexed, Bitmap, Grayscale and Lab
-    drives (Lab without its fixture checks). PSD exchange (AUTHORED) and Duotone (the Bitmap sentence) each fail at a check the all-Rust
-    app fails too. Depth Blur's drive skips without its fixtures, so its focal point is the parity test's to hold.
-  - Time against Rust, best of 9: SHA-256 1.0 (64 MB in 0.13 s) and so a tile's key; reading a tile's samples 0.13, laying them 1.1
-    (16-bit) and 1.7 (float); the shuffle 1.0 to 1.1, back 1.4; PackBits 1.3, its check 1.0, the row table 1.6; the polarity 0.9 to 1.0;
-    a path's records written 1.0, read 3.1 (0.13 ms for 30,000 anchors); a byte search 0.4, 250 keywords 2.2 (25 µs); a 512² pattern's level 1.4, halved 2.5
-    (1.5 ms), turned 1.7.
-
-- After 3q, memory measured with the admission drives against the all-Rust app: Presence, and the Develop filter through it, held a
-  guided pass's rings beside its result, 61.5 MB more at 24 MP; the pass is now two exports and frees them first. Gaussian Blur
-  and Smart Sharpen hold what Rust holds.
+The settled record of the batches since Phase 3; [blood-port-status.md](blood-port-status.md) has the plan, the decisions in force and what is open,
+and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.md`.
 
 - Blood 0.0.28 (from 0.0.26): only the pin in `blood/package.blood` and `mcp-proxy/package.blood` changed; no source did. All
   496 parity tests agree, and every canary in `blood_boundary.rs` answers as it did, so every workaround stays. 75 timed kernels
@@ -270,3 +222,12 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
     length, four with every byte at every value, 30,000 spoilt; every value of each word of eight kinds; 360,000 layers written and read
     back. Whole files: 6,000 made of random records, 270 others, 1,900 spoilt, as 4.8's. No difference is excused.
   - Peak memory: as Rust's for a crafted 40 MB record and for a crafted 16 MB meta (a huge curve 467 MB for 453: the body is handed over whole).
+
+- 4.13, the PSD records: `psd_group_records` (the walk, the metadata view), `psd_comps`, `psd_comp_limits`' weights, `psd_paths`, `psd_spot`,
+  `psd_record_notes`, `psd_background`, `psd_vector_mask_bake`. The Rust descriptor tree is gone. The counts stay.
+  - Blood words every sentence. Still Rust: a note's bullets, joined where the names are; the record codes (`serde_json`); what compares or
+    parses a `LayerStyle`; every walk of a document, so `psd_typed_exchange` whole.
+  - Tested: `core/tests/blood_psd_{groups,comps,paths,spots,notes}.rs` in the new `suite_blood_6`: every limit from both sides, every cut,
+    each byte of small ones, 800,000 spoilings, every record written. Whole files: 246 fixtures and 49,000 spoilings as the commit before,
+    ids too. No difference is excused.
+  - Peak memory: crafted files at the caps (40 MB of comps, 64 MB of names, 3 million paths, 40 million channel names) as Rust's or less.

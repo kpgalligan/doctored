@@ -4,54 +4,43 @@
 //! both sides; and the bytes written of every tree.
 
 use doctored_core::blood::probe_psd as live;
+use doctored_core::blood::probe_psd_styles::{self as styles, FxColours};
+use doctored_core::style::LayerStyle;
 use live::BlendMode;
 
 use crate::psd_comp_records_replaced_oracle as comps;
 use crate::psd_descriptor_oracle::{self as oracle, Descriptor, Item, RefItem};
+use crate::psd_layer_effects_oracle as effects;
+use crate::psd_patterns_oracle::PatternTable;
+use crate::psd_style_inputs::Reads;
 use crate::random_bits::Random;
 use crate::tiff_inputs::spoil;
 
 // ---------------------------------------------------------------- the trees --
 
-/// An oracle's tree as the core's own.
-fn live_tree(d: &Descriptor) -> live::Descriptor {
-    live::Descriptor {
-        class: d.class.clone(),
-        items: live_items(&d.items),
-    }
-}
-
-fn live_items(items: &[(Vec<u8>, Item)]) -> Vec<(Vec<u8>, live::Item)> {
-    items
-        .iter()
-        .map(|(key, item)| (key.clone(), live_item(item)))
-        .collect()
-}
-
-fn live_item(item: &Item) -> live::Item {
+/// The kind of each value of a tree in its order, as the port numbers them.
+fn kinds(item: &Item, out: &mut Vec<usize>) {
+    out.push(match item {
+        Item::Long(_) => 0,
+        Item::Double(_) => 1,
+        Item::Bool(_) => 2,
+        Item::Text(_) => 3,
+        Item::Object(_) => 4,
+        Item::Unit(..) => 5,
+        Item::Enum(..) => 6,
+        Item::EnumStringId(..) => 7,
+        Item::List(_) => 8,
+        Item::Other => 9,
+        Item::Reference(_) => 10,
+    });
     match item {
-        Item::Long(v) => live::Item::Long(*v),
-        Item::Double(v) => live::Item::Double(*v),
-        Item::Bool(v) => live::Item::Bool(*v),
-        Item::Text(v) => live::Item::Text(v.clone()),
-        Item::Object(v) => live::Item::Object(live_tree(v)),
-        Item::Unit(unit, v) => live::Item::Unit(*unit, *v),
-        Item::Enum(a, b) => live::Item::Enum(a.clone(), b.clone()),
-        Item::EnumStringId(a, b) => live::Item::EnumStringId(a.clone(), b.clone()),
-        Item::List(v) => live::Item::List(v.iter().map(live_item).collect()),
-        Item::Other => live::Item::Other,
-        Item::Reference(v) => live::Item::Reference(v.iter().map(live_reference).collect()),
-    }
-}
-
-fn live_reference(item: &RefItem) -> live::RefItem {
-    match item {
-        RefItem::Other => live::RefItem::Other,
-        RefItem::Enumerated { class, kind, value } => live::RefItem::Enumerated {
-            class: class.clone(),
-            kind: kind.clone(),
-            value: value.clone(),
-        },
+        Item::Object(d) => d.items.iter().for_each(|(_, item)| kinds(item, out)),
+        Item::List(values) => values.iter().for_each(|item| kinds(item, out)),
+        Item::Reference(items) => out.extend(items.iter().map(|item| match item {
+            RefItem::Enumerated { .. } => 11,
+            RefItem::Other => 12,
+        })),
+        _ => {}
     }
 }
 
@@ -214,26 +203,30 @@ fn body(random: &mut Random) -> Vec<u8> {
 
 // --------------------------------------------------------------- the reader --
 
-/// Reads `bytes` each way, and holds the port's trees and words to the oracle's. A tree's doubles are compared by the bits it is
-/// written back with.
-fn same(bytes: &[u8]) -> bool {
-    let shown = |tree: &live::Descriptor| {
-        (
-            format!("{tree:?}"),
-            live::descriptor_write(tree, &[*b"list"]),
-        )
+/// Reads `bytes` each way, and holds the port's trees and words to the oracle's: a tree by the bytes it is written as, every number, text
+/// and id among them, and by the kind of each of its values, what the writer skips too.
+fn same_with(bytes: &[u8], ids: &[[u8; 4]]) -> bool {
+    let shown = |(tree, used): (Descriptor, usize)| {
+        let mut found = Vec::new();
+        tree.items
+            .iter()
+            .for_each(|(_, item)| kinds(item, &mut found));
+        (oracle::write_with_string_ids(&tree, ids), used, found)
     };
-    let wanted = |tree: &Descriptor| {
-        let written = oracle::write_with_string_ids(tree, &[*b"list"]);
-        (format!("{tree:?}"), written)
-    };
-    let got = live::descriptor_read(bytes).map(|(d, used)| (shown(&d), used));
-    let want = oracle::read_prefix(bytes).map(|(d, used)| (wanted(&d), used));
-    assert_eq!(got, want, "{bytes:?}");
-    let got = live::descriptor_read_with_references(bytes).map(|d| shown(&d));
-    let want = oracle::read_with_references(bytes).map(|d| wanted(&d));
-    assert_eq!(got, want, "{bytes:?}");
+    let got = live::descriptor_rewritten(bytes, false, ids);
+    assert_eq!(got, oracle::read_prefix(bytes).map(shown), "{bytes:?}");
+    let got = live::descriptor_rewritten(bytes, true, ids);
+    let wanted = oracle::read_with_references(bytes).map(|tree| {
+        // This reader says nothing of what it used.
+        let used = got.as_ref().map_or(0, |(_, used, _)| *used);
+        shown((tree, used))
+    });
+    assert_eq!(got, wanted, "{bytes:?}");
     got.is_ok()
+}
+
+fn same(bytes: &[u8]) -> bool {
+    same_with(bytes, &[*b"list"])
 }
 
 const CODES: [&[u8; 4]; 20] = [
@@ -341,8 +334,8 @@ fn a_descriptors_caps_hold_from_both_sides() {
         }
         assert_eq!(same(&many), fits);
         let body = counted(b"obj ", count, count, b"Idnt\0\0\0\x07");
-        assert!(live::descriptor_read_whole(&body).is_err());
-        let read = live::descriptor_read_with_references(&body);
+        assert!(live::descriptor_rewritten(&body, false, &[]).is_err());
+        let read = live::descriptor_rewritten(&body, true, &[]);
         assert_eq!(read.is_ok(), fits);
         same(&body);
     }
@@ -366,7 +359,10 @@ fn a_descriptors_caps_hold_from_both_sides() {
             };
             let body = oracle::write(&whole);
             assert_eq!(same(&body), levels <= 16, "{levels} of {kind}");
-            assert_eq!(live::descriptor_write(&live_tree(&whole), &[]), body);
+            if levels <= 16 {
+                let (written, ..) = live::descriptor_rewritten(&body, false, &[]).unwrap();
+                assert_eq!(written, body);
+            }
             // The refusal comes before what is missing.
             for end in body.len() - 30..body.len() {
                 same(&body[..end]);
@@ -388,14 +384,14 @@ fn a_descriptors_caps_hold_from_both_sides() {
 
 #[test]
 fn descriptors_are_written_the_same() {
-    let mut random = Random(41003);
+    let (mut random, mut read) = (Random(41003), 0);
     for round in 0..30_000 {
         let tree = tree(&mut random, round % 5);
         let ids: Vec<[u8; 4]> = [*b"list", *b"Comp", *b"null"][..random.below(4)].to_vec();
-        let got = live::descriptor_write(&live_tree(&tree), &ids);
-        assert_eq!(got, oracle::write_with_string_ids(&tree, &ids), "{tree:?}");
-        same(&got);
+        // An id of no bytes is written as one of the next four, so not every tree's body reads; what does is written again.
+        read += usize::from(same_with(&oracle::write_with_string_ids(&tree, &ids), &ids));
     }
+    assert!(read > 10_000, "{read}");
 }
 
 // --------------------------------------------------------------- the comps --
@@ -535,56 +531,58 @@ fn setting(random: &mut Random) -> comps::Setting {
             };
             (finite(opacity), finite(fill), MODES[random.below(28)])
         }),
-        effects: some(random).then(|| tree(random, 1).items),
+        effects: some(random).then(|| match random.below(3) {
+            0 => tree(random, 1).items,
+            _ => Reads::new(random.next(), [0, 90][random.below(2)], 0).effects(),
+        }),
     }
 }
 
-fn live_setting(s: &comps::Setting) -> live::Setting {
-    live::Setting {
-        comps: s.comps.clone(),
-        enabled: s.enabled,
-        offset: s.offset,
-        blend: s.blend,
-        effects: s.effects.as_deref().map(live_items),
-    }
-}
-
-/// A chain's states, every number as its bits and every style as the codec writes it.
-type States = Vec<(Vec<i32>, [bool; 2], [u64; 5], i32, Option<Vec<u8>>)>;
+/// A chain's states, every number as its bits and every style as the import makes it: its JSON, or why it makes none.
+type States = Vec<(
+    Vec<i32>,
+    [bool; 2],
+    [u64; 4],
+    i32,
+    Result<Option<String>, String>,
+)>;
 
 fn same_chain(shmd: &[u8]) -> Result<bool, String> {
-    let got: Result<Option<States>, String> = live::comp_chain(shmd).map(|chain| {
+    let bits = |offset: (f64, f64), opacity: f64, fill: f64| {
+        [offset.0, offset.1, opacity, fill].map(f64::to_bits)
+    };
+    let table = styles::read_tables(&[]);
+    let chain = styles::comp_chain(shmd, FxColours::Rgb(None), &table);
+    let got: Result<Option<States>, String> = chain.map(|chain| {
         chain.map(|states| {
-            let state = |s: live::ChainState<(Option<Vec<u8>>, u64)>| {
-                let numbers = [s.offset.0, s.offset.1, s.opacity, s.fill].map(f64::to_bits);
-                let [h, v, opacity, fill] = numbers;
-                let (style, at) = s.style;
-                let numbers = [h, v, opacity, fill, at];
+            let state = |s: live::ChainState<Result<Option<LayerStyle>, String>>| {
+                let applied = (s.opacity / 100.0).clamp(0.0, 1.0) as f32;
+                assert_eq!(s.applied.to_bits(), applied.to_bits());
                 (
                     s.comps,
                     [s.visible, s.unread],
-                    numbers,
+                    bits(s.offset, s.opacity, s.fill),
                     s.blend as i32,
-                    style,
+                    s.style.map(|style| style.map(|s| s.to_json())),
                 )
             };
             states.into_iter().map(state).collect()
         })
     });
-    let style = |style: Option<&Descriptor>, fill: f64| (style.map(oracle::write), fill.to_bits());
+    let patterns = PatternTable::default();
+    let style = |style: Option<&Descriptor>, fill: f64| {
+        effects::comp_style(style, fill, FxColours::Rgb(None), &patterns)
+            .map(|style| style.map(|s| s.to_json()))
+    };
     let want: Result<Option<States>, String> = comps::chain(shmd, style).map(|chain| {
         chain.map(|states| {
-            let state = |s: comps::ChainState<(Option<Vec<u8>>, u64)>| {
-                let numbers = [s.offset.0, s.offset.1, s.opacity, s.fill].map(f64::to_bits);
-                let [h, v, opacity, fill] = numbers;
-                let (style, at) = s.style;
-                let numbers = [h, v, opacity, fill, at];
+            let state = |s: comps::ChainState<Result<Option<String>, String>>| {
                 (
                     s.comps,
                     [s.visible, s.unread],
-                    numbers,
+                    bits(s.offset, s.opacity, s.fill),
                     s.blend as i32,
-                    style,
+                    s.style,
                 )
             };
             states.into_iter().map(state).collect()
@@ -592,7 +590,12 @@ fn same_chain(shmd: &[u8]) -> Result<bool, String> {
     });
     assert_eq!(got, want, "{shmd:?}");
     assert_eq!(got.is_err(), comps::settings_unreadable(shmd));
-    got.map(|chain| chain.is_some_and(|states| states.iter().any(|s| s.4.is_some())))
+    assert_eq!(got.is_err(), styles::settings_unreadable(shmd));
+    // And the style each state holds as it lies in the file, whether or not the import makes one of it.
+    let held = comps::chain(shmd, |style, _| style.map(oracle::write));
+    let held = held.map(|chain| chain.into_iter().flatten().map(|s| s.style).collect());
+    assert_eq!(live::comp_chain_styles(shmd), held, "{shmd:?}");
+    got.map(|chain| chain.is_some_and(|states| states.iter().any(|s| s.4 != Ok(None))))
 }
 
 /// A `shmd` of one `cmls` item around a tree.
@@ -601,7 +604,7 @@ fn shmd_of(tree: &Descriptor) -> Vec<u8> {
 }
 
 #[test]
-fn a_records_comp_settings_read_as_the_same_chain_and_are_written_the_same() {
+fn a_records_comp_settings_read_as_the_same_chain() {
     let mut random = Random(41005);
     let (mut styled, mut words) = (0, std::collections::BTreeMap::<String, usize>::new());
     for round in 0..12_000 {
@@ -610,9 +613,7 @@ fn a_records_comp_settings_read_as_the_same_chain_and_are_written_the_same() {
             random.next() as i32,
             (number(&mut random), number(&mut random)),
         );
-        let given = settings.iter().map(live_setting).collect();
         let body = comps::write_shmd(layer, origin, settings);
-        assert_eq!(live::comp_write_shmd(layer, origin, given), body);
         styled += usize::from(same_chain(&body).unwrap_or(false));
         if round < 60 {
             (0..body.len()).for_each(|end| {
@@ -661,7 +662,7 @@ fn live_data(body: &[u8]) -> usize {
 }
 
 #[test]
-fn every_blend_mode_of_a_comp_is_written_and_read_the_same() {
+fn every_blend_mode_of_a_comp_is_read_the_same() {
     for mode in MODES {
         let setting = |effects| comps::Setting {
             comps: vec![1],
@@ -670,11 +671,12 @@ fn every_blend_mode_of_a_comp_is_written_and_read_the_same() {
             blend: Some((25.0, 75.0, mode)),
             effects,
         };
-        let given = vec![live_setting(&setting(Some(Vec::new())))];
         let body = comps::write_shmd(3, (0.0, -0.0), vec![setting(Some(Vec::new()))]);
-        assert_eq!(live::comp_write_shmd(3, (0.0, -0.0), given), body);
+        // A fill of 75 % is a style, whatever its effects.
         assert_eq!(same_chain(&body), Ok(true));
-        let chain = live::comp_chain(&body).unwrap().unwrap();
+        let table = styles::read_tables(&[]);
+        let chain = styles::comp_chain(&body, FxColours::Rgb(None), &table);
+        let chain = chain.unwrap().unwrap();
         assert_eq!(chain[0].blend, mode);
     }
 }

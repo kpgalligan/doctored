@@ -1,0 +1,352 @@
+// The PSD side of a document's layer comps, ported from `core/src/psd_comps.rs`, whose module doc has what an import keeps, what it
+// weighs and says, and what the writers write back. The bytes are `psd_comp_records`'. The comps a document holds, its layers and
+// their styles are there.
+namespace doctored.psd_comps
+
+/// `capturedInfo`'s bits.
+const CAPTURES_VISIBILITY: i32 = 1
+const CAPTURES_POSITION: i32 = 2
+const CAPTURES_APPEARANCE: i32 = 4
+
+/// One state of a record's chain (`psd_comp_records.chain`), as the import keeps it: its compIDs are `count` of the chain's from
+/// `first`. `core/src/psd_comp_records.rs` has the same record.
+@repr(C)
+pub struct State {
+    pub offset: [f64; 2]
+    /// Percent.
+    pub opacity: f64
+    /// Percent.
+    pub fill: f64
+    pub first: u64
+    pub count: u64
+    /// The bytes its style takes in the `LCMP` payload (`psd_comp_limits.style_bytes`).
+    pub style_bytes: u64
+    /// The opacity as a layer's.
+    pub applied: f32
+    pub blend: u32
+    pub visible: u32
+    /// The entry, or one before it, set a key the chain does not read.
+    pub unread: u32
+    /// Whether it has a style, 1, or one that does not decode, 2.
+    pub style: u32
+    pub unused: u32
+}
+
+pub const NO_STYLE: u32 = 0
+pub const UNREAD_STYLE: u32 = 2
+
+/// A recorded opacity as a layer's, from percent.
+pub fn applied(opacity: f64) -> f32 { (opacity / 100.0).clamp(0.0, 1.0).to_f32() }
+
+/// The first state of a chain that applies to comp `id`.
+fn state_for(states: [State], ids: [i32], id: i32) -> Option<u64> {
+    for i in 0..states.len() {
+        let from = states[i].first
+        for k in from..from + states[i].count {
+            if ids[k] == id { return .Some(i) }
+        }
+    }
+    .None
+}
+
+// ------------------------------------------------------- the comps of a file --
+
+/// One kept comp: its compID, its imported name and comment, and its flags.
+struct Kept {
+    id: i32
+    name: str
+    comment: str
+    captured: i32
+}
+
+fn mib() -> u64 { doctored.comps_native.MAX_COMPS_JSON_LEN >> 20 }
+
+/// The name a comp is imported under, or `None` for one without.
+fn kept_name(label: str, losses: u64) -> Option<str> needs { doctored.source.Source } {
+    if label.is_empty() {
+        doctored.psd_paths.say(losses, "A layer comp with no name is not imported.")
+        return .None
+    }
+    let most = doctored.comps_native.MAX_COMP_NAME_LEN
+    if label.len() <= most { return .Some(label.clone()) }
+    let end = label.floor_char_boundary(most)
+    doctored.psd_paths.say(losses, "Layer comp “$label” has a name longer than $most bytes; it is imported under its first $end bytes.")
+    .Some(doctored.refusal.trimmed(label[0..end]))
+}
+
+fn kept_comment(name: str, comment: str, losses: u64) -> str needs { doctored.source.Source } {
+    let most = doctored.comps_native.MAX_COMP_COMMENT_LEN
+    if comment.len() <= most { return comment.clone() }
+    let end = comment.floor_char_boundary(most)
+    doctored.psd_paths.say(losses, "Layer comp “$name” has a comment longer than $most bytes; its first $end bytes are imported.")
+    comment[0..end].clone()
+}
+
+/// The comps of resource 1065's `body` after the model's rules, each with its imported name,
+/// comment and capture flags, and the sentences the import report states for
+/// the file. `asked` and `weighed` are as `psd_comp_limits.weights` has them.
+fn file_comps(body: [u8], asked: u64, weighed: u64, losses: u64) -> Vec<Kept>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused }
+{
+    let kept: Vec<Kept> = []
+    let cap = doctored.comps_native.MAX_COMPS_JSON_LEN
+    let held: u64 = 0
+    let comps = doctored.psd_comp_records.read_comps(body)?
+    let weights = doctored.psd_comp_limits.weights(comps, asked, weighed)
+    for comp in move comps {
+        if comp.id == 0 { continue }
+        // A name may be most of the file: it is held once.
+        let label = doctored.refusal.trimmed_of(std.mem.take(mut comp.name))
+        let captured = comp.captured & (CAPTURES_VISIBILITY | CAPTURES_POSITION | CAPTURES_APPEARANCE)
+        if captured == 0 {
+            doctored.psd_paths.say(losses, "Layer comp “$label” records nothing; it is not imported.")
+            continue
+        }
+        let most = doctored.comps_native.MAX_LAYER_COMPS
+        if kept.len() >= most {
+            doctored.psd_paths.say(losses, "Layer comp “$label” is past Doctored's $most-comp limit; it is not imported.")
+            continue
+        }
+        let .Some(name) = kept_name(label, losses) else { continue }
+        if std.slice.any(kept, { other => other.name == name }) {
+            doctored.psd_paths.say(losses, "A second layer comp named “$name” is not imported; comp names are unique in Doctored.")
+            continue
+        }
+        let comment = kept_comment(name, comp.comment, losses)
+        // The payload cap (module doc), last: a comp another rule drops
+        // weighs nothing.
+        let (entries, styles) = doctored.psd_comp_limits.weight_of(weights, comp.id)
+        let bare = 2 * (name.len() + comment.len()) + doctored.psd_comp_limits.ENTRY_BYTES * (1 + entries)
+        let appearance = styles + doctored.psd_comp_limits.APPEARANCE_BYTES * entries
+        let records_look = captured & CAPTURES_APPEARANCE != 0
+        let whole = bare + (if records_look { appearance } else { 0 })
+        if held + whole <= cap {
+            held += whole
+        } else if records_look && captured != CAPTURES_APPEARANCE && held + bare <= cap {
+            doctored.psd_paths.say(losses, "Layer comp “$name” is imported without the appearance it records: with it, the file's layer comps are past the ${mib()} MiB a document's layer comps may hold.")
+            captured = captured & (CAPTURES_VISIBILITY | CAPTURES_POSITION)
+            held += bare
+        } else {
+            doctored.psd_paths.say(losses, "Layer comp “$name” is not imported: the file's layer comps are past the ${mib()} MiB a document's layer comps may hold.")
+            continue
+        }
+        kept.push(Kept { id: comp.id, name, comment, captured })
+    }
+    kept
+}
+
+// -------------------------------------------------------- the report's counts --
+
+/// A kept comp, and how many layers record a position for it that the import does not keep, a style that does not decode and a setting
+/// the chain does not read.
+@repr(C) @derive(Copy)
+pub struct Tally {
+    pub moved: u64
+    pub styles: u64
+    pub unread: u64
+    pub id: i32
+    pub captured: i32
+}
+
+/// Adds one record's chain to each comp's tally. A group records no position of its own.
+fn tally(states: [State], ids: [i32], group: bool, mut comps: [Tally]) {
+    let rest: [f64; 2] = [0.0, 0.0]
+    if state_for(states, ids, 0) is .Some(now) { rest = states[now].offset }
+    for c in 0..comps.len() {
+        let .Some(i) = state_for(states, ids, comps[c].id) else { continue }
+        let moved = states[i].offset[0] != rest[0]
+        if states[i].offset[1] != rest[1] { moved = true }
+        if !group && moved && comps[c].captured & CAPTURES_POSITION != 0 { comps[c].moved += 1 }
+        if states[i].style == UNREAD_STYLE && comps[c].captured & CAPTURES_APPEARANCE != 0 { comps[c].styles += 1 }
+        if states[i].unread != 0 { comps[c].unread += 1 }
+    }
+}
+
+fn plural(count: u64) -> str { if count == 1 { "" } else { "s" } }
+
+/// The sentences of one comp's tally.
+fn tally_losses(name: str, of: Tally, losses: u64) needs { doctored.source.Source } {
+    if of.moved != 0 {
+        let left = if of.moved == 1 { "it" } else { "them" }
+        doctored.psd_paths.say(losses, "Layer comp “$name” records a position for ${of.moved} layer${plural(of.moved)}; Doctored does not import the positions a PSD's layer comps record, so applying it leaves $left in place.")
+    }
+    if of.styles != 0 {
+        let whose = if of.styles == 1 { "that layer's" } else { "those layers'" }
+        doctored.psd_paths.say(losses, "Layer comp “$name” records a layer style that could not be read for ${of.styles} layer${plural(of.styles)}; applying the comp keeps $whose current style.")
+    }
+    if of.unread != 0 {
+        doctored.psd_paths.say(losses, "Layer comp “$name” records settings beyond visibility, position, opacity, fill, mode and style for ${of.unread} layer${plural(of.unread)}; they are not imported.")
+    }
+}
+
+// ------------------------------------------------------------ what is written --
+
+/// A style as a setting has it: its fill percent and its `Lefx` items, 100 % and no item for
+/// no style, no item for a style the codec refuses. The host tells no style
+/// of a record whose pixels hold it (module doc).
+fn style_setting(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place)
+    -> (f64, Vec<doctored.psd_descriptor.Entry>)
+{
+    if !doctored.psd_descriptor.hear_flag(words, mut at) { return (100.0, []) }
+    let fill = doctored.psd_descriptor.hear_number(words, mut at) * 100.0
+    if !doctored.psd_descriptor.hear_flag(words, mut at) { return (fill, []) }
+    let effects = doctored.psd_style_records.hear_effects(bytes, words, mut at)
+    let items: Vec<doctored.psd_descriptor.Entry> = doctored.psd_layer_effects.effect_items(effects) catch {
+        doctored.refusal.Refused { .. } => [],
+    }
+    (fill, items)
+}
+
+fn hear_mode(words: [u64], mut at: doctored.psd_descriptor.Place) -> doctored.blend.BlendMode {
+    let code = doctored.psd_descriptor.hear_long(words, mut at)
+    doctored.blend.BlendMode.from_c(code) ?? .Normal
+}
+
+fn hear_point(words: [u64], mut at: doctored.psd_descriptor.Place) -> [f64; 2] {
+    let x = doctored.psd_descriptor.hear_long(words, mut at).to_f64()
+    [x, doctored.psd_descriptor.hear_long(words, mut at).to_f64()]
+}
+
+/// A record's `shmd` body (`drb_comps_stamp` says what is told): one setting for each comp that has an entry for its layer and a
+/// trailing compID-0 setting with the layer's current state.
+fn stamped(bytes: [u8], words: [u64]) -> Vec<u8> {
+    let at = doctored.psd_descriptor.start()
+    let lyid = doctored.psd_descriptor.hear_long(words, mut at)
+    let visible = doctored.psd_descriptor.hear_flag(words, mut at)
+    let pixel = doctored.psd_descriptor.hear_flag(words, mut at)
+    let stamp = doctored.psd_descriptor.hear_flag(words, mut at)
+    let place = hear_point(words, mut at)
+    let opacity = doctored.psd_descriptor.hear_number(words, mut at) * 100.0
+    let mode = hear_mode(words, mut at)
+    let (fill, effects) = style_setting(bytes, words, mut at)
+    // A stamp is Normal at 100 % whatever its layer is, in every setting.
+    let current: (f64, f64, doctored.blend.BlendMode)
+        = if stamp { (100.0, 100.0, .Normal) } else { (opacity, fill, mode) }
+    let settings: Vec<doctored.psd_descriptor.Item> = []
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        let comp = doctored.psd_descriptor.hear_long(words, mut at)
+        // 0 and 1 for what it recorded, 2 for nothing.
+        let shown = doctored.psd_descriptor.hear_word(words, mut at)
+        let offset: [f64; 2] = [0.0, 0.0]
+        if doctored.psd_descriptor.hear_flag(words, mut at) {
+            let recorded = hear_point(words, mut at)
+            if pixel { offset = [recorded[0] - place[0], recorded[1] - place[1]] }
+        }
+        let blend = current
+        let styled: Option<Vec<doctored.psd_descriptor.Entry>> = .None
+        if doctored.psd_descriptor.hear_flag(words, mut at) {
+            let recorded = doctored.psd_descriptor.hear_number(words, mut at) * 100.0
+            let recorded_mode = hear_mode(words, mut at)
+            let (recorded_fill, items) = style_setting(bytes, words, mut at)
+            if !stamp { blend = (recorded, recorded_fill, recorded_mode) }
+            styled = .Some(items)
+        }
+        settings.push(doctored.psd_comp_records.setting_item(doctored.psd_comp_records.Setting {
+            comps: [comp],
+            enabled: if shown == 2 { visible } else { shown != 0 },
+            offset: .Some((offset[0], offset[1])),
+            blend: .Some(blend),
+            effects: styled,
+        }))
+    }
+    settings.push(doctored.psd_comp_records.setting_item(doctored.psd_comp_records.Setting {
+        comps: [0],
+        enabled: visible,
+        offset: .Some((0.0, 0.0)),
+        blend: .Some(current),
+        effects: .Some(effects),
+    }))
+    doctored.psd_comp_records.write_shmd(lyid, (0.0, 0.0), settings)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_comps.rs`. 3 is a refusal; a trap answers 0. `losses` takes a text at a time.
+
+/// `asked` takes the compIDs to weigh, and `weighed` answers them (`psd_comp_limits.weights`). Each kept comp is told: its compID, its flags (1 visibility, 2 position, 4 appearance), its name and its comment.
+@export("drb_comps_file")
+pub fn export_file(
+    body: [u8],
+    asked: u64,
+    weighed: u64,
+    context: u64,
+    losses: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let told = doctored.psd_descriptor.Told.new()
+        for comp in file_comps(body, asked, weighed, losses)? {
+            told.long(comp.id)
+            told.long(comp.captured)
+            told.text(comp.name)
+            told.text(comp.comment)
+        }
+        told.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// The file's comps could not be read, for `reason`.
+@export("drb_comps_unread")
+pub fn export_unread(reason: [u8], losses: u64) -> i32 needs { doctored.source.Source } {
+    let why = std.text.from_utf8_lossy(reason)
+    doctored.psd_paths.say(losses, "The file's layer comps (image resource 1065) could not be read: $why; none is imported.")
+    1
+}
+
+/// `count` records have settings that do not decode.
+@export("drb_comps_unreadable")
+pub fn export_unreadable(count: u64, losses: u64) -> i32 needs { doctored.source.Source } {
+    if count == 1 {
+        doctored.psd_paths.say(losses, "1 layer record carries layer comp settings that could not be read; that layer is hidden by every imported comp.")
+    } else if count != 0 {
+        doctored.psd_paths.say(losses, "$count layer records carry layer comp settings that could not be read; those layers are hidden by every imported comp.")
+    }
+    1
+}
+
+@export("drb_comps_tally")
+pub fn export_tally(states: [State], ids: [i32], group: bool, mut comps: [Tally]) -> i32 {
+    tally(states, ids, group, mut comps)
+    1
+}
+
+/// `of` is one comp's.
+@export("drb_comps_tally_losses")
+pub fn export_tally_losses(name: [u8], of: [Tally], losses: u64) -> i32 needs { doctored.source.Source } {
+    tally_losses(std.text.from_utf8_lossy(name), of[0], losses)
+    1
+}
+
+/// The place of the state a chain has for comp `id`, when one is `found`.
+@export("drb_comps_state")
+pub fn export_state(states: [State], ids: [i32], id: i32, mut place: u64, mut found: bool) -> i32 {
+    let made = state_for(states, ids, id)
+    found = made.is_some()
+    place = made ?? 0
+    1
+}
+
+/// Resource 1065's body. Each comp is told as its name, its comment and its flags, and has its place from 1 for its compID.
+@export("drb_comps_resource")
+pub fn export_resource(bytes: [u8], words: [u64], context: u64) -> i32 needs { doctored.source.Source } {
+    let at = doctored.psd_descriptor.start()
+    let comps: Vec<doctored.psd_comp_records.FileComp> = []
+    for k in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        let name = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+        let comment = doctored.psd_descriptor.hear_text(bytes, words, mut at)
+        let captured = doctored.psd_descriptor.hear_long(words, mut at)
+        comps.push(doctored.psd_comp_records.FileComp { name, comment, id: k.to_i32() + 1, captured })
+    }
+    doctored.refusal.bytes_handed(context, doctored.psd_comp_records.write_comps(comps))
+}
+
+/// A record's `shmd`. Told are its `lyid`; its layer's state: whether it shows, is a pixel layer and is written as its stamp, its offset, its
+/// opacity, mode and style; and each comp's entry for it: the compID, whether it shows (2 when that is not recorded), its offset and its
+/// opacity, mode and style, each after whether there is one. A style is whether there is one to write, its fill opacity, and its effects
+/// (`psd_style_records`) after whether they can be told.
+@export("drb_comps_stamp")
+pub fn export_stamp(bytes: [u8], words: [u64], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, stamped(bytes, words))
+}

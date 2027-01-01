@@ -87,18 +87,18 @@ Detail belongs in the source file's own header comment.
 - `ffi_psd.rs` — the layered-file exports: PSD/PSB/layered-TIFF import report, opens (byte, typed, Gray, Lab), export report and save at both depths, `dr_tiff_has_layers`.
 - `psd_framing.rs` — KERNEL (`blood/`), a leaf: the layered containers' widths and limits, PSB's long-length keys, the ONE RLE row-table walk and the ONE PackBits decoder.
 - `psd_spot_records.rs` — KERNEL (`blood/`): the ONE reader/writer of PSD resources 1006/1045/1077/1053 and the spot plane polarity (`max − coverage`), a run at a time.
-- `psd_spot.rs` — PSD/PSB spot channels: the container read and loss lines, `with_psd_spots` at both depths, `psd_spot_planes` for the writers.
+- `psd_spot.rs` — PSD/PSB spot channels: the container read and loss lines (`blood/`), `with_psd_spots` at both depths, `psd_spot_planes` for the writers.
 - `tiff_spot_samples.rs` (KERNEL) — a TIFF's spot layout, `saved_chunks_held` and the samples both ways (Blood's), the Multiband read and its check; `SpotCoverage`.
 - `tiff_spot.rs` — TIFF spot channels, flat and layered: records from tag 34377, `with_(layered_)tiff_spots`, planes, plan terms, keep refusal.
 - `tiff_layers.rs` — Photoshop's layer block in a TIFF (tags 34377/34675/37724): `ByteOrder`, the locator over Blood's scan (8/16 bits, 32-bit float RGB); re-exports the writer.
 - `tiff_layer_block.rs` — whether a TIFF's tag-37724 block holds layers, any order, model, depth or BigTIFF: Save's question for a TIFF opened flat; the walk is Blood's.
 - `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
-- `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, masks: `blood/`'s.
+- `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD record walk, raster storage, the ONE `lspf` codec, masks: `blood/`'s; here the blocks' decoding.
 - `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
 - `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s.
 - `psd_adjustment.rs` — the ONE adjustment-record codec, `blood/psd_adjustment*.blood`'s: kinds' names, metas, and a colour through a profile here. `json_value.rs`: how an op's params cross.
-- `psd_descriptor.rs` — the ONE descriptor codec, `blood/`'s: the Rust tree its unported callers read, and `Told`, the form a tree crosses in.
+- `psd_descriptor.rs` — the ONE descriptor codec is `blood/`'s, its tree too: here its grammar, and `Told` and `Hear`, the flat form of what crosses.
 - `psd_import_cmyk.rs` — layered CMYK PSD/PSB/TIFF import as a CMYK document (`PtFl`/`SoCo`/`GdFl` as fill layers), its plan and the CMYK report lines.
 - `psd_import_float.rs` — 32-bit RGB PSD/PSB (`Lr32`) open as a float document: f32 decode, un-matted composite, profile rule, linear twin → built-in, float losses, plan.
 - `psd_import_gray.rs` — 8/16-bit Grayscale PSD/PSB/layered TIFF open as a Gray document: policy (32-bit twin relabel), `Grsc` styles, Blend If copy rule, report lines.
@@ -108,7 +108,7 @@ Detail belongs in the source file's own header comment.
 - `psd_patterns.rs` / `psd_pattern_fill.rs` — Pattern Overlay in PSD, over `blood/`: the `Patt`/`Pat2` table's tiles (CMYK too), `PtFl`'s; `patternFill`; every `fxrp`.
 - `psd_fill_layer.rs` — Pattern, Solid Color, Gradient fill layers `PtFl`/`SoCo`/`GdFl` in PSD both ways, RGB and CMYK: every form read and re-rendered; written in Photoshop's form.
 - `psd_gradient_fill.rs` — every `GdFl` body: decode, named losses, description, render components, export parse, encoded body.
-- `psd_record_notes.rs` — the ONE wording and naming of the PSD import report's per-record lines, one bullet per record (`ReportLines`); `record_codes`; the merged-transparency note.
+- `psd_record_notes.rs` — the ONE wording (`blood/`) and naming of the PSD import report's per-record lines, one bullet per record (`ReportLines`); `record_codes`.
 - `asl.rs` — Photoshop style libraries (`.asl`): the reader (patterns, Lefx via `read_effect_list` leniently, blendOptions, multichannel Blnd as Blend If); `dr_asl_decode`.
 - `asl_write.rs` — the `.asl` writer: Photoshop's record form (uuid `Idnt`, padded lengths), `Lefx` via `effect_items`, full six-key blendOptions, multichannel `Blnd`; `dr_asl_encode`.
 - `psd_export_preflight.rs` / `psd_export.rs` / `psd_export16.rs` / `psd_export_encode.rs` / `psd_export_rasterize.rs` — layered PSD, PSB or TIFF export at the DOCUMENT's own depth (8, 16, 32).
@@ -374,14 +374,14 @@ Detail belongs in the source file's own header comment.
 - `style_model.rs` / `style_effects.rs` — the model's value types (global light, Blend If, gradient fill, the enums, `Strictness`) and the nine effect structs with `EffectKind`/`Effect`.
 - `style_knockout.rs` — KNOCKOUT and "Blend Interior Effects as Group" at 8 bits (12E-3): its module doc IS the design; `style_composite` / `doc_group` / `doc.rs` only WIRE IT UP.
 - `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role and pad queries.
-- `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes Photoshop's Background record.
-- `psd_comp_limits.rs` — What PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing counts, the import's payload weights.
+- `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes its record (the decision `blood/`'s).
+- `psd_comp_limits.rs` — what PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing, the import's weights (`blood/`).
 - `psd_comp_records.rs` — KERNEL: PSD layer comps: resource 1065 and a record's `cmls` settings read as a chain, written with every key; both ways `blood/`'s.
-- `psd_comps.rs` — PSD layer comps in every mode: import binds each record's settings to the layer it built; export writes 1065, `lyid` and `cmls`.
+- `psd_comps.rs` — PSD layer comps in every mode: import binds each record's settings to its layer, export writes 1065, `lyid`, `cmls`; rules, words, settings `blood/`'s.
 - `psd_typed_exchange.rs` — every typed PSD codec's one seam for the Background mark, layer comps and raster-less vector masks: `install` on import, `stamp` and `resources` on export.
 - `psd_path_records.rs` — KERNEL (`blood/`): Adobe's 26-byte path records (8.24 fractions) ↔ `PathShape`, ops as each subpath's word (`uniform_ops`), the `vmsk` body, 2999's flatness.
-- `psd_paths.rs` — paths in PSD (resources 1025, 2000–2997, clipping path 2999) at every depth and mode; raster-less vector masks as `vmsk`, both ways, by one rule (`vmsk_holds`).
-- `psd_vector_mask_bake.rs` — a raster record's `vmsk` not carried (from all pixels, a one-anchor subpath beside ops, past the cap) drawn as one coverage of the shape with `ops` into its raster mask.
+- `psd_paths.rs` — paths in PSD (1025, 2000–2997, clipping path 2999) in every mode, and raster-less vector masks as `vmsk`: rules and words `blood/`'s (`vmsk_holds`).
+- `psd_vector_mask_bake.rs` — a raster record's `vmsk` not carried, drawn as one coverage of the shape with `ops` into its raster mask; what is drawn is read in `blood/`.
 - `clipping_path_native.rs` — native word 114: a path is the clipping path (its key rides in the PATH table's entry), checked both ways.
 - `subpath_ops_native.rs` — native word 116: a path or live vector mask holds per-subpath ops (each subpath's `op` in the PATH table's JSON), checked both ways.
 - `pattern_samples_native.rs` — native word 115: a stored pattern holds native samples (style or description JSON), both ways; the LSTY 16 MiB cap; CMYK ink map.

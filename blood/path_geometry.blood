@@ -105,7 +105,7 @@ const OUTSIDE: i32 = 6
 
 /// Why this shape may not be stored, as `core/src/path_geometry.rs`'s `refusal` words it, or 1. `held` is
 /// how many operations it holds, −1 for none.
-fn refusal(anchors: [Anchor], subpaths: [Subpath], held: i64) -> i32 {
+pub fn refusal(anchors: [Anchor], subpaths: [Subpath], held: i64) -> i32 {
     if subpaths.len() > doctored.artwork_ops_coverage.MAX_SUBPATHS { return TOO_MANY_SUBPATHS }
     if held >= 0 && held.to_u64() != subpaths.len() { return OPS_MISMATCH }
     for s in subpaths { if s.count == 0 { return EMPTY_SUBPATH } }
@@ -114,6 +114,17 @@ fn refusal(anchors: [Anchor], subpaths: [Subpath], held: i64) -> i32 {
         if !inside(a.point) || !inside(a.handle_in) || !inside(a.handle_out) { return OUTSIDE }
     }
     1
+}
+
+/// A `refusal` in the words `core/src/path_geometry.rs` has for it, which its JSON's reader shares.
+pub fn refusal_words(why: i32) -> str {
+    match why {
+        TOO_MANY_SUBPATHS => "too many subpaths in a path (max ${doctored.artwork_ops_coverage.MAX_SUBPATHS})",
+        OPS_MISMATCH => "a path's operations do not match its subpaths",
+        EMPTY_SUBPATH => "a subpath needs at least one anchor",
+        TOO_MANY_ANCHORS => "too many anchors in a path (max $MAX_PATH_ANCHORS)",
+        _ => "a path coordinate is not finite or is outside ±1000000",
+    }
 }
 
 fn inside(p: [f64; 2]) -> bool {
@@ -249,12 +260,16 @@ pub fn export_stored(v: f64, mut out: f64) -> i32 {
 /// Every point and handle as the model stores it.
 @export("drb_path_store")
 pub fn export_store(mut anchors: [Anchor]) -> i32 {
+    store(mut anchors)
+    1
+}
+
+pub fn store(mut anchors: [Anchor]) {
     for a in mut anchors {
         a.point = stored_point(a.point)
         a.handle_in = stored_point(a.handle_in)
         a.handle_out = stored_point(a.handle_out)
     }
-    1
 }
 
 /// Every mapped point and handle as the model stores it.

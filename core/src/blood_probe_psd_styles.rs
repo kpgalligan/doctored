@@ -9,7 +9,6 @@ use crate::blend::BlendMode;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::icc::IccProfile;
 use crate::pattern_tile::PatternTile;
-use crate::psd_descriptor::{Descriptor, Item};
 use crate::psd_fill_layer::{self, CarriedFill, Exported, FillKind};
 use crate::psd_gradient_fill::GradientCarry;
 use crate::psd_layer_effects::{self as effects, RecordStyle, StyleBody};
@@ -69,7 +68,7 @@ pub enum FxColours<'a> {
 }
 
 impl<'a> FxColours<'a> {
-    fn live(self) -> fx::FxColours<'a> {
+    pub(crate) fn live(self) -> fx::FxColours<'a> {
         match self {
             FxColours::Rgb(c) => fx::FxColours::Rgb(c.map(|c| &c.0)),
             FxColours::Rgb16(c) => fx::FxColours::Rgb16(c.map(|c| &c.0)),
@@ -246,13 +245,22 @@ pub fn decode(
     }
 }
 
-pub fn comp_style(
-    lefx: Option<&Descriptor>,
-    fill_percent: f64,
+/// A record's chain of comp settings, each state's style as the import makes it, or why it makes none.
+pub type Chain = Vec<crate::psd_comp_records::ChainState<Result<Option<LayerStyle>, String>>>;
+
+pub fn comp_chain(
+    shmd: &[u8],
     colours: FxColours<'_>,
     table: &Table,
-) -> Result<Option<LayerStyle>, String> {
-    effects::comp_style(lefx, fill_percent, colours.live(), &table.0)
+) -> Result<Option<Chain>, String> {
+    let colours = colours.live();
+    crate::psd_comp_records::chain(shmd, colours.mode(), &table.0, |told, fill| {
+        effects::comp_style(told, fill, colours, &table.0)
+    })
+}
+
+pub fn settings_unreadable(shmd: &[u8]) -> bool {
+    crate::psd_comp_records::settings_unreadable(shmd)
 }
 
 pub fn bake_reason(style: &LayerStyle) -> Option<String> {
@@ -268,14 +276,6 @@ pub fn effect_blocks(
     section: bool,
 ) -> Result<Vec<Block>, String> {
     effects::effect_blocks(style, light, colours.live(), section)
-}
-
-pub fn effect_items(
-    style: &LayerStyle,
-    light: GlobalLight,
-    colours: FxColours<'_>,
-) -> Result<Vec<(Vec<u8>, Item)>, String> {
-    effects::effect_items(style, light, colours.live())
 }
 
 pub fn effect_block_bytes(style: &LayerStyle, light: GlobalLight, colours: FxColours<'_>) -> u64 {
