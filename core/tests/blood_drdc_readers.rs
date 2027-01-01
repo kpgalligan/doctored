@@ -735,7 +735,7 @@ fn a_masks_numbers_are_the_same() {
     let mut valid = 0;
     for _ in 0..1_000_000 {
         let number = |r: &mut Random| match r.below(5) {
-            4 => any(r, &[1000.0, 1000.000_06, 999.999_94]),
+            4 => any(r, &[1000.0, 1000.0_f32.next_up(), 999.5]),
             0 => any(r, &EDGES),
             1 => f32::from_bits(r.next() as u32),
             2 => r.unit(),
