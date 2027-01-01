@@ -1,0 +1,278 @@
+// Counted blocks: the memory a document keeps, which Blood and Rust both hold, read and let go. `core/src/block.rs` has the
+// layout, the counts, who frees what and why a trap frees it too.
+//
+// This is the one file of the package that reaches memory by its address (`scripts/check_layers.py` refuses `std.Unsafe`,
+// `std.ffi` and the system's copies in any other). A handle is a number, and the checker does not know what it stands for, so
+// what keeps it honest is here:
+//
+// - A handle can't be made out of a number: the field is `priv`, and one comes only from an export's own parameters, from
+//   `Nursery`, or from a block that holds it. None is stored anywhere but in a block (`NewPlane.give`).
+// - Every read asks the block its kind first, and every copy its length. A freed head says it is freed.
+// - Only what this call made can be written: `NewTile` and `NewPlane`. What they become, `Tile` and `Plane`, is read-only.
+// - A slice never becomes an address: Blood frees a buffer after its last use, whoever still has the number. The copies take
+//   the slice itself.
+namespace doctored.block
+
+/// The host's half, and memory by its address. An export that reaches a block needs the service; only this file can call it.
+pub extern service Blocks {
+    /// A block held by `nursery`, which lets go of it when the call ends, its children none; `None` when memory is refused.
+    priv fn make(nursery: Nursery, asked: Asked) -> Option<Made> = "drb_block_make";
+    /// One more strong handle; 0 when the nursery's test plan wants a trap here.
+    priv fn retain(nursery: Nursery, tile: Tile) -> i32 = "drb_block_retain";
+    /// One fewer; 0 when there was none.
+    priv fn release(tile: u64) -> i32 = "drb_block_release";
+    /// Takes a block back from its nursery before the call ends.
+    priv fn discard(nursery: Nursery, tile: Tile) -> i32 = "drb_block_discard";
+
+    // The system's copies and comparisons, between a block and a value or slice here, or between two blocks.
+    priv fn facts(mut to: Facts, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn child(mut to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_child(to: u64, @ptr from: [Tile], n: u64) -> u64 = "memcpy";
+    priv fn put(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy";
+    priv fn take(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
+    priv fn across(to: u64, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn compare(a: u64, b: u64, n: u64) -> i32 = "memcmp";
+    priv fn compare_with(a: u64, @ptr b: [u8], n: u64) -> i32 = "memcmp";
+    priv fn compare_slices(@ptr a: [u8], @ptr b: [u8], n: u64) -> i32 = "memcmp";
+}
+
+/// `block::Kind`. 3 to 6 are kept for rasters, layers, documents and texts; 7 is a Rust object, which nothing here reads yet.
+const TILE: u32 = 1
+const PLANE: u32 = 2
+
+/// Where a head's `Facts` start: after the two counts.
+const FACTS: u64 = 16
+
+/// What a block is asked to be (`block::Asked`).
+@repr(C) @derive(Copy)
+pub struct Asked {
+    kind: u32
+    /// How many handles its body starts with.
+    children: u32
+    /// The body's bytes, the handles' among them.
+    bytes: u64
+    width: u32
+    height: u32
+    /// A sample's bytes.
+    size: u32
+    unused: u32 = 0
+}
+
+/// A head after its counts (`block::Head`): nothing in it changes while a strong handle is held.
+@repr(C) @derive(Copy)
+struct Facts {
+    kind: u32 = 0
+    children: u32 = 0
+    bytes: u64 = 0
+    body: u64 = 0
+    serial: u64 = 0
+    width: u32 = 0
+    height: u32 = 0
+    size: u32 = 0
+    align: u32 = 0
+}
+
+/// What holds the blocks a call makes until it ends (`block::Nursery`).
+@repr(transparent) @derive(Copy)
+pub struct Nursery { priv raw: u64 }
+
+/// A block as the host makes it.
+@repr(transparent) @derive(Copy)
+pub struct Made { priv raw: u64 }
+
+/// A tile's samples, row by row without padding. Borrowed: the nursery, or a plane the caller holds, keeps it.
+@repr(transparent) @derive(Copy)
+pub struct Tile { priv raw: u64 }
+
+/// A plane's tiles, in index order. Borrowed like a `Tile`.
+@repr(transparent) @derive(Copy)
+pub struct Plane { priv raw: u64 }
+
+/// Where a plane's handles are.
+@derive(Copy)
+pub struct Index { priv body: u64, priv count: u64 }
+
+/// A tile this call made and may still write. Its samples are whatever the memory held until they are.
+@derive(Copy)
+pub struct NewTile { priv tile: Tile }
+
+/// A plane this call made and may still fill.
+@derive(Copy)
+pub struct NewPlane { priv plane: Plane, priv nursery: Nursery }
+
+/// No memory for a block.
+@derive(Copy)
+pub struct NoMemory {}
+
+fn facts(raw: u64, kind: u32) -> Facts needs { Blocks } {
+    let found = Facts {}
+    let _ = Blocks.facts(mut found, raw + FACTS, std.mem.size_of<Facts>())
+    assert found.kind == kind
+    found
+}
+
+/// The address of `n` bytes at `at` of a tile.
+fn span(tile: Tile, at: u64, n: u64) -> u64 needs { Blocks } {
+    let f = facts(tile.raw, TILE)
+    assert at <= f.bytes && n <= f.bytes - at
+    f.body + at
+}
+
+// ---- What a call makes ----------------------------------------------------
+
+pub fn Nursery.tile(nursery: Nursery, width: u32, height: u32, size: u32) -> NewTile needs { Blocks } fails { NoMemory } {
+    let bytes = width.to_u64() * height.to_u64() * size.to_u64()
+    let made = Blocks.make(nursery, Asked { kind: TILE, children: 0, bytes, width, height, size })
+    let .Some(block) = made else { fail NoMemory {} }
+    let tile = Tile { raw: block.raw }
+    let _ = facts(tile.raw, TILE)
+    NewTile { tile }
+}
+
+/// A plane with room for `tiles` and none of them yet.
+pub fn Nursery.plane(nursery: Nursery, width: u32, height: u32, size: u32, tiles: u32) -> NewPlane
+    needs { Blocks } fails { NoMemory }
+{
+    let asked = Asked { kind: PLANE, children: tiles, bytes: tiles.to_u64() * 8, width, height, size }
+    let .Some(block) = Blocks.make(nursery, asked) else { fail NoMemory {} }
+    let plane = Plane { raw: block.raw }
+    let _ = facts(plane.raw, PLANE)
+    NewPlane { plane, nursery }
+}
+
+/// Frees a tile of this call now rather than when the call ends.
+pub fn Nursery.discard(nursery: Nursery, tile: NewTile) needs { Blocks } {
+    let found = Blocks.discard(nursery, tile.tile)
+    assert found == 1
+}
+
+pub fn NewTile.write(tile: NewTile, at: u64, from: [u8]) needs { Blocks } {
+    let to = span(tile.tile, at, from.len())
+    let _ = Blocks.put(to, from, from.len())
+}
+
+/// Makes the tile a copy of `from`, one of the same size.
+pub fn NewTile.take_after(tile: NewTile, from: Tile) needs { Blocks } {
+    let n = from.bytes()
+    assert tile.tile.bytes() == n
+    let (to, source) = (span(tile.tile, 0, n), span(from, 0, n))
+    let _ = Blocks.across(to, source, n)
+}
+
+/// Writes one sample everywhere: once, then what is there again behind it.
+pub fn NewTile.fill(tile: NewTile, value: [u8]) needs { Blocks } {
+    tile.write(0, value)
+    let n = tile.tile.bytes()
+    let body = span(tile.tile, 0, n)
+    let done = value.len()
+    assert done > 0
+    while done < n {
+        let more = std.num.min(done, n - done)
+        let _ = Blocks.across(body + done, body, more)
+        done += more
+    }
+}
+
+/// The tile, written for good.
+pub fn NewTile.done(tile: NewTile) -> Tile { tile.tile }
+
+/// Puts `tile` at `index`, with a handle of the plane's own. Nothing between the count and the store can trap, and what was
+/// there is let go of after it is no longer there.
+pub fn NewPlane.give(plane: NewPlane, index: u64, tile: Tile) needs { Blocks } {
+    let f = facts(plane.plane.raw, PLANE)
+    assert index < f.children.to_u64()
+    let _ = facts(tile.raw, TILE)
+    let counted = Blocks.retain(plane.nursery, tile)
+    assert counted == 1
+    let at = f.body + index * 8
+    let old: u64 = 0
+    let _ = Blocks.child(mut old, at, 8)
+    let _ = Blocks.set_child(at, [tile], 8)
+    if old != 0 {
+        let held = Blocks.release(old)
+        assert held == 1
+    }
+}
+
+/// The plane, every one of its tiles given.
+pub fn NewPlane.done(plane: NewPlane) -> Plane { plane.plane }
+
+// ---- What a caller holds --------------------------------------------------
+
+pub fn Tile.width(tile: Tile) -> u32 needs { Blocks } { facts(tile.raw, TILE).width }
+
+pub fn Tile.height(tile: Tile) -> u32 needs { Blocks } { facts(tile.raw, TILE).height }
+
+/// A sample's bytes.
+pub fn Tile.size(tile: Tile) -> u32 needs { Blocks } { facts(tile.raw, TILE).size }
+
+pub fn Tile.bytes(tile: Tile) -> u64 needs { Blocks } { facts(tile.raw, TILE).bytes }
+
+/// Whether the two are one block: Rust's `Arc::ptr_eq`.
+pub fn Tile.is(tile: Tile, other: Tile) -> bool { tile.raw == other.raw }
+
+pub fn Tile.read(tile: Tile, at: u64, mut to: [u8]) needs { Blocks } {
+    let n = to.len()
+    let from = span(tile, at, n)
+    let _ = Blocks.take(mut to, from, n)
+}
+
+/// Whether the bytes at `at` are `with`, bit for bit.
+pub fn Tile.matches(tile: Tile, at: u64, with: [u8]) -> bool needs { Blocks } {
+    let from = span(tile, at, with.len())
+    Blocks.compare_with(from, with, with.len()) == 0
+}
+
+/// Whether two tiles of one size hold the same bits.
+pub fn Tile.same_bits(tile: Tile, other: Tile) -> bool needs { Blocks } {
+    let n = tile.bytes()
+    if other.bytes() != n { return false }
+    let (a, b) = (span(tile, 0, n), span(other, 0, n))
+    Blocks.compare(a, b, n) == 0
+}
+
+/// Whether every sample is its first, bit for bit: the samples equal themselves one sample on.
+pub fn Tile.is_uniform(tile: Tile) -> bool needs { Blocks } {
+    let f = facts(tile.raw, TILE)
+    let size = f.size.to_u64()
+    assert size > 0 && size <= f.bytes
+    Blocks.compare(f.body, f.body + size, f.bytes - size) == 0
+}
+
+/// `Tile.is_uniform` of samples in a slice, `size` bytes each.
+pub fn is_uniform(samples: [u8], size: u64) -> bool needs { Blocks } {
+    let n = samples.len() - size
+    Blocks.compare_slices(samples[0..n], samples[size..samples.len()], n) == 0
+}
+
+pub fn Plane.width(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).width }
+
+pub fn Plane.height(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).height }
+
+/// A sample's bytes.
+pub fn Plane.size(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).size }
+
+/// How many tiles it has.
+pub fn Plane.tiles(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).children }
+
+pub fn Plane.tile(plane: Plane, index: u64) -> Tile needs { Blocks } { plane.index().tile(index) }
+
+/// The plane's handles, for a loop over them that asks the plane its kind once. Good while the plane is held.
+pub fn Plane.index(plane: Plane) -> Index needs { Blocks } {
+    let f = facts(plane.raw, PLANE)
+    Index { body: f.body, count: f.children.to_u64() }
+}
+
+pub fn Index.tile(tiles: Index, index: u64) -> Tile needs { Blocks } {
+    assert index < tiles.count
+    let raw: u64 = 0
+    let _ = Blocks.child(mut raw, tiles.body + index * 8, 8)
+    assert raw != 0
+    Tile { raw }
+}
+
+/// The plane as the number its caller takes it over by (`block::Nursery::take`); nothing turns it back into a handle here.
+pub fn Plane.address(plane: Plane) -> u64 { plane.raw }
+
+/// A tile as a number that tells it from every other live block.
+pub fn Tile.address(tile: Tile) -> u64 { tile.raw }

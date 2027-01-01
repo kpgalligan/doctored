@@ -31,6 +31,9 @@
 //! A binary of its own: every test sets the process working limit, and the
 //! ignored ones hold several GB. Every test holds `SERIAL`.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::Write;

@@ -88,6 +88,36 @@ is the final measurement of time and memory, which closes the phase. The whole c
 every document, sentence, plan, reservation and check recorded, and some 140,000 whole files and buffers. Only a layer's id can differ, since a float PSD's report
 asks once, not twice, whether an adjustment builds, and each asking takes an id from the process's counter.
 
+## Phase 5, the trial
+
+Approved 2027-01-01: tile storage and the 8-bit document only. The owner decides on the rest of Phase 5 with its results. Typed and
+colour-mode documents get the tile store, which is one generic type, and nothing else.
+
+| Batch | What | State |
+|---|---|---|
+| 5-1 | counted blocks, nurseries, `TilePlane` over them | shipped |
+| 5-2 | `LayerRaster` and `GrayRaster` as one handle each: identity, alpha facts, tiled or contiguous | after 4b's buffer type |
+| 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | |
+| 5-4 | the stack's plain operations, whole in Blood | |
+| 5-5 | the byte compositor in one walk over the blocks | |
+| 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
+
+Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout and the counts: `core/src/block.rs`):
+
+- Pixels, and later layers and documents, live in counted blocks whose layout both languages know; either side retains, releases and reads
+  one in place. Blood's own `Shared` is out: a trap leaks what it holds, one handle is one thread's, and there are 65,514 of them at most.
+- What a call makes belongs to its nursery, which the Rust adapter drops however the call ends. This is the answer to
+  [#950](https://github.com/anomalyco/blood/issues/950), which now costs a trap small lists and no pixels.
+- Counts and memory are Rust's until Phase 7. Before it, Blood needs atomics by address, or a few lines of C.
+- The tile pool, the view cache, the memos, the id counters and the working limit stay Rust: Blood has no process-wide state. Phase 6 finds
+  them a home.
+- Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
+  size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
+
+The trial stops, and is reported, if a figure or a file differs because of the design; if a use after free gets past the kind check and the live
+count; if the view is rebuilt so often that a common edit is slower; if 5-3 needs changes in more than about 40 test files; or if a new Blood
+changes a record's layout. 5-1 is worth keeping alone; 5-3 without 5-4 is not. The fallback for blocks is Rust's `Arc` behind the same calls.
+
 ## What Phases 4 to 7 inherit
 
 `blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
@@ -112,7 +142,6 @@ them:
   `indexed_palette::grown` and `blood_host::worded` the room a list and a sentence had, since a document's figures count both.
 - **Phase 6, an export's stages:** the request, its refusals, sizes, names and plans (`doc_export*`, `gray_export`, `bitmap_export`,
   `cmyk_export*`, `lab_save`, `export_sharpen`, `contact_sheet`), and the ink a spot channel prints over (`spot_cmyk`).
-- **Phase 5, who owns a document's memory:** a trap keeps what the call owned (below).
 
 ## Shipped runs
 
@@ -123,7 +152,7 @@ them:
 Each checked again with Blood 0.0.30, and still there.
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
-  Phase 5 needs an answer, since Blood would then own document pixels.
+  Document pixels are in blocks, which a trap frees ("Phase 5, the trial").
 - Blood refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
 - A release build's `max` or `min` against a constant answers NaN for a signaling NaN; the port calls
   `blood/float.blood`, and `blood_boundary.rs` has the canary.

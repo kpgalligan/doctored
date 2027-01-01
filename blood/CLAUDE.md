@@ -29,6 +29,19 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   two exports, so its adapter drops the first's buffers before it makes the second's (`sampling_presence`;
   `core/tests/guided_pass_memory.rs`). Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
   owned `Image`); a struct both sides hold is `@repr(C)` here and `#[repr(C)]` there.
+- **Blocks.** What a document keeps lives in counted blocks (`block.blood`, `core/src/block.rs`), and no kernel owns one.
+  - `block.blood` is the one file that reaches memory by its address; `check_layers.py` refuses `std.Unsafe`, `std.ffi` and the system's
+    copies in any other. A new kind of block, or a new way to read one, goes there, and its type keeps its number `priv`: an export takes the
+    type itself (`plane: doctored.block.Plane`), so no number becomes a handle.
+  - An export that makes blocks takes the call's `Nursery` first. What it makes is the nursery's, so nothing is freed by hand, on any path. It
+    answers the new block's `address()`, which the adapter turns into a handle with `Nursery::take` before the nursery goes.
+  - Make the outer block first and `give` it each child as it is done; then no list of handles is kept in Blood. A handle is never stored
+    anywhere else, and none outlives the call.
+  - Only a `NewTile` or a `NewPlane`, made by this call, can be written. What a caller holds is read-only.
+  - Never turn a slice Blood owns into an address: its buffer is freed after its last use. The copies take the slice.
+  - What the Rust dropped part-way through a call, the kernel gives back with `discard` at the same point.
+  - A test of a new operation puts it in `block_faults.rs`'s list: a trap at each step, each block and allocation refused, a cancel at each
+    checkpoint. Every test binary fails if a block is left at its end, so a test frees what it is handed.
 - **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run
   from an index, or for scattered samples `([u64], mut …)`, a pixel's worth at once; never one sample.
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
@@ -190,7 +203,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c) and `suite_blood_12.rs` (4b-1, 4b-2). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (4b-1, 4b-2). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

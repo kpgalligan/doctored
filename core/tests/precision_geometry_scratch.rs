@@ -7,6 +7,9 @@
 //! The two downscales keep the adoption small next to the source copy; the
 //! 2× affine upscale makes it the largest addend, so its peak must hold the
 //! source copy, the output and the adoption copy at once.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_precision::dr_precision_doc_free;
 use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_edit_plan};

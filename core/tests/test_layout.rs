@@ -10,6 +10,10 @@
 //! `no_library_source_holds_a_unit_test` fails on a `#[cfg(test)]` or
 //! `#[test]` line anywhere under `src/`.
 //!
+//! `every_binary_looks_for_blocks_left` fails on a root that mounts neither
+//! `common` nor `common/blocks_left.rs`, which ends the process with a failure
+//! when a counted block (`src/block.rs`) is still live at its end.
+//!
 //! `every_serial_suite_test_takes_the_lock_first` fails on a test in a file
 //! `suite_serial` mounts whose first statement is not `let _serial = serial();`.
 //!
@@ -240,6 +244,27 @@ fn every_test_target_has_its_root_file() {
         })
         .collect();
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+#[test]
+fn every_binary_looks_for_blocks_left() {
+    let common = fs::read_to_string(tests_dir().join("common/mod.rs")).expect("common reads");
+    assert!(common.lines().any(|line| line == "mod blocks_left;"));
+    let missing: Vec<String> = test_targets()
+        .iter()
+        .filter(|target| {
+            let root = fs::read_to_string(target.root()).expect("a root file reads");
+            !root
+                .lines()
+                .any(|line| matches!(line, "mod common;" | "mod blocks_left;"))
+        })
+        .map(|target| target.name.clone())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "no `mod common;` or `#[path = \"common/blocks_left.rs\"] mod blocks_left;`: {}",
+        missing.join(", ")
+    );
 }
 
 #[test]

@@ -21,6 +21,9 @@
 //! own `#[global_allocator]`. Every test holds `SERIAL`, because the
 //! allocator's peak is process-wide.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{CStr, CString};
 use std::ptr;

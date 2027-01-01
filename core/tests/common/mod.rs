@@ -8,6 +8,8 @@
 //! `allow(dead_code)`.
 #![allow(dead_code)]
 
+mod blocks_left;
+
 use image_crate::ImageCrate;
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::Path;
@@ -24,6 +26,12 @@ use doctored_core::style::LayerStyle;
 use doctored_core::DrImage;
 use serde_json::json;
 use tempfile::TempDir;
+
+/// Whether a call answered a document, which is freed: for a test that asks no more of it.
+pub fn answered(doc: *mut DrDocument) -> bool {
+    unsafe { dr_doc_free(doc) };
+    !doc.is_null()
+}
 
 pub const BLEND_NORMAL: c_int = 0;
 pub const BLEND_MULTIPLY: c_int = 1;

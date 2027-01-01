@@ -625,9 +625,9 @@ fn every_refusal_names_itself() {
     );
     // A group CARRIES since phase 4a: the CMYK document keeps it.
     let grouped = edit(rgb, r#"{"op":"group_layers","layers":[0],"name":"G"}"#).unwrap();
-    let carried = to_cmyk(grouped, &profile, "");
-    assert_eq!(unsafe { &*carried }.layer_count(), 2);
-    let group = unsafe { &*carried }.layer(1).unwrap();
+    let carried_group = to_cmyk(grouped, &profile, "");
+    assert_eq!(unsafe { &*carried_group }.layer_count(), 2);
+    let group = unsafe { &*carried_group }.layer(1).unwrap();
     assert_eq!(group.name(), "G");
     assert_eq!(group.children().map(<[_]>::len), Some(1));
     // An enabled layer effect CARRIES since the styles batch (#1).
@@ -636,9 +636,9 @@ fn every_refusal_names_itself() {
         r#"{"op":"layer_style","version":1,"layer":0,"style":{"effects":[{"type":"drop_shadow"}]}}"#,
     )
     .unwrap();
-    let carried = to_cmyk(shadowed, &profile, "");
+    let carried_shadow = to_cmyk(shadowed, &profile, "");
     assert!(
-        unsafe { &*carried }
+        unsafe { &*carried_shadow }
             .layer(0)
             .unwrap()
             .style()
@@ -805,7 +805,18 @@ fn every_refusal_names_itself() {
     assert!(wrong.is_null());
     assert_eq!(take_err_string(err), "RGB Color requires a CMYK document");
     let _ = dir;
-    for d in [rgb, float, grouped, carried, styled, flattened] {
+    for d in [
+        rgb,
+        float,
+        grouped,
+        carried_group,
+        shadowed,
+        carried_shadow,
+        gray,
+        carried,
+        styled,
+        flattened,
+    ] {
         free(d);
     }
 }

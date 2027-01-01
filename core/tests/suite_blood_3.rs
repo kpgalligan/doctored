@@ -2,6 +2,9 @@
 //! against the Rust it replaced (`blood_*`), as one binary.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[allow(dead_code)]
 #[path = "common/adjust_math_oracle.rs"]
 mod adjust_math_oracle;

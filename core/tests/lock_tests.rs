@@ -178,7 +178,9 @@ fn setting_the_locks_or_the_open_flag_a_layer_already_has_is_a_no_op() {
         unsafe { dr_doc_with_layer_locks(doc, 0, LOCK_PIXELS | 0xF000) }.is_null(),
         "the reserved bits are masked off BEFORE the comparison"
     );
-    assert!(!unsafe { dr_doc_with_layer_locks(doc, 0, LOCK_ALL) }.is_null());
+    assert!(answered(unsafe {
+        dr_doc_with_layer_locks(doc, 0, LOCK_ALL)
+    }));
 
     doc = add_layer(
         &dir,
@@ -196,7 +198,7 @@ fn setting_the_locks_or_the_open_flag_a_layer_already_has_is_a_no_op() {
     );
     let closed = apply(doc, |d| unsafe { dr_doc_with_layer_open(d, g, false) });
     assert!(unsafe { dr_doc_with_layer_open(closed, g, false) }.is_null());
-    assert!(!unsafe { dr_doc_with_layer_open(closed, g, true) }.is_null());
+    assert!(answered(unsafe { dr_doc_with_layer_open(closed, g, true) }));
     unsafe { dr_doc_free(closed) };
 }
 
@@ -240,7 +242,7 @@ fn a_straighten_ignores_the_position_locks_a_set_transform_refuses() {
         "every entry followed the matrix, the locked one included"
     );
     // The plain crop beside it is unlocked in exactly the same way.
-    assert!(!unsafe { dr_doc_crop(straightened, 1, 1, 4, 4) }.is_null());
+    assert!(answered(unsafe { dr_doc_crop(straightened, 1, 1, 4, 4) }));
     unsafe { dr_doc_free(straightened) };
 }
 

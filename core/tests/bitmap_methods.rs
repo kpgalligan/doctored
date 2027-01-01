@@ -395,7 +395,7 @@ fn every_new_option_refuses_by_sentence() {
         json!({"method":"halftone","frequency":1,"angle":-180}),
         json!({"method":"halftone","frequency":999.999,"angle":180}),
     ] {
-        assert!(to_bitmap(doc, &options).is_ok(), "{options}");
+        free(to_bitmap(doc, &options).unwrap_or_else(|e| panic!("{options}: {e}")));
     }
     free(doc);
 }

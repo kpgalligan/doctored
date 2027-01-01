@@ -1,6 +1,6 @@
 //! The shared immutable TILE STORE (Phase 13B-1): one plane of samples split
-//! into fixed 256×256 tiles, each tile an `Arc`-shared immutable allocation,
-//! for every retained sample type (u8/u16 gray, RGBA8/16/f32, CMYKA16). 13B-2b's
+//! into fixed 256×256 tiles, each tile a shared immutable counted block
+//! (`block`), for every retained sample type (u8/u16 gray, RGBA8/16/f32, CMYKA16). 13B-2b's
 //! `LayerRaster` (byte `Layer.pixels`) holds `TilePlane<[u8; 4]>` tiles; the
 //! store itself changes no pixel output or `.rz` byte stream.
 //!
@@ -14,7 +14,7 @@
 //!
 //! **Purity and the bitwise sharing latch.** A plane is never mutated.
 //! `with_rect` / `rebuilt_from` compose each visited tile's new contents and
-//! keep the OLD `Arc` when every sample is [`Sample::same_bits`] with the old
+//! keep the OLD tile when every sample is [`Sample::same_bits`] with the old
 //! one; only a changed tile is allocated, every other tile is shared and a
 //! fresh index is minted. The latch is bitwise on purpose: an f32 `-0.0`
 //! written over `0.0` is stored-state movement and must allocate (the
@@ -28,7 +28,7 @@
 //! row-major slice) are the ONLY tile equality: a pointer short-circuit per
 //! tile, then `Sample::same_bits` per sample. `from_rows_shared_with_job`
 //! builds a plane row by row as `from_rows_with_job` does and
-//! shares ONE `Arc` among its finished bitwise-uniform tiles of each
+//! shares ONE tile among its finished bitwise-uniform tiles of each
 //! `((w, h), value)`; `from_rows_with_job` keeps every tile fresh.
 //!
 //! **Cancellation.** The `_with_job` variants poll `job.check()` once per
@@ -52,12 +52,19 @@
 //! tiled plane without materializing a contiguous copy. `read_rect` stays the
 //! copying window read.
 //!
+//! **Blocks and Blood.** A plane's index is a block too, its body the tiles'
+//! handles. What makes, compares or copies whole runs is
+//! `blood/tile_store.blood`, one body for all six sample types over the
+//! sample's size, since equality is of bits and the rest are moves. What lends
+//! samples in place (`row_segments`, `sample_at`, `tile`) is here. An index is
+//! known by its head's address, a tile by its samples'.
+//!
 //! **The 13C seam.** `Tile<S>` is opaque behind `samples()`, so a spilled or
 //! compressed tile variant can land later without changing `TilePlane`.
 //!
 //! `TilePlane<S>` over the six retained sample types (u8/u16 gray, RGBA8/16/f32, CMYKA16), fixed 256×256
 //! tiles, row-major index, edge tiles CLIPPED (no padding; `to_contiguous` exact). `with_rect` /
-//! `rebuilt_from` keep an old tile's `Arc` when every sample is `Sample::same_bits` (BITWISE: f32
+//! `rebuilt_from` keep an old tile when every sample is `Sample::same_bits` (BITWISE: f32
 //! `-0.0` over `0.0` allocates, a NaN pattern over itself does not), allocate only changed tiles,
 //! mint a fresh index and answer `Ok(None)` when nothing changed. `weak_index` is the plane's index
 //! handle (the `layer_raster` view-cache key). Its first consumer is 13B-2b's `LayerRaster`. Since
@@ -69,10 +76,14 @@
 //! equality — a pointer short-circuit per tile, then `Sample::same_bits` per sample,
 //! `rebuilt_from_with_job`'s slicing; no allocation, no job.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::marker::PhantomData;
 use std::mem::size_of;
-use std::sync::{Arc, Weak};
+use std::ptr::NonNull;
 
+use crate::block::{Block, Kind, Nursery, WeakBlock};
+use crate::blood;
+use crate::blood_host::{refusable, Hosted, TileRows};
 use crate::doc::MAX_PIXELS;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_image::reserved_vec;
@@ -98,7 +109,8 @@ mod sealed {
 pub trait Sample: Copy + Default + Send + Sync + 'static + sealed::Sealed {
     /// Stored-state equality: integer types `==`; `[f32; 4]` compares
     /// `f32::to_bits` per component (so -0.0 ≠ 0.0 and a NaN pattern equals
-    /// itself). The ONLY equality the sharing latch may use.
+    /// itself). The ONLY equality the sharing latch may use: in Blood it is
+    /// that of the samples' bytes, which for these six is the same.
     fn same_bits(self, other: Self) -> bool;
 }
 
@@ -135,11 +147,13 @@ impl Sample for [f32; 4] {
     }
 }
 
-/// One immutable tile: row-major samples, stride = width, no padding.
+/// One immutable tile: row-major samples, stride = width, no padding. A
+/// handle of 8 bytes; a clone is the same tile.
+#[derive(Clone)]
+#[repr(transparent)]
 pub struct Tile<S: Sample> {
-    width: u32,
-    height: u32,
-    samples: Box<[S]>,
+    block: Block,
+    samples: PhantomData<S>,
 }
 
 impl<S: Sample> Tile<S> {
@@ -147,24 +161,37 @@ impl<S: Sample> Tile<S> {
     /// [`TilePlane::from_tiles`] checks its shape against the plane's.
     pub(crate) fn new(width: u32, height: u32, samples: Box<[S]>) -> Self {
         Self {
-            width,
-            height,
-            samples,
+            block: Block::tile(width, height, samples),
+            samples: PhantomData,
         }
     }
     pub fn width(&self) -> u32 {
-        self.width
+        self.block.dimensions().0
     }
     pub fn height(&self) -> u32 {
-        self.height
+        self.block.dimensions().1
     }
     /// Row-major, stride = `width`, no padding.
     pub fn samples(&self) -> &[S] {
-        &self.samples
+        // SAFETY: a `Tile<S>` is made over samples of `S` (`new`) or is a tile of a plane, which `TilePlane::adopt` has checked
+        // is of samples of that size, and both are written whole before anyone has the handle.
+        unsafe { self.block.samples() }
     }
     /// Sample payload bytes (the retained allocation's size).
     pub fn bytes(&self) -> u64 {
-        (self.samples.len() * size_of::<S>()) as u64
+        self.block.bytes()
+    }
+    /// Whether two handles are of one tile. Equal samples in two tiles are not.
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        Block::ptr_eq(&a.block, &b.block)
+    }
+    /// What no other tile has while a handle of this one, a weak one too, is held.
+    pub(crate) fn address(&self) -> usize {
+        self.block.address()
+    }
+    /// A handle that does not keep the samples.
+    pub(crate) fn downgrade(&self) -> WeakBlock {
+        self.block.downgrade()
     }
 }
 
@@ -173,11 +200,21 @@ impl<S: Sample> Tile<S> {
 pub struct TilePlane<S: Sample> {
     width: u32,
     height: u32,
-    tiles: Arc<[Arc<Tile<S>>]>,
+    /// The index.
+    block: Block,
+    /// Its tiles, `columns · rows` of them, which stay where they are while `block` is held.
+    tiles: NonNull<Tile<S>>,
 }
+
+// SAFETY: `tiles` points into `block`, which is `Send` and `Sync`, and is only read.
+unsafe impl<S: Sample> Send for TilePlane<S> {}
+unsafe impl<S: Sample> Sync for TilePlane<S> {}
+
+const _: () = assert!(size_of::<TilePlane<u8>>() == 24 && size_of::<Option<TilePlane<u8>>>() == 24);
 
 /// Pointer-deduplicated totals over a set of planes (see [`accounting`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
 pub struct TileAccounting {
     pub unique_tiles: u64,
     pub referenced_tiles: u64,
@@ -186,68 +223,49 @@ pub struct TileAccounting {
     pub index_bytes: u64,
 }
 
-/// Tiles unique by their sample allocation's pointer (as `Inventory::record`
-/// keys them); indices unique by the index allocation's pointer. Pointer
+/// Tiles and indices unique by their blocks. Pointer
 /// facts only: equal contents in distinct allocations count twice.
 pub fn accounting<S: Sample>(planes: &[&TilePlane<S>]) -> TileAccounting {
     let mut out = TileAccounting::default();
-    let mut tiles = HashSet::new();
-    let mut indices = HashSet::new();
-    for plane in planes {
-        if indices.insert(plane.tiles.as_ptr() as usize) {
-            out.index_bytes += plane.index_bytes();
-        }
-        for tile in plane.tiles.iter() {
-            out.referenced_tiles += 1;
-            out.referenced_bytes += tile.bytes();
-            if tiles.insert(tile.samples.as_ptr() as usize) {
-                out.unique_tiles += 1;
-                out.unique_bytes += tile.bytes();
-            }
-        }
-    }
+    let planes: Vec<u64> = planes.iter().map(|plane| plane.block.number()).collect();
+    blood::tile_store_accounting(&planes, &mut out);
     out
-}
-
-fn sample_count(width: u32, height: u32) -> Result<usize, String> {
-    let count = u64::from(width) * u64::from(height);
-    if width == 0 || height == 0 || count > MAX_PIXELS {
-        return Err("tile plane dimensions exceed the supported pixel limit".into());
-    }
-    Ok(count as usize)
-}
-
-fn mismatch() -> String {
-    "tile plane sample count does not match dimensions".into()
 }
 
 fn allocate<T>(count: usize) -> Result<Vec<T>, String> {
     reserved_vec(count).map_err(|_| "could not allocate tile storage".to_string())
 }
 
-/// Copies the `w × h` window at `(x, y)` of a row-major source with `stride`.
-fn tile_from<S: Sample>(
-    source: &[S],
-    stride: usize,
-    (x, y, w, h): (usize, usize, usize, usize),
-) -> Result<Tile<S>, String> {
-    let mut samples = allocate(w * h)?;
-    for row in y..y + h {
-        let at = row * stride + x;
-        samples.extend_from_slice(&source[at..at + w]);
-    }
-    Ok(Tile {
-        width: w as u32,
-        height: h as u32,
-        samples: samples.into_boxed_slice(),
-    })
+/// `count` samples to be written over.
+fn zeroed<S: Sample>(count: usize) -> Result<Vec<S>, String> {
+    let mut samples = allocate(count)?;
+    samples.resize(count, S::default());
+    Ok(samples)
 }
 
-/// A tile's `(width, height)`: `filled` shares one allocation per shape.
-type TileShape = (u32, u32);
+/// The samples as Blood takes them.
+fn bytes_of<S: Sample>(samples: &[S]) -> &[u8] {
+    // SAFETY: the six sample types are numbers and arrays of them, so every byte is written.
+    unsafe { std::slice::from_raw_parts(samples.as_ptr().cast(), size_of_val(samples)) }
+}
 
-fn index_from<S: Sample>(tiles: Vec<Arc<Tile<S>>>) -> Arc<[Arc<Tile<S>>]> {
-    Arc::from(tiles)
+/// [`bytes_of`], to write.
+fn bytes_of_mut<S: Sample>(samples: &mut [S]) -> &mut [u8] {
+    // SAFETY: as `bytes_of`, and any bytes are samples of each of the six.
+    unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr().cast(), size_of_val(samples)) }
+}
+
+/// The bytes of a row that [`bytes_of_mut`] lent, as samples again.
+fn samples_of_mut<S: Sample>(bytes: &mut [u8]) -> &mut [S] {
+    // SAFETY: any bytes are samples of each of the six; the two ends are empty for a row's bytes, which the assert holds.
+    let (before, samples, after) = unsafe { bytes.align_to_mut::<S>() };
+    assert!(before.is_empty() && after.is_empty());
+    samples
+}
+
+/// A new plane's answer: the plane, or none where there is nothing new.
+fn made<S: Sample>(nursery: &Nursery, answer: i32, number: u64) -> Option<TilePlane<S>> {
+    (answer == blood::DONE).then(|| TilePlane::adopt(nursery.take(number, Kind::Plane)))
 }
 
 impl<S: Sample> TilePlane<S> {
@@ -255,36 +273,14 @@ impl<S: Sample> TilePlane<S> {
     /// allocation, as do the right-edge column, the bottom-edge row and the
     /// corner: at most 4 tile allocations.
     pub fn filled(width: u32, height: u32, value: S) -> Result<Self, String> {
-        sample_count(width, height)?;
-        let (columns, rows) = (width.div_ceil(TILE_EDGE), height.div_ceil(TILE_EDGE));
-        let mut shapes: Vec<(TileShape, Arc<Tile<S>>)> = Vec::with_capacity(4);
-        let mut tiles = allocate((columns * rows) as usize)?;
-        for ty in 0..rows {
-            for tx in 0..columns {
-                let (_, _, w, h) = clipped(width, height, tx, ty);
-                let tile = match shapes.iter().find(|(shape, _)| *shape == (w, h)) {
-                    Some((_, tile)) => Arc::clone(tile),
-                    None => {
-                        let n = (w * h) as usize;
-                        let mut samples = allocate(n)?;
-                        samples.resize(n, value);
-                        let tile = Arc::new(Tile {
-                            width: w,
-                            height: h,
-                            samples: samples.into_boxed_slice(),
-                        });
-                        shapes.push(((w, h), Arc::clone(&tile)));
-                        tile
-                    }
-                };
-                tiles.push(tile);
-            }
-        }
-        Ok(Self {
-            width,
-            height,
-            tiles: index_from(tiles),
-        })
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let value = [value];
+        let answer = refusable(|refusal| {
+            let value = bytes_of(&value);
+            blood::tile_store_filled(nursery.number(), width, height, value, &mut out, refusal)
+        })?;
+        Ok(made(&nursery, answer, out).expect("a filled plane"))
     }
 
     /// A bitwise-uniform adopted plane as ONE filled plane (`TilePlane::filled`:
@@ -293,38 +289,42 @@ impl<S: Sample> TilePlane<S> {
     /// refusing. Allocates nothing else and polls nothing (13B-3e-4b: a reopened
     /// empty layer is filled again; later, above the cache bound too).
     pub(crate) fn uniform_from(width: u32, height: u32, samples: &[S]) -> Option<Self> {
-        let first = *samples.first()?;
-        if !samples.iter().all(|s| s.same_bits(first)) {
-            return None;
-        }
-        Self::filled(width, height, first).ok()
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let (size, samples) = (size_of::<S>() as u32, bytes_of(samples));
+        let number = nursery.number();
+        let answer = blood::tile_store_uniform_from(number, width, height, size, samples, &mut out);
+        made(&nursery, answer, out)
     }
 
     /// A plane over ready tiles in index order (the tile pool's rebuild,
     /// 13C-1). Refuses a tile count other than `columns · rows` and a tile
     /// whose shape or sample count is not its clipped rect's.
-    pub(crate) fn from_tiles(
-        width: u32,
-        height: u32,
-        tiles: Vec<Arc<Tile<S>>>,
-    ) -> Result<Self, String> {
-        sample_count(width, height)?;
-        let (columns, rows) = (width.div_ceil(TILE_EDGE), height.div_ceil(TILE_EDGE));
-        if tiles.len() != (columns * rows) as usize {
-            return Err(mismatch());
-        }
-        for (index, tile) in tiles.iter().enumerate() {
-            let (tx, ty) = (index as u32 % columns, index as u32 / columns);
-            let (_, _, w, h) = clipped(width, height, tx, ty);
-            if (tile.width, tile.height) != (w, h) || tile.samples.len() != (w * h) as usize {
-                return Err(mismatch());
-            }
-        }
-        Ok(Self {
+    pub(crate) fn from_tiles(width: u32, height: u32, tiles: Vec<Tile<S>>) -> Result<Self, String> {
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let mut numbers = allocate(tiles.len())?;
+        numbers.extend(tiles.iter().map(|tile| tile.block.number()));
+        let (number, size) = (nursery.number(), size_of::<S>() as u32);
+        let answer = refusable(|refusal| {
+            blood::tile_store_from_tiles(number, width, height, size, &numbers, &mut out, refusal)
+        })?;
+        Ok(made(&nursery, answer, out).expect("a plane of the tiles"))
+    }
+
+    /// The plane of a block that is one of these samples'.
+    fn adopt(block: Block) -> Self {
+        let (width, height) = block.dimensions();
+        let (tiles, count) = block.children(size_of::<S>());
+        let plane = Self {
             width,
             height,
-            tiles: index_from(tiles),
-        })
+            // A `Tile<S>` is the handle a plane's body holds.
+            tiles: tiles.cast(),
+            block,
+        };
+        assert!(count == (plane.columns() * plane.rows()) as usize);
+        plane
     }
 
     /// Tiles a row-major contiguous plane (`samples.len() == w·h`).
@@ -376,24 +376,12 @@ impl<S: Sample> TilePlane<S> {
         if !self.contains(x, y, w, h) {
             return Ok(None);
         }
-        let Ok(mut out) = allocate((w as usize) * (h as usize)) else {
+        let Ok(mut out) = zeroed((w as usize) * (h as usize)) else {
             return Ok(None);
         };
-        let (x0, x1) = (x as usize, (x + w) as usize);
-        for row in y as usize..(y + h) as usize {
-            let ty = row / EDGE;
-            let band_start = row == y as usize || row % EDGE == 0;
-            for tx in x0 / EDGE..=(x1 - 1) / EDGE {
-                if band_start {
-                    job.check()?;
-                }
-                let tile = self.tile_at(tx, ty);
-                let (tx0, tw) = (tx * EDGE, tile.width as usize);
-                let (a, b) = (x0.max(tx0), x1.min(tx0 + tw));
-                let at = (row - ty * EDGE) * tw;
-                out.extend_from_slice(&tile.samples[at + a - tx0..at + b - tx0]);
-            }
-        }
+        let (plane, host) = (self.block.number(), blood::host(&job));
+        let bytes = bytes_of_mut(&mut out);
+        blood::finished(blood::tile_store_read_rect(plane, x, y, w, h, bytes, host))?;
         Ok(Some(out))
     }
 
@@ -457,7 +445,7 @@ impl<S: Sample> TilePlane<S> {
         }
         let (x, y) = (x as usize, y as usize);
         let tile = self.tile_at(x / EDGE, y / EDGE);
-        Some(tile.samples()[(y % EDGE) * tile.width as usize + x % EDGE])
+        Some(tile.samples()[(y % EDGE) * tile.width() as usize + x % EDGE])
     }
 
     pub fn dimensions(&self) -> (u32, u32) {
@@ -470,7 +458,7 @@ impl<S: Sample> TilePlane<S> {
         self.height.div_ceil(TILE_EDGE)
     }
 
-    pub fn tile(&self, tx: u32, ty: u32) -> Option<&Arc<Tile<S>>> {
+    pub fn tile(&self, tx: u32, ty: u32) -> Option<&Tile<S>> {
         if tx >= self.columns() || ty >= self.rows() {
             return None;
         }
@@ -487,57 +475,28 @@ impl<S: Sample> TilePlane<S> {
 
     /// Tiles shared by pointer at the same index; 0 when dimensions differ.
     pub fn shared_tile_count(&self, other: &Self) -> usize {
-        if self.dimensions() != other.dimensions() {
-            return 0;
-        }
-        self.tiles
-            .iter()
-            .zip(other.tiles.iter())
-            .filter(|(a, b)| Arc::ptr_eq(a, b))
-            .count()
+        let mut count = 0;
+        blood::tile_store_shared_tile_count(self.block.number(), other.block.number(), &mut count);
+        count
     }
 
     /// Bbox `(x, y, w, h)` of the tiles not shared by pointer with `other`;
     /// `None` when all are shared; the whole of `self` when the dimensions
     /// differ. No allocation.
     pub(crate) fn unshared_rect(&self, other: &Self) -> Option<(u32, u32, u32, u32)> {
-        if self.dimensions() != other.dimensions() {
-            return Some((0, 0, self.width, self.height));
-        }
-        let mut bounds: Option<(u32, u32, u32, u32)> = None;
-        for ty in 0..self.rows() {
-            for tx in 0..self.columns() {
-                if self
-                    .tile(tx, ty)
-                    .zip(other.tile(tx, ty))
-                    .is_some_and(|(p, q)| Arc::ptr_eq(p, q))
-                {
-                    continue;
-                }
-                let (x, y, w, h) = self.tile_rect(tx, ty)?;
-                bounds = Some(match bounds {
-                    None => (x, y, x + w, y + h),
-                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x + w), y1.max(y + h)),
-                });
-            }
-        }
-        bounds.map(|(x0, y0, x1, y1)| (x0, y0, x1 - x0, y1 - y0))
+        let mut rect = [0; 4];
+        let (a, b) = (self.block.number(), other.block.number());
+        let found = blood::tile_store_unshared_rect(a, b, &mut rect) == blood::DONE;
+        found.then_some(rect.into())
     }
 
     /// Bitwise sample equality with `other`: `false` when dimensions differ;
-    /// else every tile index is the same `Arc` or [`Sample::same_bits`]
+    /// else every tile index is the same tile or [`Sample::same_bits`]
     /// sample for sample. No allocation, no job.
     pub fn same_bits(&self, other: &Self) -> bool {
-        if self.dimensions() != other.dimensions() {
-            return false;
-        }
-        self.tiles.iter().zip(other.tiles.iter()).all(|(a, b)| {
-            Arc::ptr_eq(a, b)
-                || a.samples()
-                    .iter()
-                    .zip(b.samples())
-                    .all(|(x, y)| x.same_bits(*y))
-        })
+        let mut same = false;
+        blood::tile_store_same_bits(self.block.number(), other.block.number(), &mut same);
+        same
     }
 
     /// Bitwise sample equality with the row-major plane `samples` (stride
@@ -545,23 +504,9 @@ impl<S: Sample> TilePlane<S> {
     /// [`Sample::same_bits`] against `samples[(y + r)·w + x ..]` (the
     /// `rebuilt_from_with_job` slicing). No allocation, no job.
     pub fn equals_contiguous(&self, samples: &[S]) -> bool {
-        let stride = self.width as usize;
-        if samples.len() != stride * self.height as usize {
-            return false;
-        }
-        let columns = self.columns() as usize;
-        (0..self.rows() as usize).all(|ty| {
-            (0..columns).all(|tx| {
-                let tile = self.tile_at(tx, ty);
-                let (x, y, w) = (tx * EDGE, ty * EDGE, tile.width as usize);
-                tile.samples.chunks_exact(w).enumerate().all(|(r, row)| {
-                    let at = (y + r) * stride + x;
-                    row.iter()
-                        .zip(&samples[at..at + w])
-                        .all(|(a, b)| a.same_bits(*b))
-                })
-            })
-        })
+        let mut same = false;
+        blood::tile_store_equals_contiguous(self.block.number(), bytes_of(samples), &mut same);
+        same
     }
 
     /// Unique retained bytes of this plane alone (tiles plus index).
@@ -577,24 +522,16 @@ impl<S: Sample> TilePlane<S> {
         samples: &[S],
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        if samples.len() != sample_count(width, height)? {
-            return Err(mismatch());
-        }
-        let (columns, rows) = (width.div_ceil(TILE_EDGE), height.div_ceil(TILE_EDGE));
-        let mut tiles = allocate((columns * rows) as usize)?;
-        for ty in 0..rows {
-            for tx in 0..columns {
-                job.check()?;
-                let (x, y, w, h) = clipped(width, height, tx, ty);
-                let rect = (x as usize, y as usize, w as usize, h as usize);
-                tiles.push(Arc::new(tile_from(samples, width as usize, rect)?));
-            }
-        }
-        Ok(Self {
-            width,
-            height,
-            tiles: index_from(tiles),
-        })
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let (number, size) = (nursery.number(), size_of::<S>() as u32);
+        let (samples, host) = (bytes_of(samples), blood::host(&job));
+        let answer = refusable(|refusal| {
+            blood::tile_store_from_contiguous(
+                number, width, height, size, samples, host, &mut out, refusal,
+            )
+        })?;
+        Ok(made(&nursery, answer, out).expect("a plane of the samples"))
     }
 
     /// Builds the plane one 256-row tile band at a time: `fill_row(y, row)`
@@ -613,7 +550,7 @@ impl<S: Sample> TilePlane<S> {
 
     /// [`Self::from_rows_with_job`]'s statements and polls, then every
     /// finished tile whose samples are all [`Sample::same_bits`] to its first
-    /// sample shares ONE `Arc` per `((w, h), value)`: the first such tile's
+    /// sample shares ONE tile per `((w, h), value)`: the first such tile
     /// is kept and a later duplicate is dropped as its band finishes (the
     /// uniform-source resample's output).
     pub(crate) fn from_rows_shared_with_job(
@@ -628,96 +565,52 @@ impl<S: Sample> TilePlane<S> {
     fn from_rows_body(
         width: u32,
         height: u32,
-        mut fill_row: impl FnMut(u32, &mut [S]) -> Result<(), String>,
+        fill_row: impl FnMut(u32, &mut [S]) -> Result<(), String>,
         share: bool,
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        sample_count(width, height)?;
-        let mut uniform: Vec<Arc<Tile<S>>> = Vec::new();
-        let (columns, rows) = (width.div_ceil(TILE_EDGE), height.div_ceil(TILE_EDGE));
-        let mut tiles = allocate((columns * rows) as usize)?;
-        let mut row = allocate(width as usize)?;
-        row.resize(width as usize, S::default());
-        for ty in 0..rows {
-            job.check()?;
-            let mut band: Vec<(u32, u32, Vec<S>)> = allocate(columns as usize)?;
-            for tx in 0..columns {
-                let (_, _, w, h) = clipped(width, height, tx, ty);
-                band.push((w, h, allocate((w * h) as usize)?));
-            }
-            let (_, y, _, h) = clipped(width, height, 0, ty);
-            for r in y..y + h {
-                fill_row(r, &mut row)?;
-                for (tx, (w, _, samples)) in band.iter_mut().enumerate() {
-                    let x = tx * EDGE;
-                    samples.extend_from_slice(&row[x..x + *w as usize]);
-                }
-            }
-            for (w, h, samples) in band {
-                let first = samples[0];
-                let uniform_tile = share && samples.iter().all(|s| s.same_bits(first));
-                if uniform_tile {
-                    if let Some(tile) = uniform.iter().find(|tile| {
-                        (tile.width, tile.height) == (w, h) && tile.samples[0].same_bits(first)
-                    }) {
-                        tiles.push(Arc::clone(tile));
-                        continue;
-                    }
-                }
-                let tile = Arc::new(Tile {
-                    width: w,
-                    height: h,
-                    samples: samples.into_boxed_slice(),
-                });
-                if uniform_tile {
-                    uniform.push(Arc::clone(&tile));
-                }
-                tiles.push(tile);
-            }
+        // Blood refuses a shape before it asks for a row, so a row too long for any plane is not made here.
+        let held = (1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height)));
+        let length = if held { width as usize } else { 0 };
+        let mut row = zeroed::<S>(length)?;
+        let fill_row = RefCell::new(fill_row);
+        let fill = |y: u32, bytes: &mut [u8]| fill_row.borrow_mut()(y, samples_of_mut(bytes));
+        let rows = Hosted::new(&fill as &TileRows);
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let (number, size) = (nursery.number(), size_of::<S>() as u32);
+        let (bytes, host) = (bytes_of_mut(&mut row), blood::host(&job));
+        let answer = refusable(|refusal| {
+            let rows = rows.context();
+            blood::tile_store_from_rows(
+                number, width, height, size, share, bytes, host, rows, &mut out, refusal,
+            )
+        });
+        // What a row refused or panicked with comes before the cancel it is to Blood.
+        if let Some(why) = rows.failed() {
+            return Err(why);
         }
-        Ok(Self {
-            width,
-            height,
-            tiles: index_from(tiles),
-        })
+        let answer = answer?;
+        Ok(made(&nursery, answer, out).expect("a plane of the rows"))
     }
 
     /// The one sample every tile holds when the plane is bitwise uniform
     /// ([`Sample::same_bits`]), else `None`. Allocates nothing.
     pub(crate) fn uniform_sample(&self) -> Option<S> {
-        let first = *self.tiles.first()?.samples.first()?;
-        let mut previous: Option<&Arc<Tile<S>>> = None;
-        for tile in self.tiles.iter() {
-            // A tile shared with the one just checked holds the same samples
-            // (`filled`, a shared output): skipping it answers the same.
-            if previous.is_some_and(|p| Arc::ptr_eq(p, tile)) {
-                continue;
-            }
-            if !tile.samples.iter().all(|s| s.same_bits(first)) {
-                return None;
-            }
-            previous = Some(tile);
-        }
-        Some(first)
+        let mut value = [S::default()];
+        let bytes = bytes_of_mut(&mut value);
+        let found = blood::tile_store_uniform_sample(self.block.number(), bytes) == blood::DONE;
+        found.then_some(value[0])
     }
 
     pub(crate) fn to_contiguous_with_job(&self, job: JobContext<'_>) -> Result<Vec<S>, String> {
-        let stride = self.width as usize;
-        let n = stride * self.height as usize;
-        let mut out = allocate(n)?;
-        out.resize(n, S::default());
-        for ty in 0..self.rows() {
-            for tx in 0..self.columns() {
-                job.check()?;
-                let tile = self.tile_at(tx as usize, ty as usize);
-                let (x, y) = ((tx as usize) * EDGE, (ty as usize) * EDGE);
-                let w = tile.width as usize;
-                for (r, row) in tile.samples.chunks_exact(w).enumerate() {
-                    let at = (y + r) * stride + x;
-                    out[at..at + w].copy_from_slice(row);
-                }
-            }
-        }
+        let mut out = zeroed(self.width as usize * self.height as usize)?;
+        let (bytes, host) = (bytes_of_mut(&mut out), blood::host(&job));
+        blood::finished(blood::tile_store_to_contiguous(
+            self.block.number(),
+            bytes,
+            host,
+        ))?;
         Ok(out)
     }
 
@@ -730,51 +623,14 @@ impl<S: Sample> TilePlane<S> {
         samples: &[S],
         job: JobContext<'_>,
     ) -> Result<Option<Self>, String> {
-        if samples.len() as u64 != u64::from(w) * u64::from(h) {
-            return Err(mismatch());
-        }
-        if w == 0 || h == 0 {
-            return Ok(None);
-        }
-        if !self.contains(x, y, w, h) {
-            return Err("tile rect leaves the plane".into());
-        }
-        let (rx, ry, rw, rh) = (x as usize, y as usize, w as usize, h as usize);
-        let mut index: Option<Vec<Arc<Tile<S>>>> = None;
-        for ty in ry / EDGE..=(ry + rh - 1) / EDGE {
-            for tx in rx / EDGE..=(rx + rw - 1) / EDGE {
-                job.check()?;
-                let old = self.tile_at(tx, ty);
-                let (tx0, ty0, tw) = (tx * EDGE, ty * EDGE, old.width as usize);
-                let (ax, bx) = (rx.max(tx0), (rx + rw).min(tx0 + tw));
-                let (ay, by) = (ry.max(ty0), (ry + rh).min(ty0 + old.height as usize));
-                let span = bx - ax;
-                // Row slices of the intersection: (tile offset, source offset).
-                let rows = (ay..by).map(|r| ((r - ty0) * tw + ax - tx0, (r - ry) * rw + ax - rx));
-                let changed = rows.clone().any(|(t, s)| {
-                    !old.samples[t..t + span]
-                        .iter()
-                        .zip(&samples[s..s + span])
-                        .all(|(a, b)| a.same_bits(*b))
-                });
-                if !changed {
-                    continue;
-                }
-                let mut copy = allocate(old.samples.len())?;
-                copy.extend_from_slice(&old.samples);
-                for (t, s) in rows {
-                    copy[t..t + span].copy_from_slice(&samples[s..s + span]);
-                }
-                let tile = Arc::new(Tile {
-                    width: old.width,
-                    height: old.height,
-                    samples: copy.into_boxed_slice(),
-                });
-                let columns = self.columns() as usize;
-                self.edit_index(&mut index)?[ty * columns + tx] = tile;
-            }
-        }
-        Ok(index.map(|tiles| self.with_index(tiles)))
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let (number, plane) = (nursery.number(), self.block.number());
+        let (samples, host) = (bytes_of(samples), blood::host(&job));
+        let answer = refusable(|refusal| {
+            blood::tile_store_with_rect(number, plane, x, y, w, h, samples, host, &mut out, refusal)
+        })?;
+        Ok(made(&nursery, answer, out))
     }
 
     pub(crate) fn rebuilt_from_with_job(
@@ -782,31 +638,14 @@ impl<S: Sample> TilePlane<S> {
         samples: &[S],
         job: JobContext<'_>,
     ) -> Result<Option<Self>, String> {
-        let stride = self.width as usize;
-        if samples.len() != stride * self.height as usize {
-            return Err(mismatch());
-        }
-        let mut index: Option<Vec<Arc<Tile<S>>>> = None;
-        let columns = self.columns() as usize;
-        for ty in 0..self.rows() as usize {
-            for tx in 0..columns {
-                job.check()?;
-                let old = self.tile_at(tx, ty);
-                let (x, y, w) = (tx * EDGE, ty * EDGE, old.width as usize);
-                let changed = old.samples.chunks_exact(w).enumerate().any(|(r, row)| {
-                    let at = (y + r) * stride + x;
-                    !row.iter()
-                        .zip(&samples[at..at + w])
-                        .all(|(a, b)| a.same_bits(*b))
-                });
-                if !changed {
-                    continue;
-                }
-                let tile = tile_from(samples, stride, (x, y, w, old.height as usize))?;
-                self.edit_index(&mut index)?[ty * columns + tx] = Arc::new(tile);
-            }
-        }
-        Ok(index.map(|tiles| self.with_index(tiles)))
+        let nursery = Nursery::new();
+        let mut out = 0;
+        let (number, plane) = (nursery.number(), self.block.number());
+        let (samples, host) = (bytes_of(samples), blood::host(&job));
+        let answer = refusable(|refusal| {
+            blood::tile_store_rebuilt_from(number, plane, samples, host, &mut out, refusal)
+        })?;
+        Ok(made(&nursery, answer, out))
     }
 
     /// The index as one `tile_structure` allocation, each tile under the
@@ -818,14 +657,14 @@ impl<S: Sample> TilePlane<S> {
         cache: bool,
     ) {
         inventory.record(
-            self.tiles.as_ptr() as usize,
-            self.index_bytes() as usize,
+            self.address(),
+            self.block.bytes() as usize,
             "tile_structure",
             cache,
         );
-        for tile in self.tiles.iter() {
+        for tile in self.all() {
             inventory.record(
-                tile.samples.as_ptr() as usize,
+                tile.samples().as_ptr() as usize,
                 tile.bytes() as usize,
                 category,
                 cache,
@@ -835,45 +674,32 @@ impl<S: Sample> TilePlane<S> {
 
     /// A non-owning handle onto this plane's index allocation (the key the
     /// contiguous-view cache in `layer_raster` holds).
-    pub(crate) fn weak_index(&self) -> Weak<[Arc<Tile<S>>]> {
-        Arc::downgrade(&self.tiles)
+    pub(crate) fn weak_index(&self) -> WeakBlock {
+        self.block.downgrade()
     }
 
-    fn index_bytes(&self) -> u64 {
-        (self.tiles.len() * size_of::<Arc<Tile<S>>>()) as u64
+    /// The index's address, which [`Self::record_resources`] records it
+    /// under and [`Self::weak_index`] keeps from any other.
+    pub(crate) fn address(&self) -> usize {
+        self.block.address()
     }
 
-    fn tile_at(&self, tx: usize, ty: usize) -> &Arc<Tile<S>> {
-        &self.tiles[ty * self.columns() as usize + tx]
+    /// The tiles in index order.
+    fn all(&self) -> &[Tile<S>] {
+        let count = self.columns() as usize * self.rows() as usize;
+        // SAFETY: `adopt` has counted them, a plane that left its nursery has every one, and `block` keeps them where they are.
+        unsafe { std::slice::from_raw_parts(self.tiles.as_ptr(), count) }
     }
 
+    fn tile_at(&self, tx: usize, ty: usize) -> &Tile<S> {
+        &self.all()[ty * self.columns() as usize + tx]
+    }
+
+    /// Whether a rect is the plane's own: what a read asks before it makes room
+    /// for one. A write's rect is refused in Blood.
     fn contains(&self, x: u32, y: u32, w: u32, h: u32) -> bool {
         u64::from(x) + u64::from(w) <= u64::from(self.width)
             && u64::from(y) + u64::from(h) <= u64::from(self.height)
-    }
-
-    /// The fresh index, minted (sharing every tile) on the first change.
-    fn edit_index<'a>(
-        &self,
-        index: &'a mut Option<Vec<Arc<Tile<S>>>>,
-    ) -> Result<&'a mut Vec<Arc<Tile<S>>>, String> {
-        let tiles = match index.take() {
-            Some(tiles) => tiles,
-            None => {
-                let mut tiles = allocate(self.tiles.len())?;
-                tiles.extend(self.tiles.iter().cloned());
-                tiles
-            }
-        };
-        Ok(index.insert(tiles))
-    }
-
-    fn with_index(&self, tiles: Vec<Arc<Tile<S>>>) -> Self {
-        Self {
-            width: self.width,
-            height: self.height,
-            tiles: index_from(tiles),
-        }
     }
 }
 
@@ -897,14 +723,15 @@ impl<'a, S: Sample> Iterator for RowSegments<'a, S> {
         let plane: &'a TilePlane<S> = self.plane;
         let tx = self.x / EDGE;
         let tile = plane.tile_at(tx, self.y / EDGE);
-        let (tx0, tw) = (tx * EDGE, tile.width as usize);
+        let (tx0, tw) = (tx * EDGE, tile.width() as usize);
         let (a, b) = (self.x, self.x1.min(tx0 + tw));
         let at = (self.y % EDGE) * tw;
         self.x = b;
-        Some((a as u32, &tile.samples[at + a - tx0..at + b - tx0]))
+        Some((a as u32, &tile.samples()[at + a - tx0..at + b - tx0]))
     }
 }
 
+/// `blood/tile_store.blood`'s `clipped`, for the reads in place.
 fn clipped(width: u32, height: u32, tx: u32, ty: u32) -> (u32, u32, u32, u32) {
     let (x, y) = (tx * TILE_EDGE, ty * TILE_EDGE);
     (

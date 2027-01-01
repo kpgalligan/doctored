@@ -2,6 +2,9 @@
 //! (`blood_*`), as one binary. The earlier ones are in `suite_style_adjust` and `suite_regional`.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[allow(dead_code)]
 #[path = "common/adjust_bw8_oracle.rs"]
 mod adjust_bw8_oracle;

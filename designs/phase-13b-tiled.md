@@ -29,7 +29,7 @@
 ## 13B-1 contract
 
 `TilePlane<S>` (`tile_store.rs`): 256×256 `Arc`-shared tiles for five sample types, the bitwise sharing latch,
-pointer-deduplicated accounting, per-tile cancellation.
+pointer-deduplicated accounting, per-tile cancellation. On the Blood port the `Arc`s are counted blocks (`block.rs`), with the same figures.
 
 ## 13B-2a contract
 

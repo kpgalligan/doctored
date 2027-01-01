@@ -25,6 +25,9 @@
 //! up to ~1.4 GB while it is checked. Every test takes [`SERIAL`] first, so
 //! no other test allocates while one counts.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc::DrDocument;
 use doctored_core::doc_color::MetadataKind;
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba, dr_string_free};

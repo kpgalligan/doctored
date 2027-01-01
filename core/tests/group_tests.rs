@@ -456,7 +456,9 @@ fn a_gated_pass_through_group_fades_colour_the_way_an_isolated_one_does() {
         [255, 0, 0, 128],
         "red at half coverage, not half-dark red"
     );
-    let isolated = flat_pixels(set_blend(doc, group_idx, BLEND_NORMAL));
+    let doc = set_blend(doc, group_idx, BLEND_NORMAL);
+    let isolated = flat_pixels(doc);
+    unsafe { dr_doc_free(doc) };
     assert_eq!(
         gated, isolated,
         "over a transparent backdrop a gated pass-through group and the same \
@@ -916,7 +918,9 @@ fn pass_through_is_refused_on_a_raster_layer() {
         "the group already composites as Pass Through"
     );
     let doc = set_blend(doc, group_idx, BLEND_MULTIPLY);
-    assert!(!unsafe { dr_doc_with_layer_blend_mode(doc, group_idx, PASS_THROUGH) }.is_null());
+    assert!(answered(unsafe {
+        dr_doc_with_layer_blend_mode(doc, group_idx, PASS_THROUGH)
+    }));
     unsafe { dr_doc_free(doc) };
 }
 

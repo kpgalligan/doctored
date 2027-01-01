@@ -1,5 +1,8 @@
 //! Allocation instrumentation verifies that large original bytes and unrelated
 //! metadata are borrowed during plans and refused before either is copied.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_raw_source::*;

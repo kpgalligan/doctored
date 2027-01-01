@@ -1,0 +1,581 @@
+//! Counted blocks: the memory a document keeps, in a layout Rust and Blood both know, so that either side holds, reads and lets
+//! go of it in place (`blood/block.blood` is the other half). `tile_store` is the first to use them.
+//!
+//! **The block.** A [`Head`] of 64 bytes and a body, each an allocation of its own. The head has the two counts, what the block
+//! is ([`Kind`]), and where its body is and how long. A body that starts with handles of other blocks, its children, has them
+//! zeroed when it is made (0 is "none yet"). The body lives while there is a strong handle and the head while there is any
+//! handle, so a weak one keeps 64 bytes and never the samples, and the head's address names the block for as long as anyone
+//! remembers it. A tile's samples alone in their allocation take what they did in a `Box<[S]>`; behind the head, a 256 KiB tile
+//! would take 6 % more.
+//!
+//! **The counts** are `Arc`'s, with its orderings: every strong handle together holds one weak one. They are Rust's, and Blood asks
+//! for them; so is the memory, from Rust's allocator. Nothing else in a block changes once the call that made it has ended, which
+//! is what makes a handle `Send` and `Sync`.
+//!
+//! **The nursery.** A trap in Blood frees nothing that the call owned, so Blood owns no block. What a call makes belongs to its
+//! [`Nursery`], a list the Rust adapter holds, and what lives on is what the adapter takes ([`Nursery::take`]) or what such a block
+//! holds. The nursery lets go of everything when it is dropped, whether the call finished, refused, was cancelled or trapped.
+//!
+//! **What keeps it safe.** A handle in Blood is a number: nothing but the rules in `blood/block.blood` stops one from outliving
+//! its nursery. What would go wrong is made loud. A head whose last strong handle went says [`GONE`], a freed one [`FREED`], and
+//! every read in Blood, and in a debug build every read here, checks the kind. A release with nothing to release is refused. Each
+//! live block is counted ([`live`]), and every test binary ends by looking that none is left (`tests/common/blocks_left.rs`).
+//!
+//! Counted blocks for document memory: `Head`, `Block` (a strong handle), `WeakBlock`, `Foreign` (a Rust object as a block), and
+//! `Nursery`, what a Blood call's blocks belong to until it ends.
+
+use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
+use std::mem::size_of;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::Arc;
+
+/// What a block is. 3 to 6 are kept for rasters, layers, documents and texts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub(crate) enum Kind {
+    /// Row-major samples without padding.
+    Tile = 1,
+    /// The handles of a plane's tiles in index order, and nothing else.
+    Plane = 2,
+    /// A Rust object ([`Foreign`]).
+    Foreign = 7,
+}
+
+/// A head's kind once its last strong handle went and its body with it.
+const GONE: u32 = 0x474F_4E45;
+/// A head's kind once its memory went.
+const FREED: u32 = 0xDEAD_B10C;
+
+/// A block's head. Blood reads everything after the counts as `block.Facts`.
+#[repr(C, align(64))]
+pub(crate) struct Head {
+    strong: AtomicU64,
+    weak: AtomicU64,
+    kind: u32,
+    /// How many handles the body starts with.
+    children: u32,
+    /// The body's bytes.
+    bytes: u64,
+    body: *mut u8,
+    /// The how-manieth block of the process this is.
+    serial: u64,
+    /// A tile's or a plane's size in pixels, and its sample's in bytes; 0 elsewhere.
+    width: u32,
+    height: u32,
+    size: u32,
+    /// The body's alignment, which its allocation is given back with.
+    align: u32,
+}
+
+const _: () = assert!(size_of::<Head>() == 64 && size_of::<*mut u8>() == 8);
+
+/// What a block is asked to be (`block.Asked`).
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct Asked {
+    kind: u32,
+    children: u32,
+    bytes: u64,
+    width: u32,
+    height: u32,
+    size: u32,
+    unused: u32,
+}
+
+/// A Rust object a block stands for, and how it is dropped.
+#[repr(C)]
+struct Foreign {
+    object: *const (),
+    drop: unsafe fn(*const ()),
+}
+
+/// Live blocks and heads, and every block made.
+static LIVE: AtomicI64 = AtomicI64::new(0);
+static HEADS: AtomicI64 = AtomicI64::new(0);
+static MADE: AtomicU64 = AtomicU64::new(0);
+
+/// How many blocks have a strong handle, and how many heads are not freed, in the whole process.
+#[doc(hidden)]
+pub fn live() -> (i64, i64) {
+    (LIVE.load(Ordering::SeqCst), HEADS.load(Ordering::SeqCst))
+}
+
+/// A strong handle: the block and everything it holds live while this does.
+#[repr(transparent)]
+pub(crate) struct Block(NonNull<Head>);
+
+// SAFETY: a block's contents do not change once the call that made it has ended, its counts are atomic, and a foreign block's
+// object is `Send + Sync` ([`Block::foreign`]), so it may be read and dropped on any thread.
+unsafe impl Send for Block {}
+unsafe impl Sync for Block {}
+
+/// `bytes` with `align`, a power of two no larger than 8.
+fn layout(bytes: u64, align: u32) -> Option<Layout> {
+    Layout::from_size_align(usize::try_from(bytes).ok()?, align as usize).ok()
+}
+
+/// The alignment a body of `size`-byte samples is allocated with: the sample type's own, so that a `Box<[S]>` can be one.
+fn sample_align(size: u32) -> u32 {
+    match size {
+        2 | 8 | 10 => 2,
+        16 => 4,
+        _ => 1,
+    }
+}
+
+/// A new head over `body`, with one strong handle; `None` when its memory is refused.
+fn head(asked: Asked, body: *mut u8, align: u32) -> Option<Block> {
+    // SAFETY: the layout is a `Head`'s, which is not empty, and the write is to memory that holds one.
+    unsafe {
+        let at = NonNull::new(alloc(Layout::new::<Head>()).cast::<Head>())?;
+        at.write(Head {
+            strong: AtomicU64::new(1),
+            weak: AtomicU64::new(1),
+            kind: asked.kind,
+            children: asked.children,
+            bytes: asked.bytes,
+            body,
+            serial: MADE.fetch_add(1, Ordering::Relaxed),
+            width: asked.width,
+            height: asked.height,
+            size: asked.size,
+            align,
+        });
+        LIVE.fetch_add(1, Ordering::Relaxed);
+        HEADS.fetch_add(1, Ordering::Relaxed);
+        Some(Block(at))
+    }
+}
+
+impl Block {
+    /// A tile or a plane as Blood asks for it. A tile's samples are not written yet; a plane's tiles are none.
+    fn make(asked: Asked) -> Option<Block> {
+        let plane = asked.kind == Kind::Plane as u32;
+        debug_assert!(plane || asked.kind == Kind::Tile as u32);
+        let align = if plane { 8 } else { sample_align(asked.size) };
+        let body = layout(asked.bytes, align).filter(|l| l.size() > 0)?;
+        // SAFETY: the layout is not empty, and the memory goes back with it when the head is refused.
+        unsafe {
+            let at = if plane {
+                alloc_zeroed(body)
+            } else {
+                alloc(body)
+            };
+            if at.is_null() {
+                return None;
+            }
+            let made = head(asked, at, align);
+            if made.is_none() {
+                dealloc(at, body);
+            }
+            made
+        }
+    }
+
+    /// A tile over samples that are ready. `S` is one of `tile_store`'s six, so the box's alignment is `sample_align`'s.
+    pub(crate) fn tile<S: Copy>(width: u32, height: u32, samples: Box<[S]>) -> Block {
+        let size = size_of::<S>() as u32;
+        assert!(!samples.is_empty() && sample_align(size) as usize == align_of::<S>());
+        let asked = Asked {
+            kind: Kind::Tile as u32,
+            children: 0,
+            bytes: size_of_val(&*samples) as u64,
+            width,
+            height,
+            size,
+            unused: 0,
+        };
+        let made = head(
+            asked,
+            samples.as_ptr().cast_mut().cast(),
+            sample_align(size),
+        );
+        let made = made.unwrap_or_else(|| std::alloc::handle_alloc_error(Layout::new::<Head>()));
+        // The block frees them from here on, with the layout the box would have.
+        std::mem::forget(samples);
+        made
+    }
+
+    /// A Rust object as a block, which holds one of its counts. The object comes back as the same `Arc` ([`Block::object`]).
+    pub(crate) fn foreign<T: Send + Sync>(object: Arc<T>) -> Option<Block> {
+        /// Gives back the count `foreign` took.
+        unsafe fn let_go<T>(object: *const ()) {
+            // SAFETY: the pointer is the one `into_raw` answered for this `T`, and this is the one call for it.
+            drop(unsafe { Arc::from_raw(object.cast::<T>()) });
+        }
+        let body = Layout::new::<Foreign>();
+        let asked = Asked {
+            kind: Kind::Foreign as u32,
+            children: 0,
+            bytes: body.size() as u64,
+            width: 0,
+            height: 0,
+            size: 0,
+            unused: 0,
+        };
+        // SAFETY: the layout is a `Foreign`'s, which is written before anyone can read it; on refusal the memory goes back
+        // and the object keeps its count.
+        unsafe {
+            let at = NonNull::new(alloc(body).cast::<Foreign>())?;
+            let Some(made) = head(asked, at.as_ptr().cast(), body.align() as u32) else {
+                dealloc(at.as_ptr().cast(), body);
+                return None;
+            };
+            at.write(Foreign {
+                object: Arc::into_raw(object).cast(),
+                drop: let_go::<T>,
+            });
+            Some(made)
+        }
+    }
+
+    /// The object of a foreign block, with a count of its own.
+    ///
+    /// # Safety
+    /// The block was made of an `Arc<T>`.
+    pub(crate) unsafe fn object<T: Send + Sync>(&self) -> Arc<T> {
+        self.check(Kind::Foreign);
+        // SAFETY: a foreign body is a `Foreign`, and its object is the `Arc<T>`'s whose count this block holds.
+        unsafe {
+            let object = (*self.head().body.cast::<Foreign>()).object.cast::<T>();
+            Arc::increment_strong_count(object);
+            Arc::from_raw(object)
+        }
+    }
+
+    fn head(&self) -> &Head {
+        // SAFETY: a strong handle keeps the head, and nothing in it but the atomics changes meanwhile.
+        unsafe { self.0.as_ref() }
+    }
+
+    fn check(&self, kind: Kind) {
+        let found = self.head().kind;
+        assert!(
+            found == kind as u32,
+            "a block of kind {found:#x}, not {kind:?}"
+        );
+    }
+
+    /// The head's address, which no other block has while anyone holds this one, weakly or not.
+    pub(crate) fn address(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
+
+    /// The block as Blood takes it. The number is good while `self` is.
+    pub(crate) fn number(&self) -> u64 {
+        self.address() as u64
+    }
+
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
+        (self.head().width, self.head().height)
+    }
+
+    /// The body's bytes.
+    pub(crate) fn bytes(&self) -> u64 {
+        self.head().bytes
+    }
+
+    /// A tile's samples.
+    ///
+    /// # Safety
+    /// The block is a tile of `S`, all of it written.
+    pub(crate) unsafe fn samples<S>(&self) -> &[S] {
+        let head = self.head();
+        if cfg!(debug_assertions) {
+            self.check(Kind::Tile);
+            assert_eq!(head.size as usize, size_of::<S>());
+        }
+        // SAFETY: the body is `bytes` of them, aligned for them, and lives while `self` does.
+        unsafe {
+            std::slice::from_raw_parts(head.body.cast::<S>(), head.bytes as usize / size_of::<S>())
+        }
+    }
+
+    /// Where the handles of a plane of `size`-byte samples are, every one of them given, and how many. They stay there while the
+    /// block does.
+    pub(crate) fn children(&self, size: usize) -> (NonNull<Block>, usize) {
+        self.check(Kind::Plane);
+        let (head, count) = (self.head(), self.head().children as usize);
+        assert_eq!(head.size as usize, size);
+        let at = NonNull::new(head.body.cast::<Block>()).expect("a plane has a body");
+        // SAFETY: a plane's body is its handles, each a number that is 0 until it is given.
+        let handles = unsafe { std::slice::from_raw_parts(at.as_ptr().cast::<usize>(), count) };
+        assert!(
+            handles.iter().all(|handle| *handle != 0),
+            "a plane without a tile"
+        );
+        (at, count)
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakBlock {
+        self.head().weak.fetch_add(1, Ordering::Relaxed);
+        WeakBlock(self.0)
+    }
+
+    pub(crate) fn ptr_eq(a: &Self, b: &Self) -> bool {
+        a.0 == b.0
+    }
+}
+
+impl Clone for Block {
+    fn clone(&self) -> Self {
+        // `Relaxed` as `Arc::clone`: whoever clones already holds a handle.
+        self.head().strong.fetch_add(1, Ordering::Relaxed);
+        Block(self.0)
+    }
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        // SAFETY: this handle's count is given back once, here.
+        assert!(
+            unsafe { release(self.0) },
+            "a block was released more often than it was held"
+        );
+    }
+}
+
+/// Gives back one strong count; the last frees the body, and everything it held. False when there was none to give back.
+///
+/// # Safety
+/// The head is not freed, and the count is the caller's to give.
+unsafe fn release(at: NonNull<Head>) -> bool {
+    // SAFETY: the head lives until the weak count the strong handles share goes, at the end.
+    unsafe {
+        let head = at.as_ptr();
+        match (*head).strong.fetch_sub(1, Ordering::Release) {
+            0 => {
+                (*head).strong.store(0, Ordering::Relaxed);
+                return false;
+            }
+            1 => {}
+            _ => return true,
+        }
+        // Everything done through the other handles happens before the body goes (`Arc`'s fence; a load is what
+        // ThreadSanitizer knows).
+        (*head).strong.load(Ordering::Acquire);
+        let kind = (*head).kind;
+        let body = (*head).body;
+        // A stale strong handle finds this instead of its kind. Volatile, so that it is written though nobody here reads it.
+        std::ptr::addr_of_mut!((*head).kind).write_volatile(GONE);
+        for k in 0..(*head).children as usize {
+            if let Some(child) = *body.cast::<Option<NonNull<Head>>>().add(k) {
+                assert!(
+                    release(child),
+                    "a block's child was released more often than it was held"
+                );
+            }
+        }
+        if kind == Kind::Foreign as u32 {
+            let foreign = body.cast::<Foreign>().read();
+            (foreign.drop)(foreign.object);
+        }
+        let layout = layout((*head).bytes, (*head).align).expect("the layout it was made with");
+        dealloc(body, layout);
+        LIVE.fetch_sub(1, Ordering::Relaxed);
+        release_weak(at);
+    }
+    true
+}
+
+/// Gives back one weak count; the last frees the head.
+///
+/// # Safety
+/// The head is not freed, and the count is the caller's to give.
+unsafe fn release_weak(at: NonNull<Head>) {
+    // SAFETY: as `release`; after the last count nobody has the address.
+    unsafe {
+        let head = at.as_ptr();
+        if (*head).weak.fetch_sub(1, Ordering::Release) != 1 {
+            return;
+        }
+        (*head).weak.load(Ordering::Acquire);
+        std::ptr::addr_of_mut!((*head).kind).write_volatile(FREED);
+        std::ptr::addr_of_mut!((*head).body).write_volatile(std::ptr::null_mut());
+        dealloc(head.cast(), Layout::new::<Head>());
+        HEADS.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// A handle that keeps the head and not the body: what a memo and a cache know a block by.
+pub(crate) struct WeakBlock(NonNull<Head>);
+
+// SAFETY: as `Block`'s; a weak handle reads nothing but the counts.
+unsafe impl Send for WeakBlock {}
+unsafe impl Sync for WeakBlock {}
+
+impl WeakBlock {
+    /// The strong and the weak count, and never the whole head: the rest of it changes when the last strong handle goes.
+    fn counts(&self) -> (&AtomicU64, &AtomicU64) {
+        // SAFETY: a weak handle keeps the head, and the counts are atomic.
+        unsafe { (&(*self.0.as_ptr()).strong, &(*self.0.as_ptr()).weak) }
+    }
+
+    /// The block's address while it lived, which no other has while this handle does.
+    pub(crate) fn address(&self) -> usize {
+        self.0.as_ptr() as usize
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        self.counts().0.load(Ordering::Relaxed) > 0
+    }
+
+    /// A strong handle, unless the last one has gone.
+    pub(crate) fn upgrade(&self) -> Option<Block> {
+        let held = |count: u64| (count > 0).then_some(count + 1);
+        self.counts()
+            .0
+            .try_update(Ordering::Acquire, Ordering::Relaxed, held)
+            .ok()
+            .map(|_| Block(self.0))
+    }
+}
+
+impl Clone for WeakBlock {
+    fn clone(&self) -> Self {
+        self.counts().1.fetch_add(1, Ordering::Relaxed);
+        WeakBlock(self.0)
+    }
+}
+
+impl Drop for WeakBlock {
+    fn drop(&mut self) {
+        // SAFETY: this handle's count is given back once, here.
+        unsafe { release_weak(self.0) };
+    }
+}
+
+// ---- The nursery ----------------------------------------------------------
+
+/// What a call into Blood makes, held until it ends (module doc). One call's, on its thread.
+pub(crate) struct Nursery {
+    made: RefCell<Vec<Block>>,
+    plan: Plan,
+    steps: Cell<u64>,
+    /// Neither `Send` nor `Sync`.
+    thread: PhantomData<*const ()>,
+}
+
+/// Where a test wants a call to go wrong, by the how-manieth thing Blood asks of the nursery, from 1; 0 is nowhere.
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    trap: u64,
+    refuse: u64,
+}
+
+thread_local! {
+    static PLAN: Cell<Plan> = const { Cell::new(Plan { trap: 0, refuse: 0 }) };
+}
+
+/// What `make` answers for a trap: no address, and no refusal.
+const TRAP: u64 = u64::MAX;
+
+impl Nursery {
+    pub(crate) fn new() -> Self {
+        Nursery {
+            made: RefCell::default(),
+            plan: PLAN.get(),
+            steps: Cell::new(0),
+            thread: PhantomData,
+        }
+    }
+
+    /// The nursery as Blood hands it back. The number is good while `self` stays where it is.
+    pub(crate) fn number(&self) -> u64 {
+        std::ptr::from_ref(self) as usize as u64
+    }
+
+    /// A handle of the block `number` that this call made, which outlives the nursery.
+    pub(crate) fn take(&self, number: u64, kind: Kind) -> Block {
+        let made = self.made.borrow();
+        // What a call answers is what it made last, or nearly.
+        let block = made.iter().rev().find(|block| block.number() == number);
+        let block = block.expect("a call answers a block that it made");
+        block.check(kind);
+        block.clone()
+    }
+
+    fn step(&self) -> u64 {
+        self.steps.set(self.steps.get() + 1);
+        self.steps.get()
+    }
+
+    fn make(&self, asked: Asked) -> u64 {
+        let step = self.step();
+        if step == self.plan.trap {
+            return TRAP;
+        }
+        let mut made = self.made.borrow_mut();
+        if step == self.plan.refuse || made.try_reserve(1).is_err() {
+            return 0;
+        }
+        let Some(block) = Block::make(asked) else {
+            return 0;
+        };
+        let number = block.number();
+        made.push(block);
+        number
+    }
+
+    fn discard(&self, number: u64) -> i32 {
+        if self.step() == self.plan.trap {
+            return 0;
+        }
+        let mut made = self.made.borrow_mut();
+        let Some(at) = made.iter().rposition(|block| block.number() == number) else {
+            return 0;
+        };
+        drop(made.swap_remove(at));
+        1
+    }
+}
+
+/// The nursery behind a number.
+///
+/// # Safety
+/// `number` is [`Nursery::number`]'s of one that outlives the call.
+unsafe fn nursery<'a>(number: u64) -> &'a Nursery {
+    // SAFETY: the caller's.
+    unsafe { &*(number as usize as *const Nursery) }
+}
+
+// None of the four may unwind into Blood: none of them can panic but on a broken count, which Blood is told of instead.
+
+#[no_mangle]
+extern "C" fn drb_block_make(at: u64, asked: &Asked) -> u64 {
+    // SAFETY: Blood has the number from the export's own parameter, for which the adapter passes a live nursery's.
+    unsafe { nursery(at) }.make(*asked)
+}
+
+#[no_mangle]
+extern "C" fn drb_block_retain(at: u64, block: u64) -> i32 {
+    // SAFETY: as above; `block` is one whose kind Blood has just read, held by the nursery or by a caller's plane.
+    let (nursery, head) = unsafe { (nursery(at), &*(block as usize as *const Head)) };
+    if nursery.step() == nursery.plan.trap {
+        return 0;
+    }
+    head.strong.fetch_add(1, Ordering::Relaxed);
+    1
+}
+
+#[no_mangle]
+extern "C" fn drb_block_release(block: u64) -> i32 {
+    let Some(head) = NonNull::new(block as usize as *mut Head) else {
+        return 0;
+    };
+    // SAFETY: Blood gives back the count of the child it has just replaced.
+    i32::from(unsafe { release(head) })
+}
+
+#[no_mangle]
+extern "C" fn drb_block_discard(at: u64, block: u64) -> i32 {
+    // SAFETY: as `drb_block_make`'s.
+    unsafe { nursery(at) }.discard(block)
+}
+
+#[doc(hidden)]
+#[path = "block_probe.rs"]
+pub mod probe;
