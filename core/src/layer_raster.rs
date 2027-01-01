@@ -4,7 +4,9 @@
 //! `Layer.pixels`, `RetainedSource8.rendered` and `WarpBinding8`'s
 //! `source_pixels` / `rendered_pixels` share allocation identity with each
 //! other (a fallback is "still current" exactly when the layer holds the very
-//! allocation the source rendered), so all four are this one type. Its
+//! allocation the source rendered), so all four are this one type: a handle
+//! of 8 bytes onto a counted block (`raster`, which has what it shares with
+//! `GrayRaster`; the operations are `blood/raster.blood`'s). Its
 //! representation is private. Since 13B-2b it is one of two:
 //!
 //! - **Tiled** — a `tile_store::TilePlane<[u8; 4]>`. [`LayerRaster::new`]
@@ -39,12 +41,12 @@
 //!
 //! The contract:
 //!
-//! - **Identity** is `ptr_eq` / `key()` / `weak_count` — a private
-//!   `Arc<()>` token minted by `new` / `shared` / `rebuilt` / `with_rect`
+//! - **Identity** is `ptr_eq` / `key()` / `weak_count` — the raster's own
+//!   block, made by `new` / `shared` / `rebuilt` / `with_rect`
 //!   (`Some`) / `reidentified` and shared by clones, never the bytes and
 //!   never a tile. The two identity caches (the layer-style plane cache and
-//!   the group content-box memo) key on [`LayerRasterKey`], a `Weak` of that
-//!   token. A whole-image writer answers a FRESH identity even when every
+//!   the group content-box memo) key on [`LayerRasterKey`], a weak handle of
+//!   that block. A whole-image writer answers a FRESH identity even when every
 //!   tile is shared (a no-change `rebuilt` is still an edit to its callers).
 //! - **No `Deref<Target = RgbaImage>`.** A permanent deref pins a contiguous
 //!   buffer. There is no `PartialEq` either: bytes equality on tiles is a
@@ -65,7 +67,7 @@
 //!   `PrecisionImage` since 13B-3b-1; `CONTIGUOUS_CACHE_BYTES` /
 //!   `CONTIGUOUS_CACHE_ENTRIES`,
 //!   least recently used evicted first), keyed on the tile plane's INDEX
-//!   allocation (`TilePlane::weak_index`) — never on the identity token, so
+//!   allocation (`TilePlane::weak_index`) — never on the raster's own block, so
 //!   holding a view does not move `weak_count` — with at most one live entry
 //!   per plane. `new` and `rebuilt` seed it with the image they were handed,
 //!   so the first read after a whole-image write is free. The lock never
@@ -98,8 +100,8 @@
 //!   `row_segments` / `sample_at` / `runs` are the allocation-free in-place
 //!   reads (`TilePlane`'s rules on both representations).
 //!
-//! Since 13B-2b its private representation is `Tiled(TilePlane<[u8;4]>)` or
-//! `Contiguous(Arc<RgbaImage>)` (2a's, taken by `shared` — which adopts, never copies, until the
+//! Since 13B-2b it holds a `TilePlane<[u8;4]>` or
+//! an `Arc<RgbaImage>` (2a's, taken by `shared` — which adopts, never copies, until the
 //! first write tiles it — and by `new` when the tile store refuses: zero area, above `MAX_PIXELS`,
 //! allocation failure). Since 13B-2c-2c every PRODUCER tiles: a byte source asset
 //! (`SourcePixels::Rgba8`) holds a `LayerRaster` (Place ADOPTS the input layer's raster, identity
@@ -107,10 +109,10 @@
 //! asset's tiles (`Colored8::into_raster` → `reidentified`) or an `unseeded` resample, so a placed
 //! layer IS its asset's plane and counts once, before and after its first edit — `shared`'s only
 //! production caller left is the `.rz` reader's 0×0 placeholder (the contiguous twins are test
-//! oracles). Identity (`ptr_eq` / `key` / `weak_count`, and `storage_identity` — the token's
-//! address as a `u64`, what `dr_doc_layer_storage_identity` exports) is a private `Arc<()>`
-//! token minted by `new` / `shared` / `rebuilt` / `with_rect` (`Some`) / `reidentified`, never the
-//! bytes or a tile; each mint also starts an empty cell for the flat-save list's alpha facts
+//! oracles). Identity (`ptr_eq` / `key` / `weak_count`, and `storage_identity` — the block's
+//! address as a `u64`, what `dr_doc_layer_storage_identity` exports) is the raster's block,
+//! made by `new` / `shared` / `rebuilt` / `with_rect` (`Some`) / `reidentified`, never the
+//! bytes or a tile; each starts with nothing known of the flat-save list's alpha facts
 //! (`alpha_facts_once`), which clones share. Whole-image writers go through `rebuilt(image)`
 //! (shares every bitwise-unchanged tile, fresh identity even for equal bytes —
 //! `with_layer_pixels` relies on that), the two paint
@@ -208,13 +210,13 @@
 //! `Arc`; `record_resources` records the index as `tile_structure` and the tiles under the caller's
 //! category (contiguous: 2a's two records).
 
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::Arc;
 
+use crate::blood;
 use crate::contiguous_views::{self, PlaneKey, View};
 use crate::job_control::JobContext;
 use crate::pixels::{Rgba, RgbaImage};
-use crate::resources::Inventory;
-use crate::tile_store::{RowSegments, TilePlane};
+use crate::raster::{Raster, RasterKey, RasterRows};
 
 pub use crate::contiguous_views::{
     contiguous_view_bytes, CONTIGUOUS_CACHE_BYTES, CONTIGUOUS_CACHE_ENTRIES,
@@ -222,44 +224,27 @@ pub use crate::contiguous_views::{
 
 /// The allocation-failure sentence of every layer-raster copy: the rect
 /// writers raise it too (`doc_heal` / `doc_inpaint`); a cancelled job-polled
-/// copy returns the control's sentence instead — `materialize_with_job` tells
+/// copy returns the control's sentence instead — `Raster::copied` tells
 /// the two apart with `JobContext::cancelled`, never by matching text.
 pub(crate) const ALLOCATION: &str = "could not allocate layer raster storage";
 
 /// A byte layer's straight-alpha RGBA8 pixels, immutable and shared.
-#[derive(Clone)]
-pub struct LayerRaster {
-    repr: Repr,
-    identity: Arc<()>,
-    /// The flat-save list's alpha facts of these bytes (`alpha_facts_once`),
-    /// shared by every clone; every minted identity starts with an empty one.
-    alpha: Arc<OnceLock<(bool, bool, bool)>>,
-}
+pub type LayerRaster = Raster<[u8; 4], 4>;
 
-#[derive(Clone)]
-enum Repr {
-    Tiled(TilePlane<[u8; 4]>),
-    Contiguous(Arc<RgbaImage>),
-}
+/// The runs of one row span (see [`Raster::row_segments`]).
+pub type LayerRowSegments<'a> = RasterRows<'a, [u8; 4]>;
 
-/// The exact `w·h` samples of `image` (an `RgbaImage` buffer may be longer).
-fn samples(image: &RgbaImage) -> &[[u8; 4]] {
-    let len = (image.width() as usize * image.height() as usize * 4).min(image.as_raw().len());
-    image.as_raw()[..len].as_chunks::<4>().0
-}
+/// A non-owning identity handle onto a [`LayerRaster`].
+pub(crate) type LayerRasterKey = RasterKey<[u8; 4]>;
 
 impl LayerRaster {
     /// Takes ownership of `image` as a fresh, uniquely identified raster:
     /// tiled, with `image` itself seeding the view cache; contiguous when the
     /// tile store refuses it.
     pub fn new(image: RgbaImage) -> Self {
-        let (width, height) = image.dimensions();
-        match TilePlane::from_contiguous(width, height, samples(&image), None) {
-            Ok(plane) => {
-                seed(&plane, image);
-                Self::tiled(plane)
-            }
-            Err(_) => Self::contiguous(Arc::new(image)),
+        match Self::tiled(&image, false) {
+            Some(raster) => raster.seeded(image),
+            None => Self::shared(Arc::new(image)),
         }
     }
 
@@ -278,56 +263,37 @@ impl LayerRaster {
     /// 13B-3e-4b, the 16→8 / float→8 narrowing's base raster, WARP original
     /// and 1×1 placeholders (`precision_conversion_narrow`).
     pub fn unseeded(image: RgbaImage) -> Self {
-        let (width, height) = image.dimensions();
-        match TilePlane::from_contiguous(width, height, samples(&image), None) {
-            Ok(plane) => Self::tiled(plane),
-            Err(_) => Self::contiguous(Arc::new(image)),
-        }
-    }
-
-    /// Adopts a plane already tiled, under a fresh identity and with no
-    /// view-cache seed: the 8-bit native reader's row decode
-    /// (`png_rows8_read`, 13C-2b), whose layer and 8-bit source planes are
-    /// built tile band by tile band and never held whole.
-    pub(crate) fn from_tile_plane(plane: TilePlane<[u8; 4]>) -> Self {
-        Self::tiled(plane)
+        Self::tiled(&image, false).unwrap_or_else(|| Self::shared(Arc::new(image)))
     }
 
     /// A `width`×`height` raster of `value` everywhere over
     /// `TilePlane::filled` (one tile per tile shape, 13B-3d-3b), no seed; the
     /// contiguous fallback of [`Self::new`] when the store refuses it.
     pub(crate) fn filled(width: u32, height: u32, value: [u8; 4]) -> Self {
-        match TilePlane::filled(width, height, value) {
-            Ok(plane) => Self::tiled(plane),
-            Err(_) => Self::contiguous(Arc::new(RgbaImage::from_pixel(width, height, Rgba(value)))),
-        }
-    }
-
-    /// Adopts an existing shared image without copying (13B-2a's
-    /// representation); its first write tiles it. Since 13B-2c-2c the only
-    /// production caller is the `.rz` reader's 0×0 placeholder — source
-    /// assets and renders tile — and the contiguous-twin test oracles.
-    pub fn shared(image: Arc<RgbaImage>) -> Self {
-        Self::contiguous(image)
+        Self::tiled_of(width, height, value).unwrap_or_else(|| {
+            Self::shared(Arc::new(RgbaImage::from_pixel(width, height, Rgba(value))))
+        })
     }
 
     /// The raster holding `image`, sharing every tile of `self` that `image`
     /// leaves bitwise unchanged (same dimensions, tiled `self`), else
     /// [`Self::new`]. Always a fresh identity, even when nothing changed.
     pub fn rebuilt(&self, image: RgbaImage) -> Self {
-        let Repr::Tiled(plane) = &self.repr else {
-            return Self::new(image);
-        };
-        if plane.dimensions() != image.dimensions() {
-            return Self::new(image);
+        match self.tiled_after(&image) {
+            Some(raster) => raster.seeded(image),
+            None => Self::new(image),
         }
-        let next = match plane.rebuilt_from(samples(&image), None) {
-            Ok(Some(next)) => next,
-            Ok(None) => plane.clone(),
-            Err(_) => return Self::new(image),
-        };
-        seed(&next, image);
-        Self::tiled(next)
+    }
+
+    /// Caches `image` as the plane's view (the writer already holds it).
+    fn seeded(self, image: RgbaImage) -> Self {
+        if let Some(plane) = self.tile_plane() {
+            contiguous_views::seed(
+                PlaneKey::Rgba8(plane.weak_index()),
+                View::Rgba8(Arc::new(image)),
+            );
+        }
+        self
     }
 
     /// The raster with the rect overwritten by `samples` (row-major, stride
@@ -360,109 +326,8 @@ impl LayerRaster {
         samples: &[[u8; 4]],
         job: JobContext<'_>,
     ) -> Result<Option<Self>, String> {
-        let image = match &self.repr {
-            Repr::Tiled(plane) => {
-                return Ok(plane
-                    .with_rect_with_job(x, y, w, h, samples, job)?
-                    .map(Self::tiled));
-            }
-            Repr::Contiguous(image) => image,
-        };
-        if samples.len() as u64 != u64::from(w) * u64::from(h) {
-            return Err("tile plane sample count does not match dimensions".into());
-        }
-        if w == 0 || h == 0 {
-            return Ok(None);
-        }
-        let (width, height) = image.dimensions();
-        if u64::from(x) + u64::from(w) > u64::from(width)
-            || u64::from(y) + u64::from(h) > u64::from(height)
-        {
-            return Err("tile rect leaves the plane".into());
-        }
-        let stride = width as usize * 4;
-        let span = w as usize * 4;
-        let at = |row: usize| (y as usize + row) * stride + x as usize * 4;
-        let raw = image.as_raw();
-        let rows = samples.chunks_exact(w as usize);
-        let mut same = true;
-        for (row, line) in rows.clone().enumerate() {
-            job.check()?;
-            if raw[at(row)..at(row) + span] != *line.as_flattened() {
-                same = false;
-                break;
-            }
-        }
-        if same {
-            return Ok(None);
-        }
-        let mut copy = self.to_contiguous_with_job(job)?;
-        let target: &mut [u8] = copy.samples_mut();
-        for (row, line) in rows.enumerate() {
-            job.check()?;
-            target[at(row)..at(row) + span].copy_from_slice(line.as_flattened());
-        }
-        Ok(Some(Self::new(copy)))
-    }
-
-    /// The same pixels in the same representation under a fresh identity
-    /// (a writer whose edit changed no sample still answers a new raster).
-    /// Every tile is shared, so a render that places an asset unchanged
-    /// (`retained_source_render::Colored8::into_raster`) IS the asset's plane
-    /// and counts once.
-    pub(crate) fn reidentified(&self) -> Self {
-        Self {
-            repr: self.repr.clone(),
-            identity: Arc::new(()),
-            alpha: Arc::new(OnceLock::new()),
-        }
-    }
-
-    pub fn dimensions(&self) -> (u32, u32) {
-        match &self.repr {
-            Repr::Tiled(plane) => plane.dimensions(),
-            Repr::Contiguous(image) => image.dimensions(),
-        }
-    }
-
-    pub fn width(&self) -> u32 {
-        self.dimensions().0
-    }
-
-    pub fn height(&self) -> u32 {
-        self.dimensions().1
-    }
-
-    /// `w·h·4`, the pixel payload in bytes, without touching a view.
-    pub fn byte_len(&self) -> u64 {
-        let (width, height) = self.dimensions();
-        u64::from(width) * u64::from(height) * 4
-    }
-
-    /// Tiles `self` and `other` share by pointer at the same index; 0 unless
-    /// both are tiled with equal dimensions. Test oracle.
-    pub fn shared_tile_count(&self, other: &Self) -> usize {
-        match (&self.repr, &other.repr) {
-            (Repr::Tiled(a), Repr::Tiled(b)) => a.shared_tile_count(b),
-            _ => 0,
-        }
-    }
-
-    /// Whether `self` holds exactly `other`'s sample storage: equal
-    /// dimensions and either the same contiguous `Arc` or every tile shared by
-    /// pointer. Pointer identity only, never a byte compare
-    /// (`drdc_reopen_plan`'s adoption term).
-    pub(crate) fn shares_samples(&self, other: &Self) -> bool {
-        if self.dimensions() != other.dimensions() {
-            return false;
-        }
-        match (&self.repr, &other.repr) {
-            (Repr::Contiguous(a), Repr::Contiguous(b)) => Arc::ptr_eq(a, b),
-            (Repr::Tiled(a), Repr::Tiled(b)) => {
-                a.shared_tile_count(b) == a.columns() as usize * a.rows() as usize
-            }
-            _ => false,
-        }
+        let copy = |raster: &Self| raster.to_contiguous_with_job(job);
+        self.with_rect_and((x, y, w, h), samples, job, job, copy, Self::new)
     }
 
     /// The legacy whole-image view: the adopted Arc of a contiguous raster,
@@ -474,10 +339,14 @@ impl LayerRaster {
     /// panics ("could not allocate layer raster storage"), which the FFI's
     /// `catch_unwind` reports as an internal error.
     pub fn contiguous_image(&self) -> Arc<RgbaImage> {
-        match &self.repr {
-            Repr::Tiled(plane) => view(plane),
-            Repr::Contiguous(image) => Arc::clone(image),
-        }
+        let Some(plane) = self.tile_plane() else {
+            return self.shared_picture().expect("a plane or a picture");
+        };
+        contiguous_views::view(PlaneKey::Rgba8(plane.weak_index()), || {
+            View::Rgba8(Arc::new(self.to_contiguous().expect(ALLOCATION)))
+        })
+        .into_rgba8()
+        .expect("a byte plane's view is an RGBA8 image")
     }
 
     /// An owned copy of the pixels, admitted through
@@ -491,324 +360,24 @@ impl LayerRaster {
     /// before the copy (contiguous). Err: [`ALLOCATION`] for an allocation
     /// failure, the control's own sentence for a cancel.
     pub(crate) fn to_contiguous_with_job(&self, job: JobContext<'_>) -> Result<RgbaImage, String> {
-        match &self.repr {
-            Repr::Tiled(plane) => materialize_with_job(plane, job),
-            Repr::Contiguous(image) => {
-                job.check()?;
-                let raw = image.as_raw();
-                let mut samples = crate::precision_image::reserved_vec::<u8>(raw.len())
-                    .map_err(|_| ALLOCATION.to_string())?;
-                samples.extend_from_slice(raw);
-                RgbaImage::from_raw(image.width(), image.height(), samples)
-                    .ok_or_else(|| ALLOCATION.to_string())
-            }
-        }
-    }
-
-    /// Bytes equality with `other`: `false` when dimensions differ; tiles
-    /// compare through `TilePlane::same_bits`, a tiled raster against a
-    /// contiguous one through the tiled side's [`Self::equals_raw`], two
-    /// contiguous rasters by `Arc::ptr_eq` or else their `w·h` samples equal.
-    /// Symmetric; never touches the view cache.
-    pub fn same_bytes(&self, other: &Self) -> bool {
-        if self.dimensions() != other.dimensions() {
-            return false;
-        }
-        match (&self.repr, &other.repr) {
-            (Repr::Tiled(a), Repr::Tiled(b)) => a.same_bits(b),
-            (Repr::Contiguous(a), Repr::Contiguous(b)) => {
-                Arc::ptr_eq(a, b) || samples(a) == samples(b)
-            }
-            (Repr::Tiled(_), Repr::Contiguous(image)) => {
-                self.equals_raw(image.dimensions(), image.as_raw())
-            }
-            (Repr::Contiguous(image), Repr::Tiled(_)) => {
-                other.equals_raw(image.dimensions(), image.as_raw())
-            }
-        }
-    }
-
-    /// Bytes equality with an owned image (its first `w·h·4` bytes). Never
-    /// touches the view cache.
-    pub fn equals_image(&self, image: &RgbaImage) -> bool {
-        self.equals_raw(image.dimensions(), image.as_raw())
-    }
-
-    /// Bytes equality with `raw` of `dimensions`: `false` unless the
-    /// dimensions match and `raw` holds at least `w·h·4` bytes; compares
-    /// exactly the first `w·h·4` (the `samples()` rule). No view.
-    pub(crate) fn equals_raw(&self, dimensions: (u32, u32), raw: &[u8]) -> bool {
-        if dimensions != self.dimensions() {
-            return false;
-        }
-        let len = dimensions.0 as usize * dimensions.1 as usize * 4;
-        if raw.len() < len {
-            return false;
-        }
-        let chunks = raw[..len].as_chunks::<4>().0;
-        match &self.repr {
-            Repr::Tiled(plane) => plane.equals_contiguous(chunks),
-            Repr::Contiguous(image) => samples(image) == chunks,
-        }
-    }
-
-    /// `tile_store::TilePlane::read_rect` semantics: row-major samples;
-    /// zero-area → `Some(vec![])`; a rect that leaves the plane → `None`.
-    /// Bounds are checked in u64, so no `x + w` can wrap. `None` also when
-    /// the copy cannot be allocated.
-    pub fn read_rect(&self, x: u32, y: u32, w: u32, h: u32) -> Option<Vec<[u8; 4]>> {
-        self.read_rect_with_job(x, y, w, h, JobContext::NONE)
-            .ok()
-            .flatten()
-    }
-
-    /// [`Self::read_rect`] polling `job`: once per visited tile
-    /// (tiled, `TilePlane::read_rect_with_job`), once per rect row
-    /// (contiguous). `Ok(None)` is `read_rect`'s `None`; `Err` is the
-    /// control's cancel sentence.
-    pub(crate) fn read_rect_with_job(
-        &self,
-        x: u32,
-        y: u32,
-        w: u32,
-        h: u32,
-        job: JobContext<'_>,
-    ) -> Result<Option<Vec<[u8; 4]>>, String> {
-        let (width, height) = self.dimensions();
-        if u64::from(x) + u64::from(w) > u64::from(width)
-            || u64::from(y) + u64::from(h) > u64::from(height)
-        {
-            return Ok(None);
-        }
-        if w == 0 || h == 0 {
-            return Ok(Some(Vec::new()));
-        }
-        let image = match &self.repr {
-            Repr::Tiled(plane) => return plane.read_rect_with_job(x, y, w, h, job),
-            Repr::Contiguous(image) => image,
-        };
-        let mut out = Vec::new();
-        if out.try_reserve_exact(w as usize * h as usize).is_err() {
-            return Ok(None);
-        }
-        let raw = image.as_raw();
-        let stride = width as usize * 4;
-        for row in y as usize..y as usize + h as usize {
-            job.check()?;
-            let start = row * stride + x as usize * 4;
-            let line = &raw[start..start + w as usize * 4];
-            out.extend(
-                line.as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|p| [p[0], p[1], p[2], p[3]]),
-            );
-        }
-        Ok(Some(out))
-    }
-
-    /// Row `y`, columns `x0..x1` (exclusive), as contiguous runs `(x,
-    /// samples)`, left to right and adjoining. Both representations obey
-    /// `TilePlane::row_segments`'s rules verbatim (empty for `y >= height` or
-    /// `x0 >= x1`; `x1` clamped to `width`). Tiled: the store's runs, one per
-    /// tile column. Contiguous: ONE run `(x0, &samples[y·w + x0 .. y·w +
-    /// min(x1, w)])`. No allocation, no view.
-    pub fn row_segments(&self, y: u32, x0: u32, x1: u32) -> LayerRowSegments<'_> {
-        let inner = match &self.repr {
-            Repr::Tiled(plane) => Segments::Tiled(plane.row_segments(y, x0, x1)),
-            Repr::Contiguous(image) => {
-                let (width, height) = image.dimensions();
-                let x1 = x1.min(width);
-                let run = (y < height && x0 < x1).then(|| {
-                    let row = y as usize * width as usize;
-                    (x0, &samples(image)[row + x0 as usize..row + x1 as usize])
-                });
-                Segments::Contiguous(run)
-            }
-        };
-        LayerRowSegments { inner }
-    }
-
-    /// Every row's runs in plane order (row-major, left to right):
-    /// `row_segments(y, 0, width)` for `y` in `0..height`. No allocation, no
-    /// view.
-    pub fn runs(&self) -> impl Iterator<Item = &[[u8; 4]]> + '_ {
-        let (width, height) = self.dimensions();
-        (0..height).flat_map(move |y| self.row_segments(y, 0, width).map(|(_, run)| run))
-    }
-
-    /// The sample at `(x, y)`; `None` outside the raster. No allocation, no
-    /// view.
-    pub fn sample_at(&self, x: u32, y: u32) -> Option<[u8; 4]> {
-        match &self.repr {
-            Repr::Tiled(plane) => plane.sample_at(x, y),
-            Repr::Contiguous(image) => {
-                let (width, height) = image.dimensions();
-                if x >= width || y >= height {
-                    return None;
-                }
-                Some(samples(image)[y as usize * width as usize + x as usize])
-            }
-        }
-    }
-
-    /// Identity (the token, `Arc::ptr_eq`).
-    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
-        Arc::ptr_eq(&a.identity, &b.identity)
-    }
-
-    /// Live weak handles onto this raster's identity (style-cache and
-    /// content-box keys). Test oracle only.
-    pub fn weak_count(&self) -> usize {
-        Arc::weak_count(&self.identity)
-    }
-
-    /// The identity key the style cache and the content-box memo hold.
-    pub(crate) fn key(&self) -> LayerRasterKey {
-        LayerRasterKey {
-            image: Arc::downgrade(&self.identity),
-        }
-    }
-
-    /// The address of the identity token, as an opaque storage identity
-    /// (`dr_doc_layer_storage_identity`). Two rasters answer equal values
-    /// exactly when [`Self::ptr_eq`] holds, for as long as either is alive.
-    pub(crate) fn storage_identity(&self) -> u64 {
-        Arc::as_ptr(&self.identity) as usize as u64
-    }
-
-    /// Tiled: the index as `tile_structure` and every tile under `category`
-    /// (a tile shared by several rasters counts once). Contiguous: the image
-    /// structure (`shared_buffer_structure`) and its sample storage under
-    /// `category`, 13B-2a's two records.
-    pub(crate) fn record_resources(
-        &self,
-        inventory: &mut Inventory,
-        category: &'static str,
-        cache: bool,
-    ) {
-        match &self.repr {
-            Repr::Tiled(plane) => plane.record_resources(inventory, category, cache),
-            Repr::Contiguous(image) => {
-                inventory.counted(&**image, "shared_buffer_structure", cache);
-                inventory.vec(image.as_raw(), category, cache);
-            }
-        }
+        self.copied(true, ALLOCATION, job)
     }
 
     /// The flat-save list's alpha facts of these bytes
-    /// (`doc_preservation::alpha_facts`): `scan` runs on the first ask and
-    /// its answer is kept for this raster and every clone, which share the
-    /// bytes. It cannot go stale: nothing writes a built raster's bytes, and
-    /// every writer answers a new identity, whose cell starts empty.
-    pub(crate) fn alpha_facts_once(
-        &self,
-        scan: impl FnOnce() -> (bool, bool, bool),
-    ) -> (bool, bool, bool) {
-        *self.alpha.get_or_init(scan)
+    /// (`doc_preservation::alpha_facts`), as `flat_scan`'s bits: scanned on the first ask, where the
+    /// samples lie, and kept for this raster and every clone, which share the
+    /// bytes. They cannot go stale: nothing writes a built raster's bytes, and
+    /// every writer answers a new identity, of which nothing is known.
+    pub(crate) fn alpha_facts_once(&self) -> u32 {
+        self.facts().get_or_init(|| {
+            let mut found = 0;
+            blood::raster_alpha_facts(self.number(), &mut found);
+            found
+        })
     }
 
     /// Whether [`Self::alpha_facts_once`] has answered for these bytes.
     pub(crate) fn alpha_facts_known(&self) -> bool {
-        self.alpha.get().is_some()
+        self.facts().get().is_some()
     }
-
-    /// The tiled plane, `None` for the contiguous form (a 0×0 placeholder or
-    /// a tile-store refusal): the tile pool's write (13C-1) keys these tiles
-    /// and writes a contiguous raster's PNG as it always did.
-    pub(crate) fn tile_plane(&self) -> Option<&TilePlane<[u8; 4]>> {
-        match &self.repr {
-            Repr::Tiled(plane) => Some(plane),
-            Repr::Contiguous(_) => None,
-        }
-    }
-
-    fn tiled(plane: TilePlane<[u8; 4]>) -> Self {
-        Self {
-            repr: Repr::Tiled(plane),
-            identity: Arc::new(()),
-            alpha: Arc::new(OnceLock::new()),
-        }
-    }
-
-    fn contiguous(image: Arc<RgbaImage>) -> Self {
-        Self {
-            repr: Repr::Contiguous(image),
-            identity: Arc::new(()),
-            alpha: Arc::new(OnceLock::new()),
-        }
-    }
-}
-
-/// The runs of one row span (see [`LayerRaster::row_segments`]).
-pub struct LayerRowSegments<'a> {
-    inner: Segments<'a>,
-}
-
-enum Segments<'a> {
-    Tiled(RowSegments<'a, [u8; 4]>),
-    Contiguous(Option<(u32, &'a [[u8; 4]])>),
-}
-
-impl<'a> Iterator for LayerRowSegments<'a> {
-    type Item = (u32, &'a [[u8; 4]]);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        match &mut self.inner {
-            Segments::Tiled(runs) => runs.next(),
-            Segments::Contiguous(run) => run.take(),
-        }
-    }
-}
-
-/// A non-owning identity handle onto a [`LayerRaster`].
-#[derive(Clone)]
-pub(crate) struct LayerRasterKey {
-    image: Weak<()>,
-}
-
-impl LayerRasterKey {
-    /// Same identity (`std::ptr::eq` on the weak pointers).
-    pub(crate) fn same(&self, other: &Self) -> bool {
-        std::ptr::eq(self.image.as_ptr(), other.image.as_ptr())
-    }
-
-    /// The raster this key named has been dropped.
-    pub(crate) fn is_dead(&self) -> bool {
-        self.image.strong_count() == 0
-    }
-}
-
-/// Caches `image` as `plane`'s view (the writer already holds it).
-fn seed(plane: &TilePlane<[u8; 4]>, image: RgbaImage) {
-    contiguous_views::seed(
-        PlaneKey::Rgba8(plane.weak_index()),
-        View::Rgba8(Arc::new(image)),
-    );
-}
-
-/// The plane's cached view, materializing it outside the lock on a miss.
-fn view(plane: &TilePlane<[u8; 4]>) -> Arc<RgbaImage> {
-    contiguous_views::view(PlaneKey::Rgba8(plane.weak_index()), || {
-        View::Rgba8(Arc::new(
-            materialize_with_job(plane, JobContext::NONE).expect(ALLOCATION),
-        ))
-    })
-    .into_rgba8()
-    .expect("a byte plane's view is an RGBA8 image")
-}
-
-fn materialize_with_job(
-    plane: &TilePlane<[u8; 4]>,
-    job: JobContext<'_>,
-) -> Result<RgbaImage, String> {
-    let (width, height) = plane.dimensions();
-    let samples = plane.to_contiguous_with_job(job).map_err(|e| {
-        if job.cancelled() {
-            e
-        } else {
-            ALLOCATION.to_string()
-        }
-    })?;
-    RgbaImage::from_raw(width, height, samples.into_flattened()).ok_or_else(|| ALLOCATION.into())
 }

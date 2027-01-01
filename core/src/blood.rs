@@ -3953,6 +3953,31 @@ exports! {
     fn tile_store_equals_contiguous = drb_tile_store_equals_contiguous(val plane: u64, slice samples: u8, out out: bool);
     fn tile_store_accounting = drb_tile_store_accounting(slice planes: u64, out out: TileAccounting);
 
+    // `blood/raster.blood`, for `raster`: as the tile store's. `NOTHING` is also a raster the store would not make.
+    fn raster_tiled = drb_raster_tiled(
+        val nursery: u64, val width: u32, val height: u32, val size: u32, val uniform: bool, slice samples: u8,
+        out out: u64);
+    fn raster_filled = drb_raster_filled(val nursery: u64, val width: u32, val height: u32, slice value: u8, out out: u64);
+    fn raster_of_plane = drb_raster_of_plane(val nursery: u64, val plane: u64, out out: u64);
+    fn raster_of_picture = drb_raster_of_picture(val nursery: u64, val picture: u64, out out: u64);
+    fn raster_reidentified = drb_raster_reidentified(val nursery: u64, val raster: u64, out out: u64);
+    fn raster_rebuilt = drb_raster_rebuilt(
+        val nursery: u64, val raster: u64, val width: u32, val height: u32, slice samples: u8, out out: u64);
+    fn raster_with_rect = drb_raster_with_rect(
+        val nursery: u64, val raster: u64, val x: u32, val y: u32, val w: u32, val h: u32, slice samples: u8,
+        val host: u64, out out: u64, val refusal: u64);
+    fn raster_put_rect = drb_raster_put_rect(
+        edit copy: u8, val width: u32, val size: u32, val x: u32, val y: u32, val w: u32, val h: u32,
+        slice samples: u8, val host: u64);
+    fn raster_read_rect = drb_raster_read_rect(
+        val raster: u64, val x: u32, val y: u32, val w: u32, val h: u32, edit out: u8, val host: u64);
+    fn raster_to_contiguous = drb_raster_to_contiguous(val raster: u64, edit out: u8, val host: u64);
+    fn raster_same_bytes = drb_raster_same_bytes(val a: u64, val b: u64, out out: bool);
+    fn raster_equals = drb_raster_equals(val raster: u64, val width: u32, val height: u32, slice samples: u8, out out: bool);
+    fn raster_shared_tile_count = drb_raster_shared_tile_count(val a: u64, val b: u64, out out: usize);
+    fn raster_shares_samples = drb_raster_shares_samples(val a: u64, val b: u64, out out: bool);
+    fn raster_alpha_facts = drb_raster_alpha_facts(val raster: u64, out found: u32);
+
     fn bitmap_bmp_rows = drb_bitmap_bmp_rows(
         slice bytes: u8, slice head: BmpHead, val line: usize, edit out: u8);
     fn bitmap_bmp_layout = drb_bitmap_bmp_layout(

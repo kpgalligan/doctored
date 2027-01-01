@@ -96,7 +96,7 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 | Batch | What | State |
 |---|---|---|
 | 5-1 | counted blocks, nurseries, `TilePlane` over them | shipped |
-| 5-2 | `LayerRaster` and `GrayRaster` as one handle each: identity, alpha facts, tiled or contiguous | after 4b's buffer type |
+| 5-2 | `LayerRaster` and `GrayRaster` as one handle each: identity, alpha facts, tiled or contiguous | shipped |
 | 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | |
 | 5-4 | the stack's plain operations, whole in Blood | |
 | 5-5 | the byte compositor in one walk over the blocks | |
@@ -111,6 +111,8 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
 - Counts and memory are Rust's until Phase 7. Before it, Blood needs atomics by address, or a few lines of C.
 - The tile pool, the view cache, the memos, the id counters and the working limit stay Rust: Blood has no process-wide state. Phase 6 finds
   them a home.
+- A raster is one block over a plane or a picture, and `raster.rs` is both kinds of raster: a layer block takes one through `block.blood`'s
+  `hold`, as a plane takes a tile. `Layer`, `Channel` and `SourceAsset` are smaller than they were and are counted at their old sizes.
 - Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
   size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
 

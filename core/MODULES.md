@@ -555,8 +555,9 @@ Detail belongs in the source file's own header comment.
 - `pool_skeleton.rs` — 13C-1: the skeleton file (a native file's payloads as pool keys: literal, tile and blob segments, a closing digest).
 - `doc_tile_pool.rs` / `ffi_tile_pool.rs` — 13C-1: `DrTilePool`, the byte and typed writes into a pool, the identity memo, the rebuild, `dr_tile_pool_*`.
 - `zip_store.rs` / `ffi_zip.rs` — the zipped Action bundle, `dr_zip_*`: files, deflate, CRC. Headers, names and every refusal of an archive: `blood/zip_store.blood`.
+- `raster.rs` — `Raster<S, N>`, what the two below share: one handle of a counted block over a tile plane or a picture, its `RasterKey`, alpha facts asked `Once`; operations are `blood/`'s.
 - `layer_raster.rs` — Phase 13B-2a's `LayerRaster`, the ONE accessor for byte layer pixels (tiled, private representation): layer pixels, retained-source and warp planes share its identity.
-- `gray_raster.rs` — 13B-4's `GrayRaster`, the ONE accessor for a byte mask or channel plane: shared 256×256 tiles, identity token, in-place row reads, no view cache.
+- `gray_raster.rs` — 13B-4's `GrayRaster`, the ONE accessor for a byte mask or channel plane: shared 256×256 tiles, an identity, in-place row reads, no view cache.
 - `layer_rect.rs` — layer-space rects for the byte and typed rect writers: an edit with a natural bound reads, runs on and writes back only its own rect.
 - `thumbnail_reduce.rs` — the thumbnail REDUCERS: `box_reduced`, `area_split`, `box_reduced_rows` (`blood/thumbnail_reduce.blood`), and the `image` crate's `gray_resized`.
 - `layer_thumbnail.rs` — the Layers panel's thumbnails FITTED BEFORE any whole-layer copy: the byte raster arm, the typed `thumbnail_rgba8` and the 8-bit mask thumbnail.

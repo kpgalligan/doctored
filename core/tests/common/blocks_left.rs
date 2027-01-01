@@ -20,8 +20,8 @@ static ARM: extern "C" fn() = {
 };
 
 extern "C" fn look() {
-    // A cached view's key is a weak handle of a plane that is gone by now; asking the cache for its size drops those.
-    doctored_core::contiguous_views::contiguous_view_bytes();
+    // What a cached view or a content box is known by is a weak handle of a plane or a raster that is gone by now.
+    doctored_core::block::probe::forget_keys();
     let mut left = doctored_core::block::live();
     // A worker a test did not join may be about to let go of its last; two seconds is more than any needs.
     for _ in 0..40 {

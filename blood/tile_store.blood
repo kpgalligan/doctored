@@ -12,7 +12,7 @@ const EDGE: u32 = 256
 
 const LIMIT: str = "tile plane dimensions exceed the supported pixel limit"
 const MISMATCH: str = "tile plane sample count does not match dimensions"
-const MEMORY: str = "could not allocate tile storage"
+pub const MEMORY: str = "could not allocate tile storage"
 const OUTSIDE: str = "tile rect leaves the plane"
 
 /// The status of an operation that changes nothing, or finds nothing to answer.
@@ -30,11 +30,11 @@ pub struct Accounting {
 
 /// A tile's place: its column and row of pixels, its width and height.
 @derive(Copy)
-struct Clip { x: u64, y: u64, w: u64, h: u64 }
+pub struct Clip { pub x: u64, pub y: u64, pub w: u64, pub h: u64 }
 
-fn across(pixels: u32) -> u32 { pixels / EDGE + (if pixels % EDGE == 0 { 0 } else { 1 }) }
+pub fn across(pixels: u32) -> u32 { pixels / EDGE + (if pixels % EDGE == 0 { 0 } else { 1 }) }
 
-fn clipped(width: u32, height: u32, tx: u32, ty: u32) -> Clip {
+pub fn clipped(width: u32, height: u32, tx: u32, ty: u32) -> Clip {
     let (x, y) = (tx * EDGE, ty * EDGE)
     Clip {
         x: x.to_u64(),
@@ -44,7 +44,7 @@ fn clipped(width: u32, height: u32, tx: u32, ty: u32) -> Clip {
     }
 }
 
-fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+pub fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
 
 fn sample_count(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
     let count = width.to_u64() * height.to_u64()
@@ -97,7 +97,7 @@ fn is_window(tile: doctored.block.Tile, source: [u8], stride: u64, at: Clip, siz
 /// A plane holding `value` everywhere. Every full interior tile shares one
 /// allocation, as do the right-edge column, the bottom-edge row and the
 /// corner: at most 4 tile allocations.
-fn filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8]) -> doctored.block.Plane
+pub fn filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8]) -> doctored.block.Plane
     needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
 {
     let _ = sample_count(width, height)?
@@ -126,7 +126,7 @@ fn filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8])
 }
 
 /// A bitwise-uniform adopted plane as one filled plane, or none: no samples, a sample that is not the first, or `filled` refusing.
-fn uniform_from(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, samples: [u8]) -> Option<doctored.block.Plane>
+pub fn uniform_from(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, samples: [u8]) -> Option<doctored.block.Plane>
     needs { doctored.block.Blocks }
 {
     let s = size.to_u64()
@@ -157,7 +157,7 @@ fn from_tiles(nursery: doctored.block.Nursery, width: u32, height: u32, size: u3
     plane.done()
 }
 
-fn from_contiguous(
+pub fn from_contiguous(
     nursery: doctored.block.Nursery,
     width: u32,
     height: u32,
@@ -260,7 +260,7 @@ fn uniform_sample(plane: doctored.block.Plane, mut value: [u8]) -> bool needs { 
 }
 
 /// The exact row-major plane, into `out`, which is as long.
-fn to_contiguous(plane: doctored.block.Plane, mut out: [u8], job: doctored.job.JobContext)
+pub fn to_contiguous(plane: doctored.block.Plane, mut out: [u8], job: doctored.job.JobContext)
     needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
 {
     let (width, height) = (plane.width(), plane.height())
@@ -292,7 +292,7 @@ fn met(at: Clip, x: u64, y: u64, w: u64, h: u64) -> Met {
 
 /// The samples of a rect inside the plane, into `out`, which is as long: a checkpoint for each tile it meets, on the rect's
 /// first row of the tile's band.
-fn read_rect(plane: doctored.block.Plane, x: u32, y: u32, w: u32, h: u32, mut out: [u8], job: doctored.job.JobContext)
+pub fn read_rect(plane: doctored.block.Plane, x: u32, y: u32, w: u32, h: u32, mut out: [u8], job: doctored.job.JobContext)
     needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
 {
     let (width, height) = (plane.width(), plane.height())
@@ -329,8 +329,22 @@ fn finished(next: Option<doctored.block.NewPlane>) -> Option<doctored.block.Plan
     }
 }
 
+/// Whether a write of `samples` into `rect` of a plane of this size has nothing to write. Refuses a count that is not the
+/// rect's, and a rect that leaves the plane.
+pub fn is_empty_write(width: u32, height: u32, size: u32, rect: (u32, u32, u32, u32), samples: [u8]) -> bool
+    fails { doctored.refusal.Refused }
+{
+    let (x, y, w, h) = rect
+    let s = size.to_u64()
+    // Two u32 and a sample's size: under 2^64 only while the rect is a plane's, so the count is compared in samples.
+    if samples.len() % s != 0 || samples.len() / s != w.to_u64() * h.to_u64() { fail refused(MISMATCH) }
+    if w == 0 || h == 0 { return true }
+    if x.to_u64() + w.to_u64() > width.to_u64() || y.to_u64() + h.to_u64() > height.to_u64() { fail refused(OUTSIDE) }
+    false
+}
+
 /// The plane with the rect overwritten by `samples` (row-major, stride `w`); none when no tile changed a bit.
-fn with_rect(
+pub fn with_rect(
     nursery: doctored.block.Nursery,
     plane: doctored.block.Plane,
     rect: (u32, u32, u32, u32),
@@ -342,10 +356,7 @@ fn with_rect(
     let (x, y, w, h) = rect
     let (width, height, size) = (plane.width(), plane.height(), plane.size())
     let s = size.to_u64()
-    // Two u32 and a sample's size: under 2^64 only while the rect is a plane's, so the count is compared in samples.
-    if samples.len() % s != 0 || samples.len() / s != w.to_u64() * h.to_u64() { fail refused(MISMATCH) }
-    if w == 0 || h == 0 { return .None }
-    if x.to_u64() + w.to_u64() > width.to_u64() || y.to_u64() + h.to_u64() > height.to_u64() { fail refused(OUTSIDE) }
+    if is_empty_write(width, height, size, rect, samples)? { return .None }
     let next: Option<doctored.block.NewPlane> = .None
     let columns = across(width)
     for ty in y / EDGE..(y + h - 1) / EDGE + 1 {
@@ -376,7 +387,7 @@ fn with_rect(
 
 /// The plane rebuilt from a whole row-major plane of its dimensions, sharing every tile whose bits are the same; none when
 /// all are.
-fn rebuilt_from(nursery: doctored.block.Nursery, plane: doctored.block.Plane, samples: [u8], job: doctored.job.JobContext)
+pub fn rebuilt_from(nursery: doctored.block.Nursery, plane: doctored.block.Plane, samples: [u8], job: doctored.job.JobContext)
     -> Option<doctored.block.Plane>
     needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
 {
@@ -405,7 +416,7 @@ fn same_shape(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { 
 }
 
 /// Tiles that are one block at the same index; 0 when dimensions differ.
-fn shared_tile_count(a: doctored.block.Plane, b: doctored.block.Plane) -> u64 needs { doctored.block.Blocks } {
+pub fn shared_tile_count(a: doctored.block.Plane, b: doctored.block.Plane) -> u64 needs { doctored.block.Blocks } {
     if !same_shape(a, b) { return 0 }
     let (p, q) = (a.index(), b.index())
     let count: u64 = 0
@@ -439,7 +450,7 @@ fn unshared_rect(a: doctored.block.Plane, b: doctored.block.Plane) -> Option<[u3
 }
 
 /// Bitwise sample equality: one tile, or the same bits, at every index; false when dimensions differ.
-fn same_bits(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { doctored.block.Blocks } {
+pub fn same_bits(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { doctored.block.Blocks } {
     if !same_shape(a, b) { return false }
     let (left, right) = (a.index(), b.index())
     for index in 0..a.tiles().to_u64() {
@@ -450,7 +461,7 @@ fn same_bits(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { d
 }
 
 /// Bitwise equality with the row-major plane `samples`; false when it is not as long.
-fn equals_contiguous(plane: doctored.block.Plane, samples: [u8]) -> bool needs { doctored.block.Blocks } {
+pub fn equals_contiguous(plane: doctored.block.Plane, samples: [u8]) -> bool needs { doctored.block.Blocks } {
     let (width, height, size) = (plane.width(), plane.height(), plane.size())
     let stride = width.to_u64()
     if samples.len() != stride * height.to_u64() * size.to_u64() { return false }

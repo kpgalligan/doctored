@@ -1,0 +1,386 @@
+// The operations of a raster, ported from `core/src/layer_raster.rs` and `core/src/gray_raster.rs`, which were one contract a
+// sample wide and four: `core/src/raster.rs` has what they share, those two what each does of its own. A raster is a plane of
+// tiles or a picture in one piece under an identity of its own (`block.blood`), and each operation is one body over both.
+//
+// A raster is never written: each edit is a new one in the call's nursery, over a new plane or over the same. What only reads in
+// place is Rust's, over the same blocks; so is the cache of whole views, and when to make a picture's copy.
+namespace doctored.raster
+
+/// The status of an operation that changes nothing, or that the store will not do: the caller keeps the picture whole.
+const NOTHING: i32 = 4
+/// The status of a write that changes a picture: its copy is the caller's to make (`put_rect`).
+const COPY: i32 = 5
+
+/// Samples looked at together in a picture's alpha scan: a tile's.
+const SCAN: u64 = 65_536
+/// `flat_scan.blood`'s facts that end a scan: a fractional alpha is one below the whole as well.
+const SETTLED: u32 = 2 | 4
+
+/// A raster of this call over `of`.
+fn over(nursery: doctored.block.Nursery, of: doctored.block.Form) -> doctored.block.Raster
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    nursery.raster(of) catch { doctored.block.NoMemory { .. } => fail doctored.tile_store.refused(doctored.tile_store.MEMORY) }
+}
+
+fn sample_bytes(raster: doctored.block.Raster) -> u64 needs { doctored.block.Blocks } {
+    raster.width().to_u64() * raster.height().to_u64() * raster.size().to_u64()
+}
+
+/// The tiled raster of a row-major picture; with `uniform`, one of samples that are all the same is one filled plane.
+fn tiled(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, uniform: bool, samples: [u8]) -> doctored.block.Raster
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if uniform {
+        if doctored.tile_store.uniform_from(nursery, width, height, size, samples) is .Some(plane) {
+            return over(nursery, .Tiled(plane))?
+        }
+    }
+    let plane = doctored.tile_store.from_contiguous(nursery, width, height, size, samples, doctored.job.NONE)?
+    over(nursery, .Tiled(plane))?
+}
+
+/// The raster holding a whole picture of this size, sharing every tile of `raster` that it leaves as it is, under a fresh
+/// identity even when that is all of them; none when there are no tiles to share.
+fn rebuilt(nursery: doctored.block.Nursery, raster: doctored.block.Raster, width: u32, height: u32, samples: [u8])
+    -> Option<doctored.block.Raster>
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let .Tiled(plane) = raster.form() else { return .None }
+    if plane.width() != width || plane.height() != height { return .None }
+    let next = match doctored.tile_store.rebuilt_from(nursery, plane, samples, doctored.job.NONE)? {
+        .Some(next) => next,
+        .None => plane,
+    }
+    .Some(over(nursery, .Tiled(next))?)
+}
+
+/// What a write comes to.
+@derive(Copy)
+enum Written { Made(doctored.block.Raster), Nothing, Copy }
+
+/// The raster with the rect overwritten by `samples` (row-major, stride `w`). A tiled one is polled once a tile it visits, a
+/// picture once a row of the compare; one that changes is the caller's to copy, write and tile.
+fn with_rect(
+    nursery: doctored.block.Nursery,
+    raster: doctored.block.Raster,
+    rect: (u32, u32, u32, u32),
+    samples: [u8],
+    job: doctored.job.JobContext,
+) -> Written
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let picture = match raster.form() {
+        .Tiled(plane) => {
+            return match doctored.tile_store.with_rect(nursery, plane, rect, samples, job)? {
+                .Some(next) => .Made(over(nursery, .Tiled(next))?),
+                .None => .Nothing,
+            }
+        },
+        .Whole(picture) => picture,
+    }
+    let (width, height, size) = (raster.width(), raster.height(), raster.size())
+    if doctored.tile_store.is_empty_write(width, height, size, rect, samples)? { return .Nothing }
+    let at = Rows.of(width, size, rect)
+    for row in 0..at.h {
+        job.check()?
+        if !picture.matches(at.start(row), samples[row * at.span..(row + 1) * at.span]) { return .Copy }
+    }
+    .Nothing
+}
+
+/// A rect's rows in a row-major picture, in bytes.
+@derive(Copy)
+struct Rows { first: u64, stride: u64, span: u64, h: u64 }
+
+fn Rows.of(width: u32, size: u32, rect: (u32, u32, u32, u32)) -> Rows {
+    let (x, y, w, h) = rect
+    let (s, stride) = (size.to_u64(), width.to_u64() * size.to_u64())
+    Rows { first: y.to_u64() * stride + x.to_u64() * s, stride, span: w.to_u64() * s, h: h.to_u64() }
+}
+
+fn Rows.start(rows: Rows, row: u64) -> u64 { rows.first + row * rows.stride }
+
+/// Writes the rect of a picture's own copy.
+fn put_rect(mut copy: [u8], rows: Rows, samples: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    for row in 0..rows.h {
+        job.check()?
+        let to = rows.start(row)
+        let _ = std.slice.copy_bytes(mut copy[to..to + rows.span], samples[row * rows.span..(row + 1) * rows.span])
+    }
+}
+
+/// The samples of a rect inside the raster, into `out`, which is as long: polled once a tile it meets, or once a row.
+fn read_rect(raster: doctored.block.Raster, rect: (u32, u32, u32, u32), mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    match raster.form() {
+        .Tiled(plane) => {
+            let (x, y, w, h) = rect
+            doctored.tile_store.read_rect(plane, x, y, w, h, mut out, job)?
+        },
+        .Whole(picture) => {
+            let rows = Rows.of(raster.width(), raster.size(), rect)
+            for row in 0..rows.h {
+                job.check()?
+                picture.read(rows.start(row), mut out[row * rows.span..(row + 1) * rows.span])
+            }
+        },
+    }
+}
+
+/// The row-major samples into `out`: a tiled raster's, polled once a tile, or as many of a picture's bytes as `out` holds, which
+/// may be more than its samples take, polled once.
+fn to_contiguous(raster: doctored.block.Raster, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    match raster.form() {
+        .Tiled(plane) => doctored.tile_store.to_contiguous(plane, mut out, job)?,
+        .Whole(picture) => {
+            job.check()?
+            picture.read(0, mut out)
+        },
+    }
+}
+
+fn same_shape(a: doctored.block.Raster, b: doctored.block.Raster) -> bool needs { doctored.block.Blocks } {
+    a.width() == b.width() && a.height() == b.height()
+}
+
+/// Whether every sample is the same, whatever holds them; false when the dimensions differ.
+fn same_bytes(a: doctored.block.Raster, b: doctored.block.Raster) -> bool needs { doctored.block.Blocks } {
+    if !same_shape(a, b) { return false }
+    match (a.form(), b.form()) {
+        (.Tiled(p), .Tiled(q)) => doctored.tile_store.same_bits(p, q),
+        (.Whole(p), .Whole(q)) => p.is(q) || p.matches_in(0, q, sample_bytes(a)),
+        (.Tiled(plane), .Whole(picture)) => plane_is_picture(plane, picture),
+        (.Whole(picture), .Tiled(plane)) => plane_is_picture(plane, picture),
+    }
+}
+
+/// Whether the tiles hold the samples of a picture of their plane's size.
+fn plane_is_picture(plane: doctored.block.Plane, picture: doctored.block.Picture) -> bool needs { doctored.block.Blocks } {
+    let (width, height, s) = (plane.width(), plane.height(), plane.size().to_u64())
+    let columns = doctored.tile_store.across(width)
+    for index in 0..plane.tiles() {
+        let at = doctored.tile_store.clipped(width, height, index % columns, index / columns)
+        let tile = plane.tile(index.to_u64())
+        for row in 0..at.h {
+            let from = ((at.y + row) * width.to_u64() + at.x) * s
+            if !tile.matches_in(row * at.w * s, picture, from, at.w * s) { return false }
+        }
+    }
+    true
+}
+
+/// Whether the raster holds the first `width` x `height` samples of `samples`; false for another size, or too few.
+fn equals(raster: doctored.block.Raster, width: u32, height: u32, samples: [u8]) -> bool needs { doctored.block.Blocks } {
+    if raster.width() != width || raster.height() != height { return false }
+    let n = sample_bytes(raster)
+    if samples.len() < n { return false }
+    match raster.form() {
+        .Tiled(plane) => doctored.tile_store.equals_contiguous(plane, samples[0..n]),
+        .Whole(picture) => picture.matches(0, samples[0..n]),
+    }
+}
+
+/// Tiles that are one block at the same index; 0 unless both are tiled, of one size.
+fn shared_tile_count(a: doctored.block.Raster, b: doctored.block.Raster) -> u64 needs { doctored.block.Blocks } {
+    match (a.form(), b.form()) {
+        (.Tiled(p), .Tiled(q)) => doctored.tile_store.shared_tile_count(p, q),
+        _ => 0,
+    }
+}
+
+/// Whether the two keep the very same samples: one Rust object, or every tile one block. Nothing is compared.
+fn shares_samples(a: doctored.block.Raster, b: doctored.block.Raster) -> bool needs { doctored.block.Blocks } {
+    if !same_shape(a, b) { return false }
+    match (a.form(), b.form()) {
+        (.Whole(p), .Whole(q)) => p.is(q),
+        (.Tiled(p), .Tiled(q)) => doctored.tile_store.shared_tile_count(p, q) == p.tiles().to_u64(),
+        _ => false,
+    }
+}
+
+/// `flat_scan.blood`'s facts of an RGBA8 raster, looked at a tile at a time where its samples lie, until nothing can change them.
+fn alpha_facts(raster: doctored.block.Raster) -> u32 needs { doctored.block.Blocks } {
+    let found: u32 = 0
+    match raster.form() {
+        .Tiled(plane) => {
+            for index in 0..plane.tiles().to_u64() {
+                found |= plane.tile(index).flat_scan8()
+                if found & SETTLED == SETTLED { break }
+            }
+        },
+        .Whole(picture) => {
+            let n = sample_bytes(raster)
+            let at: u64 = 0
+            while at < n && found & SETTLED != SETTLED {
+                let some = std.num.min(n - at, SCAN * 4)
+                found |= picture.flat_scan8(at, some)
+                at += some
+            }
+        },
+    }
+    found
+}
+
+// ---- Exports --------------------------------------------------------------
+
+/// A raster the store made, or `NOTHING` where it would not.
+fn made_or_not(made: Option<doctored.block.Raster>, mut out: u64) -> i32 {
+    let .Some(raster) = made else { return NOTHING }
+    out = raster.address()
+    1
+}
+
+/// `NOTHING` when the tile store refuses the picture.
+@export("drb_raster_tiled")
+pub fn export_tiled(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    uniform: bool,
+    samples: [u8],
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    made_or_not(try tiled(nursery, width, height, size, uniform, samples), mut out)
+}
+
+/// `NOTHING` when the tile store refuses the size.
+@export("drb_raster_filled")
+pub fn export_filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    made_or_not(try { over(nursery, .Tiled(doctored.tile_store.filled(nursery, width, height, value)?))? }, mut out)
+}
+
+/// `NOTHING` when there is no memory.
+@export("drb_raster_of_plane")
+pub fn export_of_plane(nursery: doctored.block.Nursery, plane: doctored.block.Plane, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    made_or_not(try over(nursery, .Tiled(plane)), mut out)
+}
+
+/// `NOTHING` when there is no memory.
+@export("drb_raster_of_picture")
+pub fn export_of_picture(nursery: doctored.block.Nursery, picture: doctored.block.Picture, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    made_or_not(try over(nursery, .Whole(picture)), mut out)
+}
+
+/// The same samples, in the same plane or picture, under a fresh identity. `NOTHING` when there is no memory.
+@export("drb_raster_reidentified")
+pub fn export_reidentified(nursery: doctored.block.Nursery, raster: doctored.block.Raster, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    made_or_not(try over(nursery, raster.form()), mut out)
+}
+
+/// `NOTHING` when there are no tiles to share or the tile store refuses.
+@export("drb_raster_rebuilt")
+pub fn export_rebuilt(
+    nursery: doctored.block.Nursery,
+    raster: doctored.block.Raster,
+    width: u32,
+    height: u32,
+    samples: [u8],
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    let made: Option<Option<doctored.block.Raster>> = try rebuilt(nursery, raster, width, height, samples)
+    let .Some(next) = made else { return NOTHING }
+    made_or_not(next, mut out)
+}
+
+@export("drb_raster_with_rect")
+pub fn export_with_rect(
+    nursery: doctored.block.Nursery,
+    raster: doctored.block.Raster,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    samples: [u8],
+    host: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source } {
+    let job = doctored.job.JobContext { host }
+    try {
+        match with_rect(nursery, raster, (x, y, w, h), samples, job)? {
+            .Made(next) => {
+                out = next.address()
+                1
+            },
+            .Nothing => NOTHING,
+            .Copy => COPY,
+        }
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `width` is the picture's, and the rect lies in it, as `drb_raster_with_rect` has found.
+@export("drb_raster_put_rect")
+pub fn export_put_rect(mut copy: [u8], width: u32, size: u32, x: u32, y: u32, w: u32, h: u32, samples: [u8], host: u64) -> i32
+    needs { doctored.job.Host }
+{
+    let rows = Rows.of(width, size, (x, y, w, h))
+    try { put_rect(mut copy, rows, samples, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_raster_read_rect")
+pub fn export_read_rect(raster: doctored.block.Raster, x: u32, y: u32, w: u32, h: u32, mut out: [u8], host: u64) -> i32
+    needs { doctored.block.Blocks, doctored.job.Host }
+{
+    try { read_rect(raster, (x, y, w, h), mut out, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_raster_to_contiguous")
+pub fn export_to_contiguous(raster: doctored.block.Raster, mut out: [u8], host: u64) -> i32
+    needs { doctored.block.Blocks, doctored.job.Host }
+{
+    try { to_contiguous(raster, mut out, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_raster_same_bytes")
+pub fn export_same_bytes(a: doctored.block.Raster, b: doctored.block.Raster, mut out: bool) -> i32 needs { doctored.block.Blocks } {
+    out = same_bytes(a, b)
+    1
+}
+
+@export("drb_raster_equals")
+pub fn export_equals(raster: doctored.block.Raster, width: u32, height: u32, samples: [u8], mut out: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = equals(raster, width, height, samples)
+    1
+}
+
+@export("drb_raster_shared_tile_count")
+pub fn export_shared_tile_count(a: doctored.block.Raster, b: doctored.block.Raster, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = shared_tile_count(a, b)
+    1
+}
+
+@export("drb_raster_shares_samples")
+pub fn export_shares_samples(a: doctored.block.Raster, b: doctored.block.Raster, mut out: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = shares_samples(a, b)
+    1
+}
+
+@export("drb_raster_alpha_facts")
+pub fn export_alpha_facts(raster: doctored.block.Raster, mut found: u32) -> i32 needs { doctored.block.Blocks } {
+    found = alpha_facts(raster)
+    1
+}

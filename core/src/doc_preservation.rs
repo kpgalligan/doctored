@@ -183,24 +183,13 @@ const FRACTIONAL: u32 = 4;
 /// hidden colours every flat write zeroes. The host asks for this list about
 /// 25 times per `get_document`, so each raster scans once and keeps the
 /// answer (`LayerRaster::alpha_facts_once`, which says why it cannot go
-/// stale). Each run is folded whole and the early exit is tested
-/// once per run, as `precision_preservation`'s scan does; a fractional alpha
+/// stale). Each tile is folded whole and the early exit is tested once a tile; a fractional alpha
 /// is also a non-opaque one, so the walk ends once the last two turn up.
 fn alpha_facts(pixels: &LayerRaster) -> (bool, bool, bool) {
-    pixels.alpha_facts_once(|| {
-        let mut found = 0;
-        for run in pixels.runs() {
-            let mut facts = 0;
-            blood::flat_scan8(run, &mut facts);
-            found |= facts;
-            if found & (FRACTIONAL | HIDDEN) == FRACTIONAL | HIDDEN {
-                break;
-            }
-        }
-        (
-            found & NOT_OPAQUE != 0,
-            found & FRACTIONAL != 0,
-            found & HIDDEN != 0,
-        )
-    })
+    let found = pixels.alpha_facts_once();
+    (
+        found & NOT_OPAQUE != 0,
+        found & FRACTIONAL != 0,
+        found & HIDDEN != 0,
+    )
 }
