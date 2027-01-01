@@ -704,6 +704,7 @@ mod psd_import_lab;
 mod psd_layer_effects;
 mod psd_layer_effects_fx;
 mod psd_layer_pixels;
+mod psd_layer_records;
 mod psd_locks;
 pub mod psd_path_records;
 pub mod psd_paths;

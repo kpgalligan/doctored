@@ -91,6 +91,7 @@ use crate::psd_import16::{
     style_plane, typed_blend, typed_style_refusal,
 };
 use crate::psd_layer_effects::{Carried, StyleBody};
+use crate::psd_layer_records::{Psd, PsdLayer};
 use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
@@ -288,7 +289,7 @@ pub(crate) fn gray_carried(
 /// float form the gray-carried meta builds must also pass
 /// (`psd_import_float::adjustment_refusal`).
 pub(crate) fn adjustment_refusal(
-    layer: &psd::PsdLayer,
+    layer: &PsdLayer,
     carried: &crate::psd_adjustment::Carried,
     float: Option<&Arc<IccProfile>>,
 ) -> Option<String> {
@@ -307,7 +308,7 @@ pub(crate) fn adjustment_refusal(
 /// is an adjustment the Gray table refuses (module doc). The open's emit, the
 /// report's style loop and its blend loop ask this one question.
 pub(crate) fn dropped(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     index: usize,
     float: Option<&Arc<IccProfile>>,
@@ -326,7 +327,7 @@ pub(crate) fn dropped(
 /// RGB open does for a file of only pixel-less records) and the report gives
 /// the layered choice the composite's availability.
 pub(crate) fn imports_nothing(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     float: Option<&Arc<IccProfile>>,
 ) -> bool {
@@ -366,7 +367,7 @@ pub(crate) fn record_plane(
 /// or, when [`style_refusal`] refuses, that refusal as a loss; and each blend
 /// key the Gray document does not offer (`float`, the twin, at 32 bits).
 pub(crate) fn gray_report_lines(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     c: &Container<'_>,
     float: Option<&Arc<IccProfile>>,
@@ -418,7 +419,7 @@ pub(crate) fn gray_report_lines(
         if dropped(psd, records, index, float) {
             continue;
         }
-        let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+        let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
             .unwrap_or(BlendMode::Normal);
         if blend_refusal(blend, thirty_two).is_some() {
             lines.loss(
@@ -645,7 +646,7 @@ impl PrecisionDocument {
                         records.masks[index],
                         sample_bytes,
                         &twin,
-                        typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+                        typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
                             .unwrap_or(BlendMode::Normal),
                         &body,
                         canvas,

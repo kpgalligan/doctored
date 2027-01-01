@@ -73,6 +73,7 @@ use crate::psd_group_records::GroupRecords;
 use crate::psd_import16::{emit_typed_tree, layered_counts, typed_blend};
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
+use crate::psd_layer_records::Psd;
 use crate::psd_record_notes::{word, Note, Record, ReportLines};
 
 /// The canvas term of the layered open's plan: the host's display
@@ -225,7 +226,7 @@ pub(crate) fn open_cmyk_layers(
                 .push(crate::psd_comps::CompSource::Layer(index));
             job.check()?;
             let layer = &psd.layers()[index];
-            let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+            let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
                 .unwrap_or(BlendMode::Normal);
             let opacity = f32::from(layer.opacity()) / 255.0;
             // `PsdLayer::visible` actually returns the record's HIDDEN flag.
@@ -384,7 +385,7 @@ pub(crate) fn open_cmyk_layers(
 /// `psd_record_notes::word`; every record kind keeps its style (a carried
 /// adjustment record and a Pass Through group included).
 pub(crate) fn cmyk_report_lines(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     _container: &Container<'_>,
     lines: &mut ReportLines,

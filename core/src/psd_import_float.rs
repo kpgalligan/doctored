@@ -71,6 +71,7 @@ use crate::psd_import16::{
 };
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, plane_bytes, LayerPixels, PeakInputs};
+use crate::psd_layer_records::{Psd, PsdLayer};
 use crate::psd_record_notes::{label, word, Note, Record, ReportLines};
 
 /// Why this profile cannot be a float document's, or `None` (an untagged
@@ -171,7 +172,7 @@ pub(crate) fn composite32(container: &Container<'_>) -> Result<Vec<[f32; 4]>, St
 /// Why the LAYERED choice refuses at 32 bits, or `None`: a carried Gradient
 /// or Pattern fill layer, whose 32-bit record Photoshop has not shown (a
 /// Solid Color fill is carried).
-pub(crate) fn layered_refusal(psd: &psd::Psd, records: &GroupRecords<'_>) -> Option<String> {
+pub(crate) fn layered_refusal(psd: &Psd, records: &GroupRecords<'_>) -> Option<String> {
     (0..psd.layers().len()).find_map(|index| {
         let fill = records
             .fill(index)
@@ -260,8 +261,8 @@ fn kept_style<'a>(body: &'a StyleBody, plane: (u32, u32), absent: &'a StyleBody)
 
 /// The blend a raster or adjustment record imports with: its typed key when
 /// the float mode admits it, else Normal.
-fn float_blend(layer: &psd::PsdLayer) -> (BlendMode, BlendMode) {
-    let blend = crate::psd::map_psd_blend(layer.blend_mode() as i32);
+fn float_blend(layer: &PsdLayer) -> (BlendMode, BlendMode) {
+    let blend = crate::psd::map_psd_blend(layer.blend_mode());
     let kept = typed_blend(blend, false)
         .filter(|mode| admitted_blend(*mode))
         .unwrap_or(BlendMode::Normal);
@@ -280,7 +281,7 @@ fn record_plane(records: &GroupRecords<'_>, index: usize, canvas: (u32, u32)) ->
 /// Why a carried adjustment record's float form is refused, or `None`: the
 /// layer as it would be built, asked `float_document::refused_operator`.
 pub(crate) fn adjustment_refusal(
-    layer: &psd::PsdLayer,
+    layer: &PsdLayer,
     carried: &crate::psd_adjustment::Carried,
     profile: &Arc<IccProfile>,
 ) -> Option<String> {
@@ -304,7 +305,7 @@ pub(crate) fn adjustment_refusal(
 /// line here: the walk words an omitted record, and a carried adjustment the
 /// float rules refuse (`psd_import::report`).
 pub(crate) fn float_report_lines(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     profile: &Arc<IccProfile>,
     canvas: (u32, u32),
@@ -672,12 +673,7 @@ pub(crate) fn open32(
 /// (`GroupRecords::omitted`), and a carried adjustment's float form is not
 /// refused ([`adjustment_refusal`]). The open's emit and its Background mark
 /// ask this one question.
-fn builds(
-    psd: &psd::Psd,
-    records: &GroupRecords<'_>,
-    index: usize,
-    profile: &Arc<IccProfile>,
-) -> bool {
+fn builds(psd: &Psd, records: &GroupRecords<'_>, index: usize, profile: &Arc<IccProfile>) -> bool {
     !records.omitted(index)
         && records.carried(index).is_none_or(|carried| {
             psd.layers()

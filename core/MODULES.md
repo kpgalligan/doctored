@@ -95,6 +95,7 @@ Detail belongs in the source file's own header comment.
 - `tiff_layers_write.rs` — layered-TIFF writer: `write_with` plans every offset, the caller appends info and strip; `write` 8/16 bits, `write_spots` + spot samples.
 - `tiff_layers_order.rs` — the ONE byte-order walk of a tag-37724 block: a little-endian TIFF's big-endian form for the reader (RGB 8/16/32; CMYK, gray, Lab 8/16), and the 32-bit seam.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD folder metadata framing, raster storage and decode envelope, the ONE `lspf` codec, ordinary masks.
+- `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
 - `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin); markers. `psd_adjustment.rs` / `psd_descriptor.rs` are the ONE adjustment-record and descriptor codecs.
 - `psd_adjustment_extra.rs` — `psd_adjustment`'s private half for Brightness/Contrast (`brit` with its `CgEd`) and Selective Color (`selc`), both directions.
 - `psd_adjustment_cmyk.rs` — `psd_adjustment`'s private half for a CMYK file's `levl`, `curv` and `phfl` bodies, both directions.

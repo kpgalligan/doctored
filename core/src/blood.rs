@@ -2543,6 +2543,9 @@ exports! {
     fn comp_framed = drb_comp_framed(val len: usize, out out: usize);
     fn comp_frame = drb_comp_frame(slice data: u8, edit out: u8);
 
+    // `blood/psd_layer_records.blood`. A context takes lists (`psd_layer_records::Psd`).
+    fn psd_layer_records = drb_psd_layer_records(slice bytes: u8, val context: u64, val refusal: u64);
+
     // `blood/psd_path_records.blood`.
     fn path_records_decode = drb_path_records_decode(
         slice bytes: u8, slice canvas: u32, edit anchors: AnchorRecord,
@@ -3120,6 +3123,11 @@ pub mod probe_files;
 #[doc(hidden)]
 #[path = "blood_probe_records.rs"]
 pub mod probe_records;
+
+/// A PSD's layers and groups, for their test.
+#[doc(hidden)]
+#[path = "blood_probe_psd.rs"]
+pub mod probe_psd;
 
 /// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
 #[doc(hidden)]

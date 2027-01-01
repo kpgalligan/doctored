@@ -1,0 +1,591 @@
+// A PSD's layers and groups out of its layer records: what Doctored used of the `psd` crate 0.3.5
+// (https://github.com/chinedufn/psd), ported from it, its quirks kept. `core/src/psd_layer_records.rs` has what is read, what is
+// not, and the types.
+//
+// The crate is under the MIT License or the Apache License 2.0, at choice. This port is under the first:
+//
+// Copyright (c) 2018 Chinedu Francis Nwafili
+//
+// Permission is hereby granted, free of charge, to any
+// person obtaining a copy of this software and associated
+// documentation files (the "Software"), to deal in the
+// Software without restriction, including without
+// limitation the rights to use, copy, modify, merge,
+// publish, distribute, sublicense, and/or sell copies of
+// the Software, and to permit persons to whom the Software
+// is furnished to do so, subject to the following
+// conditions:
+//
+// The above copyright notice and this permission notice
+// shall be included in all copies or substantial portions
+// of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+// ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+// TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+// PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+// SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+// CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+// OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+// IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+// DEALINGS IN THE SOFTWARE.
+namespace doctored.psd_layer_records
+
+/// The length of the entire file header section
+const FILE_HEADER_SECTION_LEN: u64 = 26
+
+const EXPECTED_PSD_SIGNATURE: [u8; 4] = b"8BPS"
+
+/// The possible additional layer block signatures
+const SIGNATURE_EIGHT_BIM: [u8; 4] = b"8BIM"
+const SIGNATURE_EIGHT_B64: [u8; 4] = b"8B64"
+
+/// Key of `Unicode layer name (Photoshop 5.0)`, "luni"
+const KEY_UNICODE_LAYER_NAME: [u8; 4] = b"luni"
+/// Key of `Section divider setting (Photoshop 6.0)`, "lsct"
+const KEY_SECTION_DIVIDER_SETTING: [u8; 4] = b"lsct"
+
+/// The blend mode keys, each at its mode's number (`psd::map_psd_blend` lists them).
+const BLEND_KEYS: [[u8; 4]; 28] = [
+    b"pass", b"norm", b"diss", b"dark", b"mul ", b"idiv", b"lbrn",
+    b"dkCl", b"lite", b"scrn", b"div ", b"lddg", b"lgCl", b"over",
+    b"sLit", b"hLit", b"vLit", b"lLit", b"pLit", b"hMix", b"diff",
+    b"smud", b"fsub", b"fdiv", b"hue ", b"sat ", b"colr", b"lum ",
+]
+
+/// The refusal wherever the crate panicked, which its caller caught.
+fn malformed() -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "PSD layer parser refused malformed or unsupported data" }
+}
+
+/// The refusal wherever the crate answered an error of its header's, and of a layer's.
+fn header_error(what: str) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "PSD layer parser refused this file: Failed to parse PSD header: '$what'." }
+}
+
+fn layer_error(what: str) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "PSD layer parser refused this file: Failed to parse PSD layer: '$what'." }
+}
+
+// ------------------------------------------------------------- the cursor --
+
+/// Advances `at` by `count` bytes, which `bytes` must hold, and answers where they start. `at` may have been set past the end,
+/// by less than 2^33: a position in memory and a u32.
+fn read(bytes: [u8], mut at: u64, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = at
+    if start > bytes.len() || count > bytes.len() - start { fail malformed() }
+    at = start + count
+    start
+}
+
+fn read_u8(bytes: [u8], mut at: u64) -> u8 fails { doctored.refusal.Refused } { bytes[read(bytes, mut at, 1)?] }
+
+fn read_u16(bytes: [u8], mut at: u64) -> u16 fails { doctored.refusal.Refused } {
+    let start = read(bytes, mut at, 2)?
+    doctored.tiff_directory.u16_of(true, bytes[start..start + 2])
+}
+
+fn read_u32(bytes: [u8], mut at: u64) -> u32 fails { doctored.refusal.Refused } {
+    let start = read(bytes, mut at, 4)?
+    doctored.tiff_directory.u32_of(true, bytes[start..start + 4])
+}
+
+/// Peek at the next four bytes
+fn peek_4(bytes: [u8], at: u64) -> [u8; 4] fails { doctored.refusal.Refused } {
+    let ahead = at
+    let start = read(bytes, mut ahead, 4)?
+    [bytes[start], bytes[start + 1], bytes[start + 2], bytes[start + 3]]
+}
+
+fn read_4(bytes: [u8], mut at: u64) -> [u8; 4] fails { doctored.refusal.Refused } {
+    let four = peek_4(bytes, at)?
+    at += 4
+    four
+}
+
+/// Reads 'Unicode string'
+///
+/// Unicode string is
+/// A 4-byte length field, representing the number of UTF-16 code units in the string (not bytes).
+/// The string of Unicode values, two bytes per character and a two byte null for the end of the string.
+///
+/// The crate unwraps its text, so a surrogate without its other half is malformed; and it reads a u32 of bytes, twice the
+/// length wrapped, whose units are then too few for a length of 2^31 or more. The text goes to `out` as UTF-8.
+fn read_unicode_string(bytes: [u8], mut at: u64, mut out: Vec<u8>) fails { doctored.refusal.Refused } {
+    let length = read_u32(bytes, mut at)?.to_u64()
+    if length >= 0x8000_0000 { fail malformed() }
+    let start = read(bytes, mut at, 2 * length)?
+    let end = start + 2 * length
+    let i = start
+    while i < end {
+        let unit = doctored.tiff_directory.u16_of(true, bytes[i..i + 2]).to_u32()
+        i += 2
+        if unit < 0xD800 || unit > 0xDFFF {
+            push_scalar(mut out, unit)
+            continue
+        }
+        if unit > 0xDBFF || i == end { fail malformed() }
+        let low = doctored.tiff_directory.u16_of(true, bytes[i..i + 2]).to_u32()
+        if low < 0xDC00 || low > 0xDFFF { fail malformed() }
+        i += 2
+        push_scalar(mut out, 0x1_0000 + ((unit - 0xD800) << 10) + (low - 0xDC00))
+    }
+}
+
+/// The scalar `c` as UTF-8.
+fn push_scalar(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+        return
+    }
+    if c < 0x800 {
+        out.push((0xC0 | (c >> 6)).to_u8())
+    } else {
+        if c < 0x1_0000 {
+            out.push((0xE0 | (c >> 12)).to_u8())
+        } else {
+            out.push((0xF0 | (c >> 18)).to_u8())
+            out.push((0x80 | ((c >> 12) & 0x3F)).to_u8())
+        }
+        out.push((0x80 | ((c >> 6) & 0x3F)).to_u8())
+    }
+    out.push((0x80 | (c & 0x3F)).to_u8())
+}
+
+// --------------------------------------------------- the sections, the header --
+
+/// The layer and mask section, its length marker in front: its start and its end. The color mode data and the image
+/// resources before it are passed over.
+fn layer_and_mask(bytes: [u8]) -> [u64; 2] fails { doctored.refusal.Refused } {
+    // File header section must be 26 bytes long.
+    if bytes.len() < FILE_HEADER_SECTION_LEN {
+        let length = bytes.len()
+        fail header_error("A file section header is comprised of 26 bytes, you provided $length bytes.")
+    }
+    // First four bytes must be '8BPS'
+    if !doctored.tiff_layers.same(bytes[0..4], EXPECTED_PSD_SIGNATURE) {
+        fail header_error(
+            "The first four bytes (indices 0-3) of a PSD must always equal [56, 66, 80, 83],\n         which in string form is '8BPS'.",
+        )
+    }
+    let at = FILE_HEADER_SECTION_LEN
+    let _ = read_major_section_start_end(bytes, mut at)?
+    let _ = read_major_section_start_end(bytes, mut at)?
+    read_major_section_start_end(bytes, mut at)?
+}
+
+/// Get the start and end indices of a major section
+fn read_major_section_start_end(bytes: [u8], mut at: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let start = at
+    let data_len = read_u32(bytes, mut at)?
+    let _ = read(bytes, mut at, data_len.to_u64())?
+    [start, at]
+}
+
+/// The file's depth and color mode, each as its own number. `bytes` has the whole header, and its signature is seen.
+fn file_header(bytes: [u8]) -> [u8; 2] fails { doctored.refusal.Refused } {
+    // The 2 bytes after the signature represent the version
+    if bytes[4] != 0 || bytes[5] != 1 {
+        fail header_error("Bytes 5 and 6 (indices 4-5) must always be [0, 1], Representing a PSD version of 1.")
+    }
+
+    // The next 6 bytes are reserved and should always be 0
+    for i in 6..12 {
+        if bytes[i] != 0 { fail header_error("Bytes 7-12 (indices 6-11) must be zeroes") }
+    }
+
+    // The next 2 bytes represent the channel count, of which the crate keeps the second
+    let channel_count = bytes[13]
+    if channel_count < 1 || channel_count > 56 {
+        fail header_error("Invalid channel count: $channel_count. Must be 1 <= channel count <= 56")
+    }
+
+    // 4 bytes for the height
+    let height = doctored.tiff_directory.u32_of(true, bytes[14..18])
+    if height < 1 || height > 30000 { fail header_error("Invalid height: $height. Must be 1 <= height <= 30,000") }
+
+    // 4 bytes for the width
+    let width = doctored.tiff_directory.u32_of(true, bytes[18..22])
+    if width < 1 || width > 30000 { fail header_error("Invalid width: $width. Must be 1 <= width <= 30,000") }
+
+    // 2 bytes for depth, and 2 for color mode: the second of each
+    let depth = bytes[23]
+    if !(depth is 1 | 8 | 16 | 32) { fail header_error("Depth $depth is invalid. Must be 1, 8, 16 or 32") }
+    let color_mode = bytes[25]
+    if color_mode > 9 || color_mode is 5 | 6 {
+        fail header_error("Invalid color mode $color_mode. Must be 0, 1, 2, 3, 4, 7, 8 or 9")
+    }
+    [depth, color_mode]
+}
+
+// ------------------------------------------------------------- the records --
+
+/// Group divider types: what a record's `lsct` says it is.
+@derive(Copy)
+enum GroupDivider {
+    Other
+    OpenFolder
+    CloseFolder
+    BoundingSection
+}
+
+fn GroupDivider.match_divider(divider: u32) -> Option<GroupDivider> {
+    match divider {
+        0 => .Some(.Other),
+        1 => .Some(.OpenFolder),
+        2 => .Some(.CloseFolder),
+        3 => .Some(.BoundingSection),
+        _ => .None,
+    }
+}
+
+/// The name of what is around every group, first of the names: a bounding divider without a folder closes it.
+const ROOT: [u8; 4] = b"root"
+
+/// Where a name is among the names, which are held once, in the records' order, until the host has them.
+@derive(Copy)
+struct Name {
+    start: u64
+    end: u64
+}
+
+/// A layer record
+struct LayerRecord {
+    name: Name
+    /// Each channel's length without its two bytes of compression, wrapped where the file says less than two: no file is that
+    /// long, so such a channel is malformed once its data is read.
+    channel_data_lengths: Vec<u32>
+    /// The rows of the record's rectangle, as the crate counts them: wrapped, and negative for a rectangle upside down.
+    height: i32
+    visible: bool
+    opacity: u8
+    clipping_base: bool
+    blend_mode: u32
+    divider_type: Option<GroupDivider>
+}
+
+/// One raster record, what `PsdLayer` keeps of it. `parent` is its group's id, 0 for none.
+@derive(Copy)
+struct Layer {
+    name: Name
+    visible: bool
+    opacity: u8
+    clipping_mask: bool
+    blend_mode: u32
+    parent: u32
+}
+
+/// One group. Its layers are those at `start..end` of the list, what its own groups hold among them.
+@derive(Copy)
+struct Group {
+    name: Name
+    id: u32
+    parent: u32
+    start: u64
+    end: u64
+}
+
+struct Layers {
+    names: Vec<u8>
+    layers: Vec<Layer>
+    /// In the order they close.
+    groups: Vec<Group>
+}
+
+/// Frame represents a group stack frame
+@derive(Copy)
+struct Frame {
+    start_idx: u64
+    name: Name
+    group_id: u32
+    parent_group_id: u32
+}
+
+/// The layers and groups of `section`, the layer and mask section with its length marker, from the top of the stack down.
+fn layer_section(section: [u8]) -> Layers fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    // The section's own length, which is the slice's: only an empty one is told by it.
+    if read_u32(section, mut at)? == 0 { return Layers { names: [], layers: [], groups: [] } }
+
+    // Read the next four bytes to get the length of the layer info section.
+    let _ = read_u32(section, mut at)?
+
+    // Layer count. If it is a negative number, its absolute value is the number of layers and
+    // the first alpha channel contains the transparency data for the merged result.
+    let count = read_u16(section, mut at)?
+    let layer_count = if count > 0x8000 { 0xFFFF - count + 1 } else { count }
+
+    // A name's UTF-8 is at most half as long again as its UTF-16, and no byte is two names' unless a block's length says less
+    // than its name's.
+    let names: Vec<u8> = Vec.with_capacity(ROOT.len() + section.len() + section.len() / 2)
+    names.push_bytes(ROOT)
+    let records = read_layer_records(section, mut at, layer_count, mut names)?
+    decode_layers(records, move names)?
+}
+
+fn read_layer_records(section: [u8], mut at: u64, layer_count: u16, mut names: Vec<u8>) -> Vec<LayerRecord>
+    fails { doctored.refusal.Refused }
+{
+    let layer_records: Vec<LayerRecord> = []
+    // Read each layer record
+    for _ in 0..layer_count { layer_records.push(read_layer_record(section, mut at, mut names)?) }
+    for record in layer_records { read_layer_channels(section, mut at, record.channel_data_lengths, record.height)? }
+    layer_records
+}
+
+/// Goes through the records backwards: Photoshop stores layers in reverse order.
+fn decode_layers(records: Vec<LayerRecord>, move names: Vec<u8>) -> Layers fails { doctored.refusal.Refused } {
+    let layers: Vec<Layer> = []
+    let groups: Vec<Group> = []
+
+    // Create stack with root-level
+    let stack: Vec<Frame> = [Frame { start_idx: 0, name: Name { start: 0, end: ROOT.len() }, group_id: 0, parent_group_id: 0 }]
+
+    // Viewed group counter
+    let already_viewed: u32 = 0
+
+    for i in 0..records.len() {
+        let record = records[records.len() - 1 - i]
+        // get current group from stack: a divider may have closed the root, and then only the file's last record may
+        if stack.is_empty() { fail malformed() }
+        let current_group_id = stack[stack.len() - 1].group_id
+
+        match record.divider_type {
+            // open the folder
+            .Some(.CloseFolder) | .Some(.OpenFolder) => {
+                already_viewed += 1
+                stack.push(Frame {
+                    start_idx: layers.len(),
+                    name: record.name,
+                    group_id: already_viewed,
+                    parent_group_id: current_group_id,
+                })
+            },
+
+            // close the folder
+            .Some(.BoundingSection) => {
+                let .Some(frame) = (try stack.pop()).ok() else { fail malformed() }
+                groups.push(Group {
+                    name: frame.name,
+                    id: frame.group_id,
+                    parent: frame.parent_group_id,
+                    start: frame.start_idx,
+                    end: layers.len(),
+                })
+            },
+
+            _ => layers.push(Layer {
+                name: record.name,
+                visible: record.visible,
+                opacity: record.opacity,
+                clipping_mask: record.clipping_base,
+                blend_mode: record.blend_mode,
+                parent: current_group_id,
+            }),
+        }
+    }
+    Layers { names, layers, groups }
+}
+
+/// Passes over a layer's channels, refusing what the crate refused in them.
+fn read_layer_channels(section: [u8], mut at: u64, channel_data_lengths: [u32], scanlines: i32)
+    fails { doctored.refusal.Refused }
+{
+    for channel_length in channel_data_lengths {
+        let compression = read_u16(section, mut at)?
+        if compression > 3 {
+            fail layer_error("$compression is an invalid layer channel compression. Must be 0, 1, 2 or 3")
+        }
+        let _ = read(section, mut at, channel_length.to_u64())?
+        if channel_length == 0 || compression == 0 { continue }
+        // Zip compression currently unsupported
+        if compression != 1 { fail malformed() }
+        // Compressed bytes per scanline are encoded at the beginning as 2 bytes
+        // per scanline
+        if scanlines < 0 || 2 * scanlines.to_u64() > channel_length.to_u64() { fail malformed() }
+    }
+}
+
+/// `value - 1` wrapped, but 0 for 0: a rectangle's last row or column.
+///
+/// Subtract one in order to zero index. If a layer is fully transparent it's bottom will
+/// already be 0 so we don't subtract
+@overflow(wrap)
+fn last(value: i32) -> i32 { if value == 0 { 0 } else { value - 1 } }
+
+@overflow(wrap)
+fn rows(top: i32, bottom: i32) -> i32 { (bottom - top) + 1 }
+
+/// Whether another additional layer information block starts at `at`.
+fn block_follows(section: [u8], at: u64) -> bool fails { doctored.refusal.Refused } {
+    let signature = peek_4(section, at)?
+    signature == SIGNATURE_EIGHT_BIM || signature == SIGNATURE_EIGHT_B64
+}
+
+/// Read bytes, starting from the cursor, until we've processed all of the data for a layer in
+/// the layer records section.
+///
+/// At the moment we skip over some of the data.
+fn read_layer_record(section: [u8], mut at: u64, mut names: Vec<u8>) -> LayerRecord
+    fails { doctored.refusal.Refused }
+{
+    // Read the rectangle that encloses the layer mask: top, left, bottom, right.
+    let top = read_u32(section, mut at)?.to_i32()
+    let _ = read_u32(section, mut at)?
+    let bottom = last(read_u32(section, mut at)?.to_i32())
+    let _ = read_u32(section, mut at)?
+
+    // Get the number of channels in the layer
+    let channel_count = read_u16(section, mut at)?
+
+    // Read the channel information
+    let channel_data_lengths: Vec<u32> = []
+    for _ in 0..channel_count {
+        // 0 is red, 1 green and 2 blue; -1 the transparency mask, -2 the user's and -3 the real user's.
+        let channel_id = read_u16(section, mut at)?.to_i16()
+        if channel_id < -3 || channel_id > 2 {
+            fail layer_error("$channel_id is an invalid channel id, must be 0, 1, 2, -1, -2, or -3.")
+        }
+
+        let channel_length = read_u32(section, mut at)?
+        // The first two bytes encode the compression, the rest of the bytes
+        // are the channel data.
+        channel_data_lengths.push(channel_length.wrapping_sub(2))
+    }
+
+    // We do not currently parse the blend mode signature, skip it
+    let _ = read_4(section, mut at)?
+
+    let key = read_4(section, mut at)?
+    let blend_mode: u32 = 0
+    for mode in BLEND_KEYS {
+        if mode == key { break }
+        blend_mode += 1
+    } else {
+        // The crate's message has the key as Rust's `{:#?}` lays out an array.
+        fail layer_error("Unknown blending mode: [\n    ${key[0]},\n    ${key[1]},\n    ${key[2]},\n    ${key[3]},\n]")
+    }
+
+    let opacity = read_u8(section, mut at)?
+
+    let clipping_base = read_u8(section, mut at)? == 0
+
+    // We do not currently parse all flags, only visible
+    // Flags:
+    //  - bit 0 = transparency protected;
+    //  - bit 1 = visible;
+    //  - bit 2 = obsolete;
+    //  - bit 3 = 1 for Photoshop 5.0 and later, tells if bit 4 has useful information;
+    //  - bit 4 = pixel data irrelevant to appearance of document
+    let visible = read_u8(section, mut at)? & 2 != 0 // here we get second bit - visible
+
+    // We do not currently parse the filler, skip it
+    let _ = read_u8(section, mut at)?
+
+    // We do not currently use the length of the extra data field, skip it
+    let _ = read_4(section, mut at)?
+
+    // We do not currently use the layer mask data, skip it
+    let layer_mask_data_len = read_u32(section, mut at)?
+    let _ = read(section, mut at, layer_mask_data_len.to_u64())?
+
+    // We do not currently use the layer blending range, skip it
+    let layer_blending_range_data_len = read_u32(section, mut at)?
+    let _ = read(section, mut at, layer_blending_range_data_len.to_u64())?
+
+    // Read the layer name
+    let name_len = read_u8(section, mut at)?.to_u64()
+    let named = read(section, mut at, name_len)?
+    let start = names.len()
+    names.push_bytes(std.bytes.of_str(std.text.from_utf8_lossy(section[named..named + name_len])))
+
+    // Layer name is padded to the next multiple of 4 bytes.
+    // So if the name length is 9, there will be three throwaway bytes
+    // after it. Here we skip over those throwaday bytes.
+    //
+    // The 1 is the 1 byte that we read for the name length
+    let bytes_mod_4 = (name_len + 1) % 4
+    let padding = (4 - bytes_mod_4) % 4
+    let _ = read(section, mut at, padding)?
+
+    let divider_type: Option<GroupDivider> = .None
+    // There can be multiple additional layer information sections so we'll loop
+    // until we stop seeing them.
+    while block_follows(section, at)? {
+        let _ = read_4(section, mut at)?
+        let key = read_4(section, mut at)?
+        let additional_layer_info_len = read_u32(section, mut at)?
+
+        if key == KEY_UNICODE_LAYER_NAME {
+            let pos = at
+            names.truncate(start)
+            read_unicode_string(section, mut at, mut names)?
+            // Back, or past the section's end, where the next read is refused.
+            at = pos + additional_layer_info_len.to_u64()
+        } else if key == KEY_SECTION_DIVIDER_SETTING {
+            divider_type = GroupDivider.match_divider(read_u32(section, mut at)?)
+
+            // data present only if length >= 12
+            if additional_layer_info_len >= 12 {
+                let _ = read(section, mut at, 8)?
+            }
+
+            // data present only if length >= 16
+            if additional_layer_info_len >= 16 {
+                let _ = read_4(section, mut at)?
+            }
+        } else {
+            let _ = read(section, mut at, additional_layer_info_len.to_u64())?
+        }
+    }
+
+    LayerRecord {
+        name: Name { start, end: names.len() },
+        channel_data_lengths,
+        height: rows(top, bottom),
+        visible,
+        opacity,
+        clipping_base,
+        blend_mode,
+        divider_type,
+    }
+}
+
+// -------------------------------------------------------------- the export --
+
+/// Hands the host the names as bytes, and as counts the header's depth and color mode, how many layers there are, `LAYER` of
+/// each and `GROUP` of each group.
+fn told(context: u64, header: [u8; 2], read: Layers) -> i32 needs { doctored.source.Source } {
+    let counts: Vec<u64> = [header[0].to_u64(), header[1].to_u64(), read.layers.len()]
+    for layer in read.layers {
+        counts.push(layer.name.start)
+        counts.push(layer.name.end)
+        counts.push(layer.opacity.to_u64())
+        counts.push(if layer.visible { 1 } else { 0 })
+        counts.push(if layer.clipping_mask { 1 } else { 0 })
+        counts.push(layer.blend_mode.to_u64())
+        counts.push(layer.parent.to_u64())
+    }
+    for group in read.groups {
+        counts.push(group.name.start)
+        counts.push(group.name.end)
+        counts.push(group.id.to_u64())
+        counts.push(group.parent.to_u64())
+        counts.push(group.start)
+        counts.push(group.end)
+    }
+    doctored.refusal.pieces_handed(context, read.names, counts)
+}
+
+/// For `core/src/psd_layer_records.rs`, whose `LAYER` and `GROUP` name the counts. 3 is a refusal; a trap answers 0.
+@export("drb_psd_layer_records")
+pub fn export_from_bytes(bytes: [u8], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let section = layer_and_mask(bytes)?
+        let header = file_header(bytes)?
+        let layers = layer_section(bytes[section[0]..section[1]])?
+        told(context, header, layers)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

@@ -220,5 +220,13 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Still Rust: the walk of a document, what decides a word with no table (it reads a `LayerStyle` or `serde_json`'s tree), the JSON, planes
     and sinks. For 4.8: the readers of the last four, and `drdc.WORDS` for the chain of words. Five sentences of a count past 32 bits are gone.
   - Tested: `core/tests/blood_drdc_{tables,layout}.rs` (400,000 tables read, 300,000 plans, every pair of words). All that nine suites write
-    and read (4,037 writes, 454,000 stopped ones) is the same as the commit before's; so is a 45-megapixel save's memory. 57 drives of the
-    Release app, but at the checks the all-Rust app fails: 11F (F36, F46), Duotone (the Bitmap sentence), 12F-1b (e3, e7), Stroke (rgb8 S1).
+    and read (4,037 writes, 454,000 stopped ones) is the same as the commit before's; so is a 45-megapixel save's memory. 63 drives of the
+    Release app pass, but for checks the all-Rust app fails: 11F (F36, F46), Duotone (the Bitmap sentence), 12F-1b (e3, e7), Stroke (rgb8 S1).
+
+- 4.9, the `psd` crate: `psd_layer_records` replaces it, and it is a dev-dependency now, the oracle. Of its 4,000 lines the core used one
+  call, over `GroupRecords::metadata_psd`'s view: the header's depth and mode, and the layers' and groups' names, flags, blends and nesting.
+  Its composite, pixels, flattening and image resources were never asked for, so they are not ported.
+  - Every panic of the crate was caught as one sentence; the port refuses with it, in the same order among the crate's own errors.
+  - Tested: `core/tests/blood_psd_layers.rs` in `suite_blood_4`: every PSD, PSB and layered TIFF fixture, files of every mode, channel id,
+    compression, divider order and UTF-16 unit, cut at every length, each length and count at its edges, and about 450,000 spoilt. The
+    reports and opens of 246 fixtures and 72,000 spoilings of them are the same as the commit before. No difference is excused.

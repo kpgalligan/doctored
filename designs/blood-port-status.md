@@ -83,7 +83,7 @@ what goes on around a third-party call.
 ## Phase 4
 
 The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.7 have shipped.
+files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.7 and 4.9 have shipped.
 
 ## What Phases 4 to 7 inherit
 

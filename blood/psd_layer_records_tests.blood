@@ -1,0 +1,32 @@
+namespace doctored.psd_layer_records
+
+test "a name's scalars are UTF-8 of every length, and half a surrogate pair is none" {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    read_unicode_string(b"\0\0\0\x05\0A\0\xE9\x6F\x22\xD8\x3C\xDF\xA8", mut at, mut out)?
+    assert at == 14
+    assert std.text.from_utf8_lossy(out) == "Aé漢🎨"
+    at = 0
+    assert (try read_unicode_string(b"\0\0\0\x02\xD8\x3C\0A", mut at, mut out)).is_err()
+    at = 0
+    assert (try read_unicode_string(b"\0\0\0\x01\xD8\x3C", mut at, mut out)).is_err()
+    at = 0
+    assert (try read_unicode_string(b"\0\0\0\x01\xDF\xA8", mut at, mut out)).is_err()
+}
+
+test "a read past the end is refused, and so is one from past it" {
+    let bytes: [u8; 4] = b"\0\0\0\x07"
+    let at: u64 = 0
+    assert read_u32(bytes, mut at)? == 7
+    assert read(bytes, mut at, 0)? == 4
+    assert (try read(bytes, mut at, 1)).is_err()
+    at = 9
+    assert (try read(bytes, mut at, 0)).is_err()
+}
+
+test "a rectangle's rows wrap as the crate's did" {
+    assert rows(0, last(0)) == 1
+    assert rows(-2, last(3)) == 5
+    assert rows(3, last(1)) == -2
+    assert rows(0, last(std.i32.MIN)) == std.i32.MIN
+}

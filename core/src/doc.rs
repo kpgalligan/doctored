@@ -2450,9 +2450,8 @@ impl DrDocument {
     /// chunks and inflates PNG `iCCP` for every format it reads), its EXIF,
     /// XMP and IPTC packets and its print resolution (from `metadata`'s
     /// JPEG/PNG container walk). A `.rz` carries all of that itself; a PSD
-    /// captures none of it — `psd` 0.3.5 exposes only the Slices image
-    /// resource, so the resolution (id 1005) and the ICC profile (id 1039)
-    /// are unreachable.
+    /// captures none of it here: its own import reads the resolution (image
+    /// resource 1005) and the ICC profile (1039), `Container::tag`.
     ///
     /// This REPORTS what the file said and adopts no working space: an
     /// embedded profile that differs from the host's preference is converted

@@ -153,6 +153,7 @@ KERNEL_MODULES: tuple[str, ...] = (
     "poisson.rs",
     "psd_comp_records.rs",
     "psd_framing.rs",
+    "psd_layer_records.rs",
     "psd_path_records.rs",
     "psd_spot_records.rs",
     "puppet_arap.rs",

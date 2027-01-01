@@ -51,7 +51,6 @@ zune-jpeg = "0.5"
 # The lossless JPEG XL export encoder (`jxl_encode`). Pure Rust; its only
 # dependency, `zune-core`, is already in the lock file through `zune-jpeg`.
 zune-jpegxl = "0.5.2"
-psd = "0.3"
 serde = { version = "1", features = ["derive"] }
 # Opaque RAW recipes retain host-authored IEEE-754 values exactly. The default
 # approximate decimal reader can move an f32-promoted Double by one f64 ULP.
@@ -62,6 +61,9 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
+# What `psd_layer_records` was ported from: the oracle of its parity tests, and
+# a second reader of the PSDs the exports write. Nothing the app links.
+psd = "0.3.5"
 
 [profile.release]
 # This one profile builds `make test`, `make t`, the gate's build and tests,
@@ -87,6 +89,8 @@ name = "suite_blood"
 name = "suite_blood_2"
 [[test]]
 name = "suite_blood_3"
+[[test]]
+name = "suite_blood_4"
 [[test]]
 name = "suite_color_formats"
 [[test]]
