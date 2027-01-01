@@ -32,6 +32,7 @@ use std::io::Write;
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
+use crate::codecs;
 use crate::dr_image::Format;
 use crate::indexed_palette::Rgb;
 use crate::job_control::JobContext;
@@ -130,19 +131,10 @@ fn gif_polled(
     let (w, h) = (dims.0 as u16, dims.1 as u16);
     let mut table = palette.concat();
     table.resize(entries * 3, 0);
-    let fail = |e: gif::EncodingError| format!("encoding failed: {e}");
-    let mut encoder =
-        gif::Encoder::new(Polled::new(Vec::new(), job), w, h, &table).map_err(fail)?;
-    let frame = gif::Frame {
-        width: w,
-        height: h,
-        transparent,
-        buffer: Cow::Borrowed(indices),
-        ..Default::default()
-    };
-    encoder.write_frame(&frame).map_err(fail)?;
-    let mut out = encoder.into_inner().map_err(fail)?;
-    out.flush().map_err(|e| format!("encoding failed: {e}"))?;
+    let fail = |e: String| format!("encoding failed: {e}");
+    let mut out = Polled::new(Vec::new(), job);
+    codecs::gif_encode((w, h), &table, transparent, indices, &mut out).map_err(fail)?;
+    out.flush().map_err(|e| fail(e.to_string()))?;
     Ok(out.into_inner())
 }
 

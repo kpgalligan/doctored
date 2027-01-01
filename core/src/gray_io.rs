@@ -190,12 +190,9 @@ fn png_source(head: &[u8]) -> bool {
 
 /// An `iCCP` chunk's profile: a 1–79 byte name, NUL, method 0, then zlib.
 pub(crate) fn iccp_profile(data: &[u8]) -> Option<Vec<u8>> {
-    let (mut at, mut found) = (0, false);
-    blood::iccp_stream(data, &mut at, &mut found);
-    if !found {
-        return None;
-    }
-    crate::psd_zip::inflate_zlib_bounded(&data[at..], crate::drdc::MAX_DRDC_BLOB_LEN as usize).ok()
+    let (mut profile, mut found) = (Default::default(), false);
+    blood::iccp_profile(data, &mut profile, &mut found);
+    found.then(|| crate::codecs::taken(profile))
 }
 
 /// A JPEG header's frame: one component at 8-bit precision, and its APP2 ICC

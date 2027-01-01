@@ -45,14 +45,12 @@
 //! (`cancel_io::POLL_BYTES`) and once per 64 KiB of rows the stored pass
 //! feeds, so a plane's compute is never one unpolled stretch.
 //!
-//! The filters and IHDR are Blood's (`blood/png_rows8.blood`), a row a call; the compressors, the CRC and the sink are
-//! driven here.
-
-use std::cell::RefCell;
-use std::io::Write;
+//! The filters and IHDR are Blood's (`blood/png_rows8.blood`), a row a call; the compressors, the CRC (`codecs`) and the
+//! sink are driven here.
 
 use crate::blood;
 use crate::cancel_io::POLL_BYTES;
+use crate::codecs::{self, Fast, Lent, NoStream, Stored};
 use crate::job_control::JobContext;
 use crate::native_stream::NativeSink;
 use crate::precision_png::IdatWindow;
@@ -104,9 +102,7 @@ impl Png8<'_> {
 
     /// The stored-only stream's exact length (fdeflate's own formula).
     fn stored_len(&self) -> u64 {
-        fdeflate::StoredOnlyCompressor::<()>::compressed_size(
-            (self.row_bytes() + 1) * self.height as usize,
-        ) as u64
+        codecs::stored_size((self.row_bytes() + 1) * self.height as usize) as u64
     }
 
     /// The PNG's length around a `zlib`-byte stream.
@@ -263,10 +259,7 @@ fn idat_length(len: u64) -> Result<u32, String> {
 fn put_head(out: &mut dyn NativeSink, png: &Png8<'_>, idat_len: u32) -> Result<u64, String> {
     // The signature, then IHDR: its length, its type, 13 bytes and its CRC over those last two.
     let mut head = [0_u8; HEAD_BYTES as usize];
-    let crc_at = head.len() - 4;
-    blood::png_head(png.width, png.height, png.channels, &mut head[..crc_at]);
-    let crc = crc32fast::hash(&head[12..crc_at]);
-    head[crc_at..].copy_from_slice(&crc.to_be_bytes());
+    blood::png_head(png.width, png.height, png.channels, &mut head);
     out.put(&head[..8])?;
     out.put(&head[8..])?;
     out.put(png.after_ihdr)?;
@@ -292,23 +285,10 @@ fn zeroed(len: usize) -> Result<Vec<u8>, String> {
     Ok(buffer)
 }
 
-/// The compressor's output, shared with the row loop, which drains it.
-struct Pending<'a>(&'a RefCell<Vec<u8>>);
-
-impl Write for Pending<'_> {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.0.borrow_mut().extend_from_slice(data);
-        Ok(data.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// The IDAT data on its way out: its CRC (over the chunk type first), its
 /// length, and the bytes moved since the last poll.
 struct Stream {
-    crc: crc32fast::Hasher,
+    crc: u32,
     len: u64,
     moved: usize,
 }
@@ -318,20 +298,20 @@ impl Stream {
     /// polls once per 64 KiB put.
     fn drain(
         &mut self,
-        pending: &RefCell<Vec<u8>>,
+        stream: &mut Fast,
         out: &mut dyn NativeSink,
         at_least: usize,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        let mut bytes = pending.borrow_mut();
+        let bytes = stream.pending();
         if bytes.is_empty() || bytes.len() < at_least {
             return Ok(());
         }
-        self.crc.update(&bytes);
-        out.put(&bytes)?;
+        self.crc = codecs::crc32(self.crc, bytes);
+        out.put(bytes)?;
         self.len += bytes.len() as u64;
         self.moved += bytes.len();
-        bytes.clear();
+        stream.clear();
         while self.moved >= POLL_BYTES {
             self.moved -= POLL_BYTES;
             job.check()?;
@@ -353,34 +333,30 @@ fn deflate_pass(
     let mut previous = zeroed(row)?;
     let mut current = zeroed(row)?;
     let mut filtered = zeroed(row + 1)?;
-    let mut block = Vec::new();
-    block
-        .try_reserve_exact(POLL_BYTES + 2 * (row + 1) + 64)
-        .map_err(|_| format!("{ENCODING}: could not allocate its output"))?;
-    let pending = RefCell::new(block);
-    let mut crc = crc32fast::Hasher::new();
-    crc.update(b"IDAT");
+    let mut compressor =
+        Fast::new(POLL_BYTES + 2 * (row + 1) + 64).map_err(|failure| match failure {
+            NoStream::Room => format!("{ENCODING}: could not allocate its output"),
+            NoStream::Refused(e) => format!("{ENCODING}: {e}"),
+        })?;
     let mut stream = Stream {
-        crc,
+        crc: codecs::crc32(0, b"IDAT"),
         len: 0,
         moved: 0,
     };
-    let mut compressor =
-        fdeflate::Compressor::new(Pending(&pending)).map_err(|e| format!("{ENCODING}: {e}"))?;
     for y in 0..png.height {
         rows(y, &mut current)?;
         filtered[0] = adaptive_filter(bpp, &previous, &current, &mut filtered[1..]);
         compressor
-            .write_data(&filtered)
+            .write(&filtered)
             .map_err(|e| format!("{ENCODING}: {e}"))?;
-        stream.drain(&pending, out, POLL_BYTES, job)?;
+        stream.drain(&mut compressor, out, POLL_BYTES, job)?;
         std::mem::swap(&mut previous, &mut current);
     }
     compressor
         .finish()
         .map_err(|e| format!("{ENCODING}: {e}"))?;
-    stream.drain(&pending, out, 0, job)?;
-    Ok((stream.len, stream.crc.finalize()))
+    stream.drain(&mut compressor, out, 0, job)?;
+    Ok((stream.len, stream.crc))
 }
 
 /// The stored-only stream (filter byte 0, the raw rows) into `out` through
@@ -393,14 +369,15 @@ fn stored_pass(
 ) -> Result<(u64, u32), String> {
     let row = png.row_bytes();
     let mut current = zeroed(row)?;
-    let mut compressor = fdeflate::StoredOnlyCompressor::new(IdatWindow::new(&mut *out)?)
-        .map_err(|e| format!("{ENCODING}: {e}"))?;
+    let mut window = IdatWindow::new(&mut *out)?;
+    let lent = Lent::new(&mut window);
+    let mut compressor = Stored::new(&lent).map_err(|e| format!("{ENCODING}: {e}"))?;
     let mut moved = 0;
     for y in 0..png.height {
         rows(y, &mut current)?;
         compressor
-            .write_data(&[0])
-            .and_then(|()| compressor.write_data(&current))
+            .write(&[0])
+            .and_then(|()| compressor.write(&current))
             .map_err(|e| format!("{ENCODING}: {e}"))?;
         moved += row + 1;
         while moved >= POLL_BYTES {
@@ -408,11 +385,10 @@ fn stored_pass(
             job.check()?;
         }
     }
-    let crc = compressor
+    compressor
         .finish()
-        .map_err(|e| format!("{ENCODING}: {e}"))?
-        .close()?;
-    Ok((png.stored_len(), crc))
+        .map_err(|e| format!("{ENCODING}: {e}"))?;
+    Ok((png.stored_len(), window.close()?))
 }
 
 /// A sink that only counts: the measuring pass's.

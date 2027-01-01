@@ -93,9 +93,9 @@ asks once, not twice, whether an adjustment builds, and each asking takes an id 
 `blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
 them:
 
-- **Phase 4b, codecs still called by a kernel's adapter:** OpenEXR and Radiance (`exr_float`, `radiance_hdr`), JPEG XL
-  (`jxl_encode`), the `tiff` decoder (`tiff_spot_samples`), the PNG and gray encoders, deflate (`tile_pool_codec`), and the
-  `image` crate's blur below σ 4, its opaque resize and its reduced blur (`sampling`, `Source.resize8`).
+- **Phase 4b, the codec crate:** [blood-port-codecs.md](blood-port-codecs.md) has its decisions, its batches and which files each touches.
+  Deflate, CRC-32, the PNG writers' streams, an indexed GIF, a CMYK JPEG's planes and JPEG XL are behind it. Blood calls it from `psd_zip`,
+  `metadata`, `gray_io` and `png_rows8`.
 - **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. What they need, an exclusive create
   with a mode, a positioned read, an append, the barrier flush and a rename, `std.os` has (tried with 0.0.30).
 - **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each

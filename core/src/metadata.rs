@@ -57,8 +57,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::blood;
-use crate::blood_host::{reading, Lists};
-use crate::drdc::MAX_DRDC_BLOB_LEN;
+use crate::blood_host::Lists;
 
 /// The PNG signature: the one home of the eight bytes (this module walks the
 /// PNG container); every reader and writer in the core routes through it.
@@ -273,26 +272,18 @@ pub(crate) fn scan_report(bytes: &[u8]) -> (Scan, Vec<String>) {
     (found, warnings)
 }
 
-/// The walk of a JPEG, or with `png` of a PNG, and the ExtendedXMP merge's warnings. A walk asks at most once for a
-/// deflated XMP packet, which is inflated here through `psd_zip`, the crate's one inflate seam, bounded by the blob cap.
+/// The walk of a JPEG, or with `png` of a PNG, and the ExtendedXMP merge's warnings. A walk inflates at most one
+/// deflated XMP packet, bounded by the blob cap.
 fn scan_segments(bytes: &[u8], png: bool) -> (Scan, Vec<String>) {
     let mut record = Record::default();
-    let mut inflated = Vec::new();
-    let mut inflate = |offset: u64, length: usize| {
-        let stream = bytes.get(offset as usize..)?.get(..length)?;
-        let text = crate::psd_zip::inflate_zlib_bounded(stream, MAX_DRDC_BLOB_LEN as usize);
-        inflated = text.ok()?;
-        // The walk needs to know only that there is a text.
-        Some(Vec::new())
-    };
+    let mut inflated = Default::default();
     let walked = Lists::taken_by(|[iptc, xmp, warnings]| {
         let out = std::slice::from_mut(&mut record);
-        reading(&mut inflate, |inflater| {
-            blood::metadata_scan(bytes, png, out, inflater, iptc, xmp, warnings)
-        })
+        blood::metadata_scan(bytes, png, out, &mut inflated, iptc, xmp, warnings)
     });
     // Taking a list refuses nothing.
     let (_, [iptc, xmp, warnings]) = walked.unwrap_or_default();
+    let inflated = crate::codecs::taken(inflated);
     let scan = record.scan(bytes, iptc.bytes, xmp.bytes, inflated);
     (scan, warnings.texts())
 }

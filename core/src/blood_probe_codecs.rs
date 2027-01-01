@@ -290,3 +290,76 @@ pub fn gray_row(
 pub fn profile(icc: &[u8]) -> Option<Arc<IccProfile>> {
     IccProfile::parse(icc).map(Arc::new)
 }
+
+// ---- the codec crate (`codecs`) --------------------------------------------
+
+pub use crate::codecs::{crc32, deflate, jxl_encode, stored_size};
+
+/// A GIF into a writer that may fail or panic (`codecs::Lent`).
+pub fn gif_into(
+    size: (u16, u16),
+    palette: &[u8],
+    transparent: Option<u8>,
+    indices: &[u8],
+    to: &mut impl std::io::Write,
+) -> Result<(), String> {
+    crate::codecs::gif_encode(size, palette, transparent, indices, to)
+}
+
+/// A GIF's first frame: its size and its indices.
+pub fn gif_frame(bytes: &[u8], limit: u64) -> Result<Option<(u16, u16, Vec<u8>)>, String> {
+    let gif = crate::codecs::Gif::open(bytes, limit)?;
+    Ok(gif.frame().map(|(w, h, indices)| (w, h, indices.to_vec())))
+}
+
+/// A stored-only stream of `rows` into a writer that may fail or panic.
+pub fn stored_into(
+    rows: &[&[u8]],
+    to: &mut (impl std::io::Write + std::io::Seek),
+) -> Result<(), String> {
+    let lent = crate::codecs::Lent::new(to);
+    let mut stream = crate::codecs::Stored::new(&lent)?;
+    for row in rows {
+        stream.write(row)?;
+    }
+    stream.finish()
+}
+
+/// A fast stream of `rows`, taken whenever `at_least` bytes are pending.
+pub fn fast_taken(rows: &[&[u8]], at_least: usize) -> Result<Vec<Vec<u8>>, String> {
+    let Ok(mut stream) = crate::codecs::Fast::new(64) else {
+        return Err("no stream".into());
+    };
+    let mut pieces = Vec::new();
+    for row in rows {
+        stream.write(row)?;
+        if stream.pending().len() >= at_least {
+            pieces.push(stream.pending().to_vec());
+            stream.clear();
+        }
+    }
+    stream.finish()?;
+    pieces.push(stream.pending().to_vec());
+    Ok(pieces)
+}
+
+/// A JPEG's components, its space's code, and its size and samples once decoded.
+#[derive(Debug, PartialEq)]
+pub struct JpegPlanes {
+    pub components: u32,
+    pub space: u32,
+    pub header: (usize, usize),
+    pub decoded: Result<(usize, usize, Vec<u8>), String>,
+}
+
+pub fn jpeg_planes(bytes: &[u8]) -> Result<JpegPlanes, String> {
+    let mut jpeg = crate::codecs::Jpeg::open(bytes)?;
+    let info = jpeg.info;
+    let samples = jpeg.samples();
+    Ok(JpegPlanes {
+        components: info.components,
+        space: info.space,
+        header: (info.width, info.height),
+        decoded: samples.map(|samples| (jpeg.info.width, jpeg.info.height, samples)),
+    })
+}

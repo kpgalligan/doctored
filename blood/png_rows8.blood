@@ -85,8 +85,8 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     if pa <= pb && pa <= pc { a } else if pb <= pc { b } else { c }
 }
 
-/// The signature and the IHDR chunk without its CRC: its length, its type and its 13 data bytes.
-fn head(width: u32, height: u32, channels: u8, mut out: [u8]) {
+/// The signature and the IHDR chunk: its length, its type, its 13 data bytes and its CRC over those last two.
+fn head(width: u32, height: u32, channels: u8, mut out: [u8]) needs { doctored.codecs.Codecs } {
     for i in 0..8 { out[i] = SIGNATURE[i] }
     put32(mut out, 8, 13)
     let name: [u8; 4] = b"IHDR"
@@ -98,6 +98,8 @@ fn head(width: u32, height: u32, channels: u8, mut out: [u8]) {
     let colour: u8 = if channels == 4 { 6 } else { 0 }
     let rest: [u8; 5] = [8, colour, 0, 0, 0]
     for i in 0..5 { out[24 + i] = rest[i] }
+    let crc = doctored.codecs.Codecs.crc32(0, out[12..29])
+    put32(mut out, 29, crc)
 }
 
 fn put32(mut out: [u8], at: u64, v: u32) {
@@ -122,7 +124,7 @@ pub fn export_adaptive_filter(
 
 /// `out` is 29 bytes.
 @export("drb_png_head")
-pub fn export_head(width: u32, height: u32, channels: u8, mut out: [u8]) -> i32 {
+pub fn export_head(width: u32, height: u32, channels: u8, mut out: [u8]) -> i32 needs { doctored.codecs.Codecs } {
     head(width, height, channels, mut out)
     1
 }

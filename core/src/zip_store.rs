@@ -36,8 +36,9 @@ use std::path::{Path, PathBuf};
 
 use crate::blood;
 use crate::blood_host::{reading, refusable, Lists};
+use crate::codecs::{crc32, deflate, RAW};
 use crate::native_stream::laid;
-use crate::psd_zip::{deflate_raw, inflate_raw_exact};
+use crate::psd_zip::inflate_raw_exact;
 
 /// The most entries an archive may hold — a bundle is an `action.json` and its assets.
 pub const MAX_ENTRIES: usize = 1024;
@@ -180,8 +181,8 @@ fn write_archive(files: &[(String, PathBuf)], target: &Path) -> Result<(), Strin
     let mut offset = 0u64;
     for (name, path) in files {
         let data = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-        let crc = crc32fast::hash(&data);
-        let deflated = deflate_raw(&data, 6);
+        let crc = crc32(0, &data);
+        let deflated = deflate(&data, 6, RAW);
         let (method, body) = if deflated.len() < data.len() {
             (8, deflated.as_slice())
         } else {
@@ -311,7 +312,7 @@ fn entry_data(bytes: &[u8], entry: &Entry) -> Result<Vec<u8>, String> {
     } else {
         inflate_raw_exact(body, entry.size as usize).map_err(|reason| refused(&reason))?
     };
-    if crc32fast::hash(&data) != entry.crc {
+    if crc32(0, &data) != entry.crc {
         return Err(refused("the CRC does not match its data"));
     }
     Ok(data)

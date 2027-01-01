@@ -206,11 +206,15 @@ pub fn export_png_facts(head: [u8], mut out: [u64], mut found: bool) -> i32 {
     1
 }
 
-@export("drb_iccp_stream")
-pub fn export_iccp_stream(data: [u8], mut at: u64, mut found: bool) -> i32 {
-    let made = iccp_stream(data)
+/// The profile of an `iCCP` chunk's data, inflated; none, all 0, when it is malformed or past the blob cap.
+@export("drb_iccp_profile")
+pub fn export_iccp_profile(data: [u8], mut profile: doctored.codecs.Handed, mut found: bool) -> i32
+    needs { doctored.codecs.Codecs }
+{
+    let .Some(from) = iccp_stream(data) else { return 1 }
+    let made = doctored.codecs.inflate_bounded(data[from..data.len()], doctored.metadata.MAX_BLOB)
     found = made.is_some()
-    if made is .Some(from) { at = from }
+    if made is .Some(text) { profile = text }
     1
 }
 

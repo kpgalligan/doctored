@@ -16,11 +16,11 @@
 //! decoding adds the bytes back across the whole row, wrapping, then
 //! re-interleaves the four planes into big-endian f32.
 //!
-//! This is the ONE inflate seam in the crate (`miniz_oxide`'s core
-//! `decompress`), and `undo_prediction` is the ONE place the per-row
-//! prediction is undone. Its encode twin, [`zip_predicted32`], is the one
-//! place a 32-bit plane is predicted and deflated (`miniz_oxide`'s
-//! `compress_to_vec_zlib`): the little-endian layered TIFF's channels
+//! The inflate and the deflate are the codec crate's (`../../codecs`). Blood
+//! (`blood/psd_zip.blood`) checks the header, inflates, judges the answer and
+//! undoes the per-row prediction, each in ONE place; the buffers are made
+//! here. Its encode twin, [`zip_predicted32`], is the one place a 32-bit plane
+//! is predicted and deflated: the little-endian layered TIFF's channels
 //! (`tiff_layers_order`), which Photoshop writes as word 3. Its users:
 //!
 //! - `unpack_zip32` / `unpack_zip16` / `unpack_zip8`: one layer or mask plane. The admitted
@@ -30,29 +30,19 @@
 //!   `channels * height` rows. Only the first `kept_rows` are inflated, into a
 //!   buffer of exactly that size, so a file's saved channels are never
 //!   inflated and the header's channel count sizes no allocation.
-//! - `inflate_zlib_bounded`: a compressed PNG XMP `iTXt` (`metadata::scan_png`),
-//!   bounded by the DRDC blob cap.
-//! - `inflate_zlib_exact` / `deflate_zlib`: the tile pool's payload codec
+//! - `inflate_zlib_exact`: the tile pool's payload codec
 //!   (`tile_pool`, 13C-1), through the same exact-length inflate as the planes.
-//! - `inflate_raw_exact` / `deflate_raw`: a zipped Action bundle's entries
+//! - `inflate_raw_exact`: a zipped Action bundle's entries
 //!   (`zip_store`), raw deflate without the zlib framing, through the same
 //!   exact-length inflate.
 //!
 //! Corrupt input is an error, never a panic, and each caller's limit IS the
 //! inflate limit, so a zip bomb cannot allocate past it. `LayerPixels::validate`
 //! frames the zlib header; `decode`/`decode16`/`attach`/`attach_typed` decode.
-//!
-//! The header's check and the prediction, both ways, are `blood/psd_zip.blood`'s. The crate's calls stay here with the buffers they
-//! fill and what is made of their answers.
-
-use miniz_oxide::inflate::core::inflate_flags::{
-    TINFL_FLAG_PARSE_ZLIB_HEADER, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-};
-use miniz_oxide::inflate::core::{decompress, DecompressorOxide};
-use miniz_oxide::inflate::TINFLStatus;
 
 use crate::blood;
 use crate::blood_host::refusable;
+use crate::codecs::{deflate, ZLIB};
 
 /// The two-byte zlib header the compression word is followed by: RFC 1950's
 /// deflate method (CM 8) and the check that the header word is a multiple of
@@ -61,17 +51,7 @@ pub(crate) fn validate_zip_header(bytes: &[u8]) -> Result<(), String> {
     refusable(|refusal| blood::zip_header(bytes, refusal)).map(drop)
 }
 
-/// Undo the per-row delta of compression word 3 in place: within each row of
-/// `row_bytes`, every sample after the first is its stored difference plus the
-/// previous sample, wrapping. `sample_bytes` is 1 or 2 (big-endian), or 4 for
-/// Photoshop's 32-bit byte-plane form (module doc): the delta is undone per
-/// BYTE across the whole row, then the row's four byte planes are
-/// re-interleaved into big-endian f32 samples.
-fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Result<(), String> {
-    refusable(|refusal| blood::zip_undo_prediction(out, row_bytes, sample_bytes, refusal)).map(drop)
-}
-
-/// The encode twin of [`undo_prediction`]'s 32-bit arm: rows of `width`
+/// The encode twin of word 3's 32-bit decode: rows of `width`
 /// big-endian f32 (`samples_be`, a whole number of rows) as Photoshop's
 /// byte-plane form — each row's four byte planes (every sample's first byte,
 /// then every second, third and fourth), every byte after the row's first
@@ -83,11 +63,34 @@ fn undo_prediction(out: &mut [u8], row_bytes: usize, sample_bytes: usize) -> Res
 pub(crate) fn zip_predicted32(samples_be: &[u8], width: usize) -> Vec<u8> {
     let mut predicted = vec![0; samples_be.len()];
     blood::zip_predict32(samples_be, width, &mut predicted);
-    miniz_oxide::deflate::compress_to_vec_zlib(&predicted, 6)
+    deflate(&predicted, 6, ZLIB)
 }
 
-/// One whole plane: inflate to EXACTLY `row_bytes * rows` bytes and undo the
-/// prediction when `predicted`.
+/// Bits of `blood::zip_unpack`'s `form`.
+const PREDICTED: u32 = 1;
+const FIRST: u32 = 2;
+
+/// `rows` rows out of a stream, which holds just those, or more with
+/// [`FIRST`] in `form`; the prediction is undone with [`PREDICTED`].
+fn unpack(
+    encoded: &[u8],
+    row_bytes: usize,
+    rows: usize,
+    sample_bytes: usize,
+    form: u32,
+) -> Result<Vec<u8>, String> {
+    validate_zip_header(encoded)?;
+    let expected = row_bytes
+        .checked_mul(rows)
+        .ok_or("PSD ZIP plane size overflow")?;
+    let mut out = vec![0u8; expected];
+    refusable(|refusal| {
+        blood::zip_unpack(encoded, &mut out, row_bytes, sample_bytes, form, refusal)
+    })?;
+    Ok(out)
+}
+
+/// One whole plane.
 fn unpack_plane(
     encoded: &[u8],
     row_bytes: usize,
@@ -95,100 +98,31 @@ fn unpack_plane(
     sample_bytes: usize,
     predicted: bool,
 ) -> Result<Vec<u8>, String> {
-    validate_zip_header(encoded)?;
-    let expected = row_bytes
-        .checked_mul(rows)
-        .ok_or("PSD ZIP plane size overflow")?;
-    let mut out = inflate_exact(encoded, expected).map_err(|failure| {
-        match failure {
-            Exact::Failed => "PSD ZIP channel could not be decompressed",
-            Exact::Length => "PSD ZIP channel decompressed to the wrong plane length",
-            Exact::Trailing => "PSD ZIP channel has trailing data",
-        }
-        .to_string()
-    })?;
-    if predicted {
-        undo_prediction(&mut out, row_bytes, sample_bytes)?;
-    }
-    Ok(out)
+    let form = if predicted { PREDICTED } else { 0 };
+    unpack(encoded, row_bytes, rows, sample_bytes, form)
 }
 
-/// Why [`inflate_exact`] refused.
-enum Exact {
-    Failed,
-    Length,
-    Trailing,
-}
-
-/// ONE zlib stream inflated into a buffer of exactly `expected` bytes: a
+/// ONE stream inflated into a buffer of exactly `expected` bytes: a
 /// malformed stream, any other length or bytes after the stream refuse. The
 /// output buffer is the expected size, so nothing larger is allocated.
-fn inflate_exact(encoded: &[u8], expected: usize) -> Result<Vec<u8>, Exact> {
-    inflate_exact_framed(encoded, expected, TINFL_FLAG_PARSE_ZLIB_HEADER)
-}
-
-/// [`inflate_exact`]'s body, for a zlib stream (`framing` is
-/// `TINFL_FLAG_PARSE_ZLIB_HEADER`) or a raw deflate one (`0`, a ZIP entry's).
-fn inflate_exact_framed(encoded: &[u8], expected: usize, framing: u32) -> Result<Vec<u8>, Exact> {
+fn inflate_exact(encoded: &[u8], expected: usize, entry: bool) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; expected];
-    let (status, consumed, produced) = decompress(
-        &mut DecompressorOxide::new(),
-        encoded,
-        &mut out,
-        0,
-        framing | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-    );
-    if status != TINFLStatus::Done {
-        return Err(Exact::Failed);
-    }
-    if produced != expected {
-        return Err(Exact::Length);
-    }
-    if consumed != encoded.len() {
-        return Err(Exact::Trailing);
-    }
+    refusable(|refusal| blood::zip_inflate(encoded, &mut out, entry, refusal))?;
     Ok(out)
-}
-
-/// The tile pool's payload deflate (`tile_pool`'s codec, 13C-1): one zlib
-/// stream of `bytes` at `level`, through the same `miniz_oxide` encoder
-/// [`zip_predicted32`] uses.
-pub(crate) fn deflate_zlib(bytes: &[u8], level: u8) -> Vec<u8> {
-    miniz_oxide::deflate::compress_to_vec_zlib(bytes, level)
 }
 
 /// The tile pool's payload inflate: one zlib stream to EXACTLY `expected`
 /// bytes (`unpack_plane`'s rule, without the PSD header framing). `Err` names
 /// what was wrong with the stream.
 pub(crate) fn inflate_zlib_exact(encoded: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    inflate_exact(encoded, expected).map_err(|failure| {
-        match failure {
-            Exact::Failed => "zlib stream could not be decompressed",
-            Exact::Length => "zlib stream inflated to the wrong length",
-            Exact::Trailing => "zlib stream has trailing data",
-        }
-        .to_string()
-    })
-}
-
-/// A ZIP entry's deflate (`zip_store`): one RAW deflate stream (no zlib
-/// header or checksum) of `bytes` at `level`, through the same encoder.
-pub(crate) fn deflate_raw(bytes: &[u8], level: u8) -> Vec<u8> {
-    miniz_oxide::deflate::compress_to_vec(bytes, level)
+    inflate_exact(encoded, expected, false)
 }
 
 /// A ZIP entry's inflate: one raw deflate stream to EXACTLY `expected` bytes,
 /// by [`inflate_exact`]'s rule — a malformed stream, another length or bytes
 /// after the stream refuse.
 pub(crate) fn inflate_raw_exact(encoded: &[u8], expected: usize) -> Result<Vec<u8>, String> {
-    inflate_exact_framed(encoded, expected, 0).map_err(|failure| {
-        match failure {
-            Exact::Failed => "the deflate stream could not be decompressed",
-            Exact::Length => "the deflate stream inflated to another size than declared",
-            Exact::Trailing => "the deflate stream has trailing data",
-        }
-        .to_string()
-    })
+    inflate_exact(encoded, expected, true)
 }
 
 /// Inflate one 16-bit plane to EXACTLY `row_bytes * rows` bytes and undo the
@@ -242,68 +176,6 @@ pub(crate) fn unpack_zip_rows(
     sample_bytes: usize,
     predicted: bool,
 ) -> Result<Vec<u8>, String> {
-    validate_zip_header(encoded)?;
-    let expected = row_bytes
-        .checked_mul(kept_rows)
-        .ok_or("PSD ZIP plane size overflow")?;
-    let mut out = vec![0u8; expected];
-    let (status, _, produced) = decompress(
-        &mut DecompressorOxide::new(),
-        encoded,
-        &mut out,
-        0,
-        TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
-    );
-    // `HasMoreOutput` is the full buffer with stream left over: the rows this
-    // caller does not keep.
-    if !matches!(status, TINFLStatus::Done | TINFLStatus::HasMoreOutput) {
-        return Err("PSD ZIP composite could not be decompressed".into());
-    }
-    if produced != expected {
-        return Err("PSD ZIP composite ends before its color planes".into());
-    }
-    if predicted {
-        undo_prediction(&mut out, row_bytes, sample_bytes)?;
-    }
-    Ok(out)
-}
-
-/// Inflate ONE complete zlib stream (RFC 1950 header parsed, Adler-32 verified) whose
-/// output may not exceed `limit` bytes; never allocates more than `limit` output bytes.
-/// Err on a malformed/truncated stream, a checksum mismatch, output past `limit`, or any
-/// byte after the stream ends (the same trailing-data rule as `unpack_zip16`).
-pub(crate) fn inflate_zlib_bounded(encoded: &[u8], limit: usize) -> Result<Vec<u8>, String> {
-    let flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
-    // The output buffer starts at twice the input and doubles, never past
-    // `limit`; the non-wrapping flag makes the whole buffer the back-reference
-    // window, so each call resumes at `produced` in the same (grown) buffer.
-    let mut out = vec![0u8; encoded.len().saturating_mul(2).min(limit)];
-    let mut state = DecompressorOxide::new();
-    let mut consumed = 0usize;
-    let mut produced = 0usize;
-    loop {
-        let input = encoded
-            .get(consumed..)
-            .ok_or("zlib stream consumed past its end")?;
-        let (status, used, wrote) = decompress(&mut state, input, &mut out, produced, flags);
-        consumed = consumed.saturating_add(used);
-        produced = produced.saturating_add(wrote);
-        match status {
-            TINFLStatus::Done => {
-                if consumed != encoded.len() {
-                    return Err("zlib stream has trailing data".into());
-                }
-                out.truncate(produced);
-                return Ok(out);
-            }
-            TINFLStatus::HasMoreOutput => {
-                if out.len() >= limit {
-                    return Err("zlib stream inflates past its limit".into());
-                }
-                let grown = out.len().saturating_mul(2).max(1).min(limit);
-                out.resize(grown, 0);
-            }
-            _ => return Err("zlib stream could not be decompressed".into()),
-        }
-    }
+    let form = FIRST | if predicted { PREDICTED } else { 0 };
+    unpack(encoded, row_bytes, kept_rows, sample_bytes, form)
 }

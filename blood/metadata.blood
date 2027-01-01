@@ -263,9 +263,8 @@ fn not_stated(x: f64, y: f64) -> bool { x == 1.0 && y == 1.0 }
 
 // ------------------------------------------------------------------ PNG --
 
-/// The PNG walk. `inflate(offset, length)` has the host inflate that much of the file, within the blob cap, and keep the text;
-/// false when the stream is malformed or its text larger.
-fn scan_png(bytes: [u8], inflate: (u64, u64) -> bool fails E) -> Scan fails E {
+/// The PNG walk. `inflated` takes the one deflated packet's text.
+fn scan_png(bytes: [u8], mut inflated: doctored.codecs.Handed) -> Scan needs { doctored.codecs.Codecs } {
     let out = Scan.new()
     let stated: Option<[f32; 2]> = .None
     let tried_deflated_xmp = false
@@ -308,8 +307,15 @@ fn scan_png(bytes: [u8], inflate: (u64, u64) -> bool fails E) -> Scan fails E {
                     }
                 } else if out.xmp.is_none() && !tried_deflated_xmp {
                     tried_deflated_xmp = true
-                    if inflate(text.at.start, text.at.len())? && chunk_crc_ok(bytes, i, end) {
-                        out.xmp = .Some(.Inflated)
+                    let stream = bytes[text.at.start..text.at.end]
+                    if doctored.codecs.inflate_bounded(stream, MAX_BLOB) is .Some(made) {
+                        if chunk_crc_ok(bytes, i, end) {
+                            inflated = made
+                            out.xmp = .Some(.Inflated)
+                        } else {
+                            let unwanted = made
+                            doctored.codecs.Codecs.bytes_free(mut unwanted)
+                        }
                     }
                 }
             }
@@ -377,8 +383,7 @@ fn itxt_xmp(bytes: [u8], data: doctored.xmp_rdf.Span) -> Option<PngXmp> {
     // Its NUL, the flag and the method.
     if rest.len() < 3 || bytes[rest.start] != 0 { return .None }
     let flag = bytes[rest.start + 1]
-    // Flag 1 is inflated by the caller (through `psd_zip`, the crate's one
-    // inflate seam) only when the method is 0, the one PNG defines.
+    // Flag 1 is inflated by the caller only when the method is 0, the one PNG defines.
     if flag > 1 || (flag == 1 && bytes[rest.start + 2] != 0) { return .None }
     let lang_end = std.bytes.find_byte(bytes, rest.start + 3, rest.end, 0)
     if lang_end == rest.end { return .None }
@@ -422,7 +427,7 @@ const HAS_TRANSFORM: u32 = 32
 /// The packet was made, and is a list's bytes.
 const MADE_XMP: u32 = 64
 pub const MADE_IPTC: u32 = 128
-/// The packet is the text the host inflated.
+/// The packet is the text the codec crate inflated.
 const INFLATED_XMP: u32 = 256
 
 pub fn put_span(mut record: Record, which: u32, at: Option<doctored.xmp_rdf.Span>) {
@@ -455,56 +460,40 @@ pub fn export_container(bytes: [u8], mut out: u32) -> i32 {
     1
 }
 
-/// The walk of a JPEG, or with `png` of a PNG, whose deflated packet is inflated by a `find_span` of `inflater`. `iptc` and
+/// The walk of a JPEG, or with `png` of a PNG, whose deflated packet's text `inflated` takes. `iptc` and
 /// `xmp` take a made packet as bytes, `warnings` the sentences.
 @export("drb_metadata_scan")
 pub fn export_scan(
     bytes: [u8],
     png: bool,
     mut out: [Record],
-    inflater: u64,
+    mut inflated: doctored.codecs.Handed,
     iptc: u64,
     xmp: u64,
     warnings: u64,
-) -> i32 needs { doctored.source.Source } {
-    try {
-        let made = if png {
-            scan_png(bytes, { offset, length => inflated(inflater, offset, length)? })?
-        } else {
-            scan_jpeg(bytes)
-        }
-        put_span(mut out[0], HAS_EXIF, made.exif)
-        put_resolution(mut out[0], made.resolution)
-        if made.adobe_transform is .Some(code) {
-            out[0].adobe_transform = code.to_u32()
-            out[0].found |= HAS_TRANSFORM
-        }
-        if made.iptc is .Some(run) {
-            out[0].found |= HAS_IPTC | MADE_IPTC
-            let _ = doctored.refusal.bytes_handed(iptc, run)
-        }
-        if made.xmp is .Some(packet) {
-            match packet {
-                .Held { at } => put_span(mut out[0], HAS_XMP, .Some(at)),
-                .Made { bytes: whole } => {
-                    out[0].found |= HAS_XMP | MADE_XMP
-                    let _ = doctored.refusal.bytes_handed(xmp, whole)
-                }
-                .Inflated => out[0].found |= HAS_XMP | INFLATED_XMP,
-            }
-        }
-        doctored.refusal.texts_handed(warnings, made.warnings)
-    } catch {
-        doctored.job.Cancelled {} => 2,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let made = if png { scan_png(bytes, mut inflated) } else { scan_jpeg(bytes) }
+    put_span(mut out[0], HAS_EXIF, made.exif)
+    put_resolution(mut out[0], made.resolution)
+    if made.adobe_transform is .Some(code) {
+        out[0].adobe_transform = code.to_u32()
+        out[0].found |= HAS_TRANSFORM
     }
-}
-
-fn inflated(inflater: u64, offset: u64, length: u64) -> bool needs { doctored.source.Source }
-    fails { doctored.job.Cancelled }
-{
-    let found = false
-    doctored.source.answered(doctored.source.Source.find_span(inflater, offset, length, mut found))?
-    found
+    if made.iptc is .Some(run) {
+        out[0].found |= HAS_IPTC | MADE_IPTC
+        let _ = doctored.refusal.bytes_handed(iptc, run)
+    }
+    if made.xmp is .Some(packet) {
+        match packet {
+            .Held { at } => put_span(mut out[0], HAS_XMP, .Some(at)),
+            .Made { bytes: whole } => {
+                out[0].found |= HAS_XMP | MADE_XMP
+                let _ = doctored.refusal.bytes_handed(xmp, whole)
+            }
+            .Inflated => out[0].found |= HAS_XMP | INFLATED_XMP,
+        }
+    }
+    doctored.refusal.texts_handed(warnings, made.warnings)
 }
 
 @export("drb_metadata_sane_ppi")

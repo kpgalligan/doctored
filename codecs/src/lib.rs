@@ -1,0 +1,111 @@
+//! doctored-codecs: the third-party codecs behind one C interface, for the Rust core while it lasts and for its Blood
+//! half (`blood/codecs.blood` declares what Blood calls). Decisions: `designs/blood-port-codecs.md`.
+//!
+//! **What crosses.** Buffers, numbers and handles. No library type does, and nothing here knows a document, a file's
+//! rules or a sentence of Doctored's: a caller says what to read, write and allow, and decides what an answer means.
+//!
+//! **Answers.** Each call that can fail answers a status:
+//!
+//! - [`DONE`];
+//! - [`PANICKED`] (0): the library panicked, and the panic stopped here. Nothing was handed over; a handle it happened
+//!   to may only be freed. The caller answers it as it answers a panic of its own;
+//! - [`REFUSED`]: the library's own text is in `error`, unchanged, where the call has one;
+//! - [`NO_ROOM`]: memory the call was asked to set aside could not be had;
+//! - [`MORE`]: the lent buffer is full and the stream goes on.
+//!
+//! **Buffers.** A pointer with a length is lent for the call and never kept, unless the call says a handle keeps it.
+//! What has a length nobody knows beforehand is handed over once as [`DrcBytes`], the library's own buffer and no copy,
+//! and goes back with [`drc_bytes_free`]. NULL with a length of 0 is an empty buffer.
+//!
+//! **A caller's writer** is a [`DrcSink`]: its calls with a context. It may take less than it is offered, and its
+//! failure is the library's `io::Error`, with its text, so a cancel stops a codec where a failed write would.
+//!
+//! No call may be made with a pointer to anything but what it names; each function's own text says the rest.
+
+#![allow(clippy::missing_safety_doc)] // One rule for every call: the last sentence above.
+
+mod bytes;
+mod flate;
+mod gif;
+mod jpeg;
+mod jxl;
+mod png_stream;
+mod sink;
+
+pub use bytes::{drc_bytes_free, drc_bytes_put, DrcBytes};
+pub use flate::{drc_crc32, drc_deflate, drc_inflate, drc_inflate_grown, RAW, ZLIB};
+pub use gif::{drc_gif_encode, drc_gif_free, drc_gif_open, DrcFrame, DrcGif};
+pub use jpeg::{
+    drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo, CMYK, GRAY, OTHER, RGB,
+    YCBCR, YCCK,
+};
+pub use jxl::drc_jxl_encode;
+pub use png_stream::{
+    drc_fast_clear, drc_fast_finish, drc_fast_free, drc_fast_new, drc_fast_pending, drc_fast_write,
+    drc_stored_finish, drc_stored_free, drc_stored_new, drc_stored_size, drc_stored_write, DrcFast,
+    DrcStored,
+};
+pub use sink::{DrcFailure, DrcSink, END_OF_FILE, FROM_END, FROM_HERE, FROM_START, INTERRUPTED};
+
+pub const PANICKED: u32 = 0;
+pub const DONE: u32 = 1;
+pub const REFUSED: u32 = 3;
+pub const NO_ROOM: u32 = 4;
+pub const MORE: u32 = 5;
+
+/// A call's body, its panic stopped here.
+fn guarded(call: impl FnOnce() -> u32) -> u32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(call)).unwrap_or(PANICKED)
+}
+
+/// A lent buffer.
+///
+/// # Safety
+/// `data` is good for `len` bytes, or `len` is 0.
+unsafe fn lent<'a>(data: *const u8, len: usize) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    }
+}
+
+/// A buffer lent to be written.
+///
+/// # Safety
+/// As [`lent`]'s, and nothing else reads or writes it.
+unsafe fn lent_mut<'a>(data: *mut u8, len: usize) -> &'a mut [u8] {
+    if len == 0 {
+        &mut []
+    } else {
+        unsafe { std::slice::from_raw_parts_mut(data, len) }
+    }
+}
+
+/// A new handle.
+fn handle<T>(value: T) -> *mut T {
+    Box::into_raw(Box::new(value))
+}
+
+/// Frees a handle; NULL is none.
+///
+/// # Safety
+/// `held` is one [`handle`] made, not freed before.
+unsafe fn freed<T>(held: *mut T) {
+    if !held.is_null() {
+        // A library's destructor may panic too; there is nobody to tell.
+        guarded(|| {
+            drop(unsafe { Box::from_raw(held) });
+            DONE
+        });
+    }
+}
+
+/// Puts a refusal's text in `error` and answers it.
+///
+/// # Safety
+/// `error` is NULL or good for a write.
+unsafe fn refused(error: *mut DrcBytes, text: impl std::fmt::Display) -> u32 {
+    unsafe { bytes::give(error, text.to_string().into_bytes()) };
+    REFUSED
+}

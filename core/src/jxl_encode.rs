@@ -1,5 +1,5 @@
 //! Lossless JPEG XL encoding of an 8-bit RGBA image, for the export
-//! workspace's `jxl` format. A thin wrapper over `zune-jpegxl`, the crate's
+//! workspace's `jxl` format, through `zune-jpegxl` (`codecs`), the crate's
 //! only JPEG XL code: nothing here decodes one, which is why a JPEG XL export
 //! is previewed by the host (`ExportResult::decode_preview`).
 //!
@@ -19,12 +19,8 @@
 //! The alpha test and the three channels are Blood's (`blood/jxl_encode.blood`).
 
 use image::RgbaImage;
-use zune_jpeg::zune_core::bit_depth::BitDepth;
-use zune_jpeg::zune_core::colorspace::ColorSpace;
-use zune_jpeg::zune_core::options::EncoderOptions;
-use zune_jpegxl::JxlSimpleEncoder;
 
-use crate::blood;
+use crate::{blood, codecs};
 
 /// The refusal for an image the encoder cannot hold.
 pub(crate) const TOO_SMALL: &str = "a JPEG XL export needs at least 2 pixels on each side";
@@ -41,17 +37,13 @@ pub(crate) fn encode_rgba8(pixels: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut opaque = false;
     blood::jxl_opaque(raw, &mut opaque);
     let mut rgb: Vec<u8>;
-    let (data, colorspace): (&[u8], ColorSpace) = if opaque {
+    let (data, channels): (&[u8], u32) = if opaque {
         rgb = vec![0; raw.len() / 4 * 3];
         blood::jxl_colour(raw, &mut rgb);
-        (&rgb, ColorSpace::RGB)
+        (&rgb, 3)
     } else {
-        (raw, ColorSpace::RGBA)
+        (raw, 4)
     };
-    let options = EncoderOptions::new(width as usize, height as usize, colorspace, BitDepth::Eight);
-    let mut out = Vec::new();
-    JxlSimpleEncoder::new(data, options)
-        .encode(&mut out)
-        .map_err(|e| format!("JPEG XL encoding failed: {}", format!("{e:?}").trim_end()))?;
-    Ok(out)
+    codecs::jxl_encode(data, width, height, channels)
+        .map_err(|e| format!("JPEG XL encoding failed: {}", e.trim_end()))
 }

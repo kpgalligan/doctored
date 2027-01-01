@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.30"
     caps: []
-    ffi: Ffi { symbols: ["drb_*", "powf", "pow", "exp2", "exp2f", "cosf", "cbrtf", "cbrt", "hypot", "hypotf", "exp", "expf", "expm1", "sin", "sinf", "log", "log2", "log2f", "__sincos_stret", "__sincosf_stret", "cos", "atan2", "atan2f"] }
+    ffi: Ffi { symbols: ["drb_*", "powf", "pow", "exp2", "exp2f", "cosf", "cbrtf", "cbrt", "hypot", "hypotf", "exp", "expf", "expm1", "sin", "sinf", "log", "log2", "log2f", "__sincos_stret", "__sincosf_stret", "cos", "atan2", "atan2f", "drc_*"] }
 }

@@ -10,7 +10,8 @@ Detail belongs in the source file's own header comment.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
 - `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
-- `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `zune-jpeg` (the decoder `image` wraps) with ONE options constructor; the way to CMYK8 ink is `blood/`.
+- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer lent to a codec (`Lent`).
+- `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `codecs.rs` (`zune-jpeg`, set as `image` sets it); the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
 - `cmyk_color.rs` — the RGB→CMYK, CMYK→RGB and (4c) CMYK→CMYK legs over the ICC engine (shared with soft proof and the flat open) and the 33⁴ view link.
@@ -97,7 +98,7 @@ Detail belongs in the source file's own header comment.
 - `tiff_layers_order.rs` — a little-endian layered TIFF's big-endian form for the reader, and the 32-bit seam back; the ONE byte-order walk of a tag-37724 block is `blood/`'s.
 - `psd_group_records.rs` / `psd_layer_pixels.rs` / `psd_locks.rs` / `psd_raster_masks.rs` — PSD record walk, raster storage, the ONE `lspf` codec, masks: `blood/`'s; here the blocks' decoding.
 - `psd_layer_records.rs` — KERNEL (`blood/`, ported from the `psd` crate, MIT): a PSD's layers and groups by name, flags, blend and nesting, over `metadata_psd`'s view; its quirks kept.
-- `psd_zip.rs` / `psd_feature_markers.rs` — the ONE PSD inflate seam (+ 32-bit deflate twin), its prediction `blood/`'s; markers, `blood/`'s.
+- `psd_zip.rs` / `psd_feature_markers.rs` — a PSD plane's inflate (+ 32-bit deflate twin): buffers here, the calls and the prediction `blood/`'s; markers, `blood/`'s.
 - `psd_adjustment.rs` — the ONE adjustment-record codec, `blood/psd_adjustment*.blood`'s: kinds' names, metas, and a colour through a profile here. `json_value.rs`: how an op's params cross.
 - `psd_descriptor.rs` — the ONE descriptor codec is `blood/`'s, its tree too: here its grammar, and `Told` and `Hear`, the flat form of what crosses.
 - `psd_import_cmyk.rs` — layered CMYK PSD/PSB/TIFF import as a CMYK document (`PtFl`/`SoCo`/`GdFl` as fill layers) and the CMYK terms of its plan.

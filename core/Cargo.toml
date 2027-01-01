@@ -19,38 +19,20 @@ test = false
 # `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF are written and
 # read by the host's ImageIO). Every decoder stays.
 image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
-# The ONE inflate seam (`psd_zip`), for 16-bit PSD ZIP layer/mask planes and
-# compressed PNG XMP (`iTXt`), and its deflate twin (`psd_zip::zip_predicted32`)
-# for a little-endian 32-bit layered TIFF's word-3 channels (#679).
-# Pure Rust, and already in the lock file through `png`/`tiff`.
-miniz_oxide = "0.8"
-# The banded native RGBA16 PNG writer (`precision_png::put_native_png`):
-# the stored-block zlib stream and the chunk CRCs png's own writer uses.
-# Pure Rust, and already in the lock file through `png` (the same versions).
-fdeflate = "0.3.7"
-crc32fast = "1.5"
+# Deflate, CRC-32, the PNG writers' streams, GIF, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
+# time every other codec here (`designs/blood-port-codecs.md`).
+doctored-codecs = { path = "../codecs" }
 # The banded native RGBA16 PNG reader (`precision_png_rows::decode_native_png`,
 # #380): png's row reader, so a reopen decodes rows straight into tiles.
 # Pure Rust, and already in the lock file through `image` (the same version).
 png = "0.18.1"
 tiff = "0.11.3"
-# An indexed GIF's palette, transparent index and index plane, verbatim
-# (`indexed_io`, #1 Indexed phase 1a). Pure Rust, and already in the lock
-# file through `image` (the same version).
-gif = "0.14"
 # OpenEXR in and out for the 32-bit float document (`exr_float`), and the
 # half-float samples a float TIFF or OpenEXR export writes (`tiff_float`,
 # `exr_float`). Pure Rust, and both already in the lock file through `image`
 # and `tiff` (the same versions).
 exr = { version = "1.74.2", default-features = false, features = ["rayon"] }
 half = "2"
-# A CMYK/YCCK JPEG's raw planes for the flat open's profile conversion
-# (`cmyk_jpeg`); `image` converts them to RGB before the core sees them.
-# Pure Rust, and already in the lock file through `image` (same features).
-zune-jpeg = "0.5"
-# The lossless JPEG XL export encoder (`jxl_encode`). Pure Rust; its only
-# dependency, `zune-core`, is already in the lock file through `zune-jpeg`.
-zune-jpegxl = "0.5.2"
 serde = { version = "1", features = ["derive"] }
 # Opaque RAW recipes retain host-authored IEEE-754 values exactly. The default
 # approximate decimal reader can move an f32-promoted Double by one f64 ULP.
@@ -64,6 +46,18 @@ tempfile = "3"
 # What `psd_layer_records` was ported from: the oracle of its parity tests, and
 # a second reader of the PSDs the exports write. Nothing the app links.
 psd = "0.3.5"
+
+# What `doctored-codecs` wraps, for the oracles that call it as the core did and the fixtures that need a stream.
+miniz_oxide = "0.8"
+fdeflate = "0.3.7"
+crc32fast = "1.5"
+gif = "0.14"
+zune-jpeg = "0.5"
+zune-jpegxl = "0.5.2"
+
+# One lock file, one target folder and one clippy for both.
+[workspace]
+members = ["../codecs"]
 
 [profile.release]
 # This one profile builds `make test`, `make t`, the gate's build and tests,
@@ -103,6 +97,8 @@ name = "suite_blood_8"
 name = "suite_blood_9"
 [[test]]
 name = "suite_blood_10"
+[[test]]
+name = "suite_blood_12"
 [[test]]
 name = "suite_color_formats"
 [[test]]
