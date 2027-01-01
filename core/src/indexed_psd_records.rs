@@ -17,7 +17,7 @@
 //! 0xFFFF when there is no transparent index, which is what Photoshop's own
 //! files hold (`core/tests/fixtures/psd_photoshop/indexed_547`, take1).
 //!
-//! The records' bytes are Blood's both ways (`blood/indexed_psd_records.blood`).
+//! The records' bytes are Blood's both ways (`blood/indexed_psd_records.blood`), a file's written with the file (`blood/indexed_psd.blood`).
 
 use crate::blood;
 use crate::indexed_palette::Rgb;
@@ -55,7 +55,7 @@ pub(crate) fn read_table(
             mode_data.len()
         ));
     }
-    let mut palette = vec![[0; 3]; ENTRIES];
+    let mut palette = [[0; 3]; ENTRIES];
     let (mut used, mut index) = (0, 0);
     let body = Option::unwrap_or_default;
     blood::indexed_read_table(
@@ -66,33 +66,9 @@ pub(crate) fn read_table(
         &mut used,
         &mut index,
     );
-    palette.truncate(used);
     Ok(IndexedTable {
-        palette,
+        // A document keeps this list and counts its room, so it has none to spare.
+        palette: palette[..used].to_vec(),
         transparent: u8::try_from(index).ok(),
     })
-}
-
-/// The 768-byte Color Mode Data section of `palette` (at most 256
-/// entries): planar R, G, B, each padded with zeros past the palette.
-pub(crate) fn color_mode_data(palette: &[Rgb]) -> Vec<u8> {
-    let mut out = vec![0u8; COLOR_MODE_DATA_BYTES];
-    blood::indexed_color_mode_data(palette, &mut out);
-    out
-}
-
-/// Resource 1046's body for a palette of `len` entries.
-pub(crate) fn count_body(len: usize) -> [u8; 2] {
-    let mut out = [0; 2];
-    blood::indexed_count_body(len, &mut out);
-    out
-}
-
-/// Resource 1047's body: the transparent index, or with none 0xFFFF, which
-/// names no entry (Photoshop writes 1047 in every Indexed Color file, 0xFFFF
-/// when the image has no transparent index: the `indexed_547` fixtures).
-pub(crate) fn transparent_body(index: Option<u8>) -> [u8; 2] {
-    let mut out = [0; 2];
-    blood::indexed_transparent_body(index.map_or(-1, i32::from), &mut out);
-    out
 }

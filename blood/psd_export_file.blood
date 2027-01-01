@@ -70,7 +70,7 @@ fn check_spots(file: FileRecord) fails { doctored.refusal.Refused } {
 }
 
 /// The bytes of a section length.
-fn field(large: bool) -> u64 { if large { 8 } else { 4 } }
+pub fn field(large: bool) -> u64 { if large { 8 } else { 4 } }
 
 /// The layer information's length, the information, no global layer mask
 /// and the document-level tail blocks (the `Patt` pattern table).
@@ -87,14 +87,15 @@ fn capacity(file: FileRecord) -> u64 {
     prefix.saturating_add(composite).saturating_add(spots)
 }
 
-fn header(file: FileRecord, channels: u64, depth: u32, color: u32) -> Vec<u8> {
+/// A file's 26-byte header; `size` is the canvas's width and height.
+pub fn header(size: [u32; 2], large: bool, channels: u64, depth: u32, color: u32) -> Vec<u8> {
     let out: Vec<u8> = []
     out.push_bytes(b"8BPS")
-    out.push_u16_be(if file.is_large() { 2 } else { 1 })
+    out.push_u16_be(if large { 2 } else { 1 })
     for _ in 0..6 { out.push(0) }
     out.push_u16_be(doctored.psd_export_encode.low16(channels))
-    out.push_u32_be(file.height)
-    out.push_u32_be(file.width)
+    out.push_u32_be(size[1])
+    out.push_u32_be(size[0])
     out.push_u16_be(doctored.psd_export_encode.low16(depth.to_u64()))
     out.push_u16_be(doctored.psd_export_encode.low16(color.to_u64()))
     out
@@ -104,7 +105,7 @@ fn header(file: FileRecord, channels: u64, depth: u32, color: u32) -> Vec<u8> {
 fn opening(file: FileRecord) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
     let large = file.is_large()
     let fields = doctored.native_stream.Fields.new()
-    let out = header(file, file.planes + file.inks, file.depth, file.color)
+    let out = header([file.width, file.height], large, file.planes + file.inks, file.depth, file.color)
     // No colour-mode data: neither RGB, CMYK, Grayscale nor Lab mode has any.
     out.push_u32_be(0)
     doctored.psd_export_encode.check_len(file.resources, "image resources", false)?
@@ -145,7 +146,7 @@ fn opening32(file: FileRecord, form: Form32) -> doctored.native_stream.Fields fa
     let large = file.is_large()
     check_fits(form.total, large)?
     let fields = doctored.native_stream.Fields.new()
-    let out = header(file, file.planes, 32, if file.gray != 0 { 1 } else { 3 })
+    let out = header([file.width, file.height], large, file.planes, 32, if file.gray != 0 { 1 } else { 3 })
     out.push_u32_be(PHOTOSHOP_HDR_COLOR_MODE_DATA.len().to_u32())
     out.push_bytes(PHOTOSHOP_HDR_COLOR_MODE_DATA)
     doctored.psd_export_encode.check_len(file.resources, "image resources", false)?

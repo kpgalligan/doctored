@@ -1,0 +1,394 @@
+// A zipped bundle's headers both ways, and what an archive may hold, ported from `core/src/zip_store.rs`, whose module doc has the layout and
+// every refusal. The files and folders, their order, the deflate, the inflate, the CRC and a sentence's path are there. An archive
+// is in memory, so an entry's name and its data are places in it.
+namespace doctored.zip_store
+
+/// The most entries an archive may hold — a bundle is an `action.json` and its assets.
+const MAX_ENTRIES: u64 = 1024
+/// The largest one entry may inflate to.
+const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024
+/// The most all entries together may inflate to.
+const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024
+/// The longest entry name, in bytes.
+const MAX_NAME_BYTES: u64 = 255
+
+const LOCAL_SIGNATURE: u32 = 0x0403_4b50
+const CENTRAL_SIGNATURE: u32 = 0x0201_4b50
+const END_SIGNATURE: u32 = 0x0605_4b50
+const ZIP64_LOCATOR_SIGNATURE: u32 = 0x0706_4b50
+/// 1980-01-01 in MS-DOS date form (day 1, month 1, year 0 = 1980), with time 00:00:00.
+const DOS_DATE: u16 = 0x21
+/// General-purpose bit 11: the name is UTF-8.
+const UTF8_FLAG: u16 = 0x800
+/// "Made by" Unix, spec 2.0, so the external attributes carry a Unix mode.
+const MADE_BY_UNIX: u16 = 0x314
+const VERSION_NEEDED: u16 = 20
+/// A regular file, `rw-r--r--`, in the external attributes' high half.
+const REGULAR_FILE_MODE: u32 = 0x81A4_0000
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// --------------------------------------------------------------- writing --
+
+/// One entry to write: how its data is stored, its CRC, its stored and its own length, and where its local header is.
+@repr(C) @derive(Copy)
+pub struct Written {
+    method: u32
+    crc: u32
+    compressed: u64
+    size: u64
+    offset: u64
+}
+
+fn field16(value: u64) -> u16 fails { doctored.refusal.Refused } {
+    if value > 0xFFFF { fail refused("a zip field is out of range") }
+    value.to_u16()
+}
+
+fn field32(value: u64) -> u32 fails { doctored.refusal.Refused } {
+    if value > 0xFFFF_FFFF { fail refused("a zip field is out of range") }
+    value.to_u32()
+}
+
+/// What an entry's two headers both say, from the version on.
+fn push_entry(mut out: Vec<u8>, of: Written, name: [u8]) fails { doctored.refusal.Refused } {
+    out.push_u16_le(VERSION_NEEDED)
+    out.push_u16_le(UTF8_FLAG)
+    out.push_u16_le(of.method.to_u16())
+    out.push_u16_le(0)
+    out.push_u16_le(DOS_DATE)
+    out.push_u32_le(of.crc)
+    out.push_u32_le(field32(of.compressed)?)
+    out.push_u32_le(field32(of.size)?)
+    out.push_u16_le(field16(name.len())?)
+    // The extra field.
+    out.push_u16_le(0)
+}
+
+/// An entry's local header, which its data follows, and then its record in the central directory. Answers where the first ends.
+fn entry_headers(of: Written, name: [u8], mut out: Vec<u8>) -> u64 fails { doctored.refusal.Refused } {
+    out.push_u32_le(LOCAL_SIGNATURE)
+    push_entry(mut out, of, name)?
+    out.push_bytes(name)
+    let local = out.len()
+    out.push_u32_le(CENTRAL_SIGNATURE)
+    out.push_u16_le(MADE_BY_UNIX)
+    push_entry(mut out, of, name)?
+    // The comment, the disk and the internal attributes.
+    for _ in 0..3 { out.push_u16_le(0) }
+    out.push_u32_le(REGULAR_FILE_MODE)
+    out.push_u32_le(field32(of.offset)?)
+    out.push_bytes(name)
+    local
+}
+
+/// The end record of `count` entries, whose directory is `central` bytes from `offset` on.
+fn end_bytes(count: u64, central: u64, offset: u64) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let out: Vec<u8> = Vec.with_capacity(22)
+    let entries = field16(count)?
+    out.push_u32_le(END_SIGNATURE)
+    out.push_u16_le(0)
+    out.push_u16_le(0)
+    out.push_u16_le(entries)
+    out.push_u16_le(entries)
+    out.push_u32_le(field32(central)?)
+    out.push_u32_le(field32(offset)?)
+    out.push_u16_le(0)
+    out
+}
+
+// ----------------------------------------------------------------- names --
+
+/// A name's components, between its slashes.
+fn any_component(name: [u8], is: [u8] -> bool) -> bool {
+    let from: u64 = 0
+    loop {
+        let to = name.find_byte(from, name.len(), '/')
+        if is(name[from..to]) { return true }
+        if to == name.len() { return false }
+        from = to + 1
+        continue
+    }
+}
+
+/// `__MACOSX/` and dot-file entries: Finder's metadata, never a bundle's.
+fn is_skipped(name: [u8]) -> bool {
+    any_component(name, { c => doctored.tiff_layers.same(c, b"__MACOSX") || (c.len() > 0 && c[0] == '.') })
+}
+
+/// A name as a sentence shows it: Rust's `escape_default`.
+fn shown(name: [u8]) -> str {
+    let out = ""
+    for c in std.text.from_utf8_lossy(name).chars() {
+        match c {
+            0x09 => out.push("\\t"),
+            0x0A => out.push("\\n"),
+            0x0D => out.push("\\r"),
+            0x22 | 0x27 | 0x5C => {
+                out.push("\\")
+                out.push_scalar(c)
+            }
+            _ => {
+                if c >= 0x20 && c < 0x7F {
+                    out.push_scalar(c)
+                } else {
+                    out.push("\\u{")
+                    let digits: u32 = 1
+                    while digits < 8 && (c >> (4 * digits)) != 0 { digits += 1 }
+                    for i in 0..digits {
+                        out.push_scalar(std.enc.hex_digit_lower(((c >> (4 * (digits - 1 - i))) & 15).to_u64()).to_u32())
+                    }
+                    out.push("}")
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The refusal for a name that could reach outside the destination.
+fn check_name(name: [u8]) fails { doctored.refusal.Refused } {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        fail refused("an entry name is empty or longer than $MAX_NAME_BYTES bytes")
+    }
+    let body = if name[name.len() - 1] == '/' { name[0..name.len() - 1] } else { name }
+    let outside = name[0] == '/'
+        || std.slice.any(name, { c => c is '\\' | ':' | 0 })
+        || any_component(body, { c =>
+            c.is_empty() || doctored.tiff_layers.same(c, b".") || doctored.tiff_layers.same(c, b"..")
+        })
+    if outside { fail refused("an entry name is not a relative path inside the archive (\"${shown(name)}\")") }
+}
+
+// --------------------------------------------------------------- reading --
+
+/// One central-directory entry, as the reader uses it. `name` is where it starts and ends in the archive.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    name: [u64; 2]
+    compressed: u64
+    size: u64
+    offset: u64
+    method: u32
+    crc: u32
+    directory: u32
+    skipped: u32
+}
+
+fn truncated() -> doctored.refusal.Refused { refused("the archive is truncated or not a zip") }
+
+fn zip64() -> doctored.refusal.Refused { refused("zip64 archives are not supported") }
+
+fn le16(bytes: [u8], at: u64) -> Option<u16> {
+    if at + 2 > bytes.len() { return .None }
+    .Some(doctored.tiff_directory.u16_of(false, bytes[at..at + 2]))
+}
+
+fn le32(bytes: [u8], at: u64) -> Option<u32> {
+    if at + 4 > bytes.len() { return .None }
+    .Some(doctored.tiff_directory.u32_of(false, bytes[at..at + 4]))
+}
+
+fn given16(bytes: [u8], at: u64) -> u16 fails { doctored.refusal.Refused } {
+    let .Some(value) = le16(bytes, at) else { fail truncated() }
+    value
+}
+
+fn given32(bytes: [u8], at: u64) -> u32 fails { doctored.refusal.Refused } {
+    let .Some(value) = le32(bytes, at) else { fail truncated() }
+    value
+}
+
+/// The end record's position: the LAST signature within the 64 KiB comment window.
+fn end_record(bytes: [u8]) -> Option<u64> {
+    if bytes.len() < 22 { return .None }
+    let last = bytes.len() - 22
+    let first = last.saturating_sub(0xFFFF)
+    let at = last
+    loop {
+        if le32(bytes, at) == .Some(END_SIGNATURE) { return .Some(at) }
+        if at == first { return .None }
+        at -= 1
+        continue
+    }
+}
+
+/// Where the central directory starts and ends, and how many entries it has. A place in an archive is at most its length, and every
+/// field added to one is 32 bits or fewer, so no sum here or below wraps.
+fn directory(bytes: [u8]) -> (u64, u64, u64) fails { doctored.refusal.Refused } {
+    let .Some(end) = end_record(bytes) else { fail truncated() }
+    if end >= 20 && le32(bytes, end - 20) == .Some(ZIP64_LOCATOR_SIGNATURE) { fail zip64() }
+    let disk = given16(bytes, end + 4)?
+    let directory_disk = given16(bytes, end + 6)?
+    let here = given16(bytes, end + 8)?
+    let count = given16(bytes, end + 10)?
+    let size = given32(bytes, end + 12)?
+    let offset = given32(bytes, end + 16)?
+    if count == 0xFFFF || size == 0xFFFF_FFFF || offset == 0xFFFF_FFFF { fail zip64() }
+    if disk != 0 || directory_disk != 0 || here != count { fail refused("multi-disk archives are not supported") }
+    if count.to_u64() > MAX_ENTRIES { fail refused("an archive holds at most $MAX_ENTRIES entries") }
+    let start = offset.to_u64()
+    let stop = start + size.to_u64()
+    if stop > end { fail truncated() }
+    (start, stop, count.to_u64())
+}
+
+/// The entry whose record is at `at`, which goes on to the next one's. `is_new` is whether a name, by its place, is unlike all those before it,
+/// compared without case, and `total` what they inflate to.
+fn entry(
+    bytes: [u8],
+    stop: u64,
+    mut at: u64,
+    is_new: (u64, u64) -> bool fails E,
+    mut total: u64,
+) -> Entry fails { doctored.refusal.Refused, E } {
+    if le32(bytes, at) != .Some(CENTRAL_SIGNATURE) { fail refused("the central directory is damaged") }
+    let made_by = given16(bytes, at + 4)?
+    let flags = given16(bytes, at + 8)?
+    let method = given16(bytes, at + 10)?
+    let crc = given32(bytes, at + 16)?
+    let compressed = given32(bytes, at + 20)?
+    let size = given32(bytes, at + 24)?
+    let name_length = given16(bytes, at + 28)?.to_u64()
+    let extra_length = given16(bytes, at + 30)?.to_u64()
+    let comment_length = given16(bytes, at + 32)?.to_u64()
+    let external = given32(bytes, at + 38)?
+    let local = given32(bytes, at + 42)?
+    let name_start = at + 46
+    let extra_start = name_start + name_length
+    let next = extra_start + extra_length + comment_length
+    if next > stop { fail truncated() }
+    if flags & 0x41 != 0 { fail refused("encrypted archives are not supported") }
+    if !(method is 0 | 8) {
+        fail refused("entry compression method $method is not supported (stored or deflate only)")
+    }
+    if compressed == 0xFFFF_FFFF || size == 0xFFFF_FFFF || local == 0xFFFF_FFFF { fail zip64() }
+    let extra = extra_start
+    while extra + 4 <= extra_start + extra_length {
+        let id = given16(bytes, extra)?
+        let length = given16(bytes, extra + 2)?.to_u64()
+        if id == 1 { fail zip64() }
+        extra += 4 + length
+    }
+    let name = bytes[name_start..extra_start]
+    if (try std.bytes.validate_utf8(name)).is_err() { fail refused("an entry name is not UTF-8") }
+    check_name(name)?
+    if made_by >> 8 == 3 && (external >> 16) & 0xF000 == 0xA000 {
+        fail refused("\"${shown(name)}\" is a symbolic link; a bundle holds regular files only")
+    }
+    if !is_new(name_start, name_length)? { fail refused("\"${shown(name)}\" appears twice in the archive") }
+    let is_directory = name[name.len() - 1] == '/'
+    if is_directory && size != 0 { fail refused("the folder entry \"${shown(name)}\" holds data") }
+    if size.to_u64() > MAX_ENTRY_BYTES { fail refused("\"${shown(name)}\" is larger than 512 MiB") }
+    total += size.to_u64()
+    if total > MAX_TOTAL_BYTES { fail refused("the archive inflates to more than 2 GiB") }
+    at = next
+    Entry {
+        name: [name_start, extra_start],
+        compressed: compressed.to_u64(),
+        size: size.to_u64(),
+        offset: local.to_u64(),
+        method: method.to_u32(),
+        crc,
+        directory: if is_directory { 1 } else { 0 },
+        skipped: if is_skipped(name) { 1 } else { 0 },
+    }
+}
+
+/// Where the data of an entry named `name` starts and ends: located through its local header.
+fn entry_data(bytes: [u8], name: [u8], of: Entry) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let at = of.offset
+    if le32(bytes, at) != .Some(LOCAL_SIGNATURE) { fail damaged(name) }
+    let .Some(name_length) = le16(bytes, at + 26) else { fail damaged(name) }
+    let .Some(extra_length) = le16(bytes, at + 28) else { fail damaged(name) }
+    let name_start = at + 30
+    let name_end = name_start + name_length.to_u64()
+    if name_end > bytes.len() || !doctored.tiff_layers.same(bytes[name_start..name_end], name) {
+        fail refused("\"${shown(name)}\": the local header names another entry")
+    }
+    let start = name_end + extra_length.to_u64()
+    let end = start + of.compressed
+    if end > bytes.len() { fail damaged(name) }
+    if of.method == 0 && of.compressed != of.size {
+        fail refused("\"${shown(name)}\": the stored size does not match")
+    }
+    [start, end]
+}
+
+fn damaged(name: [u8]) -> doctored.refusal.Refused { refused("\"${shown(name)}\" is damaged or truncated") }
+
+fn asked(names: u64, from: u64, length: u64) -> bool needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    let found = false
+    doctored.source.answered(doctored.source.Source.find_span(names, from, length, mut found))?
+    found
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/zip_store.rs`. An entry is a slice of one. 3 is a refusal; a trap answers 0.
+
+/// Both headers, which are cut where the one count says.
+@export("drb_zip_entry_headers")
+pub fn export_entry_headers(of: [Written], name: [u8], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let out: Vec<u8> = Vec.with_capacity(76 + 2 * name.len())
+        let local = entry_headers(of[0], name, mut out)?
+        doctored.refusal.pieces_handed(context, out, [local])
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_zip_end")
+pub fn export_end(count: u64, central: u64, offset: u64, context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        doctored.refusal.bytes_handed(context, end_bytes(count, central, offset)?)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_zip_check_name")
+pub fn export_check_name(name: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_name(name), refusal)
+}
+
+@export("drb_zip_shown")
+pub fn export_shown(name: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, shown(name))
+}
+
+/// `entries` has room for `MAX_ENTRIES`; `count` is how many there are. `names` is the host's set of names, asked as a file whose spans are found
+/// while they are new: lower case is Unicode's as Rust has it, which `std.text.lower` is not for `İ` and a last `Σ`.
+@export("drb_zip_directory")
+pub fn export_directory(bytes: [u8], mut entries: [Entry], mut count: u64, names: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let (at, stop, held) = directory(bytes)?
+        let total: u64 = 0
+        for i in 0..held { entries[i] = entry(bytes, stop, mut at, { from, length => asked(names, from, length)? }, mut total)? }
+        count = held
+        1
+    } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_zip_entry_data")
+pub fn export_entry_data(bytes: [u8], of: [Entry], mut span: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let place = entry_data(bytes, bytes[of[0].name[0]..of[0].name[1]], of[0])?
+        span[0] = place[0]
+        span[1] = place[1]
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

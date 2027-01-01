@@ -38,40 +38,21 @@
 //! caller's default decides it; files are capped at 64 KiB, checked before the bytes are read; no
 //! Adobe file is committed (the one `#[ignore]` test reads an installed Photoshop's shipped
 //! presets).
+//!
+//! An extension's record and the reframe are `blood/adjustment_preset_file.blood`'s.
 
 use serde_json::{Map, Value};
 
+use crate::blood;
+use crate::native_stream::laid;
 use crate::psd_adjustment::{self, AdjustmentBody};
 
 /// The largest preset file accepted, in bytes.
 pub(crate) const MAX_FILE_BYTES: usize = 65_536;
 
-/// File extension (lowercase, no dot) → the PSD record key its body is.
-const EXTENSIONS: [(&str, [u8; 4]); 6] = [
-    ("acv", *b"curv"),
-    ("alv", *b"levl"),
-    ("ahu", *b"hue2"),
-    ("eap", *b"expA"),
-    ("blw", *b"blwh"),
-    ("cha", *b"mixr"),
-];
-
-/// The extensions `EXTENSIONS` accepts, as the unsupported-extension
+/// The extensions `adjustment_preset_file.key_of` takes, as the unsupported-extension
 /// refusal names them.
 const EXPECTED: &str = "expected acv, alv, ahu, eap, blw or cha";
-
-/// The most curves an `.acv` may hold (Photoshop's multichannel ceiling is
-/// far below this; the bound only keeps a hostile count from walking far).
-pub(crate) const MAX_CURVES: u16 = 32;
-
-/// The curves `curv`'s channel bitmask can name: composite, red, green, blue.
-const RGB_CURVES: u16 = 4;
-
-/// The only curve accepted past the fourth: two points, (output 0, input 0)
-/// and (output 255, input 255), big-endian.
-const IDENTITY_POINTS: [u8; 8] = [0, 0, 0, 0, 0, 255, 0, 255];
-
-pub(crate) const TRUNCATED: &str = "curves preset is truncated";
 
 /// The refusal for a preset file of `len` bytes over `MAX_FILE_BYTES`.
 pub(crate) fn too_large(len: usize) -> String {
@@ -89,20 +70,21 @@ pub(crate) fn decode(
     if bytes.len() > MAX_FILE_BYTES {
         return Err(too_large(bytes.len()));
     }
-    let lower = extension.to_ascii_lowercase();
-    let Some((_, key)) = EXTENSIONS.iter().find(|(candidate, _)| *candidate == lower) else {
+    let (mut key, mut found) = ([0; 4], false);
+    blood::preset_key(extension.as_bytes(), &mut key, &mut found);
+    if !found {
         return Err(format!(
             "unsupported preset extension \"{extension}\"; {EXPECTED}"
         ));
-    };
+    }
     let reframed;
-    let body = if key == b"curv" {
+    let body = if &key == b"curv" {
         reframed = curves_body(bytes)?;
         reframed.as_slice()
     } else {
         bytes
     };
-    match psd_adjustment::decode(*key, body, None) {
+    match psd_adjustment::decode(key, body, None) {
         AdjustmentBody::Carried(carried) => {
             let op = carried.op();
             let meta: Value = serde_json::from_str(&carried.meta)
@@ -117,58 +99,15 @@ pub(crate) fn decode(
         AdjustmentBody::Declined { kind, reason, .. } => Err(format!(
             "this Photoshop {kind} preset cannot be used: its {reason}"
         )),
-        // Every key in EXTENSIONS is one of the codec's twelve.
+        // Every key of `key_of` is one of the codec's twelve.
         AdjustmentBody::Absent => Err(format!(
             "unsupported preset extension \"{extension}\"; {EXPECTED}"
         )),
     }
 }
 
-/// The big-endian u16 at `at`, or the truncation refusal.
-pub(crate) fn u16_at(bytes: &[u8], at: usize) -> Result<u16, String> {
-    let pair = bytes
-        .get(at..at.checked_add(2).ok_or(TRUNCATED)?)
-        .ok_or(TRUNCATED)?;
-    Ok(u16::from_be_bytes([pair[0], pair[1]]))
-}
-
 /// The `curv` record body an `.acv` file's curves reframe to (module doc).
 fn curves_body(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let version = u16_at(bytes, 0)?;
-    let count = u16_at(bytes, 2)?;
-    if !matches!(version, 1 | 4) {
-        return Err(format!("curves preset version {version} is not 1 or 4"));
-    }
-    if !(1..=MAX_CURVES).contains(&count) {
-        return Err(format!(
-            "curves preset holds {count} curves; expected 1 to {MAX_CURVES}"
-        ));
-    }
-    let kept = count.min(RGB_CURVES);
-    let mut at = 4usize;
-    let mut kept_end = at;
-    for index in 0..count {
-        let points = usize::from(u16_at(bytes, at)?);
-        let start = at + 2;
-        let end = start + points * 4;
-        let curve = bytes.get(start..end).ok_or(TRUNCATED)?;
-        if index >= RGB_CURVES && (points != 2 || curve != IDENTITY_POINTS) {
-            return Err(format!(
-                "curves preset curve {} is not identity; only RGB presets (at most four \
-                 curves) are supported",
-                index + 1
-            ));
-        }
-        at = end;
-        if index + 1 == kept {
-            kept_end = at;
-        }
-    }
-    let mut body = Vec::with_capacity(kept_end + 4);
-    body.push(0);
-    body.extend_from_slice(&version.to_be_bytes());
-    body.extend_from_slice(&((1u32 << kept) - 1).to_be_bytes());
-    body.extend_from_slice(&bytes[4..kept_end]);
-    body.push(0);
-    Ok(body)
+    let made = laid(|context, refusal| blood::preset_curves_body(bytes, context, refusal))?;
+    Ok(made.bytes)
 }

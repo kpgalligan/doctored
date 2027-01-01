@@ -366,7 +366,7 @@ impl<'a> Container<'a> {
         let rows = kept * self.height as usize;
         let (head, mut word) = (self.head(), 0);
         refusable(|refusal| {
-            blood::composite_form(self.composite, &head, sample_bytes, &mut word, refusal)
+            blood::composite_form(self.composite, &head, row_bytes, &mut word, refusal)
         })?;
         if matches!(word, 2 | 3) {
             // ONE zlib stream of `channels * height` rows; only the kept
@@ -380,9 +380,26 @@ impl<'a> Container<'a> {
             );
         }
         let mut out = vec![0; rows * row_bytes];
+        self.rows_into(row_bytes, &mut out)?;
+        Ok(out)
+    }
+
+    /// The first rows of a Raw or an RLE composite whose form is checked, as many as `out` holds.
+    fn rows_into(&self, row_bytes: usize, out: &mut [u8]) -> Result<(), String> {
+        let (composite, head) = (self.composite, self.head());
+        refusable(|refusal| blood::composite_rows(composite, &head, row_bytes, out, refusal))
+            .map(drop)
+    }
+
+    /// The first channel of a Raw or an RLE composite whose every row is `row_bytes`, the one plane of a Bitmap or an Indexed Color file;
+    /// the rows of any further saved channel are framed and validated, never decoded.
+    pub(crate) fn first_plane(&self, row_bytes: usize) -> Result<Vec<u8>, String> {
+        let (head, mut word) = (self.head(), 0);
         refusable(|refusal| {
-            blood::composite_rows(self.composite, &head, row_bytes, &mut out, refusal)
+            blood::composite_form(self.composite, &head, row_bytes, &mut word, refusal)
         })?;
+        let mut out = crate::precision_image::filled(row_bytes * self.height as usize, 0)?;
+        self.rows_into(row_bytes, &mut out)?;
         Ok(out)
     }
 

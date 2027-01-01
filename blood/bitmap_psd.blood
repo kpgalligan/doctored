@@ -1,0 +1,187 @@
+// A Bitmap PSD or PSB (colour mode 0) around its one plane, ported from `core/src/bitmap_psd.rs`, whose module doc has the file, what an open
+// takes of it and what an export writes; `indexed_psd.blood` is its twin for colour mode 2. The documents, the plane's polarity (`bitmap_codec`),
+// its packed rows, the shared image resources and the file itself are the host's.
+namespace doctored.bitmap_psd
+
+/// Rows of `width` pixels, packed (`bitmap_method::stride`).
+fn stride(width: u32) -> u64 { (width.to_u64() + 7) / 8 }
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// ---------------------------------------------------------------- import --
+
+/// The composite's compression must be Raw or RLE; `zip` is the sentence for the other two.
+pub fn check_compression(composite: [u8], zip: str) fails { doctored.refusal.Refused } {
+    if composite.len() < 2 { fail refused("truncated PSD composite") }
+    if composite[0] != 0 || composite[1] > 3 { fail refused("PSD stored composite uses unsupported compression") }
+    if composite[1] > 1 { fail refused(zip) }
+}
+
+/// Why a Bitmap file cannot open, before its rows are read: the depth, the
+/// side limit and the composite's compression.
+fn admission(h: doctored.psd_container.Head, composite: [u8]) fails { doctored.refusal.Refused } {
+    if h.depth != 1 { fail refused("a Bitmap PSD stores 1 bit a pixel; this file declares ${h.depth}") }
+    doctored.psd_container.check_side(h)?
+    check_compression(composite, "a Bitmap PSD's composite is Raw or RLE; this file's uses ZIP")?
+}
+
+/// The report's check of what the open then decodes: the admission, then the raw composite's length, or
+/// every RLE row framed by `validate_packbits`, with no buffer decoded, so
+/// the report refuses exactly what the open refuses by the same sentence.
+fn composite_frames(h: doctored.psd_container.Head, composite: [u8]) fails { doctored.refusal.Refused } {
+    admission(h, composite)?
+    doctored.psd_container.composite_checked(composite, h, stride(h.width))?
+}
+
+/// What a report says whatever the file holds: the layered choice's refusal (a Bitmap file holds no layers), its note, the composite's
+/// note and the one limitation.
+fn import_words() -> [str; 4] {
+    [
+        "A Bitmap file holds no layers; open its stored composite.",
+        "A Bitmap file holds one 1-bit image and no layer records.",
+        "Opens the file's saved 1-bit composite as a Bitmap document: one layer of black and white pixels.",
+        "A Bitmap PSD or PSB opens as a Bitmap document from its saved 1-bit composite, with its resolution, its colour samplers and a Gray profile from resource 1039 (else the working Gray); its metadata is not read.",
+    ]
+}
+
+/// What the open does not keep of a file with so many channels.
+fn import_losses(channels: u32) -> Vec<str> {
+    if channels <= 1 { return [] }
+    ["${channels - 1} additional saved channels detected in the header; the Bitmap open does not retain them."]
+}
+
+// ---------------------------------------------------------------- export --
+
+/// The export's refusal for a container, in order: the
+/// layered TIFF, whose sentence is `tiff`, then a side past the container's limit.
+pub fn export_refusal(kind: u32, size: [u32; 2], tiff: str) fails { doctored.refusal.Refused } {
+    let container = doctored.psd_framing.LayeredContainer.from_code(kind)
+    if container == .Tiff { fail refused(tiff) }
+    if doctored.psd_export_preflight.side_refusal(container, size) is .Some(why) {
+        fail doctored.refusal.Refused { why }
+    }
+}
+
+/// What a document has that the file does not hold, and bit 32, a request for Layers.
+pub const GUIDES: u32 = 1
+pub const METADATA: u32 = 2
+pub const LOCKS: u32 = 4
+pub const SAMPLE_SIZES: u32 = 8
+pub const NAMED: u32 = 16
+pub const LAYERS: u32 = 32
+
+/// The losses two or more modes word alike.
+pub const GUIDES_LOSS: str = "Guides and the ruler origin are not written."
+pub const METADATA_LOSS: str = "EXIF/XMP/IPTC packets are not written."
+pub const SAMPLE_SIZE_LOSS: str = "Color sampler sample sizes are not written; Photoshop reads every sampler at its own Sample Size."
+
+fn export_losses(facts: u32, profile: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if profile is .Some(name) {
+        out.push("The Gray profile “$name” is not embedded; a Bitmap PSD stores no profile.")
+    }
+    if facts & GUIDES != 0 { out.push(GUIDES_LOSS.clone()) }
+    if facts & SAMPLE_SIZES != 0 { out.push(SAMPLE_SIZE_LOSS.clone()) }
+    if facts & METADATA != 0 { out.push(METADATA_LOSS.clone()) }
+    out
+}
+
+fn export_observations(facts: u32) -> Vec<str> {
+    if facts & LAYERS == 0 { return [] }
+    ["A Bitmap document's one layer is its composite, so Layers writes the same 1-bit file as Flattened."]
+}
+
+const EXPORT_LIMITATION: str = "A Bitmap PSD or PSB stores one 1-bit channel (1 is black), the resolution and the colour samplers; it holds no layers, no profile and no metadata."
+
+/// The largest file the export can write, and its working memory: the file's worst case, the inverted
+/// plane and bookkeeping. `resources` is the length of the image resources.
+fn figures(size: [u32; 2], large: bool, resources: u64) -> [u64; 2] {
+    let (row, rows) = (stride(size[0]), size[1].to_u64())
+    // The header, the empty Color
+    // Mode Data section, the resources, the empty layer-and-mask section
+    // and the RLE plane's worst case.
+    let worst = (26 + 4 + 4 + resources + doctored.psd_export_file.field(large))
+        .saturating_add(doctored.psd_export_encode.plane_worst_case(row, rows, large))
+    [worst, worst.saturating_add(row * rows).saturating_add(doctored.precision_image.BOOKKEEPING_BYTES)]
+}
+
+/// The file up to its plane. The host's own buffer is the image resources.
+fn opening(size: [u32; 2], large: bool, resources: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.psd_export_file.header(size, large, 1, 1, 0)
+    out.push_u32_be(0)
+    opened(move out, large, resources, [])?
+}
+
+/// What `head`, a header and its colour-mode data, goes on with: the image resources, the host's and then `more` of them, and the
+/// empty layer-and-mask section, its length alone.
+pub fn opened(move head: Vec<u8>, large: bool, resources: u64, more: [u8]) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    let fields = doctored.native_stream.Fields.new()
+    let len = resources + more.len()
+    if len > 0xFFFF_FFFF { fail refused("PSD image resources exceed the format's 4 GiB section") }
+    head.push_u32_be(len.to_u32())
+    fields.raw(head)
+    fields.own()
+    head.clear()
+    head.push_bytes(more)
+    for _ in 0..doctored.psd_export_file.field(large) { head.push(0) }
+    fields.raw(head)
+    fields
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bitmap_psd.rs`. A `head` is a slice of one, a `size` a width and a height. 3 is a refusal; a trap answers 0.
+
+@export("drb_bitmap_psd_admission")
+pub fn export_admission(head: [doctored.psd_container.Head], composite: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try admission(head[0], composite), refusal)
+}
+
+@export("drb_bitmap_psd_frames")
+pub fn export_frames(head: [doctored.psd_container.Head], composite: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try composite_frames(head[0], composite), refusal)
+}
+
+/// `contexts` take the report's own words and the losses.
+@export("drb_bitmap_psd_import_words")
+pub fn export_import_words(channels: u32, contexts: [u64]) -> i32 needs { doctored.source.Source } {
+    let _ = doctored.refusal.texts_handed(contexts[0], import_words())
+    doctored.refusal.texts_handed(contexts[1], import_losses(channels))
+}
+
+@export("drb_bitmap_psd_export_refusal")
+pub fn export_export_refusal(kind: u32, size: [u32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    let tiff = "A Bitmap document writes a 1-bit PSD or PSB; a TIFF with layers cannot hold it. Save a Copy writes its 1-bit TIFF."
+    doctored.refusal.checked(try export_refusal(kind, [size[0], size[1]], tiff), refusal)
+}
+
+/// `profile` is the Gray profile's name when the document has one, which `facts` says with bit 64. `contexts` take the limitation, the
+/// losses and the observations.
+@export("drb_bitmap_psd_export_words")
+pub fn export_export_words(facts: u32, profile: [u8], contexts: [u64]) -> i32 needs { doctored.source.Source } {
+    let name: Option<str> = if facts & 64 != 0 { .Some(std.text.from_utf8_lossy(profile)) } else { .None }
+    let _ = doctored.refusal.texts_handed(contexts[0], [EXPORT_LIMITATION])
+    let _ = doctored.refusal.texts_handed(contexts[1], export_losses(facts, name))
+    doctored.refusal.texts_handed(contexts[2], export_observations(facts))
+}
+
+/// `out` is the worst case and the plan.
+@export("drb_bitmap_psd_figures")
+pub fn export_figures(size: [u32], large: bool, resources: u64, mut out: [u64]) -> i32 {
+    let made = figures([size[0], size[1]], large, resources)
+    out[0] = made[0]
+    out[1] = made[1]
+    1
+}
+
+@export("drb_bitmap_psd_opening")
+pub fn export_opening(size: [u32], large: bool, resources: u64, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.psd_export_encode.laid(try opening([size[0], size[1]], large, resources), fields, refusal)
+}

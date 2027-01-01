@@ -200,6 +200,7 @@ Links inside these files are historical: sibling links point at other archived o
 
 - [blood-port-shipped.md](blood-port-shipped.md) — the Blood port's Phase 3 as of 2026-12-31, batches 3a to 3o — each batch's modules, what stayed in Rust and why, its parity tests, its drives with their results and its times against the Rust. ([ADR](../designs/blood-port.md))
 - [2027-01/blood-port-shipped.md](2027-01/blood-port-shipped.md) — the same record as of 2027-01-01, batches 3p to 4.11: 3p and 3q are condensed in the ADR, and the rest goes on in [designs/blood-port-shipped.md](../designs/blood-port-shipped.md). ([ADR](../designs/blood-port.md))
+- [2027-01/blood-4.1-to-4.19/blood-port-shipped.md](2027-01/blood-4.1-to-4.19/blood-port-shipped.md) — the same record later on 2027-01-01, batches 4.1 to 4.19 without 4.17: 4.1 to 4.6 are condensed in the ADR, and the rest goes on in [designs/blood-port-shipped.md](../designs/blood-port-shipped.md). ([ADR](../designs/blood-port.md))
 
 ## Retired assets
 

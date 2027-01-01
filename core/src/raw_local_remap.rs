@@ -6,7 +6,10 @@
 //! support on reduction and have no negative lobe, so full coverage stays 65535 up to the
 //! border and fine detail is anti-aliased when shrinking. `map_into` drops out-of-bounds taps
 //! without renormalising (the edges dim on enlargement) and does not widen on reduction.
-use crate::job_control::{DrJobControl, JobContext};
+//!
+//! An exact map's copy is `blood/raw_local_mask.blood`'s.
+use crate::blood;
+use crate::job_control::{DrJobControl, JobContext, CANCELLED};
 use crate::precision_image::{admit, BOOKKEEPING_BYTES};
 use crate::raw_local_mask::{dimensions, RawLocalMask, RAW_LOCAL_HEADER};
 use crate::raw_source_geometry::RawSourceMap;
@@ -53,25 +56,12 @@ impl RawLocalMask {
         let n = dimensions(dw, dh)?;
         let mut bytes = Self::empty_bytes(dw, dh)?;
         if let Some(exact) = plan.exact {
-            for y in 0..dh {
-                job.check()?;
-                for x in 0..dw {
-                    job.every(x as usize)?;
-                    let (sx, sy) = exact.source(x, y);
-                    let value = if sx >= 0
-                        && sy >= 0
-                        && sx < i64::from(plan.source.0)
-                        && sy < i64::from(plan.source.1)
-                    {
-                        self.at(sy as usize * plan.source.0 as usize + sx as usize)
-                    } else {
-                        0
-                    };
-                    let i = y as usize * dw as usize + x as usize;
-                    bytes[RAW_LOCAL_HEADER + i * 2..RAW_LOCAL_HEADER + i * 2 + 2]
-                        .copy_from_slice(&value.to_le_bytes());
-                }
-                job.report(f64::from(y + 1) / f64::from(dh), 6)?;
+            let (from, to) = ([plan.source.0, plan.source.1], [dw, dh]);
+            let (stored, host) = (&mut bytes[RAW_LOCAL_HEADER..], blood::host(&job));
+            let answer =
+                blood::local_mask_remap_exact(self.encoded(), &exact.0, &from, &to, stored, host);
+            if answer == blood::CANCELLED {
+                return Err(CANCELLED.into());
             }
         } else {
             crate::sampling::map_into::<_, _, 1>(

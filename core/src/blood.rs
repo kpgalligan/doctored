@@ -15,6 +15,7 @@ use crate::adjust_color_balance::{ColorBalance, Toe};
 use crate::adjust_guide::Grid;
 use crate::adjust_hue_saturation::Sliders;
 use crate::adjust_levels::{Codes8, LevelsStage};
+use crate::adjust_lut::{CubeFacts, LutRecord};
 use crate::adjust_math::Decomposition;
 use crate::adjust_mix::{BlackAndWhite, ChannelMixer, PhotoFilter, SelectiveColor};
 use crate::adjust_tone::{Exposure, ShadowsHighlights};
@@ -48,6 +49,7 @@ use crate::gradient_field::FieldStop;
 use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
 use crate::hdr_toning::Statistics;
+use crate::hdr_toning_preset_file::Stored as ToningFile;
 use crate::icc_lut::{Facts as ProfileFacts, StageRecord, TableRecord};
 use crate::icc_transform::{CurveRecord, ModelRecord};
 use crate::job_control::JobContext;
@@ -131,6 +133,7 @@ use crate::tile_pool::EntryRecord;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 use crate::warp_native::{EntrySize, FallbackRecord};
+use crate::zip_store::{Entry as ArchiveEntry, Written as WrittenEntry};
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -1911,9 +1914,6 @@ exports! {
     fn indexed_read_table = drb_indexed_read_table(
         slice mode_data: u8, slice count: u8, slice transparent: u8, edit palette: [u8; 3],
         out used: usize, out index: i32);
-    fn indexed_color_mode_data = drb_indexed_color_mode_data(slice palette: [u8; 3], edit out: u8);
-    fn indexed_count_body = drb_indexed_count_body(val len: usize, edit out: u8);
-    fn indexed_transparent_body = drb_indexed_transparent_body(val index: i32, edit out: u8);
 
     // `blood/duotone_ink.blood` and `blood/duotone_ado.blood`. A blank slot or colour is NaN.
     fn duotone_subsets = drb_duotone_subsets(val n: usize, edit out: u32);
@@ -2642,8 +2642,6 @@ exports! {
         slice samples: u8, val row_bytes: usize, val rows: usize, val large: bool, edit table: u8, out sum: usize);
     fn psd_pack_rows = drb_psd_pack_rows(slice samples: u8, val row_bytes: usize, val rows: usize, edit out: u8);
     fn psd_set_row_count = drb_psd_set_row_count(edit table: u8, val at: usize, val count: usize, val large: bool);
-    fn psd_plane_worst_case = drb_psd_plane_worst_case(
-        val row_bytes: u64, val height: u64, val large: bool, out out: u64);
     fn psd_record_len = drb_psd_record_len(
         slice head: ExportRecordHead, slice ids: i16, slice data: u64, slice name: u8, val ranges: usize,
         slice keys: [u8; 4], slice bodies: u64, val large: bool, out len: usize, val refusal: u64);
@@ -2655,7 +2653,6 @@ exports! {
     fn psd_info_padded = drb_psd_info_padded(val info: usize, out out: usize);
     fn psd_folder_section = drb_psd_folder_section(
         val divider: u32, slice blend: u8, edit body: u8, out found: bool);
-    fn psd_resource = drb_psd_resource(val id: u16, slice name: u8, val len: usize, val fields: u64);
     fn psd_image_resources = drb_psd_image_resources(
         val icc: usize, slice resolution: f32, slice light: f32, slice samplers: [u32; 2], slice ids: u16,
         slice names: u8, slice name_ends: usize, slice bodies: usize, val fields: u64);
@@ -2840,7 +2837,7 @@ exports! {
     fn container_samplers = drb_container_samplers(
         slice resources: u8, slice side: u32, slice contexts: u64, val refusal: u64);
     fn composite_form = drb_composite_form(
-        slice composite: u8, slice head: ContainerHead, val sample_bytes: usize, out word: u16,
+        slice composite: u8, slice head: ContainerHead, val row_bytes: usize, out word: u16,
         val refusal: u64);
     fn composite_rows = drb_composite_rows(
         slice composite: u8, slice head: ContainerHead, val row_bytes: usize, edit out: u8,
@@ -2850,6 +2847,99 @@ exports! {
     fn composite_pixels16 = drb_composite_pixels16(
         slice planes: u8, slice head: ContainerHead, edit image: [u16; 4]);
     fn composite_inks = drb_composite_inks(slice planes: u8, val bytes: usize, edit out: [u16; 5]);
+
+    // `blood/bitmap_psd.blood` and `blood/indexed_psd.blood`. A size is a width and a height; figures are the worst case and the plan.
+    fn bitmap_psd_admission = drb_bitmap_psd_admission(
+        slice head: ContainerHead, slice composite: u8, val refusal: u64);
+    fn bitmap_psd_frames = drb_bitmap_psd_frames(
+        slice head: ContainerHead, slice composite: u8, val refusal: u64);
+    fn bitmap_psd_import_words = drb_bitmap_psd_import_words(
+        val channels: u32, slice contexts: u64);
+    fn bitmap_psd_export_refusal = drb_bitmap_psd_export_refusal(
+        val kind: u32, slice size: u32, val refusal: u64);
+    fn bitmap_psd_export_words = drb_bitmap_psd_export_words(
+        val facts: u32, slice profile: u8, slice contexts: u64);
+    fn bitmap_psd_figures = drb_bitmap_psd_figures(
+        slice size: u32, val large: bool, val resources: usize, edit out: u64);
+    fn bitmap_psd_opening = drb_bitmap_psd_opening(
+        slice size: u32, val large: bool, val resources: usize, val fields: u64, val refusal: u64);
+    fn indexed_psd_admission = drb_indexed_psd_admission(
+        slice head: ContainerHead, slice composite: u8, val refusal: u64);
+    fn indexed_psd_frames = drb_indexed_psd_frames(
+        slice head: ContainerHead, slice composite: u8, val refusal: u64);
+    fn indexed_psd_check_indices = drb_indexed_psd_check_indices(
+        slice indices: u8, val colors: usize, val refusal: u64);
+    fn indexed_psd_layers = drb_indexed_psd_layers(
+        slice info: u8, val large: bool, out count: u32, edit name: usize, out found: u32);
+    fn indexed_psd_import_words = drb_indexed_psd_import_words(
+        val channels: u32, slice contexts: u64);
+    fn indexed_psd_export_refusal = drb_indexed_psd_export_refusal(
+        val kind: u32, slice size: u32, val refusal: u64);
+    fn indexed_psd_export_words = drb_indexed_psd_export_words(
+        val facts: u32, val channels: usize, slice contexts: u64);
+    fn indexed_psd_figures = drb_indexed_psd_figures(
+        slice size: u32, val large: bool, val resources: usize, val pixel_bytes: u64, edit out: u64,
+        val refusal: u64);
+    fn indexed_psd_opening = drb_indexed_psd_opening(
+        slice size: u32, val large: bool, val resources: usize, slice palette: [u8; 3],
+        val transparent: i32, val fields: u64, val refusal: u64);
+
+    // `blood/base64.blood`, `blood/adjust_lut.blood` and `blood/cube_file.blood`. A `LutRecord` and a `CubeFacts` are slices of one.
+    fn base64_encode = drb_base64_encode(slice bytes: u8, edit out: u8);
+    fn base64_decode = drb_base64_decode(
+        slice text: u8, edit out: u8, out len: usize, out found: bool);
+    fn lut_precision = drb_lut_precision(slice lut: LutRecord, slice table: f32, val refusal: u64);
+    fn lut_apply = drb_lut_apply(slice lut: LutRecord, slice table: f32, edit rgb: f32);
+    fn lut_stored = drb_lut_stored(slice table: f32, edit out: u8);
+    fn lut_read_stored = drb_lut_read_stored(slice bytes: u8, edit table: f32, out finite: bool);
+    fn cube_read = drb_cube_read(
+        slice source: u8, edit facts: CubeFacts, val context: u64, val refusal: u64);
+    fn cube_number = drb_cube_number(slice text: u8, out out: f64, out found: bool);
+
+    // `blood/adjustment_preset_file.blood`, `blood/cmyk_preset_file.blood` and `blood/hdr_toning_preset_file.blood`.
+    fn preset_key = drb_preset_key(slice extension: u8, edit key: u8, out found: bool);
+    fn preset_curves_body = drb_preset_curves_body(
+        slice bytes: u8, val context: u64, val refusal: u64);
+    fn cmyk_preset_levels = drb_cmyk_preset_levels(
+        slice bytes: u8, edit records: [u16; 5], val refusal: u64);
+    fn cmyk_preset_curves = drb_cmyk_preset_curves(
+        slice bytes: u8, val context: u64, val refusal: u64);
+    fn hdt_read = drb_hdt_read(
+        slice bytes: u8, edit out: ToningFile, val report: u64, val refusal: u64);
+
+    // `blood/heif_container.blood`. A matrix is -1 and a width 0 for none.
+    fn heif_primary_facts = drb_heif_primary_facts(
+        slice file: u8, out matrix: i32, out premultiplied: bool, val refusal: u64);
+    fn heif_premultiplied_reference = drb_heif_premultiplied_reference(
+        slice file: u8, out offset: usize, out width: usize, val refusal: u64);
+
+    // `blood/zip_store.blood`.
+    fn zip_entry_headers = drb_zip_entry_headers(
+        slice of: WrittenEntry, slice name: u8, val context: u64, val refusal: u64);
+    fn zip_end = drb_zip_end(
+        val count: usize, val central: usize, val offset: u64, val context: u64, val refusal: u64);
+    fn zip_check_name = drb_zip_check_name(slice name: u8, val refusal: u64);
+    fn zip_shown = drb_zip_shown(slice name: u8, val context: u64);
+    fn zip_directory = drb_zip_directory(
+        slice bytes: u8, edit entries: ArchiveEntry, out count: usize, val names: u64,
+        val refusal: u64);
+    fn zip_entry_data = drb_zip_entry_data(
+        slice bytes: u8, slice of: ArchiveEntry, edit span: usize, val refusal: u64);
+
+    // `blood/raw_local_mask.blood`. `ask` is `raw_local_mask::Ask`'s.
+    fn local_mask_dimensions = drb_local_mask_dimensions(
+        val width: u32, val height: u32, out n: usize, val refusal: u64);
+    fn local_mask_checked = drb_local_mask_checked(
+        slice bytes: u8, val ask: u32, edit size: u32, out known: bool, val refusal: u64);
+    fn local_mask_header = drb_local_mask_header(val width: u32, val height: u32, edit out: u8);
+    fn local_mask_widen = drb_local_mask_widen(
+        slice samples: u8, edit stored: u8, out covered: bool, val job: u64);
+    fn local_mask_is_equal = drb_local_mask_is_equal(
+        slice a: u8, slice b: u8, out equal: bool, val job: u64);
+    fn local_mask_remap_exact = drb_local_mask_remap_exact(
+        slice blob: u8, slice map: i64, slice from: u32, slice to: u32, edit stored: u8,
+        val job: u64);
+
     fn zip_header = drb_zip_header(slice bytes: u8, val refusal: u64);
     fn zip_undo_prediction = drb_zip_undo_prediction(
         edit out: u8, val row_bytes: usize, val sample_bytes: usize, val refusal: u64);
@@ -3805,6 +3895,11 @@ pub mod probe_tiff;
 #[doc(hidden)]
 #[path = "blood_probe_adjustments.rs"]
 pub mod probe_adjustments;
+
+/// The one-plane PSD files, the cube and preset files, and our small containers, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_small_files.rs"]
+pub mod probe_small_files;
 
 /// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
 #[doc(hidden)]

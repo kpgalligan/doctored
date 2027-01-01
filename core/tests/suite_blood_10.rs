@@ -1,9 +1,24 @@
 //! The Blood port's own tests of a layered TIFF's blocks and bytes, a flat one's spot channels and paths, and a Gray document's edits and
-//! export, Phase 4.16: ported code against the Rust it replaced (`blood_*`), as one binary.
+//! export, Phase 4.16, and of the one-plane PSD files, the cube, preset and HEIF files, the zipped bundle and the local masks, Phase 4.17b: ported code against the Rust it replaced (`blood_*`), as one binary.
 #![allow(clippy::duplicate_mod)]
 
 mod common;
 
+#[allow(dead_code)]
+#[path = "common/adjust_lut_oracle.rs"]
+mod adjust_lut_oracle;
+#[allow(dead_code)]
+#[path = "common/adjustment_preset_file_oracle.rs"]
+mod adjustment_preset_file_oracle;
+#[allow(dead_code)]
+#[path = "common/bitmap_codec_oracle.rs"]
+mod bitmap_codec_oracle;
+#[allow(dead_code)]
+#[path = "common/bitmap_psd_oracle.rs"]
+mod bitmap_psd_oracle;
+#[allow(dead_code)]
+#[path = "common/cmyk_preset_file_oracle.rs"]
+mod cmyk_preset_file_oracle;
 #[allow(dead_code)]
 #[path = "common/file_info_legacy_oracle.rs"]
 mod file_info_legacy_oracle;
@@ -16,6 +31,21 @@ mod gray_export_oracle;
 #[allow(dead_code)]
 #[path = "common/gray_profile_oracle.rs"]
 mod gray_profile_oracle;
+#[allow(dead_code)]
+#[path = "common/hdr_toning_preset_file_oracle.rs"]
+mod hdr_toning_preset_file_oracle;
+#[allow(dead_code)]
+#[path = "common/heif_container_oracle.rs"]
+mod heif_container_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_palette_oracle.rs"]
+mod indexed_palette_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_psd_oracle.rs"]
+mod indexed_psd_oracle;
+#[allow(dead_code)]
+#[path = "common/indexed_psd_records_oracle.rs"]
+mod indexed_psd_records_oracle;
 #[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
@@ -95,6 +125,9 @@ mod psd_zip_oracle;
 #[path = "common/random_bits.rs"]
 mod random_bits;
 #[allow(dead_code)]
+#[path = "common/raw_local_mask_oracle.rs"]
+mod raw_local_mask_oracle;
+#[allow(dead_code)]
 #[path = "common/tiff_directory_oracle.rs"]
 mod tiff_directory_oracle;
 #[allow(dead_code)]
@@ -130,9 +163,20 @@ mod tiff_view_replaced_oracle;
 #[allow(dead_code)]
 #[path = "common/xmp_rdf_oracle.rs"]
 mod xmp_rdf_oracle;
+#[allow(dead_code)]
+#[path = "common/zip_store_oracle.rs"]
+mod zip_store_oracle;
 
+#[path = "blood_cube_files.rs"]
+mod blood_cube_files;
 #[path = "blood_gray_edits.rs"]
 mod blood_gray_edits;
+#[path = "blood_local_masks.rs"]
+mod blood_local_masks;
+#[path = "blood_one_plane_psd.rs"]
+mod blood_one_plane_psd;
+#[path = "blood_small_files.rs"]
+mod blood_small_files;
 #[path = "blood_tiff_layers.rs"]
 mod blood_tiff_layers;
 #[path = "blood_tiff_records.rs"]

@@ -1,0 +1,244 @@
+// The primary item's colour facts, read from an ISO-BMFF/HEIF file's own boxes, ported from `core/src/heif_container.rs`, whose module doc has
+// what is read, why the host needs it and the bounds. A box is a place in the file: nothing is allocated, declared counts
+// are iterated, and each iteration consumes bytes or refuses as truncated.
+namespace doctored.heif_container
+
+/// Where a box's body, or any part of the file, starts and ends.
+@derive(Copy)
+struct Body { start: u64, end: u64 }
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+fn truncated() -> doctored.refusal.Refused { refused("heif box is truncated") }
+
+fn past_ipco() -> doctored.refusal.Refused { refused("heif property association points past ipco") }
+
+/// The primary item's ID and the `iprp` and `iref` bodies of the file's
+/// `meta` box.
+@derive(Copy)
+struct PrimaryParts {
+    primary: u32
+    iprp: Option<Body>
+    iref: Option<Body>
+}
+
+/// Walks the top-level boxes to `meta` and reads `pitm`. `None`: a
+/// well-formed file with no `meta` or no `pitm`.
+fn primary_parts(file: [u8]) -> Option<PrimaryParts> fails { doctored.refusal.Refused } {
+    let rest = Body { start: 0, end: file.len() }
+    match next_box(file, mut rest)? {
+        .Some(first) if first.is_kind(file, b"ftyp") => {}
+        _ => fail refused("not an iso-bmff file: it does not begin with an ftyp box"),
+    }
+    let meta: Option<Body> = .None
+    while next_box(file, mut rest)? is .Some(item) {
+        if item.is_kind(file, b"meta") {
+            meta = .Some(item.body)
+            break
+        }
+    }
+    let .Some(found) = meta else { return .None }
+    // `meta` is a FullBox: version and flags precede its children.
+    if found.end - found.start < 4 { fail truncated() }
+    let children = Body { start: found.start + 4, end: found.end }
+    let pitm: Option<u32> = .None
+    let out = PrimaryParts { primary: 0, iprp: .None, iref: .None }
+    while next_box(file, mut children)? is .Some(child) {
+        if child.is_kind(file, b"pitm") && pitm.is_none() {
+            let cursor = child.body
+            let version = cursor.u8(file)?
+            cursor.skip(3)?
+            pitm = .Some(cursor.id(file, version)?)
+        } else if child.is_kind(file, b"iprp") && out.iprp.is_none() {
+            out.iprp = .Some(child.body)
+        } else if child.is_kind(file, b"iref") && out.iref.is_none() {
+            out.iref = .Some(child.body)
+        }
+    }
+    let .Some(primary) = pitm else { return .None }
+    out.primary = primary
+    .Some(out)
+}
+
+/// The first `nclx` matrix among the primary item's associations, every
+/// `ipma` association's index checked against the `ipco` property count.
+fn primary_matrix(file: [u8], iprp: Body, primary: u32) -> Option<u16> fails { doctored.refusal.Refused } {
+    let ipco: Option<Body> = .None
+    let children = iprp
+    while next_box(file, mut children)? is .Some(child) {
+        if child.is_kind(file, b"ipco") && ipco.is_none() { ipco = .Some(child.body) }
+    }
+    let held = ipco ?? Body { start: 0, end: 0 }
+    let properties: u64 = 0
+    let rest = held
+    while next_box(file, mut rest)?.is_some() { properties += 1 }
+    let found: Option<u16> = .None
+    children = iprp
+    while next_box(file, mut children)? is .Some(child) {
+        if !child.is_kind(file, b"ipma") { continue }
+        let cursor = child.body
+        let version = cursor.u8(file)?
+        let flags = cursor.u24(file)?
+        let entries = cursor.u32(file)?
+        for _ in 0..entries {
+            let item = cursor.id(file, version)?
+            let associations = cursor.u8(file)?
+            for _ in 0..associations {
+                // The top bit is `essential`; the rest is the 1-based index.
+                let index: u64 = if flags & 1 != 0 {
+                    (cursor.u16(file)? & 0x7FFF).to_u64()
+                } else {
+                    (cursor.u8(file)? & 0x7F).to_u64()
+                }
+                if index == 0 { continue }
+                if index > properties { fail past_ipco() }
+                if found.is_none() && item == primary { found = nclx_matrix(file, held, index)? }
+            }
+        }
+    }
+    found
+}
+
+/// The matrix of the `index`-th (1-based) `ipco` property when it is a
+/// `colr` of colour type `nclx`: primaries u16, transfer u16, matrix u16,
+/// then the full-range flag byte.
+fn nclx_matrix(file: [u8], ipco: Body, index: u64) -> Option<u16> fails { doctored.refusal.Refused } {
+    let rest = ipco
+    for _ in 1..index { if next_box(file, mut rest)?.is_none() { fail past_ipco() } }
+    let .Some(property) = next_box(file, mut rest)? else { fail past_ipco() }
+    if !property.is_kind(file, b"colr") { return .None }
+    let cursor = property.body
+    let kind = cursor.take(4)?
+    if !doctored.tiff_layers.same(file[kind..kind + 4], b"nclx") { return .None }
+    cursor.skip(4)?
+    let matrix = cursor.u16(file)?
+    let _ = cursor.u8(file)?
+    .Some(matrix)
+}
+
+/// `Some` when some `iref` `prem` child's `from_item_ID` is `primary`: where
+/// in the file the FIRST such child's `from_item_ID` field is and
+/// the field's width (2 for version 0, else 4). Every child is checked for a
+/// complete `to_item_IDs` list, also after a match.
+fn premultiplied_from(file: [u8], iref: Body, primary: u32) -> Option<(u64, u64)> fails { doctored.refusal.Refused } {
+    let cursor = iref
+    let version = cursor.u8(file)?
+    cursor.skip(3)?
+    let width: u64 = if version == 0 { 2 } else { 4 }
+    let found: Option<(u64, u64)> = .None
+    while next_box(file, mut cursor)? is .Some(child) {
+        let reference = child.body
+        let from = reference.id(file, version)?
+        let count = reference.u16(file)?.to_u64()
+        reference.skip(count * width)?
+        if child.is_kind(file, b"prem") && from == primary && found.is_none() {
+            found = .Some((child.body.start, width))
+        }
+    }
+    found
+}
+
+/// A box: where its 4CC is, and its body.
+@derive(Copy)
+struct Box4 { kind: u64, body: Body }
+
+fn Box4.is_kind(b: Box4, file: [u8], kind: [u8; 4]) -> bool { doctored.tiff_layers.same(file[b.kind..b.kind + 4], kind) }
+
+/// The next of the sibling boxes over one parent's body, `rest`, which goes on past it. A box is a u32 size and a 4CC; size
+/// 1 means a u64 largesize follows, size 0 that the box runs to the end of
+/// its parent. A malformed box ends the walk with its refusal.
+fn next_box(file: [u8], mut rest: Body) -> Option<Box4> fails { doctored.refusal.Refused } {
+    if rest.start == rest.end { return .None }
+    let all = rest.end - rest.start
+    let cursor = rest
+    let stated = cursor.u32(file)?
+    let kind = cursor.take(4)?
+    let header: u64 = if stated == 1 { 16 } else { 8 }
+    let size = if stated == 0 { all } else if stated == 1 { cursor.u64(file)? } else { stated.to_u64() }
+    if size < header { fail refused("heif box size is smaller than its header") }
+    if size > all { fail refused("heif box overruns its parent") }
+    let end = rest.start + size
+    let body = Body { start: rest.start + header, end }
+    rest.start = end
+    .Some(Box4 { kind, body })
+}
+
+// Big-endian field reads, which a body goes on past; every read is checked and a short body is `truncated`.
+
+/// Where the next `count` bytes are.
+fn Body.take(mut b: Body, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    if count > b.end - b.start { fail truncated() }
+    let at = b.start
+    b.start += count
+    at
+}
+
+fn Body.skip(mut b: Body, count: u64) fails { doctored.refusal.Refused } { let _ = b.take(count)? }
+
+fn Body.u8(mut b: Body, file: [u8]) -> u8 fails { doctored.refusal.Refused } { file[b.take(1)?] }
+
+fn Body.u16(mut b: Body, file: [u8]) -> u16 fails { doctored.refusal.Refused } {
+    let at = b.take(2)?
+    doctored.tiff_directory.u16_of(true, file[at..at + 2])
+}
+
+fn Body.u24(mut b: Body, file: [u8]) -> u32 fails { doctored.refusal.Refused } {
+    let at = b.take(3)?
+    (file[at].to_u32() << 16) | doctored.tiff_directory.u16_of(true, file[at + 1..at + 3]).to_u32()
+}
+
+fn Body.u32(mut b: Body, file: [u8]) -> u32 fails { doctored.refusal.Refused } {
+    let at = b.take(4)?
+    doctored.tiff_directory.u32_of(true, file[at..at + 4])
+}
+
+fn Body.u64(mut b: Body, file: [u8]) -> u64 fails { doctored.refusal.Refused } {
+    let at = b.take(8)?
+    doctored.tiff_directory.u64_of(true, file[at..at + 8])
+}
+
+/// An item ID: u16 in a version-0 FullBox, u32 otherwise.
+fn Body.id(mut b: Body, file: [u8], version: u8) -> u32 fails { doctored.refusal.Refused } {
+    if version == 0 { b.u16(file)?.to_u32() } else { b.u32(file)? }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/heif_container.rs`. 3 is a refusal; a trap answers 0.
+
+/// `matrix` is -1 for none.
+@export("drb_heif_primary_facts")
+pub fn export_primary_facts(file: [u8], mut matrix: i32, mut premultiplied: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        matrix = -1
+        premultiplied = false
+        let .Some(parts) = primary_parts(file)? else { return 1 }
+        if parts.iprp is .Some(iprp) {
+            if primary_matrix(file, iprp, parts.primary)? is .Some(found) { matrix = found.to_i32() }
+        }
+        if parts.iref is .Some(iref) { premultiplied = premultiplied_from(file, iref, parts.primary)?.is_some() }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `width` is 0 when there is no such reference.
+@export("drb_heif_premultiplied_reference")
+pub fn export_premultiplied_reference(file: [u8], mut offset: u64, mut width: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        width = 0
+        let .Some(parts) = primary_parts(file)? else { return 1 }
+        let .Some(iref) = parts.iref else { return 1 }
+        if premultiplied_from(file, iref, parts.primary)? is .Some(found) {
+            offset = found.0
+            width = found.1
+        }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}

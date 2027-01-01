@@ -92,8 +92,8 @@ phase.
   of the Index layer untrimmed takes the kept path. Export As ▸ PSD… (`export_psd`, both modes) writes a
   colour-mode-2 PSD or PSB in Photoshop's form (take1): one channel, the table zero-padded, 1046 and 1047
   (0xFFFF with no t) after the shared resources, an empty layer section (Photoshop writes no layer record, t or
-  not: the image is a Background), the RLE plane; a renamed layer is a loss (`NAME_LOSS`); a TIFF, a side past
-  the container and a hidden layer refuse. Plan `indexed_psd_worst_case` + pixels × `EXPORT_BYTES_PER_PIXEL` +
+  not: the image is a Background), the RLE plane; a renamed layer is a loss; a TIFF, a side past
+  the container and a hidden layer refuse. Plan `indexed_psd_figures`' worst case + pixels × `EXPORT_BYTES_PER_PIXEL` +
   bookkeeping.
 - **`.doctored` word 108** (legacy `.rz` still read) with its `INDX` table (u32 schema 1, u16 count, count × 3 RGB, i16 transparent, u32 width,
   u32 height, the plane), last before LIDS. `DRDC_VERSION` stays 89 (a conditional word like 90–107). Reader and

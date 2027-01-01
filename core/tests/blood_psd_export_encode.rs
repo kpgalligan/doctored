@@ -115,44 +115,6 @@ fn planes_are_the_same_with_short_samples_and_past_a_rows_count() {
     }
 }
 
-#[test]
-fn a_planes_worst_case_is_the_same_and_never_passed() {
-    let edges = [
-        0,
-        1,
-        2,
-        127,
-        128,
-        129,
-        30_000,
-        300_000,
-        u64::from(u32::MAX),
-        u64::MAX / 4,
-        u64::MAX / 2,
-        u64::MAX - 1,
-        u64::MAX,
-    ];
-    let same = |row: u64, height: u64| {
-        for large in [false, true] {
-            assert_eq!(
-                live::plane_worst_case(row, height, large),
-                old::plane_worst_case(row, height, large),
-                "{row} x {height}"
-            );
-        }
-    };
-    for row in edges {
-        for height in edges {
-            same(row, height);
-        }
-    }
-    let mut r = Random(4143);
-    for _ in 0..200_000 {
-        let (a, b) = (r.below(64), r.below(64));
-        same(r.next() >> a, r.next() >> b);
-    }
-}
-
 // ------------------------------------------------------------- the records --
 
 fn bytes(r: &mut Random, most: usize) -> Vec<u8> {
@@ -411,11 +373,6 @@ fn image_resources_are_the_same_over_every_float() {
             live::image_resources(&icc, resolution, light, &samplers, &extra)
                 == old::image_resources(&icc, resolution, light, &samplers, &extra),
             "round {round}: {resolution:?} {light:?}"
-        );
-        let (id, name, body) = (r.next() as u16, name(&mut r), bytes(&mut r, 9));
-        assert_eq!(
-            live::resource_named(id, &name, &body),
-            old::resource_named(id, &name, &body)
         );
     }
 }

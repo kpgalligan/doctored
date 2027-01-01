@@ -121,7 +121,7 @@ The plans:
   transparent index; it holds the empty layer section and the RLE composite
   only, Photoshop's own form); `export_psd` format psd mode
   flattened; plan = the reply's `working_memory_plan_bytes` (the core's
-  `indexed_psd_worst_case` + pixels x `EXPORT_BYTES_PER_PIXEL` + bookkeeping);
+  `indexed_psd_figures`' worst case + pixels x `EXPORT_BYTES_PER_PIXEL` + bookkeeping);
   the reply's `bit_depth` 8. A miss raises `EXPORT_BYTES_PER_PIXEL`.
 """
 import argparse

@@ -24,7 +24,7 @@
 //! is kept, else the working Gray is the profile; the resolution and colour
 //! samplers are the file's (`Container`). The open's plan is
 //! `bitmap_io::open_scratch`. There are no layers to import: the layered
-//! choice refuses with [`LAYERED_REFUSAL`].
+//! choice refuses with its own sentence.
 //!
 //! # Export
 //!
@@ -38,112 +38,40 @@
 //! cannot hold colour mode 0 and refuses; so does a side past the
 //! container's limit. The Gray profile is not embedded (Photoshop writes a
 //! Bitmap file without one) and is reported as a loss.
+//!
+//! What is admitted, every sentence, the figures and the file's bytes around its plane are `blood/bitmap_psd.blood`'s. The profile, the documents,
+//! the plane's polarity, its packed rows and the shared resources are here or behind their own modules.
 
 use serde_json::{json, Value};
 
 use crate::bitmap_codec::flip_polarity;
 use crate::bitmap_method::stride;
+use crate::blood;
+use crate::blood_host::{refusable, Lists};
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Metadata;
+use crate::native_stream::gather;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{admit, BOOKKEEPING_BYTES};
-use crate::psd_container::{unpack_packbits, Container};
+use crate::precision_image::{admit, reserved_vec};
+use crate::psd_container::Container;
 use crate::psd_export::PsdExportMode;
-use crate::psd_framing::{rle_rows, validate_packbits, LayeredContainer};
-
-/// The layered choice's refusal: a Bitmap file holds no layers.
-pub(crate) const LAYERED_REFUSAL: &str =
-    "A Bitmap file holds no layers; open its stored composite.";
-
-/// The export's refusal for the layered TIFF container.
-const TIFF_REFUSAL: &str =
-    "A Bitmap document writes a 1-bit PSD or PSB; a TIFF with layers cannot \
-                            hold it. Save a Copy writes its 1-bit TIFF.";
-
-const STORED_COMPOSITE_NOTE: &str = "Opens the file's saved 1-bit composite as a Bitmap document: \
-                                     one layer of black and white pixels.";
-
-const IMPORT_LIMITATIONS: &[&str] = &[
-    "A Bitmap PSD or PSB opens as a Bitmap document from its saved 1-bit composite, with its \
-     resolution, its colour samplers and a Gray profile from resource 1039 (else the working \
-     Gray); its metadata is not read.",
-];
-
-const EXPORT_LIMITATIONS: &[&str] = &[
-    "A Bitmap PSD or PSB stores one 1-bit channel (1 is black), the resolution and the colour \
-     samplers; it holds no layers, no profile and no metadata.",
-];
+use crate::psd_framing::LayeredContainer;
 
 /// Why a Bitmap file cannot open, before its rows are read: the depth, the
 /// side limit and the composite's compression.
 fn admission(container: &Container<'_>) -> Result<(), String> {
-    if container.depth != 1 {
-        return Err(format!(
-            "a Bitmap PSD stores 1 bit a pixel; this file declares {}",
-            container.depth
-        ));
-    }
-    // `Container::support_refusal`'s side sentences (the master copy, which
-    // refuses colour mode 0 before it reaches them).
-    let side = container.kind.max_side();
-    if container.width > side || container.height > side {
-        return Err(match container.kind {
-            LayeredContainer::Psd => {
-                "PSD canvas exceeds the classic format's 30000-pixel dimension limit".into()
-            }
-            kind => format!(
-                "{} canvas exceeds the format's {side}-pixel dimension limit",
-                kind.name()
-            ),
-        });
-    }
-    match container.composite.get(..2) {
-        Some([0, 0] | [0, 1]) => Ok(()),
-        Some([0, 2] | [0, 3]) => {
-            Err("a Bitmap PSD's composite is Raw or RLE; this file's uses ZIP".into())
-        }
-        Some(_) => Err("PSD stored composite uses unsupported compression".into()),
-        None => Err("truncated PSD composite".into()),
-    }
+    let composite = container.composite;
+    refusable(|refusal| blood::bitmap_psd_admission(&container.head(), composite, refusal))
+        .map(drop)
 }
 
 /// The stored composite's first channel as the plane (module doc): rows of
 /// `stride(width)` bytes, the PSD's 1-black inverted to 1-white, pad bits 0.
-fn composite_plane(container: &Container<'_>) -> Result<Vec<u8>, String> {
+pub(crate) fn composite_plane(container: &Container<'_>) -> Result<Vec<u8>, String> {
     admission(container)?;
-    let line = stride(container.width);
-    let height = container.height as usize;
-    let channels = usize::from(container.channels);
-    let size = line
-        .checked_mul(height)
-        .ok_or("PSD composite size overflow")?;
-    let stored = if container.composite[1] == 0 {
-        let expected = size
-            .checked_mul(channels)
-            .and_then(|v| v.checked_add(2))
-            .ok_or("PSD composite size overflow")?;
-        if container.composite.len() != expected {
-            return Err("PSD raw composite length mismatch".into());
-        }
-        container.composite[2..2 + size].to_vec()
-    } else {
-        let rows = rle_rows(
-            &container.composite[2..],
-            channels * height,
-            container.kind.large(),
-        )?;
-        let mut out = crate::precision_image::reserved_vec(size)?;
-        for (index, row) in rows.iter().enumerate() {
-            if index < height {
-                out.extend_from_slice(&unpack_packbits(row, line)?);
-            } else {
-                validate_packbits(row, line)?;
-            }
-        }
-        out
-    };
+    let stored = container.first_plane(stride(container.width))?;
     Ok(flip_polarity(&stored, container.width))
 }
 
@@ -151,33 +79,9 @@ fn composite_plane(container: &Container<'_>) -> Result<Vec<u8>, String> {
 /// check for check): the admission, then the raw composite's length, or
 /// every RLE row framed by `validate_packbits`, with no buffer decoded, so
 /// the report refuses exactly what the open refuses by the same sentence.
-fn composite_frames(container: &Container<'_>) -> Result<(), String> {
-    admission(container)?;
-    let line = stride(container.width);
-    let height = container.height as usize;
-    let channels = usize::from(container.channels);
-    let size = line
-        .checked_mul(height)
-        .ok_or("PSD composite size overflow")?;
-    if container.composite[1] == 0 {
-        let expected = size
-            .checked_mul(channels)
-            .and_then(|v| v.checked_add(2))
-            .ok_or("PSD composite size overflow")?;
-        if container.composite.len() != expected {
-            return Err("PSD raw composite length mismatch".into());
-        }
-        return Ok(());
-    }
-    let rows = rle_rows(
-        &container.composite[2..],
-        channels * height,
-        container.kind.large(),
-    )?;
-    for row in &rows {
-        validate_packbits(row, line)?;
-    }
-    Ok(())
+pub(crate) fn composite_frames(container: &Container<'_>) -> Result<(), String> {
+    let composite = container.composite;
+    refusable(|refusal| blood::bitmap_psd_frames(&container.head(), composite, refusal)).map(drop)
 }
 
 /// The Gray profile of a Bitmap file: resource 1039 when a Gray document
@@ -202,15 +106,10 @@ pub(crate) fn import_report(
     let composite_error = composite_frames(container)
         .err()
         .or_else(|| resolution.as_ref().err().cloned());
-    let mut losses = Vec::<String>::new();
+    let channels = u32::from(container.channels);
+    let (words, mut losses) =
+        import_words(|contexts| blood::bitmap_psd_import_words(channels, contexts));
     let mut observations = Vec::<String>::new();
-    let extra = container.channels.saturating_sub(1);
-    if extra > 0 {
-        losses.push(format!(
-            "{extra} additional saved channels detected in the header; the Bitmap open does not \
-             retain them."
-        ));
-    }
     if let Ok(samplers) = container.color_samplers() {
         losses.extend(samplers.losses);
         observations.extend(samplers.observations);
@@ -222,19 +121,60 @@ pub(crate) fn import_report(
         "depth": container.depth, "color_mode": container.color_name(),
         "import_precision": "bitmap",
         "layer_count": 0, "group_count": 0,
-        "layered_available": false, "layered_refusal": LAYERED_REFUSAL,
-        "layered_note": "A Bitmap file holds one 1-bit image and no layer records.",
+        "layered_available": false, "layered_refusal": words.layered_refusal,
+        "layered_note": words.layered_note,
         "stored_composite_available": composite_error.is_none(),
         "stored_composite_refusal": composite_error,
-        "stored_composite_note": STORED_COMPOSITE_NOTE,
+        "stored_composite_note": words.composite_note,
         "verified_losses": losses, "observations": observations,
-        "general_limitations": IMPORT_LIMITATIONS,
+        "general_limitations": words.limitations,
         "profile": Value::Null,
         "resolution": resolution.ok().flatten().map(|r| json!({"x": r.x, "y": r.y})),
         "metadata_captured": false,
         "requires_explicit_choice": true
     }))
 }
+
+/// What the report of a one-plane file says whatever the file holds.
+pub(crate) struct ReportWords {
+    pub layered_refusal: String,
+    pub layered_note: String,
+    pub composite_note: String,
+    pub limitations: Vec<String>,
+}
+
+/// The words and the losses `kernel` hands its two contexts.
+pub(crate) fn import_words(kernel: impl FnOnce(&[u64]) -> i32) -> (ReportWords, Vec<String>) {
+    let [words, losses] = texts(kernel);
+    let mut words = words.into_iter();
+    let mut next = || words.next().unwrap_or_default();
+    let words = ReportWords {
+        layered_refusal: next(),
+        layered_note: next(),
+        composite_note: next(),
+        limitations: words.collect(),
+    };
+    (words, losses)
+}
+
+/// The texts `kernel` hands each of its contexts.
+pub(crate) fn texts<const N: usize>(kernel: impl FnOnce(&[u64]) -> i32) -> [Vec<String>; N] {
+    // Taking lists refuses nothing.
+    Lists::taken_by(|contexts: [u64; N]| kernel(&contexts)).map_or_else(
+        |_| std::array::from_fn(|_| Vec::new()),
+        |(_, lists)| lists.map(|list| list.texts()),
+    )
+}
+
+/// What a document has that a one-plane file does not hold, and a request for Layers (`bitmap_psd.blood`'s bits).
+pub(crate) const GUIDES: u32 = 1;
+pub(crate) const METADATA: u32 = 2;
+pub(crate) const LOCKS: u32 = 4;
+pub(crate) const SAMPLE_SIZES: u32 = 8;
+pub(crate) const NAMED: u32 = 16;
+pub(crate) const LAYERS: u32 = 32;
+/// A Gray profile, whose name goes with it.
+pub(crate) const PROFILED: u32 = 64;
 
 impl PrecisionDocument {
     /// A Bitmap PSD or PSB's stored composite as a Bitmap document (module
@@ -294,27 +234,8 @@ impl PrecisionDocument {
     /// The export's refusal for `container` (module doc), in order: the
     /// layered TIFF, then a side past the container's limit.
     fn bitmap_psd_refusal(&self, container: LayeredContainer) -> Option<String> {
-        if container == LayeredContainer::Tiff {
-            return Some(TIFF_REFUSAL.into());
-        }
-        // `psd_export_preflight::export_refusal`'s side sentence, word for
-        // word (the master copy, private to the preflight's inventory).
         let (w, h) = self.dimensions();
-        let max_side = container.max_side();
-        if w > max_side || h > max_side {
-            return Some(match container {
-                LayeredContainer::Psd => format!(
-                    "This canvas is {w} x {h} pixels; the classic PSD format stores at most \
-                     {max_side} pixels per side. Export it as a Large Document (PSB), which \
-                     stores up to 300000."
-                ),
-                _ => format!(
-                    "This canvas is {w} x {h} pixels; the PSB format stores at most {max_side} \
-                     pixels per side."
-                ),
-            });
-        }
-        None
+        export_refusal(container, [w, h])
     }
 
     /// The image resources the export writes (module doc).
@@ -328,24 +249,25 @@ impl PrecisionDocument {
         )
     }
 
-    /// The largest file the export can write: the header, the empty Color
-    /// Mode Data section, the resources, the empty layer-and-mask section
-    /// and the RLE plane's worst case.
-    fn bitmap_psd_worst_case(&self, large: bool) -> u64 {
+    /// The largest file the export can write, and its working memory: the file's worst case, the inverted
+    /// plane and bookkeeping (`bitmap_psd.figures`).
+    fn bitmap_psd_figures(&self, large: bool) -> [u64; 2] {
         let (w, h) = self.dimensions();
-        let layers: u64 = if large { 8 } else { 4 };
-        (26 + 4 + 4 + self.bitmap_psd_resources().len() as u64 + layers).saturating_add(
-            crate::psd_export_encode::plane_worst_case(stride(w) as u64, u64::from(h), large),
-        )
+        figures([w, h], large, self.bitmap_psd_resources().len())
     }
 
-    /// The export's working memory: the file's worst case, the inverted
-    /// plane and bookkeeping.
-    fn bitmap_psd_plan(&self, large: bool) -> u64 {
-        let (w, h) = self.dimensions();
-        self.bitmap_psd_worst_case(large)
-            .saturating_add(stride(w) as u64 * u64::from(h))
-            .saturating_add(BOOKKEEPING_BYTES)
+    /// What this document has of the facts both one-plane exports ask for.
+    pub(crate) fn one_plane_facts(&self, mode: PsdExportMode) -> u32 {
+        let said = |fact, is| if is { fact } else { 0 };
+        said(
+            GUIDES,
+            !self.guides().is_empty() || self.ruler_origin() != (0.0, 0.0),
+        ) | said(METADATA, !self.metadata().is_empty())
+            | said(
+                SAMPLE_SIZES,
+                self.color_samplers().iter().any(|s| s.sample_size != 1),
+            )
+            | said(LAYERS, mode == PsdExportMode::Layers)
     }
 
     /// The export report (`dr_precision_doc_psd_export_report`'s Bitmap
@@ -357,38 +279,14 @@ impl PrecisionDocument {
         mode: PsdExportMode,
     ) -> Value {
         let refusal = self.bitmap_psd_refusal(container);
-        let large = container.large();
-        let mut losses = Vec::<String>::new();
-        if let Some(gray) = self.gray_policy() {
-            losses.push(format!(
-                "The Gray profile “{}” is not embedded; a Bitmap PSD stores no profile.",
-                gray.name()
-            ));
-        }
-        if !self.guides().is_empty() || self.ruler_origin() != (0.0, 0.0) {
-            losses.push("Guides and the ruler origin are not written.".into());
-        }
-        if self.color_samplers().iter().any(|s| s.sample_size != 1) {
-            losses.push("Color sampler sample sizes are not written; Photoshop reads every sampler at its own Sample Size.".into());
-        }
-        if !self.metadata().is_empty() {
-            losses.push("EXIF/XMP/IPTC packets are not written.".into());
-        }
-        let mut observations = Vec::<String>::new();
-        if mode == PsdExportMode::Layers {
-            observations.push(
-                "A Bitmap document's one layer is its composite, so Layers writes the same 1-bit \
-                 file as Flattened."
-                    .into(),
-            );
-        }
-        let (worst, plan) = if refusal.is_some() {
-            (0, 0)
-        } else {
-            (
-                self.bitmap_psd_worst_case(large),
-                self.bitmap_psd_plan(large),
-            )
+        let gray = self.gray_policy().map(|gray| gray.name());
+        let facts = self.one_plane_facts(mode) | if gray.is_some() { PROFILED } else { 0 };
+        let name = gray.unwrap_or_default();
+        let [limitations, losses, observations] =
+            texts(|contexts| blood::bitmap_psd_export_words(facts, name.as_bytes(), contexts));
+        let [worst, plan] = match refusal {
+            Some(_) => [0; 2],
+            None => self.bitmap_psd_figures(container.large()),
         };
         json!({
             "format": container.name(),
@@ -402,7 +300,7 @@ impl PrecisionDocument {
             "refusal": refusal,
             "losses": losses,
             "observations": observations,
-            "general_limitations": EXPORT_LIMITATIONS,
+            "general_limitations": limitations,
             "layer_count": 0,
             "group_count": 0,
             "worst_case_bytes": worst,
@@ -432,37 +330,63 @@ impl PrecisionDocument {
         let large = container.large();
         admit(
             self.retained_bytes(),
-            self.bitmap_psd_plan(large),
+            self.bitmap_psd_figures(large)[1],
             other,
             limit,
         )?;
         let (w, h) = self.dimensions();
         let resources = self.bitmap_psd_resources();
-        let resources_len = u32::try_from(resources.len())
-            .map_err(|_| "PSD image resources exceed the format's 4 GiB section".to_string())?;
-        let inverted = flip_polarity(bitmap.packed(), w);
-        let plane = crate::psd_export_encode::encode_plane(&inverted, stride(w) as u32, h, large);
-        drop(inverted);
-        let mut out =
-            crate::precision_image::reserved_vec(26 + 4 + 4 + resources.len() + 8 + plane.len())?;
-        out.extend_from_slice(b"8BPS");
-        out.extend_from_slice(&(if large { 2u16 } else { 1 }).to_be_bytes());
-        out.extend_from_slice(&[0; 6]);
-        out.extend_from_slice(&1u16.to_be_bytes());
-        out.extend_from_slice(&h.to_be_bytes());
-        out.extend_from_slice(&w.to_be_bytes());
-        out.extend_from_slice(&1u16.to_be_bytes());
-        out.extend_from_slice(&0u16.to_be_bytes());
-        out.extend_from_slice(&0u32.to_be_bytes());
-        out.extend_from_slice(&resources_len.to_be_bytes());
-        out.extend_from_slice(&resources);
-        if large {
-            out.extend_from_slice(&0u64.to_be_bytes());
-        } else {
-            out.extend_from_slice(&0u32.to_be_bytes());
-        }
-        out.extend_from_slice(&plane);
+        let out = file([w, h], large, resources, bitmap.packed())?;
         job.check()?;
         crate::dr_image::save_bytes_atomically(path, &out, job)
     }
+}
+
+/// Why `container` does not take a Bitmap document of this width and height.
+pub(crate) fn export_refusal(container: LayeredContainer, size: [u32; 2]) -> Option<String> {
+    let kind = container as u32;
+    refusable(|refusal| blood::bitmap_psd_export_refusal(kind, &size, refusal)).err()
+}
+
+/// A file's worst case and its plan, `resources` the length of its image resources.
+pub(crate) fn figures(size: [u32; 2], large: bool, resources: usize) -> [u64; 2] {
+    let mut out = [0; 2];
+    blood::bitmap_psd_figures(&size, large, resources, &mut out);
+    out
+}
+
+/// The whole file of a plane, `packed` with 1 white.
+pub(crate) fn file(
+    size: [u32; 2],
+    large: bool,
+    resources: Vec<u8>,
+    packed: &[u8],
+) -> Result<Vec<u8>, String> {
+    let opening = opened(resources, |len, fields, refusal| {
+        blood::bitmap_psd_opening(&size, large, len, fields, refusal)
+    })?;
+    let inverted = flip_polarity(packed, size[0]);
+    let row = stride(size[0]) as u32;
+    let plane = crate::psd_export_encode::encode_plane(&inverted, row, size[1], large);
+    drop(inverted);
+    with_plane(&opening, &plane)
+}
+
+/// A one-plane file up to its plane: the resources and what `layout`, handed their length, puts around them, which is under 1,024 bytes.
+pub(crate) fn opened(
+    resources: Vec<u8>,
+    layout: impl FnOnce(usize, u64, u64) -> i32,
+) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(resources.len() + 1024);
+    let layout = |fields, refusal| layout(resources.len(), fields, refusal);
+    gather(&mut out, layout, &[&resources])?;
+    Ok(out)
+}
+
+/// A file of its opening and its plane.
+pub(crate) fn with_plane(opening: &[u8], plane: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = reserved_vec(opening.len() + plane.len())?;
+    out.extend_from_slice(opening);
+    out.extend_from_slice(plane);
+    Ok(out)
 }
