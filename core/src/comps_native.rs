@@ -68,6 +68,9 @@
 //! identity table"), so nothing can bind by coincidence; a repeated non-zero id within one comp, a
 //! `layer` key in a schema-2 payload and an `id` key in a schema-1 one all refuse, while an id NO
 //! record carries is STALE (0 = written stale, a dangling id = the layer is gone).
+//!
+//! What frames the payload and its cap are Blood's (`blood/comps_native.blood`) as it is written; the JSON, both ways, and the reader are
+//! here.
 
 use serde::{Deserialize, Serialize};
 
@@ -77,7 +80,7 @@ use crate::doc_comps::{
 };
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const BYTE_VERSION: u32 = 43;
 pub const PRECISION_VERSION: u32 = 44;
@@ -191,11 +194,9 @@ pub(crate) fn payload(
 /// word the writer emits alongside the table, then the tag, the schema word
 /// and the length word ahead of the payload.
 pub(crate) fn header_bytes(payload_len: u64) -> u64 {
-    if payload_len == 0 {
-        0
-    } else {
-        16 + payload_len
-    }
+    let mut out = 0;
+    crate::blood::comps_size(payload_len, &mut out);
+    out
 }
 
 pub(crate) fn encode(
@@ -204,18 +205,8 @@ pub(crate) fn encode(
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    if payload.is_empty() {
-        return Ok(());
-    }
-    let length = u32::try_from(payload.len())
-        .ok()
-        .filter(|&n| u64::from(n) <= MAX_COMPS_JSON_LEN)
-        .ok_or(crate::doc_comps::PAYLOAD_CAP_REFUSAL)?;
-    append(out, b"LCMP", bound, job)?;
-    for value in [SCHEMA, length] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    append(out, payload, bound, job)
+    let layout = |fields, refusal| crate::blood::comps_encode(payload.len(), fields, refusal);
+    append_fields(out, layout, &[payload], bound, job)
 }
 
 /// How one parsed entry addresses its layer.

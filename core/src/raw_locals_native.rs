@@ -22,8 +22,6 @@
 //! the source table is parsed, before a single PNG decodes: the word with no
 //! such sources is `invalid native RAW locals word`, and such sources with
 //! no word refuse with [`MISSING_WORD`].
-use crate::raw_local_limits::PRE_79_ATTACHMENT_RESOURCES;
-use crate::raw_source::MAX_RAW_TOTAL_BYTES;
 use crate::source_asset::SourceAsset;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -41,7 +39,9 @@ pub(crate) const MISSING_WORD: &str =
 /// pre-79 resource count.
 #[doc(hidden)]
 pub fn claim(resource_bytes: u64, most_resources: usize) -> bool {
-    resource_bytes > MAX_RAW_TOTAL_BYTES || most_resources > PRE_79_ATTACHMENT_RESOURCES
+    let mut claimed = false;
+    crate::blood::raw_locals_claim(resource_bytes, most_resources, &mut claimed);
+    claimed
 }
 
 /// The writer's predicate over the assets it writes: their RAW originals and

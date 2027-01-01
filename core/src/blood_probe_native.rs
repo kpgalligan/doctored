@@ -100,7 +100,7 @@ pub struct Tables {
 pub type Original = (Option<(Vec<u8>, String)>, Option<(Vec<Vec<u8>>, String)>);
 
 /// `work` over the reader of `input`, past the first `from` bytes, and the reader after it.
-fn over<T>(
+pub(super) fn over<T>(
     input: Input<'_>,
     from: u64,
     work: impl FnOnce(&mut Reader<'_>) -> Result<T, String>,

@@ -4,6 +4,11 @@ namespace doctored.drdc_capacity
 
 pub const MAX_LAYERS: u64 = 1024
 pub const MAX_PNG_LEN: u64 = 1024 * 1024 * 1024
+/// A layer's or a channel's name, which is cut to it, and a layer's meta or style, which is refused past it.
+pub const MAX_NAME_LEN: u64 = 64 * 1024
+pub const MAX_META_LEN: u32 = 16 * 1024 * 1024
+/// Each of a document's four packets: its profile, EXIF, XMP and IPTC.
+pub const MAX_PACKET_LEN: u32 = 16 * 1024 * 1024
 const MAX_GROUP_CANVAS_PIXELS: u64 = 64 * doctored.precision_image.MAX_PIXELS
 const MAX_TOTAL_LAYER_PIXELS: u64 = 4 * doctored.precision_image.MAX_PIXELS
 const MAX_TOTAL_MASK_PIXELS: u64 = MAX_GROUP_CANVAS_PIXELS + MAX_TOTAL_LAYER_PIXELS
@@ -15,7 +20,7 @@ const MAX_CHANNELS: u64 = 256
 pub fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
 
 /// Whether a plane has a pixel and no more than an image may. Two u32 multiply within 64 bits.
-fn is_plane(width: u32, height: u32) -> bool {
+pub fn is_plane(width: u32, height: u32) -> bool {
     width != 0 && height != 0 && width.to_u64() * height.to_u64() <= doctored.precision_image.MAX_PIXELS
 }
 
@@ -51,7 +56,7 @@ fn channel_pixels(count: u64, width: u32, height: u32) -> u64 {
     count.wrapping_mul(width.to_u64()).wrapping_mul(height.to_u64())
 }
 
-fn channel_count(count: u64, width: u32, height: u32) fails { doctored.refusal.Refused } {
+pub fn channel_count(count: u64, width: u32, height: u32) fails { doctored.refusal.Refused } {
     if count > MAX_CHANNELS { fail refused("invalid channel count $count: too many channels (max $MAX_CHANNELS)") }
     if channel_pixels(count, width, height) > MAX_TOTAL_CHANNEL_PIXELS {
         fail refused(
@@ -81,7 +86,7 @@ fn warp_decoded(parts: [u64]) fails { doctored.refusal.Refused } {
 }
 
 /// Refuses a slot of `length` bytes, or entries, past `cap`; `what` it holds is named.
-fn slot_length(length: u64, cap: u32, what: str) fails { doctored.refusal.Refused } {
+pub fn slot_length(length: u64, cap: u32, what: str) fails { doctored.refusal.Refused } {
     if length > cap.to_u64() { fail refused("$what too large: length $length out of range (max $cap)") }
 }
 

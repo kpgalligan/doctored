@@ -38,6 +38,8 @@
 //! that is not the record count, a zero id, a duplicate and a trailing word all refuse before a
 //! single PNG decodes. `adopt` assigns typed ids in postorder by cloning each group's
 //! `Arc<Vec<_>>`, so every pixel, mask and style stays the allocation the reader built.
+//!
+//! The table's layout, its size and its checks are Blood's, both ways (`blood/identity_native.blood`); what a document has is found here.
 
 use std::sync::Arc;
 
@@ -45,7 +47,7 @@ use crate::doc::DrDocument;
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_native::append;
+use crate::precision_native::append_fields;
 
 pub const BYTE_VERSION: u32 = 45;
 pub const PRECISION_VERSION: u32 = 46;
@@ -68,31 +70,20 @@ pub(crate) fn precision_ids(document: &PrecisionDocument) -> Vec<u64> {
 /// alongside it, then the tag, the schema word and the count word ahead of
 /// the ids. Unconditional, because the table is.
 pub(crate) fn header_bytes(count: usize) -> u64 {
-    16 + 8 * count as u64
+    let mut out = 0;
+    crate::blood::identity_size(count, &mut out);
+    out
 }
 
+/// Writes the table, or refuses ids its own reader would.
 pub(crate) fn encode(
     ids: &[u64],
     out: &mut Vec<u8>,
     bound: u64,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    // The writer must never emit a file its own reader refuses, so the two
-    // structural claims [`parse`] makes are checked here too.
-    for (index, id) in ids.iter().enumerate() {
-        if *id == 0 || ids[..index].contains(id) {
-            return Err("layer identities must be unique and non-zero".into());
-        }
-    }
-    let count = u32::try_from(ids.len()).map_err(|_| "too many native layer ids".to_string())?;
-    append(out, b"LIDS", bound, job)?;
-    for value in [1u32, count] {
-        append(out, &value.to_le_bytes(), bound, job)?;
-    }
-    for id in ids {
-        append(out, &id.to_le_bytes(), bound, job)?;
-    }
-    Ok(())
+    let layout = |fields, refusal| crate::blood::identity_encode(ids, fields, refusal);
+    append_fields(out, layout, &[], bound, job)
 }
 
 /// Reads the table and raises the process counter past every id it carries,
@@ -102,27 +93,12 @@ pub(crate) fn parse(
     expected: usize,
     job: JobContext<'_>,
 ) -> Result<Vec<u64>, String> {
-    if reader.take(4)? != b"LIDS" || reader.u32()? != 1 {
-        return Err("unsupported native layer identity schema".into());
-    }
-    let count = reader.u32()? as usize;
-    if count != expected {
-        return Err("invalid native layer identity count".into());
-    }
-    let mut ids: Vec<u64> = Vec::with_capacity(count);
-    let mut highest = 0u64;
-    for _ in 0..count {
-        job.check()?;
-        let id = reader.u64()?;
-        // 0 means "no layer" everywhere this crate carries an id, and a
-        // repeated id would make `layer_index_by_id` answer the wrong record
-        // — both are structural claims, so both refuse rather than repair.
-        if id == 0 || ids.contains(&id) {
-            return Err("invalid native layer identity value".into());
-        }
-        highest = highest.max(id);
-        ids.push(id);
-    }
+    let (_, [ids]) = reader.lend(|context, cursor, [entries], refusal| {
+        let job = crate::blood::host(&job);
+        crate::blood::identity_parse(context, cursor, expected, job, entries, refusal)
+    })?;
+    let ids: Vec<u64> = ids.counts.into_iter().map(|id| id as u64).collect();
+    let highest = ids.iter().copied().max().unwrap_or(0);
     crate::doc_identity::reserve_layer_ids_through(highest);
     Ok(ids)
 }

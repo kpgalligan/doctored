@@ -1,0 +1,402 @@
+// The byte native file as it is laid out, ported from `core/src/drdc.rs`, where the doc comment on `DrDocument::write_native` is the
+// format. That walks the document, writes its planes and its tables, and asks here for what stands between them, a record at a time;
+// the tables' layouts are the `*_native` modules'.
+namespace doctored.drdc
+
+/// The identity wrapper's word, which every file starts with.
+const IDENTITY: u32 = doctored.identity_native.BYTE_VERSION
+
+/// The conditional words in the order a file has them inside the identity wrapper, ahead of the body's own version. One is written
+/// only when the document needs it.
+const WORDS: [u32; 38] = [
+    116, // `subpath_ops_native`, no table.
+    115, // `pattern_samples_native`, no table.
+    114, // `clipping_path_native`, no table.
+    113, // `background_native`; its LBKG table follows SPOT.
+    112, // `spot_channel_native`; its SPOT table follows LREF.
+    111, // `gradient_map_method_native`, no table.
+    105, // `fill_align_native`, no table.
+    104, // `gradient_midpoint_native`, no table.
+    103, // `gradient_smoothness_native`, no table.
+    102, // `large_description_native`, no table.
+    101, // `blend_if_channels_native`, no table.
+    100, // `wide_color_native`, no table.
+    99, // `glow_gradient_native`, no table.
+    98, // `texture_native`, no table.
+    97, // `noise_native`, no table.
+    96, // `contour_native`, no table.
+    95, // `stroke_pattern_native`, no table.
+    94, // `gradient_options_native`, no table.
+    93, // `pattern_angle_native`, no table.
+    92, // `generated_native`; its GVAR table follows PATH.
+    91, // `reference_native`; its LREF table follows GVAR.
+    90, // `style_pattern`, no table.
+    89, // `style_instances`, no table.
+    79, // `raw_locals_native`, no table.
+    74, // `path_native`; its PATH table follows CSMP.
+    72, // `float_native`, no table.
+    71, // `look_native`, no table.
+    63, // `curves_native`, no table.
+    61, // `levels_native`, no table.
+    59, // `sampler_native`; its CSMP table follows RSPR.
+    56, // `source_refusal_native`; its RSPR table follows WARP.
+    53, // `warp_native`; its WARP table follows RSPJ.
+    51, // `source_transform_native`; its RSPJ table follows LCMP.
+    49, // `style_knockout`, no table.
+    43, // `comps_native`; its LCMP table follows LLBL.
+    41, // `label_native`; its LLBL table follows EVAL.
+    38, // `evaluation_native`; its EVAL table follows MOUT.
+    28, // `mask_outside_native`; its MOUT table follows the sources'.
+]
+
+/// A layer's record but for its pixels and its texts. `flags` are `VISIBLE` and those after it; the last five fields are its
+/// mask's, if it has one.
+@repr(C) @derive(Copy)
+pub struct LayerRecord {
+    offset: [i32; 2]
+    opacity: f32
+    blend: u32
+    flags: u32
+    locks: u32
+    link: u32
+    depth: u32
+    mask_size: [u32; 2]
+    mask_offset: [i32; 2]
+    density: f32
+    feather: f32
+}
+
+const VISIBLE: u32 = 1
+const MASKED: u32 = 2
+const MASK_ENABLED: u32 = 4
+const CLIPPED: u32 = 8
+const GROUP: u32 = 16
+const OPEN: u32 = 32
+const MASK_LINKED: u32 = 64
+const STYLED: u32 = 128
+
+/// The lock bits that mean anything (`doc_lock::LOCK_ALL`).
+const LOCK_ALL: u32 = 7
+
+fn LayerRecord.has(r: LayerRecord, flag: u32) -> bool { r.flags & flag != 0 }
+
+/// The file up to its first layer: the magic, the words, those of `carried` in the file's order, the body's version and the
+/// version-4 document fields. `light` is the global light's angle and altitude.
+fn head(carried: [u32], version: u32, size: [u32], layers: u64, light: [f32]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.raw(doctored.native_magic.NATIVE_MAGIC)
+    out.u32(IDENTITY)
+    for word in WORDS { if std.slice.any(carried, { c => c == word }) { out.u32(word) } }
+    out.u32(version)
+    for v in size { out.u32(v) }
+    out.count(layers)
+    for v in light { out.f32(v) }
+    out
+}
+
+/// Writes a NAME slot — u32 byte length + UTF-8 bytes — truncating an
+/// over-long name on a UTF-8 character boundary rather than failing the save.
+/// The ONE implementation, shared by the layer loop and the channel loop.
+fn put_name(mut out: doctored.native_stream.Fields, name: [u8]) {
+    let end = name.len()
+    if end > doctored.drdc_capacity.MAX_NAME_LEN {
+        end = doctored.drdc_capacity.MAX_NAME_LEN
+        // A byte that goes on with a character is no place to cut before.
+        while name[end] & 0xC0 == 0x80 { end -= 1 }
+    }
+    out.count(end)
+    out.raw(name[0..end])
+}
+
+/// A layer up to its pixels.
+fn layer_start(layer: LayerRecord, name: [u8]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    put_name(mut out, name)
+    for v in layer.offset { out.i32(v) }
+    out.f32(layer.opacity)
+    out.u32(layer.blend)
+    out.flag(layer.has(VISIBLE))
+    out
+}
+
+/// The version-2 fields after them, up to the mask's samples. The mask is stored raw: its length is always
+/// the pixel count the entry's KIND requires — the layer's for a
+/// raster entry, the CANVAS's for a group (`expected_mask_dims`) —
+/// which the shared preflight and reader both check. A broken
+/// pairing refuses the save before encoding, preserving the mask
+/// and the prior good file.
+fn layer_mask(layer: LayerRecord) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    out.flag(layer.has(MASKED))
+    out.flag(layer.has(MASK_ENABLED))
+    if layer.has(MASKED) {
+        let length = layer.mask_size[0].to_u64() * layer.mask_size[1].to_u64()
+        if length > std.u32.MAX.to_u64() { fail doctored.drdc_capacity.refused("layer mask too large") }
+        out.count(length)
+        for v in layer.mask_size { out.u32(v) }
+    }
+    out
+}
+
+/// What stands for the length of a slot that is absent.
+const NONE: u64 = doctored.native_sources.NONE
+
+/// Writes an optional LENGTH-PREFIXED slot — u8 present, then u32 len + that
+/// many bytes when present — under `cap`. The ONE implementation: the layer
+/// string slots (meta, style) and the version-6 document blobs both go
+/// through it. `what` is the whole noun ("layer meta", "ICC profile"). The
+/// payload is the writer's own, which it puts after these.
+fn put_opt_slot(mut out: doctored.native_stream.Fields, length: u64, cap: u32, what: str)
+    fails { doctored.refusal.Refused }
+{
+    out.flag(length != NONE)
+    if length != NONE {
+        doctored.drdc_capacity.slot_length(length, cap, what)?
+        out.count(length)
+    }
+}
+
+fn layer_meta(length: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    put_opt_slot(mut out, length, doctored.drdc_capacity.MAX_META_LEN, "layer meta")?
+    out
+}
+
+/// The version-3 field and the version-4 one: the canonical style JSON, `length` its bytes.
+fn layer_style(layer: LayerRecord, length: u64) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    let out = doctored.native_stream.Fields.new()
+    out.flag(layer.has(CLIPPED))
+    put_opt_slot(mut out, length, doctored.drdc_capacity.MAX_META_LEN, "layer style")?
+    out
+}
+
+/// The version-7 fields, twelve bytes: the structure, the locks and the
+/// link. Reserved lock bits are masked off on the way out as well
+/// as on the way in, so a file never carries a bit this build does
+/// not understand. Then the version-10 ones of a mask.
+fn layer_end(layer: LayerRecord) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.u32(layer.locks & LOCK_ALL)
+    out.u32(layer.link)
+    out.raw([(layer.depth & 0xFF).to_u8(), (layer.depth >> 8).to_u8()])
+    out.flag(layer.has(GROUP))
+    out.flag(layer.has(OPEN))
+    if layer.has(MASKED) {
+        for v in layer.mask_offset { out.i32(v) }
+        out.flag(layer.has(MASK_LINKED))
+        out.f32(layer.density)
+        out.f32(layer.feather)
+    }
+    out
+}
+
+/// Version 5: the alpha channel list, after the last layer record.
+/// Every cap the reader enforces is enforced here too — the count, the
+/// total pixel budget (which the reader checks up front from this very
+/// count) and the per-channel PNG size — so no document this build can
+/// build is one it cannot read back.
+fn channel_list(count: u64, canvas: [u32]) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    doctored.drdc_capacity.channel_count(count, canvas[0], canvas[1])?
+    let out = doctored.native_stream.Fields.new()
+    out.count(count)
+    out
+}
+
+/// A channel up to its plane, which is `plane` wide and high. `selected` says that its colour indicates the selected areas.
+fn channel_start(name: [u8], color: [u8], opacity: f32, selected: bool, plane: [u32], canvas: [u32])
+    -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    if plane[0] != canvas[0] || plane[1] != canvas[1] {
+        // The model's invariant; a broken one would write a file the
+        // reader must reject, so refuse to write it at all.
+        fail doctored.drdc_capacity.refused(
+            "channel plane ${plane[0]}x${plane[1]} does not match the ${canvas[0]}x${canvas[1]} canvas",
+        )
+    }
+    let out = doctored.native_stream.Fields.new()
+    put_name(mut out, name)
+    out.raw(color)
+    out.f32(doctored.opacity_byte.sane(opacity))
+    out.flag(selected)
+    out
+}
+
+/// Version 6: the document tail, after the channel list. Every cap the
+/// reader enforces is enforced here too, and the resolution is
+/// re-sanitized on the way out exactly as the global light is, so no
+/// document this build can build is one it cannot read back.
+fn tail(ppi: [f32]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    for v in ppi { out.f32(doctored.metadata.sane_ppi(v)) }
+    out
+}
+
+/// The tail's blobs in their order.
+const PACKETS: [str; 4] = ["ICC profile", "EXIF packet", "XMP packet", "IPTC packet"]
+
+fn packet(which: u64, length: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
+    let out = doctored.native_stream.Fields.new()
+    put_opt_slot(mut out, length, doctored.drdc_capacity.MAX_PACKET_LEN, PACKETS[which])?
+    out
+}
+
+/// Version 8: the ruler origin and the guide list, at the very end of
+/// the file. Both go through `doc_guide`'s own sanitizers — the same
+/// ones the reader applies — so the bytes and the model agree by
+/// construction; a guide whose position is not finite is not written
+/// at all, which is why the list is built BEFORE the count. `orientations` are 0 for a line of constant y, 1 for one of constant x.
+fn guides(origin: [f64], orientations: [u8], positions: [f64], canvas: [u32]) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    let out = doctored.native_stream.Fields.new()
+    for axis in 0..2 { out.f64(doctored.doc_guide.sane_origin(origin[axis], canvas[axis].to_f64())) }
+    let kept: Vec<(u8, f64)> = []
+    for i in 0..positions.len() {
+        let extent = canvas[if orientations[i] == 0 { 1 } else { 0 }].to_f64()
+        if doctored.doc_guide.sane_position(positions[i], extent) is .Some(position) {
+            kept.push((orientations[i], position))
+        }
+    }
+    // The writer enforces the reader's cap, as with layers and channels.
+    let most = doctored.doc_guide.MAX_GUIDES
+    if kept.len() > most { fail doctored.drdc_capacity.refused("too many guides (max $most)") }
+    out.count(kept.len())
+    for (orientation, position) in kept {
+        out.raw([orientation])
+        out.f64(position)
+    }
+    out
+}
+
+/// The canvas area a stack's groups could ask the compositor for: the canvas
+/// pixel count summed over every Group entry whose STORED properties already
+/// make it allocate a full accumulator — any blend but Pass Through, a style,
+/// or its own clipped flag, which ISOLATE it (`doc_group::is_isolated`), plus
+/// an opacity below 1 or an enabled mask, which GATE it
+/// (`doc_group::composite_gated_pass`) and cost the same one f32 buffer.
+///
+/// Deliberately conservative in the SAFE direction: a plain pass-through group
+/// allocates nothing and is not counted, and the last isolation trigger — a
+/// visible CLIPPED member above the group — is not knowable from stored
+/// properties alone, which is precisely why this is a friendly early refusal
+/// and `doc_group::MAX_GROUP_BUFFER_PIXELS` is the guarantee.
+fn isolated_group_pixels(layers: [LayerRecord], width: u32, height: u32) -> u64 {
+    let canvas = width.to_u64() * height.to_u64()
+    let sum: u64 = 0
+    for l in layers {
+        // A mask or a sub-1 opacity no longer ISOLATES a pass-through
+        // group (`doc_group::is_isolated`), but it still makes it allocate
+        // a full accumulator-sized f32 buffer — `composite_gated_pass`'s
+        // copy — so it is still counted here: what this estimates is the
+        // canvas area a file's groups can ask the compositor for, not
+        // which of them take the isolated path.
+        if l.has(GROUP)
+            && (doctored.blend.BlendMode.from_c(l.blend.to_i32()) != .Some(.PassThrough)
+                || doctored.opacity_byte.sane(l.opacity) < 1.0
+                || (l.has(MASKED) && l.has(MASK_ENABLED))
+                || l.has(STYLED)
+                || l.has(CLIPPED))
+        {
+            sum = sum.saturating_add(canvas)
+        }
+    }
+    sum
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/drdc.rs`. Each hands its fields to `fields` and answers 1, or 3 for a refusal; a trap answers 0. `layer` holds one
+// record, and a slot's `length` is `NONE` for one that is absent.
+
+fn laid(made: Result<doctored.native_stream.Fields, doctored.refusal.Refused>, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    match made {
+        .Ok(out) => out.handed(fields),
+        .Err(refused) => doctored.refusal.told(refusal, refused.why),
+    }
+}
+
+@export("drb_drdc_head")
+pub fn export_head(carried: [u32], version: u32, size: [u32], layers: u64, light: [f32], fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    head(carried, version, size, layers, light).handed(fields)
+}
+
+@export("drb_drdc_layer_start")
+pub fn export_layer_start(layer: [LayerRecord], name: [u8], fields: u64) -> i32 needs { doctored.source.Source } {
+    layer_start(layer[0], name).handed(fields)
+}
+
+@export("drb_drdc_layer_mask")
+pub fn export_layer_mask(layer: [LayerRecord], fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    laid(try layer_mask(layer[0]), fields, refusal)
+}
+
+@export("drb_drdc_layer_meta")
+pub fn export_layer_meta(length: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    laid(try layer_meta(length), fields, refusal)
+}
+
+@export("drb_drdc_layer_style")
+pub fn export_layer_style(layer: [LayerRecord], length: u64, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    laid(try layer_style(layer[0], length), fields, refusal)
+}
+
+@export("drb_drdc_layer_end")
+pub fn export_layer_end(layer: [LayerRecord], fields: u64) -> i32 needs { doctored.source.Source } {
+    layer_end(layer[0]).handed(fields)
+}
+
+@export("drb_drdc_channel_list")
+pub fn export_channel_list(count: u64, canvas: [u32], fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    laid(try channel_list(count, canvas), fields, refusal)
+}
+
+@export("drb_drdc_channel_start")
+pub fn export_channel_start(
+    name: [u8],
+    color: [u8],
+    opacity: f32,
+    selected: bool,
+    plane: [u32],
+    canvas: [u32],
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    laid(try channel_start(name, color, opacity, selected, plane, canvas), fields, refusal)
+}
+
+@export("drb_drdc_tail")
+pub fn export_tail(ppi: [f32], fields: u64) -> i32 needs { doctored.source.Source } { tail(ppi).handed(fields) }
+
+/// `which` is the blob's place in `PACKETS`.
+@export("drb_drdc_packet")
+pub fn export_packet(which: u64, length: u64, fields: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    laid(try packet(which, length), fields, refusal)
+}
+
+@export("drb_drdc_guides")
+pub fn export_guides(
+    origin: [f64],
+    orientations: [u8],
+    positions: [f64],
+    canvas: [u32],
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    laid(try guides(origin, orientations, positions, canvas), fields, refusal)
+}
+
+@export("drb_drdc_group_pixels")
+pub fn export_group_pixels(layers: [LayerRecord], width: u32, height: u32, mut out: u64) -> i32 {
+    out = isolated_group_pixels(layers, width, height)
+    1
+}

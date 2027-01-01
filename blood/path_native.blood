@@ -1,0 +1,162 @@
+// The sizes and the framing of a native file's paths and vector masks, `PATH`, ported from `core/src/path_native.rs`, whose module doc
+// is the format. The JSON in it, both ways, and the planes' samples are there.
+namespace doctored.path_native
+
+/// The tag, the schema, the JSON length and the plane count.
+const FRAMING_BYTES: u64 = 16
+/// `{"paths":[],"vector_masks":[]}` is 30 bytes.
+const WRAPPER_BYTES: u64 = 64
+/// One entry's keys, quotes and separators around its name and subpaths
+/// (63 bytes with the longest kind and fill rule).
+const ENTRY_BYTES: u64 = 96
+/// `{"anchors":[],"closed":false},` is 30 bytes.
+const SUBPATH_BYTES: u64 = 30
+/// A subpath's operation key, `,"op":"intersect"` at its longest (17 bytes),
+/// charged per subpath only when some shape holds operations.
+const OP_BYTES: u64 = 20
+/// One anchor with every coordinate at its twelve-character longest
+/// (`-999999.9999`), its keys and its separator.
+const ANCHOR_BYTES: u64 = 118
+/// One vector-mask record around its subpaths: its own keys (about 90
+/// bytes) and a raster part with two eleven-character offsets and two f32s
+/// printed as f64 (about 190).
+const MASK_BYTES: u64 = 400
+/// A plane's width and height.
+const PLANE_FRAMING_BYTES: u64 = 8
+/// The clipping path's key, `,"clipping":{"tail":""}` (24 bytes) and its
+/// tail (at most `doc_path::MAX_CLIPPING_TAIL_BYTES`) at two hex digits a byte, charged once: a list holds at most one
+/// (`doc_path::list_refusal`).
+const CLIPPING_BYTES: u64 = 32 + 2 * MAX_CLIPPING_TAIL_BYTES
+const MAX_CLIPPING_TAIL_BYTES: u64 = 64
+
+/// A list of paths and its masks by what they hold.
+@repr(C) @derive(Copy)
+pub struct Outline {
+    entries: u64
+    masks: u64
+    /// The bytes of the paths' names.
+    names: u64
+    subpaths: u64
+    anchors: u64
+    /// 1 when some path is the clipping path.
+    clipping: u64
+    /// 1 when some shape holds per-subpath operations.
+    ops: u64
+}
+
+fn Outline.is_empty(o: Outline) -> bool { o.entries == 0 && o.masks == 0 }
+
+/// The raw bytes of the `planes` the masks carry at `sample_bytes` a sample,
+/// with each plane's framing.
+fn plane_bytes(planes: [[u32; 2]], sample_bytes: u64) -> u64 {
+    let sum: u64 = 0
+    for plane in planes {
+        // A plane that is there has far fewer samples than wrap here, as the Rust's product would.
+        let samples = plane[0].to_u64() * plane[1].to_u64()
+        sum = sum.saturating_add(PLANE_FRAMING_BYTES).saturating_add(samples.wrapping_mul(sample_bytes))
+    }
+    sum
+}
+
+/// An upper bound on the table's encoded size; 0 when there is nothing to
+/// write. It depends only on counts, name lengths and plane dimensions —
+/// never on a coordinate's digits — so it also bounds the table of the same
+/// list after any geometry op, which is what lets a geometry plan charge the
+/// current list. A name is charged six bytes per byte, JSON's longest
+/// escape.
+fn encoded_bound(outline: Outline, planes: [[u32; 2]], sample_bytes: u64) -> u64 {
+    if outline.is_empty() { return 0 }
+    FRAMING_BYTES
+        + WRAPPER_BYTES
+        + ENTRY_BYTES * outline.entries
+        + 6 * outline.names
+        + CLIPPING_BYTES * outline.clipping
+        + OP_BYTES * outline.subpaths * outline.ops
+        + MASK_BYTES * outline.masks
+        + SUBPATH_BYTES * outline.subpaths
+        + ANCHOR_BYTES * outline.anchors
+        + plane_bytes(planes, sample_bytes)
+}
+
+/// What writing or reading the table holds beside the file's own bytes; 0
+/// when there is nothing to write. The writer holds the JSON text and the
+/// table Vec (each within `encoded_bound`, planes included, which
+/// over-counts the text) and, like the reader, one `serde_json::Value` tree:
+/// per anchor an object node of five entries (a 632-byte B-tree leaf), five
+/// key strings and two two-element arrays, about 950 bytes, charged as 1024;
+/// a subpath's or a shape's own object is one more leaf with its keys,
+/// charged as 1024.
+fn transient_bound(outline: Outline, planes: [[u32; 2]], sample_bytes: u64) -> u64 {
+    if outline.is_empty() { return 0 }
+    let shapes = outline.entries + outline.masks
+    2 * encoded_bound(outline, planes, sample_bytes) + 1024 * (2 * shapes + outline.subpaths + outline.anchors)
+}
+
+/// The table up to its planes, its JSON of `length` bytes the writer's buffer; `size` takes the whole table's bytes.
+fn head(length: u64, planes: [[u32; 2]], sample_bytes: u64, mut size: u64) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    if length > doctored.drdc_capacity.MAX_META_LEN.to_u64() {
+        fail doctored.drdc_capacity.refused("the document's paths exceed the native path table limit")
+    }
+    size = length + FRAMING_BYTES + plane_bytes(planes, sample_bytes)
+    let out = doctored.native_stream.Fields.new()
+    out.raw(b"PATH")
+    out.u32(1)
+    out.slot(length)
+    out.count(planes.len())
+    out
+}
+
+/// A plane up to its samples, which are `held` bytes at `held_sample` each and must be what its size takes.
+fn plane(size: [u32], sample_bytes: u64, held: u64, held_sample: u64) -> doctored.native_stream.Fields
+    fails { doctored.refusal.Refused }
+{
+    if held_sample != sample_bytes || held != size[0].to_u64() * size[1].to_u64() * sample_bytes {
+        fail doctored.drdc_capacity.refused("a vector mask's raster part does not match its dimensions")
+    }
+    let out = doctored.native_stream.Fields.new()
+    for v in size { out.u32(v) }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/path_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+/// `out` takes the bound and what is held beside the file. `outline` holds one record.
+@export("drb_path_sizes")
+pub fn export_sizes(outline: [Outline], planes: [[u32; 2]], sample_bytes: u64, mut out: [u64]) -> i32 {
+    out[0] = encoded_bound(outline[0], planes, sample_bytes)
+    out[1] = transient_bound(outline[0], planes, sample_bytes)
+    1
+}
+
+@export("drb_path_head")
+pub fn export_head(
+    length: u64,
+    planes: [[u32; 2]],
+    sample_bytes: u64,
+    mut size: u64,
+    fields: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try { head(length, planes, sample_bytes, mut size)?.handed(fields) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}
+
+@export("drb_path_plane")
+pub fn export_plane(size: [u32], sample_bytes: u64, held: u64, held_sample: u64, fields: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try { plane(size, sample_bytes, held, held_sample)?.handed(fields) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
+    }
+}
+
+/// Whether `width` by `height` can be a mask plane.
+@export("drb_path_plane_fits")
+pub fn export_plane_fits(width: u32, height: u32, mut fits: bool) -> i32 {
+    fits = doctored.drdc_capacity.is_plane(width, height)
+    1
+}

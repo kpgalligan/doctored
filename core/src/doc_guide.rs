@@ -548,7 +548,9 @@ pub(crate) fn normalized(mut g: Vec<Guide>) -> Vec<Guide> {
 /// Shared by both ends so a file this build writes reads back to the same
 /// model — the writer's twin of `Resolution::sane`.
 pub(crate) fn sane_position(position: f64, extent: f64) -> Option<f64> {
-    position.is_finite().then(|| clamp_to(position, extent))
+    let (mut out, mut kept) = (0.0, false);
+    crate::blood::guide_position(position, extent, &mut out, &mut kept);
+    kept.then_some(out)
 }
 
 /// The ruler origin as every canvas policy and the `.rz` reader take it: a
@@ -562,18 +564,16 @@ pub(crate) fn sane_origin(o: (f64, f64), w: u32, h: u32) -> (f64, f64) {
 }
 
 fn sane_origin_component(v: f64, extent: f64) -> f64 {
-    if v.is_finite() {
-        clamp_to(v, extent)
-    } else {
-        0.0
-    }
+    let mut out = 0.0;
+    crate::blood::ruler_origin(v, extent, &mut out);
+    out
 }
 
-/// Quantize, then clamp into `[0, extent]`. Quantizing first is what keeps a
-/// value that lands exactly on the extent ON it rather than a rounding step
-/// outside.
+/// `v` quantized, then clamped into `[0, extent]` (`blood/doc_guide.blood`).
 fn clamp_to(v: f64, extent: f64) -> f64 {
-    q4_f64(v).clamp(0.0, extent)
+    let mut out = 0.0;
+    crate::blood::guide_clamp(v, extent, &mut out);
+    out
 }
 
 /// The canvas extent a guide of this orientation is measured against: the

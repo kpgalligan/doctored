@@ -35,7 +35,7 @@
 //! length known. A row source is therefore read once or twice and must
 //! answer the same rows each time.
 //!
-//! **What it holds** ([`scratch_bytes`]): three rows (the previous, the
+//! **What it holds** (`byte_plane_transient` of `blood/drdc_save_plan.blood` charges it): three rows (the previous, the
 //! current, and the filtered one with its filter byte), one 64 KiB block of
 //! compressed output plus up to one row's worth more, the stored pass's IDAT
 //! window (`precision_png::IdatWindow`, under 256 KiB) and the compressor's
@@ -66,14 +66,6 @@ const CHUNK_FRAMING_BYTES: u64 = 12;
 /// png 0.18.1's `MAX_IDAT_CHUNK_LEN`: a longer stream would be split, which
 /// this encoder does not do (no 8-bit plane within `MAX_PIXELS` reaches it).
 const MAX_IDAT_BYTES: u64 = (u32::MAX >> 1) as u64;
-/// What [`scratch_bytes`] charges beside the rows: the 64 KiB output block,
-/// the stored pass's IDAT window and the compressor, rounded up.
-const FIXED_BYTES: u64 = 1024 * 1024;
-/// The rows [`scratch_bytes`] charges: three held, two for the output block's
-/// overshoot by one row's compressed bytes (at most ⌈3/2⌉ of it, fdeflate's
-/// longest literal code being 12 bits).
-const ROWS_HELD: u64 = 5;
-
 const ENCODING: &str = "PNG encoding failed";
 
 /// One 8-bit plane's PNG: its size, its channels (4: RGBA, 1: gray) and the
@@ -136,12 +128,6 @@ impl Png8<'_> {
         }
         Ok(())
     }
-}
-
-/// The encoder's transient beside the sink for a `width`-wide plane of
-/// `channels` (module doc): `5·(c·w + 1) + 1 MiB`.
-pub(crate) fn scratch_bytes(width: u32, channels: u8) -> u64 {
-    ROWS_HELD * (u64::from(channels) * u64::from(width) + 1) + FIXED_BYTES
 }
 
 /// Writes the PNG to `out` and answers its length (module doc): the 8-bit

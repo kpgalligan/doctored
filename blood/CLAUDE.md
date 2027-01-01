@@ -114,6 +114,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A native record is laid out as `native_stream.Fields`** and put field by field by the writer's own `append` (`put_fields`), so
   what a cancel or a full disk leaves is what it always left. A text or a payload is not copied: `own` says where the writer's next buffer
   goes, `announced` the same as one payload, `slot` after its length. Rust walks the document and asks for one record at a time.
+  Pieces a plane stands between share one `@repr(C)` record of the numbers (`drdc.LayerRecord`), and `native_stream::gather` lays a
+  record into the writer's scratch. A table's size, `encode` and `parse` are one module, `blood/<name>_native.blood`; the order of a
+  file's conditional words is `drdc.WORDS`.
 - **A PSD descriptor is a tree in Blood** (`psd_descriptor`): a kernel takes the body's bytes, `read(body)?`, asks `d.long(key)?`,
   `d.object(key)?` and the rest, and builds one with `entry(key, item)` and `object(class, items)` for `write`. Rust that still reads or
   writes one is handed a tree flat as a `Told`, bytes and u64 words in file order, an f64 as its bits; anything else that holds

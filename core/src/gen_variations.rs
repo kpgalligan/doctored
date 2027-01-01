@@ -14,11 +14,13 @@
 //! The caps are sized from what a provider answers: a 4096 × 4096 RGBA8
 //! picture of pure noise is about 64 MiB as PNG, so [`MAX_VARIATION_PNG_BYTES`]
 //! admits every picture the apply accepts (`gen_fill::RESULT_SIDES`); a
-//! provider's real 1–2 MP answer is 1.5–4 MB, so [`MAX_LAYER_VARIATION_BYTES`]
+//! provider's real 1–2 MP answer is 1.5–4 MB, so `MAX_LAYER_VARIATION_BYTES`
 //! keeps dozens of them on one layer, and [`MAX_VARIATIONS`] stops at eight
-//! generated sets of three. [`MAX_DOCUMENT_VARIATION_BYTES`] bounds what one
+//! generated sets of three. `MAX_DOCUMENT_VARIATION_BYTES` bounds what one
 //! file can make a reader copy, beside the 1.6 GB of pixels it already admits.
 
+use crate::blood;
+use crate::blood_host::refusable;
 use std::sync::Arc;
 
 use image::codecs::png::{PngDecoder, PngEncoder};
@@ -28,11 +30,6 @@ use image::{ExtendedColorType, ImageDecoder, ImageEncoder};
 pub const MAX_VARIATIONS: usize = 24;
 /// The largest one stored picture (module doc).
 pub const MAX_VARIATION_PNG_BYTES: u64 = 80 << 20;
-/// The most stored picture bytes one layer keeps (module doc).
-pub const MAX_LAYER_VARIATION_BYTES: u64 = 256 << 20;
-/// The most stored picture bytes one document keeps (module doc).
-pub const MAX_DOCUMENT_VARIATION_BYTES: u64 = 1 << 30;
-
 /// One stored picture: its PNG, its pixel size and the generated tag it was
 /// asked with (the layer's tag while it is the selected one).
 #[derive(Clone, Debug, PartialEq)]
@@ -64,33 +61,16 @@ impl GeneratedVariations {
 
 /// The caps one layer's table must meet, from its pictures' PNG lengths:
 /// at most [`MAX_VARIATIONS`], none over [`MAX_VARIATION_PNG_BYTES`], all
-/// together at most [`MAX_LAYER_VARIATION_BYTES`]. A test seam: the writer,
+/// together at most `MAX_LAYER_VARIATION_BYTES` (`blood/gen_variations.blood`, which has the four caps). A test seam: the writer,
 /// the reader and every op that grows a table call it.
 #[doc(hidden)]
 pub fn check_caps(png_lengths: &[u64]) -> Result<(), String> {
-    if png_lengths.len() > MAX_VARIATIONS {
-        return Err(format!(
-            "a generative layer keeps at most {MAX_VARIATIONS} variations"
-        ));
-    }
-    if png_lengths.iter().any(|&n| n > MAX_VARIATION_PNG_BYTES) {
-        return Err("a generative variation is over 80 MiB".into());
-    }
-    let total = png_lengths
-        .iter()
-        .fold(0u64, |sum, &n| sum.saturating_add(n));
-    if total > MAX_LAYER_VARIATION_BYTES {
-        return Err("a generative layer keeps at most 256 MiB of variations".into());
-    }
-    Ok(())
+    refusable(|refusal| blood::variation_caps(png_lengths, refusal)).map(|_| ())
 }
 
 /// The document cap over every live table's PNG bytes.
 pub(crate) fn check_document(total: u64) -> Result<(), String> {
-    if total > MAX_DOCUMENT_VARIATION_BYTES {
-        return Err("a document keeps at most 1 GiB of generative variations".into());
-    }
-    Ok(())
+    refusable(|refusal| blood::variation_document(total, refusal)).map(|_| ())
 }
 
 /// `rgba` (straight RGBA8 of `size`) as a stored picture tagged `tag`.
@@ -129,6 +109,6 @@ pub(crate) fn decode(v: &Variation) -> Result<Vec<u8>, String> {
 /// anything (`blood/gen_variations.blood`); `None` for bytes that do not start as a PNG.
 pub(crate) fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     let (mut size, mut found) = ([0; 2], false);
-    crate::blood::png_size(png, &mut size, &mut found);
+    blood::png_size(png, &mut size, &mut found);
     found.then_some(size.into())
 }

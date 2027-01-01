@@ -45,7 +45,7 @@
 //! `Vec` never takes a copy of a large payload. Each
 //! 8-bit plane with `c` channels (4: a layer or an 8-bit asset; 1: a channel)
 //! is encoded row by row (`png_rows8`), holding `T_k = 5·(c·w + 1) + 1 MiB`
-//! (`png_rows8::scratch_bytes`: three rows, a 64 KiB output block and one
+//! (`byte_plane_transient`: three rows, a 64 KiB output block and one
 //! row's overshoot, the stored pass's IDAT window); a 16-bit asset's `T_k` is
 //! `native_png_encode_scratch`, a float master's 0. `T = max T_k`, and
 //! `write_scratch_bytes = (W − S) + held + T + NATIVE_STREAM_WINDOW_BYTES +
@@ -98,24 +98,44 @@
 //!
 //! This module is the byte writer's capacity plan, which the host admits
 //! (`dr_doc_native_save_scratch_bytes`; this module doc holds the formula and gate M).
+//!
+//! The sums are Blood's (`blood/drdc_save_plan.blood`); a document's lengths and counts are taken here.
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::DrDocument;
-use crate::drdc::MAX_DRDC_NAME_LEN;
 use crate::native_sources::SourceTable;
-use crate::native_stream::NATIVE_STREAM_WINDOW_BYTES;
-use crate::precision_image::BOOKKEEPING_BYTES;
 
-const OVERFLOW: &str = "native save plan overflow";
+/// A layer's sizes (`LayerSize` in `blood/drdc_save_plan.blood`).
+#[repr(C)]
+pub(crate) struct LayerSize {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) name: u64,
+    pub(crate) mask: u64,
+    pub(crate) meta: u64,
+    pub(crate) style: u64,
+}
 
-/// The unattributed footprint of a byte save beside its buffers. Gate S
-/// measured 16.5–20.6 MB.
-pub(crate) const SAVE_OVERHEAD_BYTES: u64 = 32 * 1024 * 1024;
-
-/// The fixed fields of the body (see the module doc).
-const FIXED_BYTES: u64 = 256;
-/// Four bytes for each of the 13 conditional version words, all counted.
-const VERSION_WORD_BYTES: u64 = 13 * 4;
-/// The two 64 KiB descriptor JSON transients.
-const DESCRIPTOR_TRANSIENT_BYTES: u64 = 128 * 1024;
+/// What the document has beside its layers, channels and masters (`Counts` there).
+#[repr(C)]
+pub(crate) struct Counts {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) profile: u64,
+    pub(crate) guides: u64,
+    pub(crate) sources: u64,
+    pub(crate) sources_held: u64,
+    pub(crate) comps: u64,
+    pub(crate) projective: u64,
+    pub(crate) refusals: u64,
+    pub(crate) samplers: u64,
+    pub(crate) warp: u64,
+    pub(crate) paths: u64,
+    pub(crate) paths_held: u64,
+    pub(crate) variations: u64,
+    pub(crate) streamed: u64,
+    pub(crate) words: u64,
+}
 
 /// The byte writer's capacity plan: the file's bound, its streamed part, and
 /// what the host admits.
@@ -126,25 +146,13 @@ pub struct NativeSavePlan {
     pub write_scratch_bytes: u64,
 }
 
-fn add(a: u64, b: u64) -> Result<u64, String> {
-    a.checked_add(b).ok_or_else(|| OVERFLOW.to_string())
-}
-
-fn mul(a: u64, b: u64) -> Result<u64, String> {
-    a.checked_mul(b).ok_or_else(|| OVERFLOW.to_string())
-}
-
 /// A layer (channels 4) or channel (channels 1) PNG: px·(channels + 1) + 4096.
 /// Bounds the written PNG (≤ stored-only size + framing); the spare byte per
 /// pixel is file-length slack only.
 pub(crate) fn byte_png_bound(dimensions: (u32, u32), channels: u32) -> Result<u64, String> {
-    let px = u64::from(dimensions.0) * u64::from(dimensions.1);
-    add(mul(px, u64::from(channels) + 1)?, 4096)
-}
-
-/// `T_k` of one 8-bit plane `width` wide (the module doc's streamed model).
-fn byte_plane_transient(width: u32, channels: u8) -> u64 {
-    crate::png_rows8::scratch_bytes(width, channels)
+    let ((width, height), mut out) = (dimensions, 0);
+    refusable(|refusal| blood::byte_png_bound(width, height, channels, &mut out, refusal))?;
+    Ok(out)
 }
 
 /// An empty Vec with exactly `bytes` of capacity reserved (the path,
@@ -159,10 +167,6 @@ pub(crate) fn reserved(bytes: u64) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-fn name_len(name: &str) -> u64 {
-    (name.len() as u64).min(u64::from(MAX_DRDC_NAME_LEN))
-}
-
 impl DrDocument {
     /// The 8-bit native writer's plan: the file's bound, its streamed part
     /// and the peak scratch beside the document (the module doc's formula).
@@ -174,269 +178,87 @@ impl DrDocument {
     /// [`Self::native_save_plan`] over the writer's `sources` table. Called
     /// by `native_plans` only, which computes both plans once.
     pub(crate) fn save_plan_with(&self, sources: &SourceTable) -> Result<NativeSavePlan, String> {
-        let canvas = (self.width, self.height);
-        let mut encoded = FIXED_BYTES + VERSION_WORD_BYTES;
-        let mut streamed = 0u64;
-        let mut transient = 0u64;
-        let mut largest_style = 0u64;
-        for layer in &self.layers {
-            let dims = layer.pixels.dimensions();
-            let g = byte_png_bound(dims, 4)?;
-            encoded = add(encoded, add(64 + name_len(&layer.name), g)?)?;
-            streamed = add(streamed, g)?;
-            if let Some(mask) = &layer.mask {
-                encoded = add(encoded, add(64, mask.byte_len())?)?;
-                streamed = add(streamed, mask.byte_len())?;
-            }
-            if let Some(meta) = &layer.meta {
-                encoded = add(encoded, add(5, meta.len() as u64)?)?;
-            }
-            if let Some(style) = &layer.style {
-                let len = style.to_json().len() as u64;
-                largest_style = largest_style.max(len);
-                encoded = add(encoded, add(5, len)?)?;
-            }
-            transient = transient.max(byte_plane_transient(dims.0, 4));
-        }
-        if !self.channels.is_empty() {
-            let g = byte_png_bound(canvas, 1)?;
-            for channel in &self.channels {
-                encoded = add(encoded, add(32 + name_len(&channel.name), g)?)?;
-                streamed = add(streamed, g)?;
-            }
-            transient = transient.max(byte_plane_transient(canvas.0, 1));
-        }
-        if !self.profile.is_builtin_srgb() {
-            encoded = add(encoded, self.profile.bytes().len() as u64)?;
-        }
+        let length = |text: Option<usize>| text.map_or(u64::MAX, |n| n as u64);
+        let layers: Vec<_> = (self.layers.iter())
+            .map(|layer| {
+                let (width, height) = layer.pixels.dimensions();
+                LayerSize {
+                    width,
+                    height,
+                    name: layer.name.len() as u64,
+                    mask: layer.mask.as_ref().map_or(u64::MAX, |mask| mask.byte_len()),
+                    meta: length(layer.meta.as_ref().map(|meta| meta.len())),
+                    style: length(layer.style.as_ref().map(|style| style.to_json().len())),
+                }
+            })
+            .collect();
+        let channels: Vec<_> = self.channels.iter().map(|c| c.name.len()).collect();
         let meta = &self.metadata;
-        for blob in [&meta.exif, &meta.xmp, &meta.iptc].into_iter().flatten() {
-            encoded = add(encoded, add(5, blob.len() as u64)?)?;
-        }
-        encoded = add(encoded, mul(9, self.guides.len() as u64)?)?;
-
-        if !sources.assets.is_empty() {
-            encoded = add(encoded, add(sources.header_bytes(), 16)?)?;
-            for asset in &sources.assets {
-                let (dims, depth) = (asset.dimensions(), asset.depth() as u8);
-                let g = crate::native_sources::source_png_encoded_bound(dims, depth)?;
-                encoded = add(encoded, g)?;
-                streamed = add(streamed, g)?;
-                let t = if depth == 32 {
-                    // A float master's raw payload has no codec: `g` is
-                    // its exact `w · h · 16` bytes.
-                    0
-                } else if depth == 16 {
-                    crate::precision_codec::native_png_encode_scratch(dims)?
-                } else {
-                    byte_plane_transient(dims.0, 4)
-                };
-                transient = transient.max(t);
-            }
-        }
+        let packets = [&meta.exif, &meta.xmp, &meta.iptc].into_iter().flatten();
+        let packets: Vec<_> = packets.map(|packet| packet.len()).collect();
+        let profile = match self.profile.is_builtin_srgb() {
+            true => 0,
+            false => self.profile.bytes().len() as u64,
+        };
         let comps = crate::comps_native::payload(&self.comps, |id| {
             Some(self.layers.get(self.layer_index_by_id(id)?)?.name.clone())
         })?;
-        let projective = crate::source_transform_native::encoded_len(
-            crate::source_transform_native::entries(&sources.bindings).len(),
-        );
-        let refusals = crate::source_refusal_native::encoded_len(
-            &crate::source_refusal_native::entries(&sources.assets),
-        );
-        let samplers = crate::sampler_native::encoded_len(&self.color_samplers);
-        // Word 74 and its PATH table (`path_native`), by the table's bound,
+        let projective = crate::source_transform_native::entries(&sources.bindings);
+        let refusals = crate::source_refusal_native::entries(&sources.assets);
+        // Word 74's PATH table by its bound,
         // the raster-part planes of live vector masks included.
-        let vector_masks = self.vector_mask_table();
-        let paths = match crate::path_native::encoded_bound(&self.paths.entries, &vector_masks, 1) {
-            0 => 0,
-            table => table + 4,
-        };
-        // Word 92 and its GVAR table (`generated_native`).
-        let variations = match crate::generated_native::encoded_len(&self.generated_entries()) {
-            0 => 0,
-            table => table + 4,
-        };
-        let warp = crate::warp_native::byte_capacity(self)?.0;
+        let (paths, masks) = (&self.paths.entries, self.vector_mask_table());
         let linear_light = self.evaluation() == crate::doc_evaluation::Evaluation::LinearLight;
-        for term in [
+        let streamed = [
             crate::identity_native::header_bytes(self.layers.len()),
             crate::mask_outside_native::header_bytes(
                 crate::mask_outside_native::byte_indices(self).len(),
             ),
             crate::evaluation_native::header_bytes(linear_light),
             crate::label_native::header_bytes(crate::label_native::byte_entries(self).len()),
-            crate::comps_native::header_bytes(comps.len() as u64),
-            projective,
-            warp,
-            refusals,
-            samplers,
-            paths,
-            variations,
-            crate::levels_native::header_bytes(crate::levels_native::byte_carries(&self.layers)),
-            crate::curves_native::header_bytes(crate::curves_native::byte_carries(&self.layers)),
-            crate::look_native::header_bytes(crate::look_native::byte_carries(&self.layers)),
-            // Word 72 (`float_native`), no table.
-            if crate::float_native::masters_present(&sources.assets) {
-                4
-            } else {
-                0
-            },
-            // Word 79 (`raw_locals_native`), no table.
-            crate::raw_locals_native::header_bytes(crate::raw_locals_native::carries(
-                sources.assets.iter().map(|a| &**a),
-            )),
-            // Word 91 and its LREF table (`reference_native`).
             crate::reference_native::header_bytes(
                 crate::reference_native::byte_entries(self).len(),
             ),
-            // Word 112 and its SPOT table (`spot_channel_native`, #1).
             crate::spot_channel_native::header_bytes(
                 crate::spot_channel_native::byte_entries(&self.channels).len(),
             ),
-            // Word 113 and its LBKG table (`background_native`).
             crate::background_native::header_bytes(crate::background_native::byte_entry(self)),
-            // Word 114 (`clipping_path_native`), no table.
-            crate::clipping_path_native::header_bytes(&self.paths.entries),
-            // Word 115 (`pattern_samples_native`), no table.
-            if crate::pattern_samples_native::styles_samples(self) {
-                4
-            } else {
-                0
-            },
-            // Word 116 (`subpath_ops_native`), no table.
-            crate::subpath_ops_native::header_bytes(&self.paths.entries, &vector_masks),
-            // Word 90 (`style_pattern`), no table.
-            if crate::style_pattern::styles_pattern(self) {
-                4
-            } else {
-                0
-            },
-            // Word 93 (`pattern_angle_native`), no table.
-            if crate::pattern_angle_native::styles_angle(self) {
-                4
-            } else {
-                0
-            },
-            // Word 94 (`gradient_options_native`), no table.
-            if crate::gradient_options_native::styles_options(self) {
-                4
-            } else {
-                0
-            },
-            // Word 95 (`stroke_pattern_native`), no table.
-            if crate::stroke_pattern_native::styles_stroke_pattern(self) {
-                4
-            } else {
-                0
-            },
-            // Word 96 (`contour_native`), no table.
-            if crate::contour_native::styles_contour(self) {
-                4
-            } else {
-                0
-            },
-            // Word 97 (`noise_native`), no table.
-            if crate::noise_native::styles_noise(self) {
-                4
-            } else {
-                0
-            },
-            // Word 111 (`gradient_map_method_native`), no table.
-            if crate::gradient_map_method_native::byte_carries(&self.layers) {
-                4
-            } else {
-                0
-            },
-            // Word 105 (`fill_align_native`), no table.
-            if crate::fill_align_native::descriptions_align(self) {
-                4
-            } else {
-                0
-            },
-            // Word 104 (`gradient_midpoint_native`), no table.
-            if crate::gradient_midpoint_native::styles_midpoints(self) {
-                4
-            } else {
-                0
-            },
-            // Word 103 (`gradient_smoothness_native`), no table.
-            if crate::gradient_smoothness_native::styles_smoothness(self) {
-                4
-            } else {
-                0
-            },
-            // Word 102 (`large_description_native`), no table.
-            if crate::large_description_native::descriptions_large(self) {
-                4
-            } else {
-                0
-            },
-            // Word 101 (`blend_if_channels_native`), no table.
-            if crate::blend_if_channels_native::styles_multichannel(self) {
-                4
-            } else {
-                0
-            },
-            // Word 100 (`wide_color_native`), no table.
-            if crate::wide_color_native::styles_wide(self) {
-                4
-            } else {
-                0
-            },
-            // Word 99 (`glow_gradient_native`), no table.
-            if crate::glow_gradient_native::styles_glow_gradient(self) {
-                4
-            } else {
-                0
-            },
-            // Word 98 (`texture_native`), no table.
-            if crate::texture_native::styles_texture(self) {
-                4
-            } else {
-                0
-            },
-            // Word 89 (`style_instances`), no table.
-            if crate::style_instances::styles_stacked(self) {
-                4
-            } else {
-                0
-            },
-        ] {
-            encoded = add(encoded, term)?;
-        }
-
-        let mut held = add(warp, samplers)?;
-        // The GVAR table's Vec, built before the body is assembled.
-        held = add(held, variations)?;
-        held = add(held, comps.len() as u64)?;
-        held = add(held, mul(add(refusals, projective)?, 2)?)?;
-        held = add(held, mul(32, self.layers.len() as u64)?)?;
-        held = add(held, largest_style)?;
-        held = add(held, DESCRIPTOR_TRANSIENT_BYTES)?;
-        held = add(held, sources.extra_nonpixel_retained())?;
-        held = add(
-            held,
-            crate::path_native::transient_bound(&self.paths.entries, &vector_masks, 1),
-        )?;
-
-        // The writer's scratch `Vec` holds at most the bytes that are not a
-        // plane (the module doc's `W − S`).
-        let pending = encoded
-            .checked_sub(streamed)
-            .ok_or_else(|| OVERFLOW.to_string())?;
-        let mut base = add(pending, held)?;
-        for term in [
-            transient,
-            NATIVE_STREAM_WINDOW_BYTES,
-            BOOKKEEPING_BYTES,
-            SAVE_OVERHEAD_BYTES,
-        ] {
-            base = add(base, term)?;
-        }
+        ];
+        let counts = Counts {
+            width: self.width,
+            height: self.height,
+            profile,
+            guides: self.guides.len() as u64,
+            sources: sources.header_bytes(),
+            sources_held: sources.extra_nonpixel_retained(),
+            comps: comps.len() as u64,
+            projective: crate::source_transform_native::encoded_len(projective.len()),
+            refusals: crate::source_refusal_native::encoded_len(&refusals),
+            samplers: crate::sampler_native::encoded_len(&self.color_samplers),
+            warp: crate::warp_native::byte_capacity(self)?.0,
+            paths: crate::path_native::encoded_bound(paths, &masks, 1),
+            paths_held: crate::path_native::transient_bound(paths, &masks, 1),
+            variations: crate::generated_native::encoded_len(&self.generated_entries()),
+            streamed: streamed.iter().sum(),
+            words: self.words_alone(sources).len() as u64,
+        };
+        let mut out = [0; 3];
+        refusable(|refusal| {
+            blood::drdc_save_plan(
+                &layers,
+                &channels,
+                &packets,
+                &sources.masters(),
+                &[counts],
+                &mut out,
+                refusal,
+            )
+        })?;
+        let [encoded_bound, streamed_bound, write_scratch_bytes] = out;
         Ok(NativeSavePlan {
-            encoded_bound: encoded,
-            streamed_bound: streamed,
-            write_scratch_bytes: base,
+            encoded_bound,
+            streamed_bound,
+            write_scratch_bytes,
         })
     }
 

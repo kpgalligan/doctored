@@ -32,11 +32,16 @@
 //! variations table: {reason}". The word has no "requires" sentence: a file
 //! stripped of 92 meets `GVAR` where the next table's tag should be and
 //! refuses there. An older build refuses 92 by its number.
+//!
+//! The table is laid out and sized, and its caps are checked, in Blood (`blood/generated_native.blood`) as it is written; the reader is
+//! here.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::artwork_document::MAX_DESCRIPTION;
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc_gen_fill::check_tag;
 use crate::drdc::Reader;
 use crate::gen_fill::{check_native, RESULT_SIDES};
@@ -44,6 +49,7 @@ use crate::gen_variations::{
     check_caps, check_document, png_size, GeneratedVariations, Variation, MAX_VARIATIONS,
     MAX_VARIATION_PNG_BYTES,
 };
+use crate::native_stream::gather;
 
 /// The conditional `.rz` word at both depths, CMYK included (module doc).
 pub(crate) const WORD: u32 = 92;
@@ -51,13 +57,6 @@ pub(crate) const WORD: u32 = 92;
 pub(crate) const INVALID_TABLE: &str = "invalid native generative variations table tag or schema";
 /// The word over a table holding no entry.
 pub(crate) const INVALID_WORD: &str = "invalid native generative variations word";
-
-/// The tag, the schema and the entry count.
-const FRAMING_BYTES: u64 = 12;
-/// One entry's fixed fields.
-const ENTRY_BYTES: u64 = 61;
-/// One variation's size and its two lengths.
-const VARIATION_BYTES: u64 = 16;
 
 /// One live entry the writer stores: its layer index and its table.
 pub(crate) type Entry = (usize, Arc<GeneratedVariations>);
@@ -71,16 +70,30 @@ pub(crate) struct Candidate {
     pub(crate) mask: Option<((u32, u32), (i32, i32))>,
 }
 
+/// A stored picture by its sizes (`Picture` in `blood/generated_native.blood`).
+#[repr(C)]
+pub(crate) struct Picture {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) tag: u64,
+    pub(crate) png: u64,
+}
+
+fn pictures(table: &GeneratedVariations) -> impl Iterator<Item = Picture> + '_ {
+    table.items.iter().map(|v| Picture {
+        width: v.size.0,
+        height: v.size.1,
+        tag: v.tag.len() as u64,
+        png: v.png.len() as u64,
+    })
+}
+
 /// The table's encoded size; 0 when there is nothing to write.
 pub(crate) fn encoded_len(entries: &[Entry]) -> u64 {
-    if entries.is_empty() {
-        return 0;
-    }
-    entries.iter().fold(FRAMING_BYTES, |n, (_, table)| {
-        table.items.iter().fold(n + ENTRY_BYTES, |n, v| {
-            n + VARIATION_BYTES + v.tag.len() as u64 + v.png.len() as u64
-        })
-    })
+    let pictures: Vec<_> = entries.iter().flat_map(|(_, t)| pictures(t)).collect();
+    let mut out = 0;
+    blood::generated_size(entries.len(), &pictures, &mut out);
+    out
 }
 
 /// The table, or an empty Vec when there is nothing to write. It re-checks
@@ -91,51 +104,41 @@ pub(crate) fn encode(entries: &[Entry]) -> Result<Vec<u8>, String> {
     }
     let mut total = 0u64;
     for (_, table) in entries {
-        let lengths: Vec<u64> = table.items.iter().map(|v| v.png.len() as u64).collect();
-        check_caps(&lengths)?;
-        if table.items.is_empty()
-            || table.selected >= table.items.len()
-            || table.items.iter().any(|v| v.tag.len() > MAX_DESCRIPTION)
-        {
-            return Err("a generative layer's variations are not a valid table".into());
-        }
-        total = total.saturating_add(table.png_bytes());
+        let pictures: Vec<_> = pictures(table).collect();
+        refusable(|refusal| {
+            blood::generated_check(&pictures, table.selected, &mut total, refusal)
+        })?;
     }
     check_document(total)?;
     let mut out = crate::drdc_save_plan::reserved(encoded_len(entries))?;
-    out.extend_from_slice(b"GVAR");
-    out.extend_from_slice(&1_u32.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    let head = |fields, _| blood::generated_head(entries.len(), fields);
+    gather(&mut out, head, &[])?;
     for (layer, table) in entries {
+        let ([x, y, w, h], [left, top, width, height]) = (table.rect, table.crop);
+        let (raster, native) = (table.raster, table.native);
         let words = [
             *layer as u32,
-            table.raster.0,
-            table.raster.1,
-            table.rect[0],
-            table.rect[1],
-            table.rect[2],
-            table.rect[3],
-            table.crop[0],
-            table.crop[1],
-            table.crop[2],
-            table.crop[3],
-            table.native.0,
-            table.native.1,
+            raster.0,
+            raster.1,
+            x,
+            y,
+            w,
+            h,
+            left,
+            top,
+            width,
+            height,
+            native.0,
+            native.1,
         ];
-        for word in words {
-            out.extend_from_slice(&word.to_le_bytes());
-        }
-        out.push(u8::from(table.ink));
-        out.extend_from_slice(&(table.selected as u32).to_le_bytes());
-        out.extend_from_slice(&(table.items.len() as u32).to_le_bytes());
-        for v in table.items.iter() {
-            out.extend_from_slice(&v.size.0.to_le_bytes());
-            out.extend_from_slice(&v.size.1.to_le_bytes());
-            out.extend_from_slice(&(v.tag.len() as u32).to_le_bytes());
-            out.extend_from_slice(v.tag.as_bytes());
-            out.extend_from_slice(&(v.png.len() as u32).to_le_bytes());
-            out.extend_from_slice(&v.png);
-        }
+        let pictures: Vec<_> = pictures(table).collect();
+        let own: Vec<&[u8]> = (table.items.iter())
+            .flat_map(|v| [v.tag.as_bytes(), &v.png])
+            .collect();
+        let entry = |fields, _| {
+            blood::generated_entry(&words, table.ink, table.selected, &pictures, fields)
+        };
+        gather(&mut out, entry, &own)?;
     }
     Ok(out)
 }

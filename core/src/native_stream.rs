@@ -198,15 +198,33 @@ impl NativeSink for Vec<u8> {
 const OWN: usize = usize::MAX;
 const ANNOUNCED: usize = usize::MAX - 1;
 
+/// What a layout hands over, or the sentence it refuses with. It is handed the context its fields go to and its refusal's.
+pub(crate) fn laid(layout: impl FnOnce(u64, u64) -> i32) -> Result<Lists, String> {
+    let refusals = Hosted::new(&());
+    let made = Lists::taken(|fields| layout(fields, refusals.context()));
+    match refusals.failed() {
+        Some(why) => Err(why),
+        None => made.map(|(_, lists)| lists),
+    }
+}
+
 /// Puts the record that `layout` hands over, field by field, through the writer's own `put`; `own` are the writer's buffers the
 /// record names, in its order.
 pub(crate) fn put_fields(
     out: &mut dyn NativeSink,
-    layout: impl FnOnce(u64) -> i32,
+    layout: impl FnOnce(u64, u64) -> i32,
+    own: &[&[u8]],
+    put: impl FnMut(&mut dyn NativeSink, &[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    put_each(out, &laid(layout)?, own, put)
+}
+
+fn put_each(
+    out: &mut dyn NativeSink,
+    fields: &Lists,
     own: &[&[u8]],
     mut put: impl FnMut(&mut dyn NativeSink, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
-    let (_, fields) = Lists::taken(layout)?;
     let (mut from, mut own) = (0, own.iter());
     let mut own = || *own.next().expect("a record names buffers it was given");
     for &end in &fields.counts {
@@ -224,6 +242,27 @@ pub(crate) fn put_fields(
         }
     }
     Ok(())
+}
+
+/// A record that is laid out already, into memory.
+pub(crate) fn put_laid(out: &mut Vec<u8>, fields: &Lists, own: &[&[u8]]) -> Result<(), String> {
+    put_each(out, fields, own, |out, bytes| out.put(bytes))
+}
+
+/// A run of samples, little-endian, into memory.
+pub(crate) fn put_words(out: &mut Vec<u8>, run: &[u16]) {
+    let start = out.len();
+    out.resize(start + 2 * run.len(), 0);
+    crate::blood::native_bytes16(run, &mut out[start..]);
+}
+
+/// [`put_fields`] into memory.
+pub(crate) fn gather(
+    out: &mut Vec<u8>,
+    layout: impl FnOnce(u64, u64) -> i32,
+    own: &[&[u8]],
+) -> Result<(), String> {
+    put_laid(out, &laid(layout)?, own)
 }
 
 /// The temporary file a typed save streams into.

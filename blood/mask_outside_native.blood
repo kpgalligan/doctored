@@ -1,0 +1,70 @@
+// The conditional table of a native file's masks that reveal what lies outside them, `MOUT`, ported from
+// `core/src/mask_outside_native.rs`, whose module doc is the format.
+namespace doctored.mask_outside_native
+
+/// The version word and the table, or 0 when neither is written.
+fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 4 } }
+
+/// The table of the records `indices`, or nothing for none.
+fn encode(indices: [u64]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if indices.is_empty() { return out }
+    out.table(b"MOUT", indices.len())
+    for index in indices { out.count(index) }
+    out
+}
+
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, job: doctored.job.JobContext) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"MOUT")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native mask outside schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records { fail doctored.drdc_capacity.refused("invalid native mask outside count") }
+    let indices: Vec<u64> = Vec.with_capacity(count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid native mask outside reference order or index")
+        }
+        least = index + 1
+        indices.push(index)
+    }
+    indices
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/mask_outside_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_mask_outside_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = header_bytes(count)
+    1
+}
+
+@export("drb_mask_outside_encode")
+pub fn export_encode(indices: [u64], fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(indices).handed(fields)
+}
+
+/// `entries` takes the indices.
+@export("drb_mask_outside_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        doctored.source.lists(entries, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

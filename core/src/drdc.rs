@@ -2,16 +2,16 @@
 //! bounds-checked reader, plus the hard caps both sides enforce. The doc
 //! comment on [`DrDocument::write_native`] IS the format spec.
 
-use crate::blend::BlendMode;
+use crate::blood;
 use crate::cancel_io::settle;
-use crate::doc::{sane_opacity, DrDocument, Layer, LayerKind, MAX_PIXELS};
+use crate::doc::{DrDocument, Layer, LayerKind, MAX_PIXELS};
 use crate::doc_group::validate_structure;
 use crate::doc_guide::{sane_origin, sane_position, GuideOrientation, MAX_GUIDES};
 use crate::doc_lock::LOCK_ALL;
 use crate::dr_image::save_atomically;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
-use crate::native_stream::{FileSink, NativeSink};
+use crate::native_stream::{gather, FileSink, NativeSink};
 
 #[path = "drdc_capacity.rs"]
 pub(crate) mod capacity;
@@ -677,423 +677,152 @@ impl DrDocument {
         out: &mut dyn NativeSink,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        let count = capacity::layer_count(self.layers.len())?;
+        capacity::layer_count(self.layers.len())?;
         let sources = crate::native_sources::byte_sources(self)?;
         let projective = crate::source_transform_native::entries(&sources.bindings);
         let warp = crate::warp_native::encode_byte(self)?;
-        let version = sources.version();
         let mut buf = Vec::new();
-        buf.extend_from_slice(crate::native_magic::NATIVE_MAGIC);
         // The OUTERMOST wrapper (`identity_native`), and the one that is
         // ALWAYS written: 45 before every prior version word, 43 included,
         // and one LIDS table after every prior tail. Ids are a property of
         // every layer, so there is no "document without the table".
         let ids = crate::identity_native::byte_ids(self);
-        buf.extend_from_slice(&crate::identity_native::BYTE_VERSION.to_le_bytes());
-        // Then `subpath_ops_native`'s word 116 — the FIRST word inside 45,
-        // ahead of 115, with no table, written only when some path or live
-        // vector mask holds per-subpath operations (they ride in the PATH
-        // table's JSON).
-        if crate::subpath_ops_native::carries(&self.paths.entries, &self.vector_mask_table()) {
-            buf.extend_from_slice(&crate::subpath_ops_native::WORD.to_le_bytes());
-        }
-        // Then `pattern_samples_native`'s word 115 — the next word inside
-        // 45, ahead of 114, with no table, written only when some stored
-        // pattern holds native samples (they ride in the JSON).
-        if crate::pattern_samples_native::styles_samples(self) {
-            buf.extend_from_slice(&crate::pattern_samples_native::WORD.to_le_bytes());
-        }
-        // Then `clipping_path_native`'s word 114 — the next word inside 45,
-        // ahead of 113, with no table, written only when some path is the
-        // clipping path (the key rides in the PATH table's entry).
-        if crate::clipping_path_native::carries(&self.paths.entries) {
-            buf.extend_from_slice(&crate::clipping_path_native::WORD.to_le_bytes());
-        }
-        // Then `background_native`'s word 113 — the next word inside 45,
-        // ahead of 112, written only when the Background mark names a layer
-        // the document holds; its LBKG table follows SPOT.
         let background = crate::background_native::byte_entry(self);
-        if background.is_some() {
-            buf.extend_from_slice(&crate::background_native::WORD.to_le_bytes());
-        }
-        // Then `spot_channel_native`'s word 112 — the next word inside 45,
-        // ahead of 111, written only when some channel is a spot channel;
-        // its SPOT table follows LREF (#1).
         let spots = crate::spot_channel_native::byte_entries(&self.channels);
-        if !spots.is_empty() {
-            buf.extend_from_slice(&crate::spot_channel_native::WORD.to_le_bytes());
-        }
-        // Then `gradient_map_method_native`'s word 111 — the next word
-        // inside 45, ahead of 105, with no table, written only when a layer
-        // meta is a Gradient Map with a `method`.
-        if crate::gradient_map_method_native::byte_carries(&self.layers) {
-            buf.extend_from_slice(&crate::gradient_map_method_native::WORD.to_le_bytes());
-        }
-        // Then `fill_align_native`'s word 105 — the next word inside 45,
-        // ahead of 104, with no table, written only when a layer meta is a
-        // Gradient Fill description aligned with the layer.
-        if crate::fill_align_native::descriptions_align(self) {
-            buf.extend_from_slice(&crate::fill_align_native::WORD.to_le_bytes());
-        }
-        // Then `gradient_midpoint_native`'s word 104 — the next word inside
-        // 45, ahead of 103, with no table, written only when a stored style,
-        // a comp or a Gradient Fill description holds a stop midpoint other
-        // than 50 %.
-        if crate::gradient_midpoint_native::styles_midpoints(self) {
-            buf.extend_from_slice(&crate::gradient_midpoint_native::WORD.to_le_bytes());
-        }
-        // Then `gradient_smoothness_native`'s word 103 — the next word inside
-        // 45, ahead of 102, with no table, written only when a stored style,
-        // a comp or a Gradient Fill description holds a Smoothness below
-        // 100 %.
-        if crate::gradient_smoothness_native::styles_smoothness(self) {
-            buf.extend_from_slice(&crate::gradient_smoothness_native::WORD.to_le_bytes());
-        }
-        // Then `large_description_native`'s word 102 — the next word inside
-        // 45, ahead of 101, with no table, written only when a layer meta is
-        // an artwork description over 64 KiB.
-        if crate::large_description_native::descriptions_large(self) {
-            buf.extend_from_slice(&crate::large_description_native::WORD.to_le_bytes());
-        }
-        // Then `blend_if_channels_native`'s word 101 — the next word inside
-        // 45, ahead of 100, with no table, written only when a stored style
-        // holds a multichannel Blend If.
-        if crate::blend_if_channels_native::styles_multichannel(self) {
-            buf.extend_from_slice(&crate::blend_if_channels_native::WORD.to_le_bytes());
-        }
-        // Then `wide_color_native`'s word 100 — the next word inside 45,
-        // ahead of 99, with no table, written only when a stored style holds
-        // a colour slot carrying a wide colour.
-        if crate::wide_color_native::styles_wide(self) {
-            buf.extend_from_slice(&crate::wide_color_native::WORD.to_le_bytes());
-        }
-        // Then `glow_gradient_native`'s word 99 — the next word inside 45,
-        // ahead of 98, with no table, written only when a stored style holds
-        // a glow carrying a gradient or Jitter.
-        if crate::glow_gradient_native::styles_glow_gradient(self) {
-            buf.extend_from_slice(&crate::glow_gradient_native::WORD.to_le_bytes());
-        }
-        // Then `texture_native`'s word 98 — the next word inside 45, ahead
-        // of 97, with no table, written only when a stored style holds a
-        // bevel carrying a texture.
-        if crate::texture_native::styles_texture(self) {
-            buf.extend_from_slice(&crate::texture_native::WORD.to_le_bytes());
-        }
-        // Then `noise_native`'s word 97 — the next word inside 45, ahead of
-        // 96, with no table, written only when a stored style holds a Noise
-        // above 0.
-        if crate::noise_native::styles_noise(self) {
-            buf.extend_from_slice(&crate::noise_native::WORD.to_le_bytes());
-        }
-        // Then `contour_native`'s word 96 — the next word inside 45, ahead
-        // of 95, with no table, written only when a stored style holds a
-        // contour-family key.
-        if crate::contour_native::styles_contour(self) {
-            buf.extend_from_slice(&crate::contour_native::WORD.to_le_bytes());
-        }
-        // Then `stroke_pattern_native`'s word 95 — the next word inside 45,
-        // ahead of 94, with no table, written only when a stored style holds a
-        // stroke carrying a pattern fill.
-        if crate::stroke_pattern_native::styles_stroke_pattern(self) {
-            buf.extend_from_slice(&crate::stroke_pattern_native::WORD.to_le_bytes());
-        }
-        // Then `gradient_options_native`'s word 94 — the next word inside 45,
-        // ahead of 93, with no table, written only when a stored style holds
-        // a Shape Burst stroke gradient or a dithered gradient.
-        if crate::gradient_options_native::styles_options(self) {
-            buf.extend_from_slice(&crate::gradient_options_native::WORD.to_le_bytes());
-        }
-        // Then `pattern_angle_native`'s word 93 — the next word inside 45,
-        // ahead of 92, with no table, written only when a stored style (a
-        // layer's or a comp's) holds a pattern overlay with a non-zero angle.
-        if crate::pattern_angle_native::styles_angle(self) {
-            buf.extend_from_slice(&crate::pattern_angle_native::WORD.to_le_bytes());
-        }
-        // Then `generated_native`'s word 92 — the next word inside 45, ahead
-        // of 91, written only when some layer holds live Generative Layer
-        // variations. Its GVAR table follows PATH and precedes LREF.
         let variations = crate::generated_native::encode(&self.generated_entries())?;
-        if !variations.is_empty() {
-            buf.extend_from_slice(&crate::generated_native::WORD.to_le_bytes());
-        }
-        // Then `reference_native`'s word 91 — the next word inside 45, ahead
-        // of 90, written only when some layer moved since it was made; its
-        // LREF table comes before SPOT and LIDS.
         let references = crate::reference_native::byte_entries(self);
-        if !references.is_empty() {
-            buf.extend_from_slice(&crate::reference_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `style_pattern`'s word 90 — the next word inside 45, ahead of
-        // 89, with no table, written only when a stored style (a layer's or a
-        // comp's) holds a pattern overlay.
-        if crate::style_pattern::styles_pattern(self) {
-            buf.extend_from_slice(&crate::style_pattern::WORD.to_le_bytes());
-        }
-        // Then `style_instances`' word 89 — the next word inside 45, with no
-        // table of its own, written only when a stored style (a layer's or a
-        // comp's) is stacked.
-        if crate::style_instances::styles_stacked(self) {
-            buf.extend_from_slice(&crate::style_instances::WORD.to_le_bytes());
-        }
-        // Then `raw_locals_native`'s word 79 — the next word inside 45, with
-        // no table of its own, written only when the written RAW sources hold
-        // more than four masks on one attachment or over 512 MiB of resources.
-        if crate::raw_locals_native::carries(sources.assets.iter().map(|a| &**a)) {
-            buf.extend_from_slice(&crate::raw_locals_native::VERSION.to_le_bytes());
-        }
-        // Then `path_native`'s word 74 — the next word inside 45, written
-        // only when the document holds a path or a live vector mask. Its
-        // PATH table is the last one before LIDS.
         let paths = crate::path_native::encode(&self.paths.entries, &self.vector_mask_table(), 1)?;
-        if !paths.is_empty() {
-            buf.extend_from_slice(&crate::path_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `float_native`'s word 72 — the next word inside 45, with no
-        // table of its own, written only when some written asset is a 32-bit
-        // float master.
-        if crate::float_native::masters_present(&sources.assets) {
-            buf.extend_from_slice(&crate::float_native::BYTE_MASTER_VERSION.to_le_bytes());
-        }
-        // Then `look_native`'s word 71 — the next word inside 45, with no
-        // table of its own, written only when some Color Lookup meta keeps an
-        // abstract profile.
-        if crate::look_native::byte_carries(&self.layers) {
-            buf.extend_from_slice(&crate::look_native::VERSION.to_le_bytes());
-        }
-        // Then `curves_native`'s word 63 — the next word inside 45, with no
-        // table of its own, written only when some curves meta carries a map.
-        if crate::curves_native::byte_carries(&self.layers) {
-            buf.extend_from_slice(&crate::curves_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `levels_native`'s word 61 — the next word inside 45, with no
-        // table of its own, written only when some levels meta carries an
-        // output range or a per-channel stage.
-        if crate::levels_native::byte_carries(&self.layers) {
-            buf.extend_from_slice(&crate::levels_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `sampler_native`'s word 59 — the next word inside 45,
-        // written only when the document holds a colour sampler. Its CSMP
-        // table is the last one before LIDS.
         let samplers = crate::sampler_native::encode(&self.color_samplers)?;
-        if !samplers.is_empty() {
-            buf.extend_from_slice(&crate::sampler_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `source_refusal_native`'s word 56 — the next word inside 45,
-        // written only when some asset carries a profile refusal. Its RSPR
-        // table is the last one before LIDS.
         let refusals = crate::source_refusal_native::entries(&sources.assets);
-        if !refusals.is_empty() {
-            buf.extend_from_slice(&crate::source_refusal_native::BYTE_VERSION.to_le_bytes());
-        }
-        if !warp.is_empty() {
-            buf.extend_from_slice(&crate::warp_native::BYTE_VERSION.to_le_bytes());
-        }
-        if !projective.is_empty() {
-            buf.extend_from_slice(&crate::source_transform_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `style_knockout`'s word 49 — the one word INSIDE 45, and the
-        // one with no table of its own (D10). Written iff some stored style
-        // carries a non-default knockout key; a document with neither key
-        // writes nothing here and its bytes stay exactly the prior writer's.
-        if crate::style_knockout::styles_carry_keys(&self.layers) {
-            buf.extend_from_slice(&crate::style_knockout::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `comps_native`: a document
-        // holding any layer comp writes 43 before every prior version word
-        // and one LCMP table after every prior tail. A comp-less document
-        // writes neither, so its bytes are exactly the prior writer's. The
-        // payload is built ONCE here and handed to the encoder.
+        // The comps' payload is built ONCE here and handed to the encoder.
         let comps = crate::comps_native::payload(&self.comps, |id| {
             Some(self.layers.get(self.layer_index_by_id(id)?)?.name.clone())
         })?;
-        if !comps.is_empty() {
-            buf.extend_from_slice(&crate::comps_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `label_native`: a document
-        // carrying any colour label writes 41 before every prior version word
-        // and one LLBL table after every prior tail. An unlabelled document
-        // writes neither, so its bytes are exactly the prior writer's.
         let labels = crate::label_native::byte_entries(self);
-        if !labels.is_empty() {
-            buf.extend_from_slice(&crate::label_native::BYTE_VERSION.to_le_bytes());
-        }
-        // Then `evaluation_native`: a `linear_light` document writes 38
-        // before every prior version word and one EVAL table after every
-        // prior tail. An ENCODED document — every document before Phase 11E —
-        // writes neither, so its bytes are exactly the bytes the prior writer
-        // made.
         let linear_light = self.evaluation() == crate::doc_evaluation::Evaluation::LinearLight;
-        if linear_light {
-            buf.extend_from_slice(&crate::evaluation_native::BYTE_VERSION.to_le_bytes());
-        }
         let outside = crate::mask_outside_native::byte_indices(self);
-        if !outside.is_empty() {
-            buf.extend_from_slice(&crate::mask_outside_native::BYTE_VERSION.to_le_bytes());
+        // The conditional words, each written only when the document needs it: a document that needs none of them has exactly the
+        // prior writer's bytes. Their order in the file, and which have a table and where, is Blood's (`WORDS`).
+        let mut carried = self.words_alone(&sources);
+        for (word, carries) in [
+            (crate::background_native::WORD, background.is_some()),
+            (crate::spot_channel_native::WORD, !spots.is_empty()),
+            (crate::generated_native::WORD, !variations.is_empty()),
+            (
+                crate::reference_native::BYTE_VERSION,
+                !references.is_empty(),
+            ),
+            (crate::path_native::BYTE_VERSION, !paths.is_empty()),
+            (crate::sampler_native::BYTE_VERSION, !samplers.is_empty()),
+            (
+                crate::source_refusal_native::BYTE_VERSION,
+                !refusals.is_empty(),
+            ),
+            (crate::warp_native::BYTE_VERSION, !warp.is_empty()),
+            (
+                crate::source_transform_native::BYTE_VERSION,
+                !projective.is_empty(),
+            ),
+            // No table, and no byte of the plan (`drdc_save_plan`) is its own.
+            (
+                crate::style_knockout::BYTE_VERSION,
+                crate::style_knockout::styles_carry_keys(&self.layers),
+            ),
+            (crate::comps_native::BYTE_VERSION, !comps.is_empty()),
+            (crate::label_native::BYTE_VERSION, !labels.is_empty()),
+            (crate::evaluation_native::BYTE_VERSION, linear_light),
+            (
+                crate::mask_outside_native::BYTE_VERSION,
+                !outside.is_empty(),
+            ),
+        ] {
+            carried.extend(carries.then_some(word));
         }
-        buf.extend_from_slice(&version.to_le_bytes());
-        buf.extend_from_slice(&self.width.to_le_bytes());
-        buf.extend_from_slice(&self.height.to_le_bytes());
-        buf.extend_from_slice(&count.to_le_bytes());
-        // Version 4 document fields.
+        let canvas = [self.width, self.height];
         let light = self.global_light.sane();
-        buf.extend_from_slice(&light.angle.to_le_bytes());
-        buf.extend_from_slice(&light.altitude.to_le_bytes());
+        let light = [light.angle, light.altitude];
+        let (version, layers) = (sources.version(), self.layers.len());
+        let head = |fields, _| blood::drdc_head(&carried, version, &canvas, layers, &light, fields);
+        gather(&mut buf, head, &[])?;
         // One progress step per layer and per channel plane: each is one
         // PNG encode, the writer's unit of work.
         let planes = (self.layers.len() + self.channels.len()).max(1) as f64;
         for (index, layer) in self.layers.iter().enumerate() {
             job.report(index as f64 / planes, 1)?;
-            put_name(&mut buf, &layer.name);
-            buf.extend_from_slice(&layer.offset.0.to_le_bytes());
-            buf.extend_from_slice(&layer.offset.1.to_le_bytes());
-            buf.extend_from_slice(&layer.opacity.to_le_bytes());
-            buf.extend_from_slice(&(layer.blend.to_c() as u32).to_le_bytes());
-            buf.push(u8::from(layer.visible));
+            let record = [LayerRecord::of(layer)];
+            let name = layer.name.as_bytes();
+            let start = |fields, _| blood::drdc_layer_start(&record, name, fields);
+            gather(&mut buf, start, &[])?;
             put_pending(out, &mut buf)?;
             put_layer(out, &layer.pixels, job)?;
-            // Version 2 fields. The mask is stored raw: its length is always
-            // the pixel count the entry's KIND requires — the layer's for a
-            // raster entry, the CANVAS's for a group (`expected_mask_dims`) —
-            // which the shared preflight and reader both check. A broken
-            // pairing refuses the save before encoding, preserving the mask
-            // and the prior good file.
-            let mask = layer.mask.as_ref();
-            buf.push(u8::from(mask.is_some()));
-            buf.push(u8::from(layer.mask_enabled));
-            if let Some(mask) = mask {
+            let mask = |fields, refusal| blood::drdc_layer_mask(&record, fields, refusal);
+            gather(&mut buf, mask, &[])?;
+            if let Some(mask) = &layer.mask {
                 // The plane's row-major samples, run by run (13B-4: the
                 // tiles read in row order write the bytes a contiguous plane
                 // wrote).
-                let len = mask.byte_len();
-                let mask_len =
-                    u32::try_from(len).map_err(|_| "layer mask too large".to_string())?;
-                buf.extend_from_slice(&mask_len.to_le_bytes());
-                buf.extend_from_slice(&mask.width().to_le_bytes());
-                buf.extend_from_slice(&mask.height().to_le_bytes());
                 put_pending(out, &mut buf)?;
                 put_mask(out, mask, job)?;
             }
-            put_opt_string(out, &mut buf, layer.meta.as_deref(), "meta")?;
-            // Version 3 field.
-            buf.push(u8::from(layer.clipped));
-            // Version 4 field: the canonical style JSON.
+            let meta = layer.meta.as_deref().map(str::as_bytes);
+            put_slot(out, &mut buf, meta, |length, fields, refusal| {
+                blood::drdc_layer_meta(length, fields, refusal)
+            })?;
             let style = layer.style.as_ref().map(|s| s.to_json());
-            put_opt_string(out, &mut buf, style.as_deref(), "style")?;
-            // Version 7 fields, twelve bytes: the structure, the locks and the
-            // link. Reserved lock bits are masked off on the way out as well
-            // as on the way in, so a file never carries a bit this build does
-            // not understand.
-            buf.extend_from_slice(&(layer.locks & LOCK_ALL).to_le_bytes());
-            buf.extend_from_slice(&layer.link.to_le_bytes());
-            buf.extend_from_slice(&layer.depth.to_le_bytes());
-            buf.push(match layer.kind {
-                LayerKind::Raster => 0,
-                LayerKind::Group => 1,
-            });
-            buf.push(u8::from(layer.open));
-            if layer.mask.is_some() {
-                let p = &layer.mask_properties;
-                buf.extend_from_slice(&p.offset.0.to_le_bytes());
-                buf.extend_from_slice(&p.offset.1.to_le_bytes());
-                buf.push(u8::from(p.linked));
-                buf.extend_from_slice(&p.density.to_le_bytes());
-                buf.extend_from_slice(&p.feather.to_le_bytes());
-            }
+            let style = style.as_deref().map(str::as_bytes);
+            put_slot(out, &mut buf, style, |length, fields, refusal| {
+                blood::drdc_layer_style(&record, length, fields, refusal)
+            })?;
+            let end = |fields, _| blood::drdc_layer_end(&record, fields);
+            gather(&mut buf, end, &[])?;
         }
-        // Version 5: the alpha channel list, after the last layer record.
-        // Every cap the reader enforces is enforced here too — the count, the
-        // total pixel budget (which the reader checks up front from this very
-        // count) and the per-channel PNG size — so no document this build can
-        // build is one it cannot read back.
-        let channel_count = capacity::channel_count(self.channels.len(), self.width, self.height)?;
-        buf.extend_from_slice(&channel_count.to_le_bytes());
+        let list = |fields, refusal| {
+            blood::drdc_channel_list(self.channels.len(), &canvas, fields, refusal)
+        };
+        gather(&mut buf, list, &[])?;
         for (index, channel) in self.channels.iter().enumerate() {
             job.report((self.layers.len() + index) as f64 / planes, 1)?;
-            let (cw, ch) = channel.data.dimensions();
-            if (cw, ch) != (self.width, self.height) {
-                // The model's invariant; a broken one would write a file the
-                // reader must reject, so refuse to write it at all.
-                return Err(format!(
-                    "channel plane {cw}x{ch} does not match the {}x{} canvas",
-                    self.width, self.height
-                ));
-            }
-            put_name(&mut buf, &channel.name);
-            buf.extend_from_slice(&channel.overlay_color);
-            buf.extend_from_slice(&sane_opacity(channel.overlay_opacity).to_le_bytes());
-            buf.push(u8::from(channel.color_indicates_selected));
+            let start = |fields, refusal| {
+                blood::drdc_channel_start(
+                    channel.name.as_bytes(),
+                    &channel.overlay_color,
+                    channel.overlay_opacity,
+                    channel.color_indicates_selected,
+                    &<[u32; 2]>::from(channel.data.dimensions()),
+                    &canvas,
+                    fields,
+                    refusal,
+                )
+            };
+            gather(&mut buf, start, &[])?;
             put_pending(out, &mut buf)?;
             put_channel(out, &channel.data, job)?;
         }
-        // Version 6: the document tail, after the channel list. Every cap the
-        // reader enforces is enforced here too, and the resolution is
-        // re-sanitized on the way out exactly as the global light is, so no
-        // document this build can build is one it cannot read back.
-        let res = self.resolution.sane();
-        buf.extend_from_slice(&res.x.to_le_bytes());
-        buf.extend_from_slice(&res.y.to_le_bytes());
+        let ppi = [self.resolution.x, self.resolution.y];
+        gather(&mut buf, |fields, _| blood::drdc_tail(&ppi, fields), &[])?;
         // The built-in sRGB is the document default and is elided: an absent
         // slot reads back as exactly that profile.
-        let icc = if self.profile.is_builtin_srgb() {
-            None
-        } else {
-            Some(&**self.profile.bytes())
-        };
-        put_opt_bytes(out, &mut buf, icc, "ICC profile", MAX_DRDC_BLOB_LEN)?;
+        let icc = (!self.profile.is_builtin_srgb()).then(|| &**self.profile.bytes());
         let meta = &self.metadata;
-        put_opt_bytes(
-            out,
-            &mut buf,
+        let packets = [
+            icc,
             meta.exif.as_deref(),
-            "EXIF packet",
-            MAX_DRDC_BLOB_LEN,
-        )?;
-        put_opt_bytes(
-            out,
-            &mut buf,
             meta.xmp.as_deref(),
-            "XMP packet",
-            MAX_DRDC_BLOB_LEN,
-        )?;
-        put_opt_bytes(
-            out,
-            &mut buf,
             meta.iptc.as_deref(),
-            "IPTC packet",
-            MAX_DRDC_BLOB_LEN,
-        )?;
-        // Version 8: the ruler origin and the guide list, at the very end of
-        // the file. Both go through `doc_guide`'s own sanitizers — the same
-        // ones the reader applies — so the bytes and the model agree by
-        // construction; a guide whose position is not finite is not written
-        // at all, which is why the list is built BEFORE the count.
-        let origin = sane_origin(self.ruler_origin, self.width, self.height);
-        let guides: Vec<(u8, f64)> = self
-            .guides
-            .iter()
-            .filter_map(|g| {
-                let extent = match g.orientation {
-                    GuideOrientation::Horizontal => f64::from(self.height),
-                    GuideOrientation::Vertical => f64::from(self.width),
-                };
-                Some((
-                    g.orientation.to_c() as u8,
-                    sane_position(g.position, extent)?,
-                ))
-            })
-            .collect();
-        // The writer enforces the reader's cap, as with layers and channels.
-        let guide_count = u32::try_from(guides.len())
-            .ok()
-            .filter(|&c| c as usize <= MAX_GUIDES)
-            .ok_or_else(|| format!("too many guides (max {MAX_GUIDES})"))?;
-        buf.extend_from_slice(&origin.0.to_le_bytes());
-        buf.extend_from_slice(&origin.1.to_le_bytes());
-        buf.extend_from_slice(&guide_count.to_le_bytes());
-        for (orientation, position) in &guides {
-            buf.push(*orientation);
-            buf.extend_from_slice(&position.to_le_bytes());
+        ];
+        for (which, packet) in packets.into_iter().enumerate() {
+            put_slot(out, &mut buf, packet, |length, fields, refusal| {
+                blood::drdc_packet(which, length, fields, refusal)
+            })?;
         }
+        let origin = [self.ruler_origin.0, self.ruler_origin.1];
+        let (orientations, positions): (Vec<_>, Vec<_>) = (self.guides.iter())
+            .map(|g| (g.orientation.to_c() as u8, g.position))
+            .unzip();
+        let guides = |fields, refusal| {
+            blood::drdc_guides(&origin, &orientations, &positions, &canvas, fields, refusal)
+        };
+        gather(&mut buf, guides, &[])?;
         put_pending(out, &mut buf)?;
         sources.encode(out, u64::MAX, job.checkpoints_only())?;
         crate::mask_outside_native::encode(&outside, &mut buf, u64::MAX, job.checkpoints_only())?;
@@ -1116,6 +845,114 @@ impl DrDocument {
         crate::background_native::encode(background, &mut buf, u64::MAX, job.checkpoints_only())?;
         crate::identity_native::encode(&ids, &mut buf, u64::MAX, job.checkpoints_only())?;
         put_pending(out, &mut buf)
+    }
+
+    /// The conditional words with no table of their own that the document needs, in no order: what each stands for rides in the
+    /// texts the file stores already, or in another table.
+    pub(crate) fn words_alone(&self, sources: &crate::native_sources::SourceTable) -> Vec<u32> {
+        let (layers, paths) = (&self.layers, &self.paths.entries);
+        let assets = || sources.assets.iter().map(|a| &**a);
+        [
+            (
+                crate::subpath_ops_native::WORD,
+                crate::subpath_ops_native::carries(paths, &self.vector_mask_table()),
+            ),
+            (
+                crate::pattern_samples_native::WORD,
+                crate::pattern_samples_native::styles_samples(self),
+            ),
+            (
+                crate::clipping_path_native::WORD,
+                crate::clipping_path_native::carries(paths),
+            ),
+            (
+                crate::gradient_map_method_native::WORD,
+                crate::gradient_map_method_native::byte_carries(layers),
+            ),
+            (
+                crate::fill_align_native::WORD,
+                crate::fill_align_native::descriptions_align(self),
+            ),
+            (
+                crate::gradient_midpoint_native::WORD,
+                crate::gradient_midpoint_native::styles_midpoints(self),
+            ),
+            (
+                crate::gradient_smoothness_native::WORD,
+                crate::gradient_smoothness_native::styles_smoothness(self),
+            ),
+            (
+                crate::large_description_native::WORD,
+                crate::large_description_native::descriptions_large(self),
+            ),
+            (
+                crate::blend_if_channels_native::WORD,
+                crate::blend_if_channels_native::styles_multichannel(self),
+            ),
+            (
+                crate::wide_color_native::WORD,
+                crate::wide_color_native::styles_wide(self),
+            ),
+            (
+                crate::glow_gradient_native::WORD,
+                crate::glow_gradient_native::styles_glow_gradient(self),
+            ),
+            (
+                crate::texture_native::WORD,
+                crate::texture_native::styles_texture(self),
+            ),
+            (
+                crate::noise_native::WORD,
+                crate::noise_native::styles_noise(self),
+            ),
+            (
+                crate::contour_native::WORD,
+                crate::contour_native::styles_contour(self),
+            ),
+            (
+                crate::stroke_pattern_native::WORD,
+                crate::stroke_pattern_native::styles_stroke_pattern(self),
+            ),
+            (
+                crate::gradient_options_native::WORD,
+                crate::gradient_options_native::styles_options(self),
+            ),
+            (
+                crate::pattern_angle_native::WORD,
+                crate::pattern_angle_native::styles_angle(self),
+            ),
+            (
+                crate::style_pattern::WORD,
+                crate::style_pattern::styles_pattern(self),
+            ),
+            (
+                crate::style_instances::WORD,
+                crate::style_instances::styles_stacked(self),
+            ),
+            (
+                crate::raw_locals_native::VERSION,
+                crate::raw_locals_native::carries(assets()),
+            ),
+            (
+                crate::float_native::BYTE_MASTER_VERSION,
+                crate::float_native::masters_present(&sources.assets),
+            ),
+            (
+                crate::look_native::VERSION,
+                crate::look_native::byte_carries(layers),
+            ),
+            (
+                crate::curves_native::BYTE_VERSION,
+                crate::curves_native::byte_carries(layers),
+            ),
+            (
+                crate::levels_native::BYTE_VERSION,
+                crate::levels_native::byte_carries(layers),
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(word, carries)| carries.then_some(word))
+        .collect()
     }
 
     /// Writes the native DRDC format. Atomic exactly like `DrImage::save`
@@ -1158,62 +995,72 @@ impl DrDocument {
     }
 }
 
-/// Writes a NAME slot — u32 byte length + UTF-8 bytes — truncating an
-/// over-long name on a UTF-8 character boundary rather than failing the save.
-/// The ONE implementation, shared by the layer loop and the channel loop.
-fn put_name(buf: &mut Vec<u8>, name: &str) {
-    let mut name = name;
-    if name.len() > MAX_DRDC_NAME_LEN as usize {
-        let mut end = MAX_DRDC_NAME_LEN as usize;
-        while !name.is_char_boundary(end) {
-            end -= 1;
-        }
-        name = &name[..end];
-    }
-    let bytes = name.as_bytes();
-    buf.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
-    buf.extend_from_slice(bytes);
+/// A layer's record but for its pixels and its texts (`LayerRecord` in `blood/drdc.blood`, which has the flags).
+#[repr(C)]
+pub(crate) struct LayerRecord {
+    pub(crate) offset: [i32; 2],
+    pub(crate) opacity: f32,
+    pub(crate) blend: u32,
+    pub(crate) flags: u32,
+    pub(crate) locks: u32,
+    pub(crate) link: u32,
+    pub(crate) depth: u32,
+    pub(crate) mask_size: [u32; 2],
+    pub(crate) mask_offset: [i32; 2],
+    pub(crate) density: f32,
+    pub(crate) feather: f32,
 }
 
-/// Writes an optional LENGTH-PREFIXED slot — u8 present, then u32 len + that
-/// many bytes when present — under `cap`. The ONE implementation: the layer
-/// string slots (meta, style) and the version-6 document blobs both go
-/// through it. `what` is the whole noun ("layer meta", "ICC profile"). The
+impl LayerRecord {
+    fn of(layer: &Layer) -> Self {
+        let (mask, held) = (layer.mask.as_ref(), &layer.mask_properties);
+        let flags = [
+            layer.visible,
+            mask.is_some(),
+            layer.mask_enabled,
+            layer.clipped,
+            layer.kind == LayerKind::Group,
+            layer.open,
+            held.linked,
+            layer.style.is_some(),
+        ];
+        let flags = flags
+            .iter()
+            .rev()
+            .fold(0, |all, &on| all << 1 | u32::from(on));
+        Self {
+            offset: layer.offset.into(),
+            opacity: layer.opacity,
+            blend: layer.blend.to_c() as u32,
+            flags,
+            locks: layer.locks,
+            link: layer.link,
+            depth: layer.depth.into(),
+            mask_size: mask.map_or((0, 0), |mask| mask.dimensions()).into(),
+            mask_offset: held.offset.into(),
+            density: held.density,
+            feather: held.feather,
+        }
+    }
+}
+
+/// Writes an optional length-prefixed slot and what its `layout` puts before it. The
 /// flag and length join the pending bytes in `buf`; a present payload goes
 /// to `out` straight from the caller's buffer after them, never through
 /// `buf` (a slot may be 16 MiB, and the scratch `Vec` grows by doubling).
-fn put_opt_bytes(
+fn put_slot(
     out: &mut dyn NativeSink,
     buf: &mut Vec<u8>,
     value: Option<&[u8]>,
-    what: &str,
-    cap: u32,
+    layout: impl FnOnce(usize, u64, u64) -> i32,
 ) -> Result<(), String> {
-    buf.push(u8::from(value.is_some()));
-    if let Some(b) = value {
-        let len = capacity::slot_length(b.len(), cap, what)?;
-        buf.extend_from_slice(&len.to_le_bytes());
+    let length = value.map_or(usize::MAX, <[u8]>::len);
+    gather(buf, |fields, refusal| layout(length, fields, refusal), &[])?;
+    if let Some(value) = value {
         put_pending(out, buf)?;
-        out.put(b)?;
+        out.put(value)?;
     }
     Ok(())
-}
-
-/// Writes an optional string slot (meta, style) — the UTF-8 twin of
-/// [`put_opt_bytes`], under the shared string cap.
-fn put_opt_string(
-    out: &mut dyn NativeSink,
-    buf: &mut Vec<u8>,
-    value: Option<&str>,
-    what: &str,
-) -> Result<(), String> {
-    put_opt_bytes(
-        out,
-        buf,
-        value.map(str::as_bytes),
-        &format!("layer {what}"),
-        MAX_DRDC_META_LEN,
-    )
 }
 
 /// The dimensions a layer record's MASK must have: the layer's own pixel
@@ -1229,35 +1076,9 @@ fn expected_mask_dims(kind: LayerKind, pixels: (u32, u32), width: u32, height: u
     }
 }
 
-/// The canvas area a stack's groups could ask the compositor for: the canvas
-/// pixel count summed over every Group entry whose STORED properties already
-/// make it allocate a full accumulator — any blend but Pass Through, a style,
-/// or its own clipped flag, which ISOLATE it (`doc_group::is_isolated`), plus
-/// an opacity below 1 or an enabled mask, which GATE it
-/// (`doc_group::composite_gated_pass`) and cost the same one f32 buffer.
-///
-/// Deliberately conservative in the SAFE direction: a plain pass-through group
-/// allocates nothing and is not counted, and the last isolation trigger — a
-/// visible CLIPPED member above the group — is not knowable from stored
-/// properties alone, which is precisely why this is a friendly early refusal
-/// and `doc_group::MAX_GROUP_BUFFER_PIXELS` is the guarantee.
+/// The canvas area a stack's groups could ask the compositor for (`blood/drdc.blood`).
 fn isolated_group_pixels(layers: &[Layer], width: u32, height: u32) -> u64 {
-    let canvas = u64::from(width) * u64::from(height);
-    layers
-        .iter()
-        .filter(|l| {
-            // A mask or a sub-1 opacity no longer ISOLATES a pass-through
-            // group (`doc_group::is_isolated`), but it still makes it allocate
-            // a full accumulator-sized f32 buffer — `composite_gated_pass`'s
-            // copy — so it is still counted here: what this estimates is the
-            // canvas area a file's groups can ask the compositor for, not
-            // which of them take the isolated path.
-            l.kind == LayerKind::Group
-                && (l.blend != BlendMode::PassThrough
-                    || sane_opacity(l.opacity) < 1.0
-                    || (l.mask.is_some() && l.mask_enabled)
-                    || l.style.is_some()
-                    || l.clipped)
-        })
-        .fold(0u64, |acc, _| acc.saturating_add(canvas))
+    let (layers, mut out): (Vec<_>, _) = (layers.iter().map(LayerRecord::of).collect(), 0);
+    blood::drdc_group_pixels(&layers, width, height, &mut out);
+    out
 }

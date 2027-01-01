@@ -1,0 +1,92 @@
+// The conditional table of a native file's layer reference points, `LREF`, ported from `core/src/reference_native.rs`, whose module
+// doc is the format.
+namespace doctored.reference_native
+
+/// The word and the table's size together (4 + 12 + 12 · count), or 0 when
+/// neither is written.
+fn header_bytes(count: u64) -> u64 { if count == 0 { 0 } else { 16 + count * 12 } }
+
+/// The table of the records `indices` and their points, or nothing for none.
+fn encode(indices: [u64], points: [[i32; 2]]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if indices.is_empty() { return out }
+    out.table(b"LREF", indices.len())
+    for i in 0..indices.len() {
+        out.count(indices[i])
+        for v in points[i] { out.i32(v) }
+    }
+    out
+}
+
+/// A record's index and its point.
+@derive(Copy)
+struct Entry {
+    index: u64
+    point: [i32; 2]
+}
+
+fn parse(mut reader: doctored.native_stream.Reader, records: u64, job: doctored.job.JobContext) -> Vec<Entry>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LREF")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("unsupported native layer reference schema")
+    }
+    let count = reader.u32()?.to_u64()
+    if count == 0 || count > records {
+        fail doctored.drdc_capacity.refused("invalid native layer reference count")
+    }
+    let entries: Vec<Entry> = Vec.with_capacity(count)
+    // The least index the next entry may have.
+    let least: u64 = 0
+    for _ in 0..count {
+        job.check()?
+        let index = reader.u32()?.to_u64()
+        if index >= records || index < least {
+            fail doctored.drdc_capacity.refused("invalid native layer reference order or index")
+        }
+        let x = reader.i32()?
+        let y = reader.i32()?
+        if x == 0 && y == 0 { fail doctored.drdc_capacity.refused("invalid native layer reference point") }
+        least = index + 1
+        entries.push(Entry { index, point: [x, y] })
+    }
+    entries
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/reference_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_reference_size")
+pub fn export_size(count: u64, mut out: u64) -> i32 {
+    out = header_bytes(count)
+    1
+}
+
+@export("drb_reference_encode")
+pub fn export_encode(indices: [u64], points: [[i32; 2]], fields: u64) -> i32 needs { doctored.source.Source } {
+    encode(indices, points).handed(fields)
+}
+
+/// `entries` takes the indices as counts, and as points the points.
+@export("drb_reference_parse")
+pub fn export_parse(context: u64, mut cursor: [u64], records: u64, job: u64, entries: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.job.Host }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = parse(mut reader, records, doctored.job.JobContext { host: job })?
+        reader.left(mut cursor)
+        let indices: Vec<u64> = Vec.with_capacity(made.len())
+        let points: Vec<[f64; 2]> = Vec.with_capacity(made.len())
+        for e in made {
+            indices.push(e.index)
+            points.push([e.point[0].to_f64(), e.point[1].to_f64()])
+        }
+        doctored.source.lists(entries, [], indices, [], points)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

@@ -1,0 +1,92 @@
+// The conditional table of a native file's Generative Layer variations as it is written, `GVAR`, ported from
+// `core/src/generated_native.rs`, whose module doc is the format. Its reader, which asks the document what each record offers, and the
+// pictures are there.
+namespace doctored.generated_native
+
+/// The longest tag (`artwork_document::MAX_DESCRIPTION`).
+const MAX_TAG_BYTES: u64 = 64 * 1024
+
+/// The tag, the schema and the entry count.
+const FRAMING_BYTES: u64 = 12
+/// One entry's fixed fields.
+const ENTRY_BYTES: u64 = 61
+/// One variation's size and its two lengths.
+const VARIATION_BYTES: u64 = 16
+
+/// A stored picture: its size, and the bytes of its tag and its PNG.
+@repr(C) @derive(Copy)
+pub struct Picture {
+    width: u32
+    height: u32
+    tag: u64
+    png: u64
+}
+
+/// The encoded size of a table of `entries` layers whose pictures are `pictures`; 0 when there is nothing to write.
+fn encoded_len(entries: u64, pictures: [Picture]) -> u64 {
+    if entries == 0 { return 0 }
+    let sum = FRAMING_BYTES + ENTRY_BYTES * entries
+    for v in pictures { sum += VARIATION_BYTES + v.tag + v.png }
+    sum
+}
+
+/// Re-checks the reader's caps over one layer's table, so the writer never emits a file its reader refuses, and adds its pictures'
+/// bytes to the document's `total`.
+fn check(pictures: [Picture], selected: u64, mut total: u64) fails { doctored.refusal.Refused } {
+    let lengths: Vec<u64> = Vec.with_capacity(pictures.len())
+    for v in pictures { lengths.push(v.png) }
+    doctored.gen_variations.check_caps(lengths)?
+    if pictures.is_empty() || selected >= pictures.len() || std.slice.any(pictures, { v => v.tag > MAX_TAG_BYTES }) {
+        fail doctored.drdc_capacity.refused("a generative layer's variations are not a valid table")
+    }
+    for length in lengths { total = total.saturating_add(length) }
+}
+
+fn head(entries: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.table(b"GVAR", entries)
+    out
+}
+
+/// One layer's entry. `words` are its index, its raster's width and height, its rect's and its crop's four numbers each, and its
+/// native width and height; each picture's tag and its PNG are the writer's buffers.
+fn entry(words: [u32], ink: bool, selected: u64, pictures: [Picture]) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    for word in words { out.u32(word) }
+    out.flag(ink)
+    out.count(selected)
+    out.count(pictures.len())
+    for v in pictures {
+        out.u32(v.width)
+        out.u32(v.height)
+        out.slot(v.tag)
+        out.slot(v.png)
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/generated_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_generated_size")
+pub fn export_size(entries: u64, pictures: [Picture], mut out: u64) -> i32 {
+    out = encoded_len(entries, pictures)
+    1
+}
+
+@export("drb_generated_check")
+pub fn export_check(pictures: [Picture], selected: u64, mut total: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try check(pictures, selected, mut total), refusal)
+}
+
+@export("drb_generated_head")
+pub fn export_head(entries: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(entries).handed(fields) }
+
+@export("drb_generated_entry")
+pub fn export_entry(words: [u32], ink: bool, selected: u64, pictures: [Picture], fields: u64) -> i32
+    needs { doctored.source.Source }
+{
+    entry(words, ink, selected, pictures).handed(fields)
+}

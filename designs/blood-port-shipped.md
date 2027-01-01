@@ -214,6 +214,15 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Time against Rust, best of 9, with 300 linked masters: a 16-bit save in memory 1.07 (1.7 ms) and its parse 1.02, opens 1.01, an 8-bit save
     1.0, a save plan 1.03, one of a single master 1.07 (1.2 µs).
   - Peak memory at 24 megapixels with a 24-megapixel master, and at 16 bits a 200 MB camera original: as Rust's in the opens and saves.
+
+- 4.7, the native file's writer: `drdc` (the words' order and every record), `drdc_save_plan`, `doc_guide`'s sanitizers; both ways the
+  tables `EVAL`, `MOUT`, `LLBL`, `LIDS`, `LBKG`, `LREF`, `SPOT`, `CSMP`, `RSPR`, `RSPJ`; as written, what frames `LCMP`, `GVAR`, `PATH`, `WARP`.
+  - Still Rust: the walk of a document, what decides a word with no table (it reads a `LayerStyle` or `serde_json`'s tree), the JSON, planes
+    and sinks. For 4.8: the readers of the last four, and `drdc.WORDS` for the chain of words. Five sentences of a count past 32 bits are gone.
+  - Tested: `core/tests/blood_drdc_{tables,layout}.rs` (400,000 tables read, 300,000 plans, every pair of words). All that nine suites write
+    and read (4,037 writes, 454,000 stopped ones) is the same as the commit before's; so is a 45-megapixel save's memory. 63 drives of the
+    Release app pass, but for checks the all-Rust app fails: 11F (F36, F46), Duotone (the Bitmap sentence), 12F-1b (e3, e7), Stroke (rgb8 S1).
+
 - 4.9, the `psd` crate: `psd_layer_records` replaces it, and it is a dev-dependency now, the oracle. Of its 4,000 lines the core used one
   call, over `GroupRecords::metadata_psd`'s view: the header's depth and mode, and the layers' and groups' names, flags, blends and nesting.
   Its composite, pixels, flattening and image resources were never asked for, so they are not ported.

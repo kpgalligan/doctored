@@ -110,6 +110,12 @@ pub fn Reader.u64(mut r: Reader) -> u64 needs { doctored.source.Source }
     doctored.tiff_directory.u64_of(false, b)
 }
 
+pub fn Reader.i32(mut r: Reader) -> i32 needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    r.u32()?.to_i32()
+}
+
 pub fn Reader.f64(mut r: Reader) -> f64 needs { doctored.source.Source }
     fails { doctored.refusal.Refused, doctored.job.Cancelled }
 {
@@ -154,6 +160,17 @@ pub fn Fields.u64(mut f: Fields, value: u64) {
 }
 
 pub fn Fields.f64(mut f: Fields, value: f64) { f.u64(value.to_bits()) }
+
+pub fn Fields.i32(mut f: Fields, value: i32) { f.u32(value.to_u32()) }
+
+pub fn Fields.f32(mut f: Fields, value: f32) { f.u32(value.to_bits()) }
+
+/// A table's head: its tag, its schema and how many entries it has.
+pub fn Fields.table(mut f: Fields, tag: [u8], count: u64) {
+    f.raw(tag)
+    f.u32(1)
+    f.count(count)
+}
 
 /// The writer's next buffer.
 pub fn Fields.own(mut f: Fields) { f.ends.push(OWN) }

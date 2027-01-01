@@ -1,0 +1,114 @@
+// The conditional table of a native file's warp fields and their originals as it is written, `WARP`, ported from
+// `core/src/warp_native.rs`. What a layer's binding holds, the originals' samples and the table's reader are there.
+namespace doctored.warp_native
+
+/// The version word, the tag, the schema and the count.
+const HEAD_BYTES: u64 = 16
+/// An entry up to its displacements, with its two planes' presence flags.
+const ENTRY_BYTES: u64 = 18
+/// A plane's offset, its size and its length.
+const PLANE_BYTES: u64 = 24
+
+/// An entry's lattice and its originals' sizes. `held` is 1 when it has the pixels' and 2 more when it has the mask's.
+@repr(C) @derive(Copy)
+pub struct EntrySize {
+    columns: u32
+    rows: u32
+    pixels: [u32; 2]
+    mask: [u32; 2]
+    held: u32
+}
+
+/// The bytes of the table, its version word's with them, and of the originals in it: both 0 without an entry. `sample_bytes` is 1
+/// at byte depth and 2 at high depth.
+fn capacity(entries: [EntrySize], sample_bytes: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    if entries.is_empty() { return [0, 0] }
+    let encoded = HEAD_BYTES
+    let originals: u64 = 0
+    for b in entries {
+        // A lattice is at most 16 by 16, and a plane is in memory, so neither product wraps.
+        let lattice = ENTRY_BYTES + b.columns.to_u64() * b.rows.to_u64() * 16
+        if lattice > std.u64.MAX - encoded { fail doctored.drdc_capacity.refused("WARP capacity overflow") }
+        encoded += lattice
+        let planes: [(u32, [u32; 2], u64); 2] = [(1, b.pixels, 4), (2, b.mask, 1)]
+        for (bit, size, channels) in planes {
+            if b.held & bit == 0 { continue }
+            let n = size[0].to_u64() * size[1].to_u64() * channels * sample_bytes
+            if n > std.u64.MAX - originals { fail doctored.drdc_capacity.refused("WARP original capacity overflow") }
+            originals += n
+            if PLANE_BYTES + n > std.u64.MAX - encoded {
+                fail doctored.drdc_capacity.refused("WARP encoded capacity overflow")
+            }
+            encoded += PLANE_BYTES + n
+        }
+    }
+    [encoded, originals]
+}
+
+/// The table's head, or nothing without an entry.
+fn head(count: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    if count != 0 { out.table(b"WARP", count) }
+    out
+}
+
+/// A layer's field. `form` is 1 when it is its mask's, 2 more for bicubic and 4 more when the mask follows the pixels; `outside` is
+/// what its mask covers outside itself.
+fn field(layer: u64, form: u32, outside: u8, lattice: [u32], displacements: [[f64; 2]])
+    -> doctored.native_stream.Fields
+{
+    let out = doctored.native_stream.Fields.new()
+    out.count(layer)
+    for bit in 0..3 { out.flag(form >> bit.to_u32() & 1 != 0) }
+    out.raw([outside])
+    for v in lattice { out.u32(v) }
+    for d in displacements { for v in d { out.f64(v) } }
+    out
+}
+
+/// One raw original's header: the present flag, offset, dimensions and the
+/// payload's byte length, at `bytes` a pixel. An original that is absent, and has no size, is its flag.
+fn plane(offset: [i32], size: [u32], bytes: u64) -> doctored.native_stream.Fields {
+    let out = doctored.native_stream.Fields.new()
+    out.flag(!size.is_empty())
+    if size.is_empty() { return out }
+    for v in offset { out.i32(v) }
+    for v in size { out.u32(v) }
+    out.u64(size[0].to_u64() * size[1].to_u64() * bytes)
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/warp_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+/// `out` takes `capacity`'s two numbers.
+@export("drb_warp_capacity")
+pub fn export_capacity(entries: [EntrySize], sample_bytes: u64, mut out: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let found = capacity(entries, sample_bytes)?
+        for i in 0..2 { out[i] = found[i] }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_warp_head")
+pub fn export_head(count: u64, fields: u64) -> i32 needs { doctored.source.Source } { head(count).handed(fields) }
+
+@export("drb_warp_field")
+pub fn export_field(
+    layer: u64,
+    form: u32,
+    outside: u8,
+    lattice: [u32],
+    displacements: [[f64; 2]],
+    fields: u64,
+) -> i32 needs { doctored.source.Source } {
+    field(layer, form, outside, lattice, displacements).handed(fields)
+}
+
+@export("drb_warp_plane")
+pub fn export_plane(offset: [i32], size: [u32], bytes: u64, fields: u64) -> i32 needs { doctored.source.Source } {
+    plane(offset, size, bytes).handed(fields)
+}

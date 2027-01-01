@@ -38,8 +38,11 @@ use crate::cmyk_style_row::{LayerPixel, RowAt};
 use crate::depth_blur;
 use crate::display_encoding::DodgeBurnRecord;
 use crate::doc_transform::SourceMap;
+use crate::drdc::LayerRecord;
+use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
 use crate::focus_stack::Radii;
+use crate::generated_native::Picture;
 use crate::gradient_field::FieldStop;
 use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
@@ -65,6 +68,7 @@ use crate::panorama_seam::{Bounds, Grid as SeamGrid};
 use crate::path_along::Frame as PathFrame;
 use crate::path_edit::HitRecord;
 use crate::path_geometry::{AnchorRecord, SubpathRecord};
+use crate::path_native::Outline;
 use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
@@ -90,6 +94,7 @@ use crate::sampling_smart_sharpen::SharpenRecord;
 use crate::sha256::Sha256;
 use crate::sky_decontaminate::Grids;
 use crate::sky_harmonize::{Harmony, Placed as SkyPlaced, SkySliders};
+use crate::source_transform_native::Bound as SourceBound;
 use crate::style_blend_if::RangeRecord as BlendIfRange;
 use crate::style_composite::{Landing, ShapePlane};
 use crate::style_contour::ContourRecord;
@@ -106,6 +111,7 @@ use crate::tiff_view::Entry as IfdEntry;
 use crate::tile_pool::EntryRecord;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
+use crate::warp_native::EntrySize;
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -2861,6 +2867,119 @@ exports! {
         slice corners: [f64; 2], edit place: i32, edit size: u32, out found: bool);
     fn project_corners = drb_project_corners(
         slice size: u32, slice offset: i32, slice forward: f64, edit out: [f64; 2], out found: bool);
+    /// `doctored.drdc`: the byte native file as it is laid out. `fields` takes a layout and `refusal` a refusal, for
+    /// `native_stream::put_fields`, here and in the tables below.
+    fn drdc_head = drb_drdc_head(
+        slice carried: u32, val version: u32, slice size: u32, val layers: usize, slice light: f32,
+        val fields: u64);
+    fn drdc_layer_start = drb_drdc_layer_start(slice layer: LayerRecord, slice name: u8, val fields: u64);
+    fn drdc_layer_mask = drb_drdc_layer_mask(slice layer: LayerRecord, val fields: u64, val refusal: u64);
+    fn drdc_layer_meta = drb_drdc_layer_meta(val length: usize, val fields: u64, val refusal: u64);
+    fn drdc_layer_style = drb_drdc_layer_style(
+        slice layer: LayerRecord, val length: usize, val fields: u64, val refusal: u64);
+    fn drdc_layer_end = drb_drdc_layer_end(slice layer: LayerRecord, val fields: u64);
+    fn drdc_channel_list = drb_drdc_channel_list(
+        val count: usize, slice canvas: u32, val fields: u64, val refusal: u64);
+    fn drdc_channel_start = drb_drdc_channel_start(
+        slice name: u8, slice color: u8, val opacity: f32, val selected: bool, slice plane: u32,
+        slice canvas: u32, val fields: u64, val refusal: u64);
+    fn drdc_tail = drb_drdc_tail(slice ppi: f32, val fields: u64);
+    fn drdc_packet = drb_drdc_packet(val which: usize, val length: usize, val fields: u64, val refusal: u64);
+    fn drdc_guides = drb_drdc_guides(
+        slice origin: f64, slice orientations: u8, slice positions: f64, slice canvas: u32,
+        val fields: u64, val refusal: u64);
+    fn drdc_group_pixels = drb_drdc_group_pixels(
+        slice layers: LayerRecord, val width: u32, val height: u32, out out: u64);
+    fn drdc_save_plan = drb_drdc_save_plan(
+        slice layers: LayerSize, slice channels: usize, slice packets: usize, slice masters: Master,
+        slice counts: PlanCounts, edit out: u64, val refusal: u64);
+    fn byte_png_bound = drb_byte_png_bound(
+        val width: u32, val height: u32, val channels: u32, out out: u64, val refusal: u64);
+    fn guide_position = drb_guide_position(val position: f64, val extent: f64, out out: f64, out kept: bool);
+    fn guide_clamp = drb_guide_clamp(val v: f64, val extent: f64, out out: f64);
+    fn ruler_origin = drb_ruler_origin(val v: f64, val extent: f64, out out: f64);
+    /// The native file's small tables, each by its module's name: its size, its layout and its reading through a
+    /// `native_stream::NativeReads`.
+    fn evaluation_size = drb_evaluation_size(val present: bool, out out: u64);
+    fn evaluation_encode = drb_evaluation_encode(val fields: u64);
+    fn evaluation_parse = drb_evaluation_parse(val context: u64, edit cursor: u64, val refusal: u64);
+    fn mask_outside_size = drb_mask_outside_size(val count: usize, out out: u64);
+    fn mask_outside_encode = drb_mask_outside_encode(slice indices: usize, val fields: u64);
+    fn mask_outside_parse = drb_mask_outside_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn label_size = drb_label_size(val count: usize, out out: u64);
+    fn label_encode = drb_label_encode(slice entries: [usize; 2], val fields: u64);
+    fn label_parse = drb_label_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn identity_size = drb_identity_size(val count: usize, out out: u64);
+    fn identity_encode = drb_identity_encode(slice ids: u64, val fields: u64, val refusal: u64);
+    fn identity_parse = drb_identity_parse(
+        val context: u64, edit cursor: u64, val expected: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn background_size = drb_background_size(val present: bool, out out: u64);
+    fn background_encode = drb_background_encode(val index: usize, val role: u32, val fields: u64);
+    fn background_parse = drb_background_parse(
+        val context: u64, edit cursor: u64, val records: usize, out index: usize, out role: u32,
+        val refusal: u64);
+    fn reference_size = drb_reference_size(val count: usize, out out: u64);
+    fn reference_encode = drb_reference_encode(slice indices: usize, slice points: [i32; 2], val fields: u64);
+    fn reference_parse = drb_reference_parse(
+        val context: u64, edit cursor: u64, val records: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn spot_channel_size = drb_spot_channel_size(val count: usize, out out: u64);
+    fn spot_channel_encode = drb_spot_channel_encode(
+        slice indices: usize, slice labs: [f64; 3], slice solidities: u8, val fields: u64);
+    fn spot_channel_parse = drb_spot_channel_parse(
+        val context: u64, edit cursor: u64, val channels: usize, val job: u64, val entries: u64,
+        val refusal: u64);
+    fn sampler_size = drb_sampler_size(val count: usize, out out: u64);
+    fn sampler_encode = drb_sampler_encode(slice samplers: [u32; 3], val table: u64, val refusal: u64);
+    fn sampler_parse = drb_sampler_parse(
+        val context: u64, edit cursor: u64, val w: u32, val h: u32, val entries: u64, val refusal: u64);
+    fn source_refusal_size = drb_source_refusal_size(val count: usize, val bytes: usize, out out: u64);
+    fn source_refusal_head = drb_source_refusal_head(val count: usize, val fields: u64);
+    fn source_refusal_entry = drb_source_refusal_entry(
+        val index: usize, val least: usize, slice text: u8, val fields: u64, val refusal: u64);
+    fn source_refusal_parse = drb_source_refusal_parse(
+        val context: u64, edit cursor: u64, val assets: usize, val entries: u64, val refusal: u64);
+    fn profile_refusal = drb_profile_refusal(slice text: u8, val refusal: u64);
+    fn source_map_size = drb_source_map_size(val count: usize, out out: u64);
+    fn source_map_encode = drb_source_map_encode(
+        slice indices: usize, slice matrices: [f64; 9], val table: u64, val refusal: u64);
+    fn source_map_parse = drb_source_map_parse(
+        val context: u64, edit cursor: u64, slice bindings: SourceBound, val records: usize, val maps: u64,
+        val refusal: u64);
+    fn raw_locals_claim = drb_raw_locals_claim(
+        val resource_bytes: u64, val most_resources: usize, out claimed: bool);
+    /// The larger tables' sizes and framing as they are written, by module too.
+    fn comps_size = drb_comps_size(val payload: u64, out out: u64);
+    fn comps_encode = drb_comps_encode(val length: usize, val fields: u64, val refusal: u64);
+    fn variation_caps = drb_variation_caps(slice png_lengths: u64, val refusal: u64);
+    fn variation_document = drb_variation_document(val total: u64, val refusal: u64);
+    fn generated_size = drb_generated_size(val entries: usize, slice pictures: Picture, out out: u64);
+    fn generated_check = drb_generated_check(
+        slice pictures: Picture, val selected: usize, out total: u64, val refusal: u64);
+    fn generated_head = drb_generated_head(val entries: usize, val fields: u64);
+    fn generated_entry = drb_generated_entry(
+        slice words: u32, val ink: bool, val selected: usize, slice pictures: Picture, val fields: u64);
+    fn path_sizes = drb_path_sizes(
+        slice outline: Outline, slice planes: [u32; 2], val sample_bytes: u64, edit out: u64);
+    fn path_head = drb_path_head(
+        val length: usize, slice planes: [u32; 2], val sample_bytes: u64, out size: u64, val fields: u64,
+        val refusal: u64);
+    fn path_plane = drb_path_plane(
+        slice size: u32, val sample_bytes: u64, val held: u64, val held_sample: u64, val fields: u64,
+        val refusal: u64);
+    fn path_plane_fits = drb_path_plane_fits(val width: u32, val height: u32, out fits: bool);
+    fn warp_capacity = drb_warp_capacity(
+        slice entries: EntrySize, val sample_bytes: u64, edit out: u64, val refusal: u64);
+    fn warp_head = drb_warp_head(val count: usize, val fields: u64);
+    fn warp_field = drb_warp_field(
+        val layer: usize, val form: u32, val outside: u8, slice lattice: u32, slice displacements: [f64; 2],
+        val fields: u64);
+    fn warp_plane = drb_warp_plane(slice offset: i32, slice size: u32, val bytes: u64, val fields: u64);
     /// `doctored.native_sources`: the tables of retained sources, read through a `native_stream::NativeReads`.
     fn native_sources_parse = drb_native_sources_parse(
         val context: u64, edit cursor: u64, val records: usize, val version: u32, val form: u32,
@@ -3124,6 +3243,11 @@ pub mod probe_codecs;
 #[doc(hidden)]
 #[path = "blood_probe_native.rs"]
 pub mod probe_native;
+
+/// The byte native file's layout, its tables' and its save plan, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_drdc.rs"]
+pub mod probe_drdc;
 
 #[doc(hidden)]
 #[path = "blood_probe_metadata.rs"]

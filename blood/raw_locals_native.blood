@@ -1,0 +1,19 @@
+// When a native file's RAW sources need conditional word 79, ported from `core/src/raw_locals_native.rs`, whose module doc has why.
+namespace doctored.raw_locals_native
+
+/// What an attachment may hold without the word (`raw_local_limits::PRE_79_ATTACHMENT_RESOURCES`).
+const PRE_79_ATTACHMENT_RESOURCES: u64 = 4
+
+/// The predicate both sides share: the pool's deduplicated byte total
+/// exceeds the pre-79 aggregate, or some attachment holds more than the
+/// pre-79 resource count.
+fn claim(resource_bytes: u64, most_resources: u64) -> bool {
+    resource_bytes > doctored.native_sources_raw.MAX_RAW_TOTAL_BYTES || most_resources > PRE_79_ATTACHMENT_RESOURCES
+}
+
+/// For `core/src/raw_locals_native.rs`. Answers 1.
+@export("drb_raw_locals_claim")
+pub fn export_claim(resource_bytes: u64, most_resources: u64, mut claimed: bool) -> i32 {
+    claimed = claim(resource_bytes, most_resources)
+    1
+}

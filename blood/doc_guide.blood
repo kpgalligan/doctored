@@ -1,0 +1,49 @@
+// Where a stored guide and the ruler's origin may be, ported from `core/src/doc_guide.rs`, whose module doc has the model. The lists
+// and what an edit does to them are there.
+namespace doctored.doc_guide
+
+/// The cap on a document's guides.
+pub const MAX_GUIDES: u64 = 1024
+
+/// Quantize, then clamp into `[0, extent]`. Quantizing first is what keeps a
+/// value that lands exactly on the extent ON it rather than a rounding step
+/// outside.
+fn clamp_to(v: f64, extent: f64) -> f64 { std.f64.clamp(doctored.style_json.q4(v), 0.0, extent) }
+
+/// One stored guide position as the native reader and writer both take it:
+/// `None` for a non-finite value (that guide is DROPPED), otherwise clamped
+/// into `[0, extent]` and quantized.
+pub fn sane_position(position: f64, extent: f64) -> Option<f64> {
+    if position.is_finite() { .Some(clamp_to(position, extent)) } else { .None }
+}
+
+/// A component of the ruler origin as every canvas policy and the native reader take it: a
+/// non-finite one becomes 0.0 (a document is never without an origin),
+/// and the rest are clamped into the canvas and quantized.
+pub fn sane_origin(v: f64, extent: f64) -> f64 { sane_position(v, extent) ?? 0.0 }
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/doc_guide.rs`. Each answers 1.
+
+/// `kept` says whether there is such a guide, and so whether `out` was written.
+@export("drb_guide_position")
+pub fn export_position(position: f64, extent: f64, mut out: f64, mut kept: bool) -> i32 {
+    kept = false
+    if sane_position(position, extent) is .Some(v) {
+        out = v
+        kept = true
+    }
+    1
+}
+
+@export("drb_guide_clamp")
+pub fn export_clamp(v: f64, extent: f64, mut out: f64) -> i32 {
+    out = clamp_to(v, extent)
+    1
+}
+
+@export("drb_ruler_origin")
+pub fn export_origin(v: f64, extent: f64, mut out: f64) -> i32 {
+    out = sane_origin(v, extent)
+    1
+}
