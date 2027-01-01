@@ -121,18 +121,36 @@ pub fn export_channels(channels: u32, label: [u8], refusal: u64) -> i32 needs { 
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }
 
-/// `context` reads the header as a file's spans (`tiff_float.asked`). Answers 2 when the decoder could not read a tag, and the host
-/// then has why.
-@export("drb_precision_tiff")
-pub fn export_tiff(channels: u32, label: [u8], mut associated: bool, context: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
+/// What the decoder reads of a tag (`tiff_float.numbers`), and what the host knows of the spot channels, asked as a file's span.
+fn stated(tiff: u64, context: u64, tag: u16, all: bool, label: str) -> Vec<u16>
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
 {
+    if tag == SPOTS_ACCOUNTED {
+        return if doctored.source.find_span(context, 0, 1)?.is_some() { [1] } else { [] }
+    }
+    try { doctored.tiff_float.numbers(tiff, tag, all)? } catch {
+        doctored.codecs.Unread { why } => fail problem(doctored.tiff_float.category(tag), label, why),
+    }
+}
+
+/// `tiff` is the decoder (`codecs.tiff_count`), and `context` has a span where every extra sample past an alpha is a kept spot channel.
+@export("drb_precision_tiff")
+pub fn export_tiff(
+    channels: u32,
+    label: [u8],
+    mut associated: bool,
+    tiff: u64,
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
     try {
         let name = std.text.from_utf8_lossy(label)
-        associated = tiff_associated(channels, name, { tag, all => doctored.tiff_float.asked(context, tag, all)? })?
+        associated = tiff_associated(channels, name, { tag, all => stated(tiff, context, tag, all, name)? })?
         1
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        // The host's answer was a panic.
         doctored.job.Cancelled { .. } => 2,
     }
 }

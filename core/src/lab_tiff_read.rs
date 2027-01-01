@@ -50,10 +50,9 @@
 
 use std::sync::Arc;
 
-use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
-
 use crate::blood;
 use crate::blood_host::{reading, refusable};
+use crate::codecs::{Samples, Tiff};
 use crate::flat_open::Patch;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::lab_document::{LabDepth, LabPolicy};
@@ -159,25 +158,24 @@ impl PrecisionDocument {
         admit(0, scratch, other, limit)?;
         job.reserve(scratch)?;
         let patches = crate::flat_open::overlaid(&facts.patches[..facts.patch_count]);
-        let decoder =
-            TiffDecoder::new(Overlay::new(bytes, &patches)).map_err(|e| fail(e.to_string()))?;
-        let mut decoder = decoder.with_limits(crate::flat_open::decoding_limits(
+        let mut tiff = Tiff::read(Overlay::new(bytes, &patches)).map_err(fail)?;
+        tiff.limit(crate::flat_open::decoding_limits(
             facts.width,
             facts.height,
             samples as u64 * u64::from(facts.bits / 8),
         ));
-        let stored = decoder.dimensions().map_err(|e| fail(e.to_string()))?;
+        let stored = tiff.dimensions().map_err(fail)?;
         if stored != (facts.width, facts.height) {
             return Err(fail("the directory's dimensions disagree".into()));
         }
         job.check()?;
-        let codes: Vec<u16> = match decoder.read_image().map_err(|e| fail(e.to_string()))? {
-            DecodingResult::U8(mut raw) if facts.bits == 8 => {
+        let codes: Vec<u16> = match tiff.image().map_err(fail)? {
+            Samples::U8(mut raw) if facts.bits == 8 => {
                 let mut codes = vec![0; raw.len()];
                 blood::lab_tiff_codes8(&[facts], &mut raw, &mut codes);
                 codes
             }
-            DecodingResult::U16(mut raw) if facts.bits == 16 => {
+            Samples::U16(mut raw) if facts.bits == 16 => {
                 blood::lab_tiff_codes16(&[facts], &mut raw);
                 raw
             }

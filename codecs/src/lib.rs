@@ -18,7 +18,8 @@
 //! and goes back with [`drc_bytes_free`]. NULL with a length of 0 is an empty buffer.
 //!
 //! **A caller's writer** is a [`DrcSink`]: its calls with a context. It may take less than it is offered, and its
-//! failure is the library's `io::Error`, with its text, so a cancel stops a codec where a failed write would.
+//! failure is the library's `io::Error`, with its text, so a cancel stops a codec where a failed write would. **A
+//! caller's reader** is a [`DrcSource`], by the same rules.
 //!
 //! No call may be made with a pointer to anything but what it names; each function's own text says the rest.
 
@@ -31,27 +32,60 @@ mod jpeg;
 mod jxl;
 mod png_stream;
 mod sink;
+mod source;
+mod tiff;
 
-pub use bytes::{drc_bytes_free, drc_bytes_put, DrcBytes};
+pub use bytes::{drc_bytes_free, drc_bytes_get, drc_bytes_put, DrcBytes};
 pub use flate::{drc_crc32, drc_deflate, drc_inflate, drc_inflate_grown, RAW, ZLIB};
 pub use gif::{drc_gif_encode, drc_gif_free, drc_gif_open, DrcFrame, DrcGif};
-pub use jpeg::{
-    drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo, CMYK, GRAY, OTHER, RGB,
-    YCBCR, YCCK,
-};
+pub use jpeg::{drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo};
 pub use jxl::drc_jxl_encode;
 pub use png_stream::{
     drc_fast_clear, drc_fast_finish, drc_fast_free, drc_fast_new, drc_fast_pending, drc_fast_write,
     drc_stored_finish, drc_stored_free, drc_stored_new, drc_stored_size, drc_stored_write, DrcFast,
     DrcStored,
 };
-pub use sink::{DrcFailure, DrcSink, END_OF_FILE, FROM_END, FROM_HERE, FROM_START, INTERRUPTED};
+pub use sink::{
+    DrcFailure, DrcSeek, DrcSink, END_OF_FILE, FROM_END, FROM_HERE, FROM_START, INTERRUPTED,
+};
+pub use source::DrcSource;
+pub use tiff::{
+    drc_tiff_bytes, drc_tiff_chunk, drc_tiff_chunk_layout, drc_tiff_chunks, drc_tiff_colour,
+    drc_tiff_entry, drc_tiff_free, drc_tiff_image, drc_tiff_image_layout, drc_tiff_info,
+    drc_tiff_kept, drc_tiff_limit, drc_tiff_next, drc_tiff_numbers, drc_tiff_octets, drc_tiff_open,
+    drc_tiff_open_from, DrcTiff, DrcTiffColour, DrcTiffInfo, DrcTiffLayout, DrcTiffLimits,
+};
 
 pub const PANICKED: u32 = 0;
 pub const DONE: u32 = 1;
 pub const REFUSED: u32 = 3;
 pub const NO_ROOM: u32 = 4;
 pub const MORE: u32 = 5;
+
+/// What a picture's samples are of; the three after [`YCCK`] have an alpha as well, and [`BANDS`] are samples nothing names.
+pub const OTHER: u32 = 0;
+pub const GRAY: u32 = 1;
+pub const YCBCR: u32 = 2;
+pub const RGB: u32 = 3;
+pub const CMYK: u32 = 4;
+pub const YCCK: u32 = 5;
+pub const GRAY_ALPHA: u32 = 6;
+pub const RGB_ALPHA: u32 = 7;
+pub const CMYK_ALPHA: u32 = 8;
+pub const BANDS: u32 = 9;
+
+/// A sample's type, in the machine's byte order. [`F16`]'s is the 16 bits of a half.
+pub const U8: u32 = 1;
+pub const U16: u32 = 2;
+pub const U32: u32 = 3;
+pub const U64: u32 = 4;
+pub const F16: u32 = 5;
+pub const F32: u32 = 6;
+pub const F64: u32 = 7;
+pub const I8: u32 = 8;
+pub const I16: u32 = 9;
+pub const I32: u32 = 10;
+pub const I64: u32 = 11;
 
 /// A call's body, its panic stopped here.
 fn guarded(call: impl FnOnce() -> u32) -> u32 {

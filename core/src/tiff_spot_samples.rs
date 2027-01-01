@@ -34,12 +34,11 @@
 //! open's own decode a chunk at a time, which only the layered import report
 //! asks (`tiff_spot`'s LAYERED paragraph).
 //!
-//! The layout, that answer and the samples both ways are Blood's (`blood/tiff_spot_samples.blood`); the `tiff` decoder is
+//! The layout, that answer and the samples both ways are Blood's (`blood/tiff_spot_samples.blood`); the decoder is
 //! called here.
 
-use tiff::decoder::{ChunkType, Decoder, DecodingResult, Limits};
-
 use crate::blood;
+use crate::codecs::{Samples, Tiff, TiffLimits};
 use crate::tiff_directory::{bytes_reader, Directory, Overlay};
 
 const COMPRESSION: u16 = 259;
@@ -191,7 +190,7 @@ fn with_saved_decoder<T>(
     bytes: &[u8],
     layout: &TiffSpotLayout,
     saved: &[usize],
-    read: impl FnOnce(&mut Decoder<Overlay<'_>>) -> Result<T, String>,
+    read: impl FnOnce(&mut Tiff<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     if layout.planar {
         return Err("planar samples are not read".into());
@@ -208,27 +207,28 @@ fn with_saved_decoder<T>(
         .entry(PHOTOMETRIC)
         .ok_or("the TIFF has no Photometric")?;
     let patches = vec![(photometric.at, directory.short_bytes(1))];
-    let decoder =
-        Decoder::new(Overlay::new(bytes, &patches)).map_err(|e| format!("TIFF samples: {e}"))?;
-    let mut limits = Limits::default();
-    limits.decoding_buffer_size = usize::try_from(layout.read_bytes())
-        .map_err(|_| "the TIFF samples are too large".to_string())?
-        .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize);
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    let mut decoder = decoder.with_limits(limits);
-    let stored_dimensions = decoder
+    let mut tiff =
+        Tiff::read(Overlay::new(bytes, &patches)).map_err(|e| format!("TIFF samples: {e}"))?;
+    tiff.limit(TiffLimits {
+        decoding: usize::try_from(layout.read_bytes())
+            .map_err(|_| "the TIFF samples are too large".to_string())?
+            .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize),
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    });
+    let stored_dimensions = tiff
         .dimensions()
         .map_err(|e| format!("TIFF samples: {e}"))?;
     if stored_dimensions != (layout.width, layout.height) {
         return Err("the TIFF's dimensions disagree".into());
     }
-    read(&mut decoder)
+    read(&mut tiff)
 }
 
 /// Refuses samples that are not at the layout's depth.
-fn layout_depth(raw: &DecodingResult, bytes: usize) -> Result<(), String> {
+fn layout_depth(raw: &Samples, bytes: usize) -> Result<(), String> {
     match (raw, bytes) {
-        (DecodingResult::U8(_), 1) | (DecodingResult::U16(_), 2) => Ok(()),
+        (Samples::U8(_), 1) | (Samples::U16(_), 2) => Ok(()),
         _ => Err("the TIFF's samples are not the layout's depth".into()),
     }
 }
@@ -252,18 +252,14 @@ pub(crate) fn saved_planes_decode(
 ) -> Result<(), String> {
     let uncompressed = Directory::first(&mut bytes_reader(bytes))
         .is_some_and(|directory| directory.scalar(COMPRESSION).unwrap_or(1) == 1);
-    with_saved_decoder(bytes, layout, saved, |decoder| {
+    with_saved_decoder(bytes, layout, saved, |tiff| {
         if uncompressed {
             return Ok(());
         }
-        let chunks = match decoder.get_chunk_type() {
-            ChunkType::Strip => decoder.strip_count(),
-            ChunkType::Tile => decoder.tile_count(),
-        }
-        .map_err(|e| format!("TIFF samples: {e}"))?;
+        let chunks = tiff.chunks().map_err(|e| format!("TIFF samples: {e}"))?;
         for chunk in 0..chunks {
-            let raw = decoder
-                .read_chunk(chunk)
+            let raw = tiff
+                .chunk(chunk)
                 .map_err(|e| format!("TIFF samples: {e}"))?;
             layout_depth(&raw, layout.bytes)?;
         }
@@ -280,10 +276,8 @@ pub(crate) fn read_saved_planes(
     layout: &TiffSpotLayout,
     saved: &[usize],
 ) -> Result<Vec<Vec<u16>>, String> {
-    let raw = with_saved_decoder(bytes, layout, saved, |decoder| {
-        decoder
-            .read_image()
-            .map_err(|e| format!("TIFF samples: {e}"))
+    let raw = with_saved_decoder(bytes, layout, saved, |tiff| {
+        tiff.image().map_err(|e| format!("TIFF samples: {e}"))
     })?;
     let pixels = layout.width as usize * layout.height as usize;
     let first = layout.first_saved();
@@ -293,8 +287,8 @@ pub(crate) fn read_saved_planes(
         let sample = first + index;
         let mut plane = vec![0; pixels];
         let answer = match &raw {
-            DecodingResult::U8(v) => blood::spot_plane8(v, layout.samples, sample, &mut plane),
-            DecodingResult::U16(v) => blood::spot_plane16(v, layout.samples, sample, &mut plane),
+            Samples::U8(v) => blood::spot_plane8(v, layout.samples, sample, &mut plane),
+            Samples::U16(v) => blood::spot_plane16(v, layout.samples, sample, &mut plane),
             _ => return Err("the TIFF's samples are not the layout's depth".into()),
         };
         if answer != blood::DONE {

@@ -62,7 +62,6 @@
 //!
 //! The stream's own header, the pasteboard TIFF's samples and the charges are Blood's (`blood/gray_clipboard.blood`).
 
-use std::io::Cursor;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -284,7 +283,10 @@ impl GrayClipboardPayload {
         if crate::gray_io::gray_source(bytes) != Some(GraySource::Tiff) {
             return Ok(None);
         }
-        let icc = crate::gray_io::tiff_icc(Cursor::new(bytes)).flatten();
+        let icc = crate::codecs::Tiff::open(bytes)
+            .ok()
+            .and_then(crate::gray_io::tiff_icc)
+            .flatten();
         let decoded = crate::gray_io::decode_samples(
             bytes,
             GraySource::Tiff,

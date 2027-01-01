@@ -31,6 +31,19 @@ pub unsafe extern "C" fn drc_bytes_put(data: *const u8, len: usize, out: *mut Dr
     unsafe { give(out, crate::lent(data, len).to_vec()) };
 }
 
+/// Copies `len` bytes of a buffer handed over, from its byte `at`, into `into`, for a caller that cannot read the
+/// buffer where it is. They are all in it.
+#[no_mangle]
+pub unsafe extern "C" fn drc_bytes_get(
+    bytes: *const DrcBytes,
+    at: usize,
+    into: *mut u8,
+    len: usize,
+) {
+    let (bytes, into) = unsafe { (&*bytes, crate::lent_mut(into, len)) };
+    into.copy_from_slice(&unsafe { crate::lent(bytes.data as *const u8, bytes.len) }[at..][..len]);
+}
+
 /// Gives a buffer back, and leaves it empty.
 #[no_mangle]
 pub unsafe extern "C" fn drc_bytes_free(bytes: *mut DrcBytes) {

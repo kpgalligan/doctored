@@ -17,13 +17,12 @@
 //! What a JPEG's header is read by is Blood's (`blood/cmyk_source.blood`).
 
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
-
-use tiff::decoder::Decoder;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 
 use crate::blood;
 use crate::cmyk_document::CmykDepth;
 use crate::cmyk_io::file_policy;
+use crate::codecs::{Tiff, TiffLimits};
 use crate::open_profile::{cmyk_container, cmyk_gate};
 
 /// `DR_CMYK_SOURCE_*`.
@@ -39,7 +38,7 @@ pub(crate) fn cmyk_source(bytes: &[u8]) -> Option<CmykSource> {
     if bytes.starts_with(&[0xFF, 0xD8]) {
         return jpeg_source(bytes);
     }
-    tiff_source(Cursor::new(bytes))
+    tiff_source(Tiff::open(bytes).ok()?)
 }
 
 /// [`cmyk_source`]'s JPEG arm, on the whole file or on its header segments
@@ -52,17 +51,17 @@ fn jpeg_source(bytes: &[u8]) -> Option<CmykSource> {
     Some(CmykSource::Jpeg)
 }
 
-/// [`cmyk_source`]'s TIFF arm over any seekable reader: the gate's layout
+/// [`cmyk_source`]'s TIFF arm, of a file or its bytes: the gate's layout
 /// (`open_profile::cmyk_tiff_layout`, which also refuses every non-CMYK
 /// colour type) and IFD0's ICC profile, read under the metadata walk's own
 /// packet cap (`MAX_DRDC_BLOB_LEN`), so a file and its bytes answer alike.
-fn tiff_source<R: Read + Seek>(reader: R) -> Option<CmykSource> {
-    let mut decoder = Decoder::new(reader).ok()?;
-    crate::open_profile::cmyk_tiff_layout(&mut decoder, "the file").ok()?;
-    let mut limits = tiff::decoder::Limits::default();
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    let mut decoder = decoder.with_limits(limits);
-    let icc = decoder.get_tag_u8_vec(tiff::tags::Tag::IccProfile).ok();
+fn tiff_source(mut tiff: Tiff<'_>) -> Option<CmykSource> {
+    crate::open_profile::cmyk_tiff_layout(&mut tiff, "the file").ok()?;
+    tiff.limit(TiffLimits {
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    });
+    let icc = tiff.octets(crate::tiff_float::ICC_PROFILE).ok();
     file_policy(icc.as_deref(), CmykDepth::Eight)?;
     Some(CmykSource::Tiff)
 }
@@ -130,5 +129,5 @@ pub(crate) fn cmyk_source_at(path: &str) -> Result<Option<CmykSource>, String> {
     if !crate::metadata_tiff::is_tiff(&magic) {
         return Ok(None);
     }
-    Ok(tiff_source(BufReader::new(file)))
+    Ok(Tiff::read(BufReader::new(file)).ok().and_then(tiff_source))
 }

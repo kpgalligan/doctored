@@ -2,6 +2,7 @@
 //! first bytes, the patches a TIFF's decoder is shown and the most it may decode. All of it is Blood's (`blood/flat_open.blood`).
 
 use crate::blood;
+use crate::codecs::TiffLimits;
 
 /// A file's kind by its first bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,11 +46,12 @@ pub(crate) fn overlaid(patches: &[Patch]) -> Vec<(u64, Vec<u8>)> {
 }
 
 /// The limits of a TIFF's decode of an image of `per_pixel` bytes a pixel.
-pub(crate) fn decoding_limits(width: u32, height: u32, per_pixel: u64) -> tiff::decoder::Limits {
+pub(crate) fn decoding_limits(width: u32, height: u32, per_pixel: u64) -> TiffLimits {
     let mut most = 0;
     blood::flat_decoding_bytes(width, height, per_pixel, &mut most);
-    let mut limits = tiff::decoder::Limits::default();
-    limits.decoding_buffer_size = most as usize;
-    limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-    limits
+    TiffLimits {
+        decoding: most as usize,
+        value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+        ..Default::default()
+    }
 }

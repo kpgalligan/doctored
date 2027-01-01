@@ -104,9 +104,9 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
 - **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered
   (`metadata_tiff.closing`).
-  Tags only the crate's decoder reads are asked for as spans too, one at a time, so each check stays between the reads it stood between
-  (`tiff_float.asked`; `asked` and `numbers` in `tiff_float.rs` are the other half, for any header, and a number that is no tag may
-  ask what else only Rust knows; `open_profile.asked` for wider numbers, a list of which the host holds and hands on in parts); the host keeps the crate's error, and the kernel stops at `None`.
+  One that `codecs/` does wrap is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
+  inside `codecs::Tiff::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
+  between is a span of the host's (`precision_codec.stated`). The crate's text is a `codecs.Unread`.
 - **A stream Rust writes asks what comes next** (`metadata_write.Step`): Blood looks at the bytes held back and answers a step, Rust
   makes it, and state changes only once the write has succeeded, so what follows a failed write is as it was.
 - **A native table is read by a `native_stream.Reader`** (`native_sources.parse`), handed on by `Reader::lend` of the Rust reader and handed

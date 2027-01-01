@@ -3,19 +3,23 @@
 //! Nothing here knows a format's rules or words: each caller makes its own sentence of an answer.
 //!
 //! A library's panic comes back as a panic, so the FFI answers it "internal error" as it always did; and one of a
-//! caller's writer, caught before it could unwind through C frames, goes on from where the codec returned.
+//! caller's writer or reader, caught before it could unwind through C frames, goes on from where the codec returned.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use std::io::{ErrorKind, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
 use doctored_codecs as c;
-use doctored_codecs::{DrcBytes, DrcFailure, DrcSink};
+use doctored_codecs::{DrcBytes, DrcFailure, DrcSink, DrcSource};
 
-pub(crate) use doctored_codecs::{CMYK, RAW, YCCK, ZLIB};
+pub(crate) use doctored_codecs::{
+    DrcTiffColour as TiffColour, DrcTiffLimits as TiffLimits, BANDS, CMYK, CMYK_ALPHA, GRAY, RAW,
+    RGB, RGB_ALPHA, YCCK, ZLIB,
+};
 
 /// A call's status; a library's panic is one here too.
 fn status(answer: u32) -> u32 {
@@ -123,13 +127,13 @@ impl Drop for Fast {
 }
 
 /// fdeflate's stored-only stream into a writer lent as a [`Lent`].
-pub(crate) struct Stored<'w, 's, W> {
+pub(crate) struct Stored<'w, W> {
     stream: *mut c::DrcStored,
-    to: &'w Lent<'s, W>,
+    to: &'w Lent<W>,
 }
 
-impl<'w, 's, W: Write + Seek> Stored<'w, 's, W> {
-    pub(crate) fn new(to: &'w Lent<'s, W>) -> Result<Self, String> {
+impl<'w, W: Write + Seek> Stored<'w, W> {
+    pub(crate) fn new(to: &'w Lent<W>) -> Result<Self, String> {
         let (sink, mut stream) = (to.seeking(), std::ptr::null_mut());
         // SAFETY: the sink's context is `to`, borrowed as long as this value.
         to.settled(|e| unsafe { c::drc_stored_new(&sink, &mut stream, e) })?;
@@ -151,7 +155,7 @@ impl<'w, 's, W: Write + Seek> Stored<'w, 's, W> {
     }
 }
 
-impl<W> Drop for Stored<'_, '_, W> {
+impl<W> Drop for Stored<'_, W> {
     fn drop(&mut self) {
         // SAFETY: made by `new`, freed once.
         unsafe { c::drc_stored_free(self.stream) };
@@ -272,19 +276,232 @@ pub fn jxl_encode(
     Ok(taken(out))
 }
 
-// ---- a writer lent to a codec -----------------------------------------------
+// ---- TIFF, read --------------------------------------------------------------
 
-/// A writer while a codec has it: the context of its [`DrcSink`], looked at only through the cells, since the codec calls
-/// back while this value is borrowed. Its first panic is kept, and answered as a failed call until [`Lent::settled`] lets
-/// it go on.
-pub(crate) struct Lent<'s, W> {
-    to: RefCell<&'s mut W>,
+/// A decoded picture's samples, or a strip's: halves as their 16 bits, and a type none of the formats here takes by no
+/// more than that it was decoded.
+pub(crate) enum Samples {
+    U8(Vec<u8>),
+    U16(Vec<u16>),
+    F16(Vec<u16>),
+    F32(Vec<f32>),
+    Other,
+}
+
+/// A TIFF whose first directory is read, of bytes lent or through a reader of its own.
+pub(crate) struct Tiff<'a> {
+    held: *mut c::DrcTiff,
+    /// Counted, not boxed: a box's owner says nobody else points into it, and the handle does.
+    from: Option<Rc<dyn Panics + 'a>>,
+    file: PhantomData<&'a [u8]>,
+}
+
+impl<'a> Tiff<'a> {
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, String> {
+        let mut held = std::ptr::null_mut();
+        // SAFETY: a slice that outlives the handle, and values to fill.
+        settled(|e| unsafe { c::drc_tiff_open(bytes.as_ptr(), bytes.len(), &mut held, e) })?;
+        Ok(Self {
+            held,
+            from: None,
+            file: PhantomData,
+        })
+    }
+
+    /// Through `reader`, from where it is, which is the file's start.
+    pub(crate) fn read(reader: impl Read + Seek + 'a) -> Result<Self, String> {
+        let from = Rc::new(Lent::new(reader));
+        let (source, mut held) = (from.source(), std::ptr::null_mut());
+        // SAFETY: the source's context is what `from` holds, which the handle's owner keeps as long.
+        from.settled(|e| unsafe { c::drc_tiff_open_from(&source, &mut held, e) })?;
+        Ok(Self {
+            held,
+            from: Some(from),
+            file: PhantomData,
+        })
+    }
+
+    /// A walk of Blood's that asks the handle itself, after which a panic of the reader's goes on.
+    pub(crate) fn walked<T>(&mut self, walk: impl FnOnce(u64) -> T) -> T {
+        let answer = walk(self.held as u64);
+        if let Some(panic) = self.from.as_ref().and_then(|from| from.panic()) {
+            resume_unwind(panic);
+        }
+        answer
+    }
+
+    fn settled(
+        &mut self,
+        call: impl FnOnce(*mut c::DrcTiff, &mut DrcBytes) -> u32,
+    ) -> Result<(), String> {
+        let held = self.held;
+        let panic = || self.from.as_ref().and_then(|from| from.panic());
+        settled_after(panic, |e| call(held, e))
+    }
+
+    pub(crate) fn limit(&mut self, limits: TiffLimits) {
+        // SAFETY: this value's handle.
+        unsafe { c::drc_tiff_limit(self.held, &limits) };
+    }
+
+    pub(crate) fn dimensions(&mut self) -> Result<(u32, u32), String> {
+        let mut info = c::DrcTiffInfo::default();
+        // SAFETY: as every call's below: this value's handle, live slices and values to fill.
+        self.settled(|t, e| unsafe { c::drc_tiff_info(t, &mut info, e) })?;
+        Ok((info.width, info.height))
+    }
+
+    pub(crate) fn colour(&mut self) -> Result<TiffColour, String> {
+        let (mut colour, name) = (TiffColour::default(), std::ptr::null_mut());
+        self.settled(|t, e| unsafe { c::drc_tiff_colour(t, &mut colour, name, e) })?;
+        Ok(colour)
+    }
+
+    /// A tag's 16-bit numbers, all of its list or its one; none for an absent tag.
+    pub(crate) fn numbers(&mut self, tag: u16, all: bool) -> Result<Vec<u64>, String> {
+        let mut count = 0;
+        self.settled(|t, e| unsafe { c::drc_tiff_numbers(t, tag, 16, all.into(), &mut count, e) })?;
+        let mut out = vec![0; count as usize];
+        // SAFETY: as above.
+        status(unsafe { c::drc_tiff_kept(self.held, 0, out.as_mut_ptr(), out.len()) });
+        Ok(out)
+    }
+
+    /// A tag's field type and how many values it has.
+    pub(crate) fn entry(&mut self, tag: u16) -> Option<(u16, u64)> {
+        let (mut kind, mut count) = (0, 0);
+        // SAFETY: as above.
+        status(unsafe { c::drc_tiff_entry(self.held, tag, &mut kind, &mut count) });
+        (kind != 0).then_some((kind, count))
+    }
+
+    /// The first bytes of a tag as the file has them, and how many it had for `into`.
+    pub(crate) fn bytes(&mut self, tag: u16, into: &mut [u8]) -> Result<usize, String> {
+        let mut read = 0;
+        self.settled(|t, e| unsafe {
+            c::drc_tiff_bytes(t, tag, 0, into.as_mut_ptr(), into.len(), &mut read, e)
+        })?;
+        Ok(read)
+    }
+
+    /// A tag's list of bytes; an absent tag is refused.
+    pub(crate) fn octets(&mut self, tag: u16) -> Result<Vec<u8>, String> {
+        let mut out = DrcBytes::default();
+        self.settled(|t, e| unsafe { c::drc_tiff_octets(t, tag, &mut out, e) })?;
+        Ok(taken(out))
+    }
+
+    /// The image's samples, of a planar one its first plane's.
+    pub(crate) fn image(&mut self) -> Result<Samples, String> {
+        self.planes(false).map(|(samples, _)| samples)
+    }
+
+    /// The samples of all the planes, one plane after another, and whether they are all: the limit may leave only the first.
+    pub(crate) fn all_planes(&mut self) -> Result<(Samples, bool), String> {
+        self.planes(true)
+    }
+
+    fn planes(&mut self, all: bool) -> Result<(Samples, bool), String> {
+        let mut layout = c::DrcTiffLayout::default();
+        self.settled(|t, e| unsafe { c::drc_tiff_image_layout(t, all.into(), &mut layout, e) })?;
+        let samples = self.decoded(&layout, |t, into, len, e| unsafe {
+            c::drc_tiff_image(t, into, len, e)
+        })?;
+        Ok((samples, layout.len >= layout.complete))
+    }
+
+    /// How many strips or tiles the image has.
+    pub(crate) fn chunks(&mut self) -> Result<u32, String> {
+        let mut count = 0;
+        self.settled(|t, e| unsafe { c::drc_tiff_chunks(t, &mut count, e) })?;
+        Ok(count)
+    }
+
+    pub(crate) fn chunk(&mut self, chunk: u32) -> Result<Samples, String> {
+        let mut layout = c::DrcTiffLayout::default();
+        self.settled(|t, e| unsafe { c::drc_tiff_chunk_layout(t, chunk, &mut layout, e) })?;
+        self.decoded(&layout, |t, into, len, e| unsafe {
+            c::drc_tiff_chunk(t, chunk, into, len, e)
+        })
+    }
+
+    fn decoded(
+        &mut self,
+        layout: &c::DrcTiffLayout,
+        decode: impl FnOnce(*mut c::DrcTiff, *mut u8, usize, &mut DrcBytes) -> u32,
+    ) -> Result<Samples, String> {
+        let len = layout.len;
+        // What is read into a buffer of `T`, whose every bit pattern is a value.
+        macro_rules! of {
+            ($kind:path, $zero:expr) => {{
+                let mut out = vec![$zero; len / size_of_val(&$zero)];
+                self.settled(|t, e| decode(t, out.as_mut_ptr().cast(), len, e))?;
+                $kind(out)
+            }};
+        }
+        Ok(match layout.kind {
+            c::U8 => of!(Samples::U8, 0u8),
+            c::U16 => of!(Samples::U16, 0u16),
+            c::F16 => of!(Samples::F16, 0u16),
+            c::F32 => of!(Samples::F32, 0f32),
+            _ => {
+                let mut out = vec![0u8; len];
+                self.settled(|t, e| decode(t, out.as_mut_ptr(), len, e))?;
+                Samples::Other
+            }
+        })
+    }
+}
+
+impl Drop for Tiff<'_> {
+    fn drop(&mut self) {
+        // SAFETY: made by `open` or `read`, freed once, and before its reader.
+        unsafe { c::drc_tiff_free(self.held) };
+    }
+}
+
+// ---- a writer or a reader lent to a codec -------------------------------------
+
+/// A writer or a reader while a codec has it, its own or borrowed: the context of its [`DrcSink`] or [`DrcSource`], looked
+/// at only through the cells, since the codec calls back while this value is borrowed. Its first panic is kept, and answered
+/// as a failed call until [`Lent::settled`] lets it go on.
+pub(crate) struct Lent<T> {
+    to: RefCell<T>,
     panic: Cell<Option<Box<dyn Any + Send>>>,
     panicked: Cell<bool>,
 }
 
-impl<'s, W: Write> Lent<'s, W> {
-    pub(crate) fn new(to: &'s mut W) -> Self {
+/// What a handle's owner asks of the reader it keeps.
+trait Panics {
+    /// The panic kept, to go on.
+    fn panic(&self) -> Option<Box<dyn Any + Send>>;
+}
+
+impl<T> Panics for Lent<T> {
+    fn panic(&self) -> Option<Box<dyn Any + Send>> {
+        self.panic.take()
+    }
+}
+
+/// [`settled`], unless `panic` has one of the caller's that goes on.
+fn settled_after(
+    panic: impl FnOnce() -> Option<Box<dyn Any + Send>>,
+    call: impl FnOnce(&mut DrcBytes) -> u32,
+) -> Result<(), String> {
+    let mut error = DrcBytes::default();
+    let answer = call(&mut error);
+    if let Some(panic) = panic() {
+        drop(taken(error));
+        resume_unwind(panic);
+    }
+    settled(|e| {
+        *e = error;
+        answer
+    })
+}
+
+impl<T> Lent<T> {
+    pub(crate) fn new(to: T) -> Self {
         Self {
             to: RefCell::new(to),
             panic: Cell::new(None),
@@ -292,40 +509,25 @@ impl<'s, W: Write> Lent<'s, W> {
         }
     }
 
-    /// For a codec that only writes forward.
-    fn forward(&self) -> DrcSink {
-        DrcSink {
-            context: std::ptr::from_ref(self).cast_mut().cast(),
-            write: write::<W>,
-            flush: flush::<W>,
-            seek: no_seek,
-        }
+    fn context(&self) -> *mut c_void {
+        std::ptr::from_ref(self).cast_mut().cast()
     }
 
-    /// [`settled`], after which a panic of the writer's goes on.
+    /// [`settled`], after which a panic of the writer's or the reader's goes on.
     fn settled(&self, call: impl FnOnce(&mut DrcBytes) -> u32) -> Result<(), String> {
-        let mut error = DrcBytes::default();
-        let answer = call(&mut error);
-        if let Some(panic) = self.panic.take() {
-            drop(taken(error));
-            resume_unwind(panic);
-        }
-        settled(|e| {
-            *e = error;
-            answer
-        })
+        settled_after(|| self.panic(), call)
     }
 
-    /// One of the codec's calls of the writer, its failure told.
-    fn called<T>(
+    /// One of the codec's calls of the writer or the reader, its failure told.
+    fn called<V>(
         &self,
         failure: &mut DrcFailure,
-        call: impl FnOnce(&mut W) -> std::io::Result<T>,
-    ) -> Option<T> {
+        call: impl FnOnce(&mut T) -> std::io::Result<V>,
+    ) -> Option<V> {
         if self.panicked.get() {
             return None;
         }
-        match catch_unwind(AssertUnwindSafe(|| call(&mut **self.to.borrow_mut()))) {
+        match catch_unwind(AssertUnwindSafe(|| call(&mut self.to.borrow_mut()))) {
             Ok(Ok(value)) => Some(value),
             Ok(Err(e)) => {
                 failure.kind = match e.kind() {
@@ -347,7 +549,19 @@ impl<'s, W: Write> Lent<'s, W> {
     }
 }
 
-impl<W: Write + Seek> Lent<'_, W> {
+impl<W: Write> Lent<W> {
+    /// For a codec that only writes forward.
+    fn forward(&self) -> DrcSink {
+        DrcSink {
+            context: self.context(),
+            write: write::<W>,
+            flush: flush::<W>,
+            seek: no_seek,
+        }
+    }
+}
+
+impl<W: Write + Seek> Lent<W> {
     fn seeking(&self) -> DrcSink {
         DrcSink {
             seek: seek::<W>,
@@ -356,9 +570,19 @@ impl<W: Write + Seek> Lent<'_, W> {
     }
 }
 
+impl<R: Read + Seek> Lent<R> {
+    fn source(&self) -> DrcSource {
+        DrcSource {
+            context: self.context(),
+            read: read::<R>,
+            seek: seek::<R>,
+        }
+    }
+}
+
 const FAILED: u32 = c::REFUSED;
 
-// SAFETY of the four: a codec calls them with the context and the values of its own frame that `DrcSink` names, while the
+// SAFETY of the five: a codec calls them with the context and the values of its own frame that `DrcSink` and `DrcSource` name, while the
 // `Lent` is borrowed for the codec's call.
 unsafe extern "C" fn write<W: Write>(
     context: *mut c_void,
@@ -367,7 +591,7 @@ unsafe extern "C" fn write<W: Write>(
     taken: *mut usize,
     failure: *mut DrcFailure,
 ) -> u32 {
-    let (lent, failure) = unsafe { (&*context.cast::<Lent<'_, W>>(), &mut *failure) };
+    let (lent, failure) = unsafe { (&*context.cast::<Lent<W>>(), &mut *failure) };
     let data = if len == 0 {
         &[]
     } else {
@@ -381,18 +605,38 @@ unsafe extern "C" fn write<W: Write>(
 }
 
 unsafe extern "C" fn flush<W: Write>(context: *mut c_void, failure: *mut DrcFailure) -> u32 {
-    let (lent, failure) = unsafe { (&*context.cast::<Lent<'_, W>>(), &mut *failure) };
+    let (lent, failure) = unsafe { (&*context.cast::<Lent<W>>(), &mut *failure) };
     lent.called(failure, W::flush).map_or(FAILED, |()| c::DONE)
 }
 
-unsafe extern "C" fn seek<W: Write + Seek>(
+unsafe extern "C" fn read<R: Read>(
+    context: *mut c_void,
+    into: *mut u8,
+    len: usize,
+    read: *mut usize,
+    failure: *mut DrcFailure,
+) -> u32 {
+    let (lent, failure) = unsafe { (&*context.cast::<Lent<R>>(), &mut *failure) };
+    let into = if len == 0 {
+        &mut []
+    } else {
+        unsafe { std::slice::from_raw_parts_mut(into, len) }
+    };
+    lent.called(failure, |from| from.read(into))
+        .map_or(FAILED, |count| {
+            unsafe { read.write(count) };
+            c::DONE
+        })
+}
+
+unsafe extern "C" fn seek<W: Seek>(
     context: *mut c_void,
     from: u32,
     by: i64,
     at: *mut u64,
     failure: *mut DrcFailure,
 ) -> u32 {
-    let (lent, failure) = unsafe { (&*context.cast::<Lent<'_, W>>(), &mut *failure) };
+    let (lent, failure) = unsafe { (&*context.cast::<Lent<W>>(), &mut *failure) };
     let to = match from {
         c::FROM_START => SeekFrom::Start(by as u64),
         c::FROM_END => SeekFrom::End(by),

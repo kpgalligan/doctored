@@ -165,3 +165,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     nine suites' records, whole files, documents in every mode, and 1,350 random stacks turned, cropped, resized, filtered, saved and
     exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
   - Drives: 34 pass; PSD exchange (AUTHORED) and 12F-1b (e3, e7) fail as the all-Rust app does; 8C lacks its camera files.
+
+- 4b-4, reading a TIFF behind the codec crate (`codecs/src/tiff.rs`, `source.rs`): every open of one but the flat open's (`image`, 4b-7). The
+  tags of a CMYK layout, a float TIFF, a gray one and a 16-bit one are asked from Blood, with the sentences about them. The counts stay.
+  - Tested: `core/tests/blood_codec_tiff.rs`, each answer against `tiff`'s own over 15,744 forms, cuts, spoilings, limits, and readers that
+    stop or panic. Whole opens as the commit before and, most of them, as the all-Rust core: 20,000 forms and fixtures, 360,000 cut or
+    with a byte spoilt, 85,000 spoilt at random, a cancel at each checkpoint, limits. No difference.
+  - Peak memory of 20 MP opens in each mode: as before, and 520 bytes of decoder on the heap.
+  - Found and left: a planar RGB TIFF in tiles wider than the image's last column panics in the library (an internal error).

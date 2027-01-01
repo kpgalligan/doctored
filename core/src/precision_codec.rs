@@ -31,12 +31,11 @@ use std::sync::Arc;
 
 use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
 use image::{ColorType, ExtendedColorType, ImageDecoder, ImageEncoder};
-use tiff::decoder::{Decoder as TiffDecoder, DecodingResult};
-use tiff::tags::Tag;
 
 use crate::blood;
-use crate::blood_host::refusable;
+use crate::blood_host::{reading, refusable};
 use crate::cancel_io::{settle, Polled};
+use crate::codecs::{self, Samples, Tiff, TiffLimits};
 use crate::gray16_import::GrayInterpretation;
 use crate::icc::IccProfile;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
@@ -49,11 +48,8 @@ pub(crate) use crate::precision_png::{
 };
 use crate::precision_png::{png_header, png_profile_contract};
 pub(crate) use crate::precision_png_rows::{decode_native_png, native_png_band_scratch};
-use crate::tiff_float::{asked, numbers};
+use crate::tiff_float::embedded_profile;
 use crate::Format;
-
-/// The question of `blood/precision_codec.blood` that is no tag's: whether every extra sample past an alpha is a kept spot channel.
-const SPOTS_ACCOUNTED: u16 = 1;
 
 /// A bounded input container, independently of its decoded sample size.
 pub const MAX_ENCODED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -103,7 +99,7 @@ type Source<'a> = Polled<'a, Cursor<&'a [u8]>>;
 #[allow(clippy::large_enum_variant)]
 enum Decoder<'a> {
     Png(PngDecoder<Source<'a>>),
-    Tiff(TiffDecoder<Source<'a>>),
+    Tiff(Tiff<'a>),
 }
 
 struct Header<'a> {
@@ -223,74 +219,48 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 interpretation,
             )
         } else if crate::metadata_tiff::is_tiff(bytes) {
-            let mut decoder =
-                TiffDecoder::new(source()).map_err(|e| problem("decode", label, e))?;
-            let stored = decoder
-                .dimensions()
-                .map_err(|e| problem("decode", label, e))?;
+            let mut tiff = Tiff::read(source()).map_err(|e| problem("decode", label, e))?;
+            let stored = tiff.dimensions().map_err(|e| problem("decode", label, e))?;
             pixel_count(stored.0, stored.1).map_err(|e| problem("capacity", label, e))?;
-            let mut limits = tiff::decoder::Limits::default();
-            // TIFF also charges tag Value arrays against this limit. Tiny
-            // images still need room for SampleFormat and capture metadata.
-            limits.decoding_buffer_size = ((u64::from(stored.0) * u64::from(stored.1) * 8)
-                as usize)
-                .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize);
-            limits.ifd_value_size = crate::drdc::MAX_DRDC_BLOB_LEN as usize;
-            decoder = decoder.with_limits(limits);
-            let channels = match decoder
-                .colortype()
-                .map_err(|e| problem("depth", label, e))?
-            {
-                tiff::ColorType::Gray(16) => 1,
+            tiff.limit(TiffLimits {
+                // TIFF also charges tag Value arrays against this limit. Tiny
+                // images still need room for SampleFormat and capture metadata.
+                decoding: ((u64::from(stored.0) * u64::from(stored.1) * 8) as usize)
+                    .max(crate::drdc::MAX_DRDC_BLOB_LEN as usize),
+                value: crate::drdc::MAX_DRDC_BLOB_LEN as usize,
+                ..Default::default()
+            });
+            let colour = tiff.colour().map_err(|e| problem("depth", label, e))?;
+            let channels = match (colour.kind, colour.bits, colour.samples) {
+                (codecs::GRAY, 16, _) => 1,
                 // The `tiff` crate reports a two-sample BlackIsZero image as
-                // Multiband rather than GrayA (its own comment says so); the
+                // bands rather than gray with an alpha (its own comment says so); the
                 // ExtraSamples rule below is what makes the second sample an
                 // alpha rather than an unnamed band.
-                tiff::ColorType::Multiband {
-                    bit_depth: 16,
-                    num_samples: 2,
-                } => 2,
-                tiff::ColorType::RGB(16) => 3,
-                tiff::ColorType::RGBA(16) => 4,
+                (codecs::BANDS, 16, 2) => 2,
+                (codecs::RGB, 16, _) => 3,
+                (codecs::RGB_ALPHA, 16, _) => 4,
                 _ => 0,
             };
-            asked(
-                |tag, all| match tag {
-                    SPOTS_ACCOUNTED => {
-                        let kept = crate::tiff_spot::tiff_spot_extras_accounted(bytes);
-                        Ok(vec![1; usize::from(kept)])
-                    }
-                    _ => numbers(&mut decoder, tag, all)
-                        .map_err(|(category, e)| problem(category, label, e)),
-                },
-                |context, refusal| {
-                    let (channels, name) = (u32::from(channels), label.as_bytes());
-                    blood::precision_tiff(channels, name, &mut associated, context, refusal)
-                },
-            )?;
-            // Read profile bytes directly: find_tag builds a Value enum per
-            // byte and would multiply a valid 16 MiB profile into hundreds of MB.
-            let mut ifd = decoder.image_ifd();
-            let icc = if let Some(entry) = ifd.find_entry(Tag::IccProfile) {
-                if !matches!(
-                    entry.field_type(),
-                    tiff::tags::Type::BYTE | tiff::tags::Type::UNDEFINED
-                ) || entry.count() > u64::from(crate::drdc::MAX_DRDC_BLOB_LEN)
-                {
-                    return Err(problem("profile", label, "invalid or oversized ICC tag"));
-                }
-                let mut bytes = reserved_vec(entry.count() as usize)?;
-                bytes.resize(entry.count() as usize, 0);
-                let read = ifd
-                    .find_tag_bytes(Tag::IccProfile, &mut bytes, 0)
-                    .map_err(|e| problem("profile", label, e))?;
-                if read != Some(bytes.len()) {
-                    return Err(problem("profile", label, "incomplete ICC tag"));
-                }
-                Some(bytes)
-            } else {
-                None
-            };
+            tiff.walked(|tiff| {
+                let (channels, name) = (u32::from(channels), label.as_bytes());
+                let mut kept = |_: u64, _: usize| {
+                    crate::tiff_spot::tiff_spot_extras_accounted(bytes).then(|| vec![1])
+                };
+                refusable(|refusal| {
+                    reading(&mut kept, |context| {
+                        blood::precision_tiff(
+                            channels,
+                            name,
+                            &mut associated,
+                            tiff,
+                            context,
+                            refusal,
+                        )
+                    })
+                })
+            })?;
+            let icc = embedded_profile(&mut tiff, |why| problem("profile", label, why))?;
             let interpretation = if channels == 1 || channels == 2 {
                 // Same order as the PNG branch: gray reads its profile through
                 // `ProofProfile` and never reaches `IccProfile::parse`.
@@ -299,7 +269,7 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
                 None
             };
             (
-                Decoder::Tiff(decoder),
+                Decoder::Tiff(tiff),
                 stored,
                 channels,
                 PrecisionFormat::Tiff,
@@ -478,13 +448,11 @@ pub(crate) fn decode_with_context(
                 job,
             )?
         }
-        Decoder::Tiff(ref mut decoder) => {
-            let read = decoder
-                .read_image()
-                .map_err(|e| problem("decode", label, e));
+        Decoder::Tiff(ref mut tiff) => {
+            let read = tiff.image().map_err(|e| problem("decode", label, e));
             let raw = settle(job, read)?;
             job.report(0.75, 1)?;
-            let DecodingResult::U16(mut samples) = raw else {
+            let Samples::U16(mut samples) = raw else {
                 return Err(problem(
                     "depth",
                     label,

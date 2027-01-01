@@ -40,12 +40,12 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
-use tiff::decoder::Decoder;
 
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::cmyk_image::{CmykImage, CmykSample};
+use crate::codecs::Tiff;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{Metadata, Resolution};
 use crate::open_profile::{cmyk_container, cmyk_gate, CmykContainer};
@@ -171,9 +171,8 @@ impl PrecisionDocument {
         let mut warnings: Vec<String> = Vec::new();
         let (samples, dims, depth) = match container {
             CmykContainer::Tiff => {
-                let mut decoder =
-                    Decoder::new(Cursor::new(bytes)).map_err(|e| fail(e.to_string()))?;
-                let layout = crate::open_profile::cmyk_tiff_layout(&mut decoder, path)?;
+                let mut tiff = Tiff::open(bytes).map_err(fail)?;
+                let layout = crate::open_profile::cmyk_tiff_layout(&mut tiff, path)?;
                 let (w, h) = (layout.width, layout.height);
                 let scratch = open_scratch(w, h, bytes.len(), layout.extra_decoded_bytes())?;
                 admit(0, scratch, other, limit)?;

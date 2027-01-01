@@ -5,15 +5,10 @@ use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
-use crate::{bytes, freed, guarded, handle, lent, refused, DrcBytes, DONE};
-
-/// What a JPEG's samples are.
-pub const OTHER: u32 = 0;
-pub const GRAY: u32 = 1;
-pub const YCBCR: u32 = 2;
-pub const RGB: u32 = 3;
-pub const CMYK: u32 = 4;
-pub const YCCK: u32 = 5;
+use crate::{
+    bytes, freed, guarded, handle, lent, refused, DrcBytes, CMYK, DONE, GRAY, OTHER, RGB, YCBCR,
+    YCCK,
+};
 
 /// A JPEG whose header is read.
 pub struct DrcJpeg(JpegDecoder<ZCursor<&'static [u8]>>);

@@ -1,6 +1,6 @@
 // What a float TIFF's header must say, its halves as floats and back, and the sizes checked around the codec, ported from
-// `core/src/tiff_float.rs`, whose module doc has what is supported and why the plan is apart from the decode. The header's tags and
-// its samples are read and written by the `tiff` crate, so what is asked of it is there.
+// `core/src/tiff_float.rs`, whose module doc has what is supported and why the plan is apart from the decode. The header's tags are
+// asked of the decoder (`codecs.blood`); its samples are read and written there.
 namespace doctored.tiff_float
 
 const BITS_PER_SAMPLE: u16 = 258
@@ -12,9 +12,6 @@ const EXTRA_SAMPLES: u16 = 338
 const SAMPLE_FORMAT: u16 = 339
 /// No tag: whether another image follows the first.
 const MORE_IMAGES: u16 = 0
-/// `asked`'s offsets past any tag: a tag's every value, and the values last counted.
-const ALL: u64 = 0x1_0000
-const KEPT: u64 = 0x2_0000
 
 /// What a float TIFF's header says, before a sample is read (`FloatTiffPlan`).
 @repr(C) @derive(Copy)
@@ -123,31 +120,50 @@ pub fn export_admitted(bytes: [u8], label: [u8], refusal: u64) -> i32 needs { do
     }
 }
 
-/// `out` is one. `context` reads the header as a file's spans (`asked`). Answers 2 when the decoder could not read a tag, and the host then
-/// has why.
+/// `out` is one, and `tiff` the decoder (`codecs.tiff_count`).
 @export("drb_float_tiff_plan")
-pub fn export_plan(count: u64, label: [u8], mut out: [Plan], context: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
+pub fn export_plan(count: u64, label: [u8], mut out: [Plan], tiff: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
 {
     try {
-        out[0] = plan_of(count, std.text.from_utf8_lossy(label), { tag, all => asked(context, tag, all)? })?
+        let name = std.text.from_utf8_lossy(label)
+        out[0] = plan_of(count, name, { tag, all => stated(tiff, tag, all, name)? })?
         1
     } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
-        doctored.job.Cancelled {} => 2,
     }
 }
 
-/// A tag's values from the decoder, in two questions: the 8 bytes at offset `tag`, with `ALL` for all of them, are how many there are,
-/// and the bytes at `KEPT` are those, little-endian. `MORE_IMAGES` has one when another image follows.
-pub fn asked(context: u64, tag: u16, all: bool) -> Vec<u16> needs { doctored.source.Source } fails { doctored.job.Cancelled } {
-    let question = tag.to_u64() | (if all { ALL } else { 0 })
-    let .Some(counted) = doctored.source.find_span(context, question, 8)? else { fail doctored.job.Cancelled {} }
-    let count = doctored.tiff_directory.u64_of(false, counted)
-    let .Some(bytes) = doctored.source.find_span(context, KEPT, count * 2)? else { fail doctored.job.Cancelled {} }
-    let out: Vec<u16> = Vec.with_capacity(count)
-    for i in 0..count { out.push(doctored.tiff_directory.u16_of(false, bytes[2 * i..2 * i + 2])) }
+/// What the decoder `tiff` (`codecs.tiff_count`) reads of `tag`, all its values or its one value, and nothing for one that is absent.
+/// `MORE_IMAGES` has one when another image follows.
+pub fn numbers(tiff: u64, tag: u16, all: bool) -> Vec<u16>
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    if tag == MORE_IMAGES { return if doctored.codecs.tiff_info(tiff)?.more != 0 { [1] } else { [] } }
+    let found = Vec.filled(doctored.codecs.tiff_count(tiff, tag, 16, all)?, 0u64)
+    doctored.codecs.tiff_kept(tiff, 0, mut found)
+    let out: Vec<u16> = Vec.with_capacity(found.len())
+    for number in found { out.push(number.to_u16()) }
     out
+}
+
+/// The category of the sentence about a tag that could not be read.
+pub fn category(tag: u16) -> str {
+    match tag {
+        SAMPLE_FORMAT | BITS_PER_SAMPLE => "depth",
+        EXTRA_SAMPLES => "alpha",
+        _ => "format",
+    }
+}
+
+fn stated(tiff: u64, tag: u16, all: bool, label: str) -> Vec<u16>
+    needs { doctored.codecs.Codecs }
+    fails { doctored.refusal.Refused }
+{
+    try { numbers(tiff, tag, all)? } catch {
+        doctored.codecs.Unread { why } => fail problem(category(tag), label, why),
+    }
 }
 
 /// Refuses a decode that needs more than `limit` bytes.

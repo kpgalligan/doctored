@@ -23,6 +23,15 @@ pub const FROM_START: u32 = 0;
 pub const FROM_END: u32 = 1;
 pub const FROM_HERE: u32 = 2;
 
+/// A caller's seek, for a [`DrcSink`] and a [`crate::DrcSource`].
+pub type DrcSeek = unsafe extern "C" fn(
+    context: *mut c_void,
+    from: u32,
+    by: i64,
+    at: *mut u64,
+    failure: *mut DrcFailure,
+) -> u32;
+
 /// A caller's writer. Each call answers [`DONE`], or anything else with `failure` filled. None may unwind. `write` says in
 /// `taken` how much it took, which may be less than it was offered; `seek` where it now is (`by` from the start is the
 /// bits of a `u64`). A codec that only writes forward leaves `seek` alone.
@@ -38,16 +47,10 @@ pub struct DrcSink {
         failure: *mut DrcFailure,
     ) -> u32,
     pub flush: unsafe extern "C" fn(context: *mut c_void, failure: *mut DrcFailure) -> u32,
-    pub seek: unsafe extern "C" fn(
-        context: *mut c_void,
-        from: u32,
-        by: i64,
-        at: *mut u64,
-        failure: *mut DrcFailure,
-    ) -> u32,
+    pub seek: DrcSeek,
 }
 
-fn settled(answer: u32, mut failure: DrcFailure) -> std::io::Result<()> {
+pub(crate) fn settled(answer: u32, mut failure: DrcFailure) -> std::io::Result<()> {
     // SAFETY: the caller filled it as `give` does, or left it empty.
     let text = unsafe { taken(&mut failure.text) };
     if answer == DONE {
@@ -87,16 +90,28 @@ impl Write for DrcSink {
     }
 }
 
+/// A caller's seek.
+///
+/// # Safety
+/// `seek` and `context` are of one [`DrcSink`] or [`crate::DrcSource`].
+pub(crate) unsafe fn sought(
+    context: *mut c_void,
+    seek: DrcSeek,
+    to: SeekFrom,
+) -> std::io::Result<u64> {
+    let (from, by) = match to {
+        SeekFrom::Start(at) => (FROM_START, at as i64),
+        SeekFrom::End(by) => (FROM_END, by),
+        SeekFrom::Current(by) => (FROM_HERE, by),
+    };
+    let (mut at, mut failure) = (0, DrcFailure::default());
+    let answer = unsafe { seek(context, from, by, &mut at, &mut failure) };
+    settled(answer, failure).map(|()| at)
+}
+
 impl Seek for DrcSink {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        let (from, by) = match to {
-            SeekFrom::Start(at) => (FROM_START, at as i64),
-            SeekFrom::End(by) => (FROM_END, by),
-            SeekFrom::Current(by) => (FROM_HERE, by),
-        };
-        let (mut at, mut failure) = (0, DrcFailure::default());
         // SAFETY: as `write`'s.
-        let answer = unsafe { (self.seek)(self.context, from, by, &mut at, &mut failure) };
-        settled(answer, failure).map(|()| at)
+        unsafe { sought(self.context, self.seek, to) }
     }
 }

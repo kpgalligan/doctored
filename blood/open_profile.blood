@@ -21,56 +21,53 @@ struct Unread {
     planar_strips: bool = false
 }
 
-// What is asked of the decoder, in the low 32 bits of an offset: a tag, how wide its numbers may be, 8 bits on, and the question.
-const ONE: u64 = 0
-const FIRST: u64 = 1
-/// How many a list has, which the host then holds for `HELD`.
-const COUNT: u64 = 2
-const COLOUR: u64 = 3
-/// Numbers of the list held, from the place in the offset's high 32 bits.
-const HELD: u64 = 4
+const SAMPLES_PER_PIXEL: u16 = 277
+const ROWS_PER_STRIP: u16 = 278
+const STRIP_OFFSETS: u16 = 273
+const STRIP_BYTE_COUNTS: u16 = 279
+const PLANAR_CONFIGURATION: u16 = 284
+const TILE_WIDTH: u16 = 322
+const TILE_LENGTH: u16 = 323
+const TILE_OFFSETS: u16 = 324
+const TILE_BYTE_COUNTS: u16 = 325
+const EXTRA_SAMPLES: u16 = 338
 
-/// Questions whose numbers may take 32 bits, or 64; the others' are 16.
-const WIDE: u64 = 1
-const WIDEST: u64 = 2
-
-const SAMPLES_PER_PIXEL: u64 = 277
-const ROWS_PER_STRIP: u64 = 278
-const STRIP_OFFSETS: u64 = 273
-const STRIP_BYTE_COUNTS: u64 = 279
-const PLANAR_CONFIGURATION: u64 = 284
-const TILE_WIDTH: u64 = 322
-const TILE_LENGTH: u64 = 323
-const TILE_OFFSETS: u64 = 324
-const TILE_BYTE_COUNTS: u64 = 325
-const EXTRA_SAMPLES: u64 = 338
-
-/// The number the decoder answers, none for an absent tag: whether there is one, then it.
-fn asked(context: u64, question: u64, tag: u64, width: u64) -> Option<u64>
-    needs { doctored.source.Source }
-    fails { doctored.job.Cancelled }
+/// The one number of `tag`, of at most `bits` bits, none when it is absent.
+fn number(tiff: u64, tag: u16, bits: u32) -> Option<u64>
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
 {
-    let .Some(bytes) = doctored.source.find_span(context, tag | (width << 16) | (question << 24), 16)? else {
-        fail doctored.job.Cancelled {}
-    }
-    if doctored.tiff_directory.u64_of(false, bytes[0..8]) == 0 { return .None }
-    .Some(doctored.tiff_directory.u64_of(false, bytes[8..16]))
+    if doctored.codecs.tiff_count(tiff, tag, bits, false)? == 0 { return .None }
+    let out: [u64; 1] = [0]
+    doctored.codecs.tiff_kept(tiff, 0, mut out)
+    .Some(out[0])
+}
+
+/// The first 16-bit number of `tag`'s list, 0 when it has none.
+fn first(tiff: u64, tag: u16) -> u64 needs { doctored.codecs.Codecs } fails { doctored.codecs.Unread } {
+    if doctored.codecs.tiff_count(tiff, tag, 16, true)? == 0 { return 0 }
+    let out: [u64; 1] = [0]
+    doctored.codecs.tiff_kept(tiff, 0, mut out)
+    out[0]
+}
+
+/// How many numbers `tag`'s list has.
+fn listed(tiff: u64, tag: u16) -> u64 needs { doctored.codecs.Codecs } fails { doctored.codecs.Unread } {
+    doctored.codecs.tiff_count(tiff, tag, 64, true)?
 }
 
 /// The first number of `tag`'s list past `limit`.
-fn first_over(context: u64, tag: u64, limit: u64) -> Option<u64>
-    needs { doctored.source.Source }
-    fails { doctored.job.Cancelled }
+fn first_over(tiff: u64, tag: u16, limit: u64) -> Option<u64>
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
 {
-    let count = asked(context, COUNT, tag, WIDEST)? ?? 0
+    let count = listed(tiff, tag)?
+    let held = [0u64; 64]
     let at: u64 = 0
     while at < count {
         let n = std.num.min(count - at, 64)
-        let .Some(bytes) = doctored.source.find_span(context, (HELD << 24) | (at << 32), 8 * n)? else {
-            fail doctored.job.Cancelled {}
-        }
-        for i in 0..n {
-            let number = doctored.tiff_directory.u64_of(false, bytes[8 * i..8 * i + 8])
+        doctored.codecs.tiff_kept(tiff, at, mut held[0..n])
+        for number in held[0..n] {
             if number > limit { return .Some(number) }
         }
         at += n
@@ -88,17 +85,20 @@ fn limits(most: u64, bytes: u64) -> [u64; 2] {
 fn text(why: str) -> Unread { Unread { why: why.clone() } }
 
 /// The strips or tiles of a plane of `w` by `h`, and how many the file has.
-fn chunks(w: u32, h: u32, context: u64) -> (u64, u64) needs { doctored.source.Source } fails { doctored.job.Cancelled } {
-    let rows = asked(context, ONE, ROWS_PER_STRIP, WIDE)?
-    let across = asked(context, ONE, TILE_WIDTH, WIDE)? ?? 0
-    let down = asked(context, ONE, TILE_LENGTH, WIDE)? ?? 0
+fn chunks(w: u32, h: u32, tiff: u64) -> (u64, u64)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+ {
+    let rows = number(tiff, ROWS_PER_STRIP, 32)?
+    let across = number(tiff, TILE_WIDTH, 32)? ?? 0
+    let down = number(tiff, TILE_LENGTH, 32)? ?? 0
     if across > 0 && down > 0 {
-        let held = asked(context, COUNT, TILE_OFFSETS, WIDEST)? ?? 0
+        let held = listed(tiff, TILE_OFFSETS)?
         let along = doctored.cmyk_tiff_read.div_ceil(w, across.to_u32())
         return (along * doctored.cmyk_tiff_read.div_ceil(h, down.to_u32()), held)
     }
     let strip = std.num.clamp(rows ?? h.to_u64(), 1, h.to_u64()).to_u32()
-    let held = asked(context, COUNT, STRIP_OFFSETS, WIDEST)? ?? 0
+    let held = listed(tiff, STRIP_OFFSETS)?
     (doctored.cmyk_tiff_read.div_ceil(h, strip), held)
 }
 
@@ -106,33 +106,36 @@ fn chunks(w: u32, h: u32, context: u64) -> (u64, u64) needs { doctored.source.So
 /// SamplesPerPixel, chunky or planar (a planar file one strip or tile set per
 /// sample), inside `MAX_PIXELS`, and its decode fits the two buffers of `limits`: the output (the whole image's kept samples,
 /// reachable at 16 bits past 67,108,864 pixels) and every strip or tile. Each tag is asked for where the Rust read it.
-fn layout(w: u32, h: u32, most: u64, context: u64) -> Layout
-    needs { doctored.source.Source }
-    fails { Unread, doctored.job.Cancelled }
+fn layout(w: u32, h: u32, most: u64, tiff: u64) -> Layout
+    needs { doctored.codecs.Codecs }
+    fails { Unread, doctored.codecs.Unread }
 {
     let most_pixels = doctored.precision_image.MAX_PIXELS
     let pixels = w.to_u64() * h.to_u64()
     if w == 0 || h == 0 || pixels > most_pixels {
         fail text("a $w x $h image is outside the $most_pixels-pixel limit")
     }
-    // The decoder's own colour type: bytes a sample, and 256 more when the first extra sample is the
-    // transparency (`cmyk_tiff_read`). Any other is refused where it is asked for.
-    let colour = asked(context, COLOUR, 0, 0)? ?? 0
-    let (depth, transparent) = (colour & 255, colour > 255)
-    let samples = asked(context, ONE, SAMPLES_PER_PIXEL, 0)? ?? 1
+    // The decoder's own colour type, which has an alpha when the first extra sample is the
+    // transparency (`cmyk_tiff_read`).
+    let (colour, name) = doctored.codecs.tiff_colour(tiff)?
+    if !(colour.kind is doctored.codecs.CMYK | doctored.codecs.CMYK_ALPHA) || !(colour.bits is 8 | 16) {
+        fail text("$name is not 8- or 16-bit CMYK this open converts")
+    }
+    let (depth, transparent) = (colour.bits.to_u64() / 8, colour.kind == doctored.codecs.CMYK_ALPHA)
+    let samples = number(tiff, SAMPLES_PER_PIXEL, 16)? ?? 1
     if samples < INKS || samples > 56 || (transparent && samples < 5) {
         fail text("a CMYK image with $samples samples per pixel is not read by this open")
     }
-    let planar = asked(context, ONE, PLANAR_CONFIGURATION, 0)? ?? 1
+    let planar = number(tiff, PLANAR_CONFIGURATION, 16)? ?? 1
     if planar != 1 && planar != 2 {
         fail text("PlanarConfiguration $planar is not a CMYK layout this open reads")
     }
-    let first_extra = asked(context, FIRST, EXTRA_SAMPLES, 0)? ?? 0
+    let first_extra = first(tiff, EXTRA_SAMPLES)?
     let alpha: u32 = if !transparent { 0 } else if first_extra == 1 { 1 } else { 2 }
     let kept = doctored.cmyk_tiff_read.decoded_samples(alpha)
     // One strip or tile set a plane: `tiff` indexes a planar file's chunks
     // by plane, so a short offset list must refuse here, not in the decode.
-    let (needed, held) = chunks(w, h, context)?
+    let (needed, held) = chunks(w, h, tiff)?
     let planes = if planar == 2 { samples } else { 1 }
     if held != needed * planes {
         if planar == 2 { fail Unread { why: "", planar_strips: true } }
@@ -149,7 +152,7 @@ fn layout(w: u32, h: u32, most: u64, context: u64) -> Layout
         fail text("a $w x $h $bits-bit CMYK image is $bytes bytes, over the $largest-byte decode limit")
     }
     for tag in [STRIP_BYTE_COUNTS, TILE_BYTE_COUNTS] {
-        if first_over(context, tag, beside)? is .Some(n) {
+        if first_over(tiff, tag, beside)? is .Some(n) {
             fail text("a $n-byte strip or tile is over the $beside bytes the decode leaves beside the image")
         }
     }
@@ -187,19 +190,20 @@ fn device8(ink: [u8; 4]) -> [f64; 4] {
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/open_profile.rs`. 2 is a question the host could not answer, 3 a refusal and 4 a planar file's strips; a trap answers 0.
+// For `core/src/open_profile.rs`. 3 is a refusal and 4 a planar file's strips; a trap answers 0.
 
-/// The layout of a CMYK TIFF of `size`, its width and height; `most` is the `image` crate's allowance.
+/// The layout of a CMYK TIFF of `size`, its width and height; `most` is the `image` crate's allowance and `tiff`
+/// the decoder (`codecs.tiff_count`).
 @export("drb_cmyk_tiff_layout")
-pub fn export_layout(size: [u32], most: u64, mut out: [Layout], context: u64, refusal: u64) -> i32
-    needs { doctored.source.Source }
+pub fn export_layout(size: [u32], most: u64, mut out: [Layout], tiff: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
 {
     try {
-        out[0] = layout(size[0], size[1], most, context)?
+        out[0] = layout(size[0], size[1], most, tiff)?
         1
     } catch {
         Unread { why, planar_strips } => if planar_strips { 4 } else { doctored.refusal.told(refusal, why) },
-        doctored.job.Cancelled { .. } => 2,
+        doctored.codecs.Unread { why } => doctored.refusal.told(refusal, why),
     }
 }
 
