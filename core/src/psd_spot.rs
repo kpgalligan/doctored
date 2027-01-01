@@ -62,14 +62,17 @@ impl SpotRecords {
         if self.kept.is_empty() {
             return None;
         }
-        let (mut names, mut ends) = (Vec::new(), Vec::new());
-        for (_, name, _) in &self.kept {
-            names.extend_from_slice(name.as_bytes());
-            ends.push(names.len());
-        }
-        Some(Lists::text(|context| {
-            blood::spot_observation(&names, &ends, context)
-        }))
+        let names: Vec<String> = self
+            .kept
+            .iter()
+            .map(|(_, name, _)| format!("\u{201c}{name}\u{201d}"))
+            .collect();
+        // Worded here: a document keeps the sentence and counts the room `format!` gives it.
+        Some(format!(
+            "{} spot channels open as spot channels with their names, inks (D50 Lab) and solidity: {}.",
+            self.kept.len(),
+            names.join(", ")
+        ))
     }
 }
 

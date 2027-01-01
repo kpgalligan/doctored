@@ -111,16 +111,18 @@ use std::ffi::c_int;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use image::{DynamicImage, ImageBuffer, ImageDecoder, Pixel, RgbaImage};
+use image::{DynamicImage, ImageDecoder, RgbaImage};
 use tiff::decoder::Decoder;
 use tiff::tags::Tag;
 use tiff::ColorType;
 
+use crate::blood;
+use crate::blood_host::{reading, refusable};
 use crate::cmyk_color::{CmykToRgb, ConversionOptions};
 use crate::cmyk_jpeg;
 use crate::cmyk_tiff_read::{AlphaKind, CmykTiffLayout};
 use crate::doc::MAX_PIXELS;
-use crate::gray16_import::{self, encoded_gray};
+use crate::gray16_import;
 use crate::icc::{self, IccBytes, IccProfile, Inspect};
 use crate::icc_intent::RenderingIntent;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
@@ -423,38 +425,29 @@ pub(crate) fn gray_to_srgb8(
     let encoder =
         gray16_import::srgb_encoder().map_err(|e| format!("failed to decode {path}: {e}"))?;
     let table = |levels: usize| -> Vec<u8> {
-        let top = (levels - 1) as f64;
-        (0..levels)
-            .map(|g| {
-                let c = encoded_gray(curve, &encoder, g as f64 / top);
-                (255.0 * c.clamp(0.0, 1.0)).round() as u8
-            })
-            .collect()
+        let (record, tones) = curve.lent();
+        let ([r, g, b], [r_starts, g_starts, b_starts]) = encoder.lent();
+        let mut out = vec![0; levels];
+        let curve = &[record];
+        blood::gray_open_table(
+            curve, tones, r, g, b, r_starts, g_starts, b_starts, &mut out,
+        );
+        out
     };
     let mut out = image.to_rgba8();
+    let pixels = out.as_chunks_mut::<4>().0;
     match image {
-        DynamicImage::ImageLuma8(g) => overwrite_gray(&mut out, g, &table(256)),
-        DynamicImage::ImageLumaA8(g) => overwrite_gray(&mut out, g, &table(256)),
-        DynamicImage::ImageLuma16(g) => overwrite_gray(&mut out, g, &table(65536)),
-        DynamicImage::ImageLumaA16(g) => overwrite_gray(&mut out, g, &table(65536)),
+        DynamicImage::ImageLuma8(g) => blood::gray_open_u8(g, 1, &table(256), pixels),
+        DynamicImage::ImageLumaA8(g) => blood::gray_open_u8(g, 2, &table(256), pixels),
+        DynamicImage::ImageLuma16(g) => blood::gray_open_u16(g, 1, &table(65536), pixels),
+        DynamicImage::ImageLumaA16(g) => blood::gray_open_u16(g, 2, &table(65536), pixels),
         _ => {
             return Err(format!(
                 "failed to decode {path}: grayscale samples changed representation"
             ))
         }
-    }
+    };
     Ok(out)
-}
-
-fn overwrite_gray<P>(out: &mut RgbaImage, source: &ImageBuffer<P, Vec<P::Subpixel>>, table: &[u8])
-where
-    P: Pixel,
-    P::Subpixel: Into<usize>,
-{
-    for (dst, src) in out.pixels_mut().zip(source.pixels()) {
-        let code = table[src.channels()[0].into()];
-        dst.0[..3].fill(code);
-    }
 }
 
 /// The `tiff` crate's limits exactly as `image` 0.25 derives them for its own
@@ -465,14 +458,78 @@ where
 /// would leave the intermediate at `tiff`'s 128 MiB default and refuse a
 /// large single-strip CMYK TIFF that `image` itself admits.
 pub(crate) fn image_tiff_limits(output_bytes: u64) -> tiff::decoder::Limits {
-    let max_alloc = image::Limits::default().max_alloc.unwrap_or(u64::MAX);
-    let intermediate = max_alloc.saturating_sub(output_bytes);
+    let mut allowed = [0; 2];
+    blood::image_tiff_limits(image_allowance(), output_bytes, &mut allowed);
+    let [output, intermediate] = allowed;
     let mut limits = tiff::decoder::Limits::default();
-    limits.decoding_buffer_size = usize::try_from(max_alloc - intermediate).unwrap_or(usize::MAX);
+    limits.decoding_buffer_size = usize::try_from(output).unwrap_or(usize::MAX);
     limits.intermediate_buffer_size = usize::try_from(intermediate).unwrap_or(usize::MAX);
     limits.ifd_value_size = limits.intermediate_buffer_size;
     limits
 }
+
+/// What `image`'s own decode may allocate.
+fn image_allowance() -> u64 {
+    image::Limits::default().max_alloc.unwrap_or(u64::MAX)
+}
+
+/// A [`CmykTiffLayout`] as Blood answers it: `alpha` is 0 for none, 1 associated and 2 unassociated.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub(crate) struct LayoutRecord {
+    bytes: u32,
+    samples: u32,
+    planar: u32,
+    alpha: u32,
+    extras: u32,
+}
+
+/// The answer for a planar file without one strip or tile set a sample.
+const PLANAR_STRIPS: i32 = 4;
+
+/// What `blood/open_profile.blood` asks of the decoder, 32 bits of a tag, how many bits its numbers may take (0 for 16, 1 for 32, 2 for 64) and
+/// the question: its one number, the first of its list, how many its list has, which is then `held`, or the colour type, as its bytes a sample
+/// and 256 for a transparency. Nothing for an absent tag.
+fn answered<R: std::io::Read + std::io::Seek>(
+    decoder: &mut Decoder<R>,
+    asked: u32,
+    held: &mut Vec<u64>,
+) -> Result<Option<u64>, String> {
+    let tag = Tag::from_u16_exhaustive(asked as u16);
+    match (asked >> 24, asked >> 16 & 0xFF) {
+        (0, 0) => decoder
+            .find_tag_unsigned::<u16>(tag)
+            .map(|v| v.map(u64::from)),
+        (0, _) => decoder
+            .find_tag_unsigned::<u32>(tag)
+            .map(|v| v.map(u64::from)),
+        (1, _) => decoder
+            .find_tag_unsigned_vec::<u16>(tag)
+            .map(|v| v?.first().copied().map(u64::from)),
+        (2, _) => {
+            *held = Vec::new();
+            decoder.find_tag_unsigned_vec::<u64>(tag).map(|v| {
+                *held = v?;
+                Some(held.len() as u64)
+            })
+        }
+        _ => {
+            return match decoder.colortype().map_err(|e| e.to_string())? {
+                ColorType::CMYK(8) => Ok(Some(1)),
+                ColorType::CMYK(16) => Ok(Some(2)),
+                ColorType::CMYKA(8) => Ok(Some(256 + 1)),
+                ColorType::CMYKA(16) => Ok(Some(256 + 2)),
+                other => Err(format!(
+                    "{other:?} is not 8- or 16-bit CMYK this open converts"
+                )),
+            }
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+
+/// The question for numbers of the list held, from a place in the high 32 bits.
+const HELD: u32 = 4 << 24;
 
 /// The TIFF arm of [`cmyk_gate`], header only: the [`CmykTiffLayout`] when
 /// the TIFF is 8/16-bit CMYK (or CMYK with transparency) with 4 to 56
@@ -488,131 +545,48 @@ pub(crate) fn cmyk_tiff_layout<R: std::io::Read + std::io::Seek>(
 ) -> Result<CmykTiffLayout, String> {
     let fail = |what: String| format!("failed to decode {path}: {what}");
     let (w, h) = decoder.dimensions().map_err(|e| fail(e.to_string()))?;
-    let pixels = u64::from(w) * u64::from(h);
-    if w == 0 || h == 0 || pixels > MAX_PIXELS {
-        return Err(fail(format!(
-            "a {w} x {h} image is outside the {MAX_PIXELS}-pixel limit"
-        )));
-    }
-    // `tiff`'s own colour type: CMYKA when the first extra sample is the
-    // transparency (`cmyk_tiff_read`).
-    let (depth, transparent): (u64, bool) =
-        match decoder.colortype().map_err(|e| fail(e.to_string()))? {
-            ColorType::CMYK(8) => (1, false),
-            ColorType::CMYK(16) => (2, false),
-            ColorType::CMYKA(8) => (1, true),
-            ColorType::CMYKA(16) => (2, true),
-            other => {
-                return Err(fail(format!(
-                    "{other:?} is not 8- or 16-bit CMYK this open converts"
-                )))
-            }
-        };
-    let samples: u16 = decoder
-        .find_tag_unsigned(Tag::SamplesPerPixel)
-        .map_err(|e| fail(e.to_string()))?
-        .unwrap_or(1);
-    if !(4..=56).contains(&samples) || (transparent && samples < 5) {
-        return Err(fail(format!(
-            "a CMYK image with {samples} samples per pixel is not read by this open"
-        )));
-    }
-    let planar: u16 = decoder
-        .find_tag_unsigned(Tag::PlanarConfiguration)
-        .map_err(|e| fail(e.to_string()))?
-        .unwrap_or(1);
-    if !matches!(planar, 1 | 2) {
-        return Err(fail(format!(
-            "PlanarConfiguration {planar} is not a CMYK layout this open reads"
-        )));
-    }
-    let first_extra: Option<u16> = decoder
-        .find_tag_unsigned_vec::<u16>(Tag::ExtraSamples)
-        .map_err(|e| fail(e.to_string()))?
-        .and_then(|extras| extras.first().copied());
-    let alpha = transparent.then(|| {
-        if first_extra == Some(1) {
-            AlphaKind::Associated
-        } else {
-            AlphaKind::Unassociated
+    let (mut record, mut failed, mut held) = ([LayoutRecord::default()], None, Vec::new());
+    let mut read = |offset: u64, length: usize| {
+        if offset as u32 == HELD {
+            let at = (offset >> 32) as usize;
+            let numbers = held.get(at..at + length / 8)?;
+            return Some(numbers.iter().flat_map(|n: &u64| n.to_le_bytes()).collect());
         }
-    });
-    let layout = CmykTiffLayout {
+        match answered(decoder, offset as u32, &mut held) {
+            Ok(value) => {
+                let words = [u64::from(value.is_some()), value.unwrap_or(0)];
+                Some(words.iter().flat_map(|n| n.to_le_bytes()).collect())
+            }
+            Err(why) => {
+                failed = Some(why);
+                None
+            }
+        }
+    };
+    let answer = refusable(|refusal| {
+        reading(&mut read, |context| {
+            let most = image_allowance();
+            blood::cmyk_tiff_layout(&[w, h], most, &mut record, context, refusal)
+        })
+    })
+    .map_err(|why| fail(failed.unwrap_or(why)))?;
+    if answer == PLANAR_STRIPS {
+        return Err(fail(crate::cmyk_tiff_read::PLANAR_STRIPS.into()));
+    }
+    let [record] = record;
+    Ok(CmykTiffLayout {
         width: w,
         height: h,
-        bytes: depth,
-        samples,
-        planar: planar == 2,
-        alpha,
-        extras: samples - 4 - u16::from(transparent),
-    };
-    // One strip or tile set a plane: `tiff` indexes a planar file's chunks
-    // by plane, so a short offset list must refuse here, not in the decode.
-    let rows = decoder
-        .find_tag_unsigned::<u32>(Tag::RowsPerStrip)
-        .map_err(|e| fail(e.to_string()))?;
-    let tile = (
-        decoder
-            .find_tag_unsigned::<u32>(Tag::TileWidth)
-            .map_err(|e| fail(e.to_string()))?,
-        decoder
-            .find_tag_unsigned::<u32>(Tag::TileLength)
-            .map_err(|e| fail(e.to_string()))?,
-    );
-    let (chunks, offsets) = match tile {
-        (Some(tw), Some(th)) if tw > 0 && th > 0 => (
-            u64::from(w.div_ceil(tw)) * u64::from(h.div_ceil(th)),
-            decoder
-                .find_tag_unsigned_vec::<u64>(Tag::TileOffsets)
-                .map_err(|e| fail(e.to_string()))?
-                .map_or(0, |v| v.len() as u64),
-        ),
-        _ => (
-            u64::from(h.div_ceil(rows.unwrap_or(h).clamp(1, h))),
-            decoder
-                .find_tag_unsigned_vec::<u64>(Tag::StripOffsets)
-                .map_err(|e| fail(e.to_string()))?
-                .map_or(0, |v| v.len() as u64),
-        ),
-    };
-    let planes = if layout.planar {
-        u64::from(layout.samples)
-    } else {
-        1
-    };
-    if offsets != chunks * planes {
-        return Err(fail(if layout.planar {
-            crate::cmyk_tiff_read::PLANAR_STRIPS.into()
-        } else {
-            format!("a CMYK TIFF with {offsets} strips or tiles needs {chunks}")
-        }));
-    }
-    // The two limits `tiff` enforces under these exact limits: the output
-    // buffer (decoder/mod.rs, `DecodingResult::new`) and each compressed
-    // strip or tile (decoder/image.rs, `expand_chunk`).
-    let bytes = layout.decoded_bytes();
-    let limits = image_tiff_limits(bytes);
-    let max = limits.decoding_buffer_size as u64;
-    if bytes > max {
-        return Err(fail(format!(
-            "a {w} x {h} {}-bit CMYK image is {bytes} bytes, over the {max}-byte decode limit",
-            8 * depth
-        )));
-    }
-    let beside = limits.intermediate_buffer_size as u64;
-    for tag in [Tag::StripByteCounts, Tag::TileByteCounts] {
-        let counts: Vec<u64> = decoder
-            .find_tag_unsigned_vec(tag)
-            .map_err(|e| fail(e.to_string()))?
-            .unwrap_or_default();
-        if let Some(n) = counts.into_iter().find(|&n| n > beside) {
-            return Err(fail(format!(
-                "a {n}-byte strip or tile is over the {beside} bytes the decode leaves beside \
-                 the image"
-            )));
-        }
-    }
-    Ok(layout)
+        bytes: record.bytes.into(),
+        samples: record.samples as u16,
+        planar: record.planar != 0,
+        alpha: match record.alpha {
+            0 => None,
+            1 => Some(AlphaKind::Associated),
+            _ => Some(AlphaKind::Unassociated),
+        },
+        extras: record.extras as u16,
+    })
 }
 
 /// A CMYK TIFF the gate admits but `image`'s own decoder does not read — a
@@ -679,23 +653,21 @@ pub(crate) fn cmyk_tiff_to_srgb8(
     let samples = crate::cmyk_tiff_read::read_samples(bytes, path, &layout)?;
     let mut convert = srgb8_converter(profile, path)?;
     let mut out = RgbaImage::new(layout.width, layout.height);
-    for (dst, s) in out.pixels_mut().zip(&samples) {
-        let alpha = ((u32::from(s[4]) + 128) / 257) as u8;
-        // Keys and device values from the file's own codes, exactly as
-        // before the reader was shared: 8-bit codes for an 8-bit file.
-        let rgb = if layout.bytes == 1 {
-            let codes: [u8; 4] = std::array::from_fn(|i| (s[i] / 257) as u8);
-            convert(
-                ink8_key(&codes),
-                std::array::from_fn(|i| f64::from(codes[i]) / 255.0),
-            )
-        } else {
-            let key = s[..4]
-                .iter()
-                .fold(0u64, |acc, &sample| (acc << 16) | u64::from(sample));
-            convert(key, std::array::from_fn(|i| f64::from(s[i]) / 65535.0))
-        };
-        dst.0 = [rgb[0], rgb[1], rgb[2], alpha];
+    // Keys and device values from the file's own codes, exactly as
+    // before the reader was shared: 8-bit codes for an 8-bit file.
+    let eight = layout.bytes == 1;
+    for (out, samples) in out
+        .as_chunks_mut::<4>()
+        .0
+        .chunks_mut(BATCH)
+        .zip(samples.chunks(BATCH))
+    {
+        let (mut keys, mut device, mut alpha) = ([0; BATCH], [[0.0; 4]; BATCH], [0; BATCH]);
+        blood::cmyk_open_inks(samples, eight, &mut keys, &mut device, &mut alpha);
+        for (i, dst) in out.iter_mut().enumerate() {
+            let [r, g, b] = convert(keys[i], device[i]);
+            *dst = [r, g, b, alpha[i]];
+        }
     }
     Ok(out)
 }
@@ -713,20 +685,24 @@ pub(crate) fn cmyk_jpeg_to_srgb8(
     let (w, h, ink) = cmyk_jpeg::ink_samples(bytes, path, adobe)?;
     let mut convert = srgb8_converter(profile, path)?;
     let mut out = RgbaImage::new(w, h);
-    for (dst, s) in out.pixels_mut().zip(ink.as_chunks::<4>().0) {
-        let rgb = convert(
-            ink8_key(s),
-            std::array::from_fn(|i| f64::from(s[i]) / 255.0),
-        );
-        dst.0 = [rgb[0], rgb[1], rgb[2], 255];
+    for (out, ink) in out
+        .as_chunks_mut::<4>()
+        .0
+        .chunks_mut(BATCH)
+        .zip(ink.as_chunks::<4>().0.chunks(BATCH))
+    {
+        let (mut keys, mut device) = ([0; BATCH], [[0.0; 4]; BATCH]);
+        blood::cmyk_open_inks8(ink, &mut keys, &mut device);
+        for (i, dst) in out.iter_mut().enumerate() {
+            let [r, g, b] = convert(keys[i], device[i]);
+            *dst = [r, g, b, 255];
+        }
     }
     Ok(out)
 }
 
-/// The memo key of four 8-bit samples.
-fn ink8_key(s: &[u8]) -> u64 {
-    u64::from(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-}
+/// The pixels whose keys and device values cross at once.
+const BATCH: usize = 64;
 
 /// THE per-pixel CMYK → sRGB8 conversion both containers run: normalized
 /// samples through `ProofProfile::to_xyz` at relative colorimetric, the BPC

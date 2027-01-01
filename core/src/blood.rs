@@ -66,6 +66,7 @@ use crate::metadata::Record as PacketRecord;
 use crate::native_sources::Master;
 use crate::neural_colorize::Adjust;
 use crate::neural_tiling::{Tile as TileRecord, TileGrid};
+use crate::open_profile::LayoutRecord as CmykLayout;
 use crate::ops_spatial;
 use crate::outline_envelope::Envelope;
 use crate::panorama_seam::{Bounds, Grid as SeamGrid};
@@ -102,6 +103,7 @@ use crate::psd_spot_records::{DisplayInfo, InkRecord};
 use crate::puppet_arap::{Element, Entry, Pin, PosePin, Row, SystemSize};
 use crate::puppet_mesh::{MaskBox, MeshFrame, Place};
 use crate::puppet_render::{Buckets, MapTriangle, Preview};
+use crate::raw_local_coverage::Dab;
 use crate::raw_local_range::{ColorRecord, LuminanceRecord};
 use crate::raw_local_tone::{self, LocalTone};
 use crate::sampled_matting::MattingParams;
@@ -2626,7 +2628,6 @@ exports! {
     fn spot_native_end = drb_spot_native_end(slice name: u8, out out: usize);
     fn spot_limit_loss = drb_spot_limit_loss(val n: usize, val context: u64);
     fn spot_unreadable_loss = drb_spot_unreadable_loss(slice reason: u8, val context: u64);
-    fn spot_observation = drb_spot_observation(slice names: u8, slice ends: usize, val context: u64);
     fn record_note = drb_record_note(
         slice bytes: u8, slice words: u64, val record: u64, val losses: u64, val observations: u64);
     fn record_names = drb_record_names(slice names: u8, slice ends: usize, edit out: Shared);
@@ -2638,6 +2639,8 @@ exports! {
 
     // The layered export: `blood/psd_export_{encode,file,planes,preflight,words,plans,gray}.blood`. `fields` takes a record's
     // (`native_stream::gather`), a context a text or texts, and a record, a file and a plan are slices of one.
+    fn psd_plane_worst_case = drb_psd_plane_worst_case(
+        val row_bytes: u64, val height: u64, val large: bool, out out: u64);
     fn psd_count_rows = drb_psd_count_rows(
         slice samples: u8, val row_bytes: usize, val rows: usize, val large: bool, edit table: u8, out sum: usize);
     fn psd_pack_rows = drb_psd_pack_rows(slice samples: u8, val row_bytes: usize, val rows: usize, edit out: u8);
@@ -2940,6 +2943,54 @@ exports! {
         slice blob: u8, slice map: i64, slice from: u32, slice to: u32, edit stored: u8,
         val job: u64);
 
+    // `blood/raw_local_coverage.blood`. `code` is a command's place in `raw_local_coverage::Command`.
+    fn local_command_checked = drb_local_command_checked(
+        val code: u32, slice numbers: f64, slice dabs: Dab, val w: u32, val h: u32, out work: u64,
+        val refusal: u64);
+    fn local_shape = drb_local_shape(
+        val code: u32, slice numbers: f64, slice prior: u8, val w: u32, val h: u32,
+        edit stored: u8, val job: u64);
+    fn local_brush = drb_local_brush(
+        slice dabs: Dab, val add: bool, slice prior: u8, val w: u32, val h: u32, edit field: f32,
+        edit stored: u8, val job: u64);
+    fn local_map = drb_local_map(
+        slice samples: u8, slice from: u32, val w: u32, val h: u32, edit stored: u8, val job: u64);
+
+    // `blood/open_profile.blood`. Answers 4 too, for a planar TIFF without one strip or tile set a sample.
+    fn cmyk_tiff_layout = drb_cmyk_tiff_layout(
+        slice size: u32, val most: u64, edit out: CmykLayout, val context: u64, val refusal: u64);
+    fn image_tiff_limits = drb_image_tiff_limits(val most: u64, val bytes: u64, edit out: u64);
+    fn gray_open_table = drb_gray_open_table(
+        slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
+        slice r_starts: u32, slice g_starts: u32, slice b_starts: u32, edit out: u8);
+    fn gray_open_u8 = drb_gray_open_u8(
+        slice samples: u8, val channels: usize, slice table: u8, edit out: [u8; 4]);
+    fn gray_open_u16 = drb_gray_open_u16(
+        slice samples: u16, val channels: usize, slice table: u8, edit out: [u8; 4]);
+    fn cmyk_open_inks = drb_cmyk_open_inks(
+        slice samples: [u16; 5], val eight: bool, edit keys: u64, edit device: [f64; 4],
+        edit alpha: u8);
+    fn cmyk_open_inks8 = drb_cmyk_open_inks8(
+        slice ink: [u8; 4], edit keys: u64, edit device: [f64; 4]);
+
+    // `blood/dr_image.blood`, `blood/cmyk_export_ink.blood` and `blood/flat_scan.blood`, whose facts are `doc_preservation`'s bits.
+    fn over_white = drb_over_white(slice pixels: [u8; 4], edit out: [u8; 3]);
+    fn jfif_density = drb_jfif_density(val ppi: f32, out out: u16);
+    fn jfif_header = drb_jfif_header(slice ppi: f32, val context: u64);
+    fn cmyk_interleaved = drb_cmyk_interleaved(slice run: [u16; 5], val eight: bool, edit out: u16);
+    fn flat_scan8 = drb_flat_scan8(slice run: [u8; 4], out found: u32);
+    fn flat_scan16 = drb_flat_scan16(slice run: [u16; 4], out found: u32);
+    fn flat_scan32 = drb_flat_scan32(slice run: [f32; 4], out found: u32);
+    fn flat_scan_ink = drb_flat_scan_ink(slice run: [u16; 5], out found: u32);
+
+    // `blood/selection_paint.blood`.
+    fn selection_paint_scalar = drb_selection_paint_scalar(
+        val before: u64, val gray: u64, val alpha: u64, val maximum: u64, out out: u64);
+    fn selection_paint_overlay = drb_selection_paint_overlay(
+        edit mask: u8, slice overlay: u8, val scale: u8, out valid: bool);
+    fn selection_paint_runs = drb_selection_paint_runs(
+        edit mask: u8, slice runs: u8, out valid: bool);
+
     fn zip_header = drb_zip_header(slice bytes: u8, val refusal: u64);
     fn zip_undo_prediction = drb_zip_undo_prediction(
         edit out: u8, val row_bytes: usize, val sample_bytes: usize, val refusal: u64);
@@ -2992,6 +3043,7 @@ exports! {
         slice m: FeatureMarkers, val losses: u64, val observations: u64);
     fn lspf_encode = drb_lspf_encode(val locks: u32, edit body: u8, out found: bool);
     fn lspf_background_body = drb_lspf_background_body(val locks: u32, edit body: u8);
+    fn lclr_body = drb_lclr_body(val label: u8, edit body: u8);
 
     // The PSD adjustments: `blood/psd_adjustment.blood` and its halves. Words are `psd_descriptor::Told`'s, a context takes lists.
     fn psd_adjustment_decode = drb_psd_adjustment_decode(
@@ -3900,6 +3952,11 @@ pub mod probe_adjustments;
 #[doc(hidden)]
 #[path = "blood_probe_small_files.rs"]
 pub mod probe_small_files;
+
+/// The RAW locals' shapes, the flat opens and saves and Quick Mask's strokes, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_flat_open.rs"]
+pub mod probe_flat_open;
 
 /// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
 #[doc(hidden)]

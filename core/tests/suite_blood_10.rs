@@ -1,5 +1,6 @@
 //! The Blood port's own tests of a layered TIFF's blocks and bytes, a flat one's spot channels and paths, and a Gray document's edits and
-//! export, Phase 4.16, and of the one-plane PSD files, the cube, preset and HEIF files, the zipped bundle and the local masks, Phase 4.17b: ported code against the Rust it replaced (`blood_*`), as one binary.
+//! export, Phase 4.16, and of the one-plane PSD files, the cube, preset and HEIF files, the zipped bundle and the local masks, Phase 4.17b,
+//! and what 4.17c found left: the local shapes and the flat files' small kernels: ported code against the Rust it replaced (`blood_*`), as one binary.
 #![allow(clippy::duplicate_mod)]
 
 mod common;
@@ -71,6 +72,9 @@ mod metadata_xmp_oracle;
 #[path = "common/metadata_xmp_split_oracle.rs"]
 mod metadata_xmp_split_oracle;
 #[allow(dead_code)]
+#[path = "common/open_profile_oracle.rs"]
+mod open_profile_oracle;
+#[allow(dead_code)]
 #[path = "common/psd_container_oracle.rs"]
 mod psd_container_oracle;
 #[allow(dead_code)]
@@ -125,8 +129,14 @@ mod psd_zip_oracle;
 #[path = "common/random_bits.rs"]
 mod random_bits;
 #[allow(dead_code)]
+#[path = "common/raw_local_coverage_oracle.rs"]
+mod raw_local_coverage_oracle;
+#[allow(dead_code)]
 #[path = "common/raw_local_mask_oracle.rs"]
 mod raw_local_mask_oracle;
+#[allow(dead_code)]
+#[path = "common/selection_paint_oracle.rs"]
+mod selection_paint_oracle;
 #[allow(dead_code)]
 #[path = "common/tiff_directory_oracle.rs"]
 mod tiff_directory_oracle;
@@ -169,10 +179,16 @@ mod zip_store_oracle;
 
 #[path = "blood_cube_files.rs"]
 mod blood_cube_files;
+#[path = "blood_flat_files.rs"]
+mod blood_flat_files;
 #[path = "blood_gray_edits.rs"]
 mod blood_gray_edits;
+#[path = "blood_kept_room.rs"]
+mod blood_kept_room;
 #[path = "blood_local_masks.rs"]
 mod blood_local_masks;
+#[path = "blood_local_shapes.rs"]
+mod blood_local_shapes;
 #[path = "blood_one_plane_psd.rs"]
 mod blood_one_plane_psd;
 #[path = "blood_small_files.rs"]

@@ -24,7 +24,9 @@
 //! samples' own; after a pixel edit only the planes it wrote scan again.
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::cmyk_image::CmykImage;
+use crate::doc_preservation::{HIDDEN, NOT_OPAQUE};
 use crate::flat_state::{self, EditableState};
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::PrecisionImage;
@@ -60,60 +62,37 @@ pub(crate) fn alpha_facts(layer: &PrecisionDocumentLayer) -> (bool, bool) {
 /// is tested once per run: the facts only ever turn true, so the answer is
 /// the per-sample walk's.
 fn scan(image: &PrecisionImage) -> (bool, bool) {
-    let (mut translucent, mut hidden) = (false, false);
     if let Some(runs) = image.runs_rgba16() {
-        for run in runs {
-            let (mut alpha, mut colour) = (u16::MAX, 0u16);
-            for p in run {
-                alpha &= p[3];
-                colour |= if p[3] == 0 { p[0] | p[1] | p[2] } else { 0 };
-            }
-            translucent |= alpha != u16::MAX;
-            hidden |= colour != 0;
-            if translucent && hidden {
-                break;
-            }
-        }
+        folded(runs, blood::flat_scan16)
     } else if let Some(runs) = image.runs_rgba32() {
-        for run in runs {
-            let (mut not_opaque, mut coloured) = (false, false);
-            for p in run {
-                not_opaque |= p[3] != 1.0;
-                coloured |= (p[3] == 0.0) & ((p[0] != 0.0) | (p[1] != 0.0) | (p[2] != 0.0));
-            }
-            translucent |= not_opaque;
-            hidden |= coloured;
-            if translucent && hidden {
-                break;
-            }
+        folded(runs, blood::flat_scan32)
+    } else {
+        (false, false)
+    }
+}
+
+/// The facts of `runs`, each folded by `scan` (`blood/flat_scan.blood`).
+fn folded<'a, T: 'a>(
+    runs: impl Iterator<Item = &'a [T]>,
+    scan: fn(&[T], &mut u32) -> i32,
+) -> (bool, bool) {
+    let mut found = 0;
+    for run in runs {
+        let mut facts = 0;
+        scan(run, &mut facts);
+        found |= facts;
+        if found == NOT_OPAQUE | HIDDEN {
+            break;
         }
     }
-    (translucent, hidden)
+    (found & NOT_OPAQUE != 0, found & HIDDEN != 0)
 }
 
 /// [`alpha_facts`] of a CMYK plane, folded per run as [`scan`] is.
 fn scan_cmyk(image: &CmykImage) -> (bool, bool) {
-    let (mut translucent, mut hidden) = (false, false);
     let (w, h) = image.dimensions();
-    'rows: for y in 0..h {
-        for (_, run) in image.row_segments(y, 0, w) {
-            let (mut alpha, mut ink) = (u16::MAX, 0u16);
-            for p in run {
-                alpha &= p[4];
-                ink |= if p[4] == 0 {
-                    p[0] | p[1] | p[2] | p[3]
-                } else {
-                    0
-                };
-            }
-            translucent |= alpha != u16::MAX;
-            hidden |= ink != 0;
-            if translucent && hidden {
-                break 'rows;
-            }
-        }
-    }
-    (translucent, hidden)
+    let runs = (0..h).flat_map(|y| image.row_segments(y, 0, w).map(|(_, run)| run));
+    folded(runs, blood::flat_scan_ink)
 }
 
 impl PrecisionDocument {

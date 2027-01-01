@@ -62,7 +62,7 @@ fn put_header(width: u32, height: u32, mut out: [u8]) {
     }
 }
 
-fn put(mut stored: [u8], i: u64, code: u16) {
+pub fn put(mut stored: [u8], i: u64, code: u16) {
     stored[2 * i] = (code & 0xFF).to_u8()
     stored[2 * i + 1] = (code >> 8).to_u8()
 }

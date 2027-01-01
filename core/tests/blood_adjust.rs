@@ -459,6 +459,8 @@ fn hue_saturation_matches_with_its_bands_and_colorize() {
                 .eq(want.table().iter().map(|v| bit(*v))),
             "table of {case}"
         );
+        // Its room counts in a CMYK layer and in the parse memo.
+        assert_eq!(got.table().capacity(), want.table().capacity(), "{case}");
         for _ in 0..100 {
             let rgb: [f32; 3] = random.components();
             assert_eq!(

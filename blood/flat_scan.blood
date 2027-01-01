@@ -1,0 +1,71 @@
+// What a run of a layer's pixels would lose in a flat file: its transparency and the colours under alpha 0. Ported from the scans of
+// `core/src/doc_preservation.rs` and `core/src/precision_preservation.rs`, which walk a raster's runs, stop once the facts are in and keep them.
+namespace doctored.flat_scan
+
+/// An alpha below the whole.
+const NOT_OPAQUE: u32 = 1
+/// A colour or an ink at alpha 0.
+const HIDDEN: u32 = 2
+/// An alpha strictly between 0 and the whole, which a GIF drops.
+const FRACTIONAL: u32 = 4
+
+priv fn flags(not_opaque: bool, hidden: bool) -> u32 {
+    (if not_opaque { NOT_OPAQUE } else { 0 }) | (if hidden { HIDDEN } else { 0 })
+}
+
+// The exports: each folds a run without branching and answers its facts in `found`, and 1; a trap answers 0.
+
+@export("drb_flat_scan8")
+pub fn export_scan8(run: [[u8; 4]], mut found: u32) -> i32 {
+    // Alpha + 1 in one byte: 0 and 255 lift to 1 and 0, every
+    // alpha between them to 2 or more, so a max is the GIF fact.
+    let all: u32 = 255
+    let lifted: u32 = 0
+    let colour: u32 = 0
+    for p in run {
+        let alpha = p[3].to_u32()
+        all &= alpha
+        lifted = std.num.max(lifted, (alpha + 1) & 0xFF)
+        colour |= if alpha == 0 { (p[0] | p[1] | p[2]).to_u32() } else { 0 }
+    }
+    found = flags(all != 255, colour != 0) | (if lifted > 1 { FRACTIONAL } else { 0 })
+    1
+}
+
+@export("drb_flat_scan16")
+pub fn export_scan16(run: [[u16; 4]], mut found: u32) -> i32 {
+    let alpha: u16 = 65535
+    let colour: u16 = 0
+    for p in run {
+        alpha &= p[3]
+        colour |= if p[3] == 0 { p[0] | p[1] | p[2] } else { 0 }
+    }
+    found = flags(alpha != 65535, colour != 0)
+    1
+}
+
+@export("drb_flat_scan32")
+pub fn export_scan32(run: [[f32; 4]], mut found: u32) -> i32 {
+    let not_opaque = false
+    let coloured = false
+    for p in run {
+        if p[3] != 1.0 { not_opaque = true }
+        if p[3] == 0.0 {
+            for c in 0..3 { if p[c] != 0.0 { coloured = true } }
+        }
+    }
+    found = flags(not_opaque, coloured)
+    1
+}
+
+@export("drb_flat_scan_ink")
+pub fn export_scan_ink(run: [[u16; 5]], mut found: u32) -> i32 {
+    let alpha: u16 = 65535
+    let ink: u16 = 0
+    for p in run {
+        alpha &= p[4]
+        ink |= if p[4] == 0 { p[0] | p[1] | p[2] | p[3] } else { 0 }
+    }
+    found = flags(alpha != 65535, ink != 0)
+    1
+}

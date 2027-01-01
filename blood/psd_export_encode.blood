@@ -444,6 +444,13 @@ pub fn laid(made: Result<doctored.native_stream.Fields, doctored.refusal.Refused
     }
 }
 
+/// For the test, as the figures that read it meet no plane this large.
+@export("drb_psd_plane_worst_case")
+pub fn export_plane_worst_case(row_bytes: u64, height: u64, large: bool, mut out: u64) -> i32 {
+    out = plane_worst_case(row_bytes, height, large)
+    1
+}
+
 @export("drb_psd_count_rows")
 pub fn export_count_rows(samples: [u8], row_bytes: u64, rows: u64, large: bool, mut table: [u8], mut sum: u64) -> i32 {
     sum = count_rows(samples, row_bytes, rows, large, mut table)

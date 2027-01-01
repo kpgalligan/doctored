@@ -154,6 +154,8 @@ pub(crate) fn scan(bytes: &[u8]) -> (Scan, Vec<String>) {
     }
     let closing = Lists::taken(|context| blood::tiff_scan_closing(state, context));
     warnings.extend(closing.unwrap_or_default().1.texts());
+    // A document keeps this list and counts its room, so it has none to spare.
+    warnings.shrink_to_fit();
     (scan, warnings)
 }
 

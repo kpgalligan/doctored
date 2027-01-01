@@ -680,7 +680,9 @@ pub(crate) fn encode_into<W: Write + Seek>(
 /// is already sanitized to [1, 30000], so this rounds and bounds rather than
 /// corrects.
 pub(crate) fn clamp_jfif_density(ppi: f32) -> u16 {
-    f64::from(ppi).round().clamp(1.0, f64::from(u16::MAX)) as u16
+    let mut out = 0;
+    crate::blood::jfif_density(ppi, &mut out);
+    out
 }
 
 /// Writes a file atomically — the ONE helper behind every save path
@@ -745,11 +747,7 @@ pub(crate) fn save_bytes_atomically(
 pub(crate) fn composite_over_white(img: &RgbaImage) -> image::RgbImage {
     let (w, h) = img.dimensions();
     let mut out = image::RgbImage::new(w, h);
-    for (src, dst) in img.pixels().zip(out.pixels_mut()) {
-        let alpha = f32::from(src[3]) / 255.0;
-        for (d, &s) in dst.0.iter_mut().zip(src.0.iter()) {
-            *d = (f32::from(s) * alpha + 255.0 * (1.0 - alpha)).round() as u8;
-        }
-    }
+    let pixels = img.as_raw().as_chunks::<4>().0;
+    crate::blood::over_white(pixels, out.as_chunks_mut::<3>().0);
     out
 }

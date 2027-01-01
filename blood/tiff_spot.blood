@@ -50,7 +50,7 @@ fn records(bytes: [u8], run: [u8], held: bool, losses: u64) -> Option<Records> n
     let unread = unread_reason(bytes, layout)
     if unread.is_some() { return .Some(Records { layout, kept: [], alpha: count, unread }) }
     if held && !doctored.tiff_spot_samples.saved_chunks_held(bytes, layout) {
-        doctored.psd_paths.say(losses, doctored.psd_spot.planes_unreadable_loss(doctored.tiff_spot_samples.CUT_SHORT))
+        let _ = doctored.refusal.bytes_handed(losses, doctored.psd_spot.planes_unreadable_loss(doctored.tiff_spot_samples.CUT_SHORT))
         return .Some(Records { layout, kept: [], alpha: count, unread: .None })
     }
     let alpha = count - candidates.len()

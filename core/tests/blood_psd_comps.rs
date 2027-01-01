@@ -118,12 +118,35 @@ impl Met {
     }
 }
 
-const MODES: [BlendMode; 5] = [
+const MODES: [BlendMode; 28] = [
     BlendMode::Normal,
-    BlendMode::PassThrough,
+    BlendMode::Multiply,
+    BlendMode::Screen,
+    BlendMode::Overlay,
+    BlendMode::SoftLight,
+    BlendMode::HardLight,
+    BlendMode::Darken,
+    BlendMode::Lighten,
+    BlendMode::Difference,
+    BlendMode::Exclusion,
+    BlendMode::ColorDodge,
     BlendMode::ColorBurn,
+    BlendMode::Addition,
+    BlendMode::Subtract,
+    BlendMode::Dissolve,
+    BlendMode::LinearBurn,
+    BlendMode::DarkerColor,
+    BlendMode::LighterColor,
+    BlendMode::VividLight,
+    BlendMode::LinearLight,
+    BlendMode::PinLight,
+    BlendMode::HardMix,
     BlendMode::Divide,
+    BlendMode::Hue,
+    BlendMode::Saturation,
+    BlendMode::Color,
     BlendMode::Luminosity,
+    BlendMode::PassThrough,
 ];
 
 fn text(random: &mut Random) -> String {
@@ -153,7 +176,7 @@ fn setting(random: &mut Random, color: usize) -> Setting {
             let value = |random: &mut Random| [0.0, -0.0, 4.0, f64::NAN, 2.5][random.below(5)];
             (value(random), value(random))
         }),
-        blend: some(random).then(|| (number(random), number(random), MODES[random.below(5)])),
+        blend: some(random).then(|| (number(random), number(random), MODES[random.below(28)])),
         effects: some(random).then(|| match random.below(4) {
             0 => Vec::new(),
             1 => vec![(b"DrSh".to_vec(), Item::Long(1))],
@@ -497,7 +520,7 @@ fn owner(random: &mut Random, id: u64) -> Option<Layered> {
         ),
         pixel: random.below(3) != 0,
         opacity: random.unit(),
-        blend: MODES[random.below(5)],
+        blend: MODES[random.below(28)],
         style: style(random),
         baked: random.below(4) == 0,
         stamped: random.below(5) == 0,

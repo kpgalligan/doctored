@@ -680,9 +680,7 @@ impl DrDocument {
         // then six reserved zero bytes. Written only for a labelled record,
         // so an unlabelled document's bytes are exactly what they were
         // (`doc_label`).
-        if layer.label != 0 {
-            blocks.push((*b"lclr", vec![0, layer.label, 0, 0, 0, 0, 0, 0]));
-        }
+        blocks.extend(crate::psd_locks::label_block(layer.label));
         Ok(Record {
             bounds,
             channels,
@@ -718,9 +716,7 @@ impl DrDocument {
             .map(|(id, samples)| (id, encode_plane(samples, w, h, large)))
             .collect();
         let mut blocks: Vec<_> = crate::psd_locks::block(layer.locks).into_iter().collect();
-        if layer.label != 0 {
-            blocks.push((*b"lclr", vec![0, layer.label, 0, 0, 0, 0, 0, 0]));
-        }
+        blocks.extend(crate::psd_locks::label_block(layer.label));
         Ok(Record {
             bounds: [0, 0, h as i32, w as i32],
             channels,

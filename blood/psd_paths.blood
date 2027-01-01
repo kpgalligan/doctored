@@ -24,6 +24,24 @@ pub fn say(losses: u64, move text: str) needs { doctored.source.Source } {
     let _ = doctored.refusal.bytes_handed(losses, std.text.into_bytes(text))
 }
 
+/// `say` of a sentence in its pieces, its own words and what stands between them by turns, the words first: a document keeps a flat TIFF's
+/// sentences and counts their room, which for the host follows the pieces (`blood_host.rs`'s `worded`).
+pub fn say_of(losses: u64, pieces: [str]) needs { doctored.source.Source } {
+    let _ = doctored.refusal.bytes_handed(losses, pieced(pieces))
+}
+
+/// The pieces with a byte no text has between them.
+pub fn pieced(pieces: [str]) -> Vec<u8> {
+    let length: u64 = 0
+    for piece in pieces { length += piece.len() + 1 }
+    let out: Vec<u8> = Vec.with_capacity(length)
+    for i in 0..pieces.len() {
+        if i > 0 { out.push(0xFF) }
+        out.push_str(pieces[i])
+    }
+    out
+}
+
 // ------------------------------------------------------------- the paths --
 
 /// A path that is kept: its kind, its name, and where in the run its records are, and, for the clipping path, the tail it keeps.
@@ -129,38 +147,39 @@ fn run_paths(run: [u8], canvas: [u32; 2], losses: u64) -> Vec<Entry> needs { doc
         let label = labelled(work, name)
         let path = try doctored.psd_path_records.read(run[found.body[0]..found.body[1]], canvas)
         if path is .Err(reason) {
-            say(losses, "$label could not be read (${reason.why}); it is not imported.")
+            say_of(losses, ["", label, " could not be read (", reason.why.clone(), "); it is not imported."])
             continue
         }
         let .Ok(decoded) = path else { continue }
         if decoded.read.inverted != 0 {
-            say(losses, "$label starts from all pixels; Doctored keeps its outline, which fills the inside instead.")
+            say_of(losses, ["", label.clone(), " starts from all pixels; Doctored keeps its outline, which fills the inside instead."])
         }
         if decoded.read.reading == doctored.psd_path_records.UNHELD {
-            say(losses, "$label names a subpath operation Doctored does not know; Doctored keeps its outline under one fill rule (nonzero).")
+            say_of(losses, ["", label.clone(), " names a subpath operation Doctored does not know; Doctored keeps its outline under one fill rule (nonzero)."])
         }
         // The shape first, so a path dropped for its shape claims no name.
         let refused = shape_refusal(decoded)
         if refused != 1 {
             let reason = doctored.path_geometry.refusal_words(refused)
-            say(losses, "$label is not imported: $reason.")
+            say_of(losses, ["", label, " is not imported: ", reason, "."])
             continue
         }
         let refusal = entry_refusal(work, name, mut seen, entries.len())
         if refusal is .Some(reason) {
-            say(losses, "$label is not imported: $reason.")
+            say_of(losses, ["", label, " is not imported: ", reason, "."])
             continue
         }
         let held = anchors + decoded.anchors.len()
         if held > MAX_DOCUMENT_PATH_ANCHORS {
-            say(losses, "$label is not imported: too many path anchors in the document (max $MAX_DOCUMENT_PATH_ANCHORS).")
+            let why = "too many path anchors in the document (max $MAX_DOCUMENT_PATH_ANCHORS)"
+            say_of(losses, ["", label, " is not imported: ", why, "."])
             continue
         }
         anchors = held
         entries.push(Entry { work, name, body: found.body, clipping: .None })
     }
     if clipping is .Some(body) {
-        if move mark_clipping(run, body, mut entries) is .Some(loss) { say(losses, loss) }
+        if move mark_clipping(run, body, mut entries) is .Some(loss) { let _ = doctored.refusal.bytes_handed(losses, loss) }
     }
     entries
 }
@@ -188,23 +207,28 @@ fn entry_refusal(work: bool, name: str, mut seen: Seen, count: u64) -> Option<st
 /// Marks the saved path resource 2999's body names as the clipping path,
 /// its tail kept; the report's sentence when it
 /// cannot.
-fn mark_clipping(run: [u8], body: [u64; 2], mut entries: Vec<Entry>) -> Option<str> {
+fn mark_clipping(run: [u8], body: [u64; 2], mut entries: Vec<Entry>) -> Option<Vec<u8>> {
     let .Some(end) = doctored.psd_path_records.decode_clipping(run[body[0]..body[1]]) else {
-        return .Some("The clipping path resource could not be read; no clipping path is set.")
+        return .Some(pieced(["The clipping path resource could not be read; no clipping path is set."]))
     }
     // Decoded as a saved path's name is (above).
     let from = body[0] + end
     let name = named(run, [body[0] + 1, from])
     let tail = run[from..body[1]]
     if tail.len() > MAX_CLIPPING_TAIL_BYTES {
-        return .Some("The clipping path “$name” carries more than $MAX_CLIPPING_TAIL_BYTES bytes after its name; no clipping path is set.")
+        let most = "$MAX_CLIPPING_TAIL_BYTES"
+        return .Some(pieced([
+            "The clipping path “", name, "” carries more than ", most, " bytes after its name; no clipping path is set.",
+        ]))
     }
     for i in 0..entries.len() {
         if entries[i].work || entries[i].name != name { continue }
         entries[i].clipping = .Some([from, from + doctored.psd_path_records.kept_clipping_tail(tail)])
         return .None
     }
-    .Some("The clipping path names “$name”, which is not one of the file's imported paths; no clipping path is set.")
+    .Some(pieced([
+        "The clipping path names “", name, "”, which is not one of the file's imported paths; no clipping path is set.",
+    ]))
 }
 
 /// A path to write, as its report asks of it.

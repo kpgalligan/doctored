@@ -459,10 +459,10 @@ fn record_kernel(kernel: &Adjustment, inventory: &mut Inventory) {
             boxed!(v);
             v.record_resources(inventory);
         }
-        Adjustment::Levels(v) => boxed!(v),
-        Adjustment::HueSaturation(v) => boxed!(v),
+        Adjustment::Levels(v) => inventory.counted(&**v, "precision_adjustment", false),
+        Adjustment::HueSaturation(v) => inventory.counted(&**v, "precision_adjustment", false),
         Adjustment::ColorBalance(v) => boxed!(v),
-        Adjustment::BlackAndWhite(v) => boxed!(v),
+        Adjustment::BlackAndWhite(v) => inventory.counted(&**v, "precision_adjustment", false),
         Adjustment::SelectiveColor(v) => boxed!(v),
         Adjustment::ShadowsHighlights(v) => boxed!(v),
         _ => {}

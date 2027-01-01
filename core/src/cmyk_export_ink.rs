@@ -160,15 +160,9 @@ impl PrecisionDocument {
         for y in 0..h {
             job.check()?;
             for (_, run) in ink.row_segments(y, 0, w) {
-                for s in run {
-                    for v in &s[..4] {
-                        samples.push(match depth {
-                            CmykDepth::Sixteen => *v,
-                            // The save's 16 → 8 (`cmyk_io`), never dithered.
-                            CmykDepth::Eight => ((u32::from(*v) + 128) / 257) as u16,
-                        });
-                    }
-                }
+                let at = samples.len();
+                samples.resize(at + 4 * run.len(), 0);
+                crate::blood::cmyk_interleaved(run, depth == CmykDepth::Eight, &mut samples[at..]);
             }
         }
         Ok(samples)

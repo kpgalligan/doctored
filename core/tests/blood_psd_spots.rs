@@ -34,6 +34,13 @@ fn same(bytes: &[u8], what: impl FnOnce() -> String) -> (usize, Vec<String>) {
         (plain(read), observation, planes)
     });
     assert_eq!(got, want, "{}", what());
+    // A document keeps the sentence and counts its room.
+    let room = |made: &Result<(live::Spots, Option<String>, _), String>| {
+        let made = made.as_ref().ok()?;
+        let said = made.0 .2.iter().chain(&made.1);
+        Some(said.map(String::capacity).collect::<Vec<_>>())
+    };
+    assert_eq!(room(&got), room(&want));
     got.map_or_else(|_| (0, Vec::new()), |(read, _, _)| (read.0.len(), read.2))
 }
 

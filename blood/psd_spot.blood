@@ -72,7 +72,10 @@ pub fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], lo
         (if pascal.is_some() { 1 } else { 0 }) | (if unicode.is_some() { 2 } else { 0 }) | 4,
     )
     let .Ok(saved) = move try doctored.psd_spot_records.read_saved(lists, count, merged) else {
-        doctored.psd_paths.say(losses, "This file's saved-channel resources (1006, 1045, 1077) do not match its $count saved channels; no spot channel is retained.")
+        doctored.psd_paths.say_of(losses, [
+            "This file's saved-channel resources (1006, 1045, 1077) do not match its ", "$count",
+            " saved channels; no spot channel is retained.",
+        ])
         return []
     }
     let candidates: Vec<Candidate> = []
@@ -81,7 +84,10 @@ pub fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], lo
         let name = std.mem.take(mut saved[index].name)
         if display.kind != doctored.psd_spot_records.KIND_SPOT { continue }
         if display.color_space != doctored.psd_spot_records.LAB_SPACE {
-            doctored.psd_paths.say(losses, "Spot channel “$name” stores its ink in colour space ${display.color_space}, which Doctored does not read; it is not retained.")
+            doctored.psd_paths.say_of(losses, [
+                "Spot channel “", name, "” stores its ink in colour space ", "${display.color_space}",
+                ", which Doctored does not read; it is not retained.",
+            ])
             continue
         }
         if doctored.psd_spot_records.spot_lab(display) is .Some(ink) {
@@ -90,11 +96,11 @@ pub fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], lo
                 continue
             }
         }
-        doctored.psd_paths.say(losses, "Spot channel “$name” stores an ink Doctored cannot hold; it is not retained.")
+        doctored.psd_paths.say_of(losses, ["Spot channel “", name, "” stores an ink Doctored cannot hold; it is not retained."])
     }
     let n = candidates.len()
     if n > 0 && !doctored.drdc_capacity.channels_fit_at(canvas[0], canvas[1], n) {
-        doctored.psd_paths.say(losses, channel_limit_loss(n))
+        let _ = doctored.refusal.bytes_handed(losses, channel_limit_loss(n))
         return []
     }
     candidates
@@ -102,29 +108,16 @@ pub fn spot_candidates(run: [u8], count: u64, merged: bool, canvas: [u32; 2], lo
 
 /// The loss line for `n` spot channels a file holds but Doctored's channel
 /// limits cannot admit; shared by the PSD and TIFF spot readers.
-fn channel_limit_loss(n: u64) -> str { "$n spot channels exceed Doctored's channel limits; none is retained." }
+fn channel_limit_loss(n: u64) -> Vec<u8> {
+    doctored.psd_paths.pieced(["", "$n", " spot channels exceed Doctored's channel limits; none is retained."])
+}
 
 /// The loss line for a file's spot channel planes that Doctored cannot
 /// read, for `reason`; shared by the PSD and TIFF spot readers.
-pub fn planes_unreadable_loss(reason: str) -> str {
-    "Spot channel planes in this file are not readable ($reason); no spot channel is retained."
-}
-
-/// The import observation naming every kept spot channel, of which there is one. Each name ends in `names` where `ends` says. A name may
-/// be most of a file, so the text is made in one buffer.
-fn observation(names: [u8], ends: [u64]) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(names.len() + 8 * ends.len() + 128)
-    out.push_str("${ends.len()} spot channels open as spot channels with their names, inks (D50 Lab) and solidity: ")
-    let from: u64 = 0
-    for i in 0..ends.len() {
-        if i > 0 { out.push_str(", ") }
-        out.push_str("“")
-        out.push_bytes(names[from..ends[i]])
-        out.push_str("”")
-        from = ends[i]
-    }
-    out.push_str(".")
-    out
+pub fn planes_unreadable_loss(reason: str) -> Vec<u8> {
+    doctored.psd_paths.pieced([
+        "Spot channel planes in this file are not readable (", reason.clone(), "); no spot channel is retained.",
+    ])
 }
 
 /// The saved channels' reading of a PSD or a PSB (module doc): the kept ones, and how many are not. No
@@ -142,11 +135,13 @@ fn spot_records(resources: [u8], composite: [u8], h: doctored.psd_container.Head
     match try spot_framing(composite, h, first, candidates) {
         .Ok(true) => {}
         .Ok(false) => {
-            doctored.psd_paths.say(losses, "This file's stored composite is ZIP-compressed; its $n spot channels are not read.")
+            doctored.psd_paths.say_of(losses, [
+                "This file's stored composite is ZIP-compressed; its ", "$n", " spot channels are not read.",
+            ])
             return []
         }
         .Err(e) => {
-            doctored.psd_paths.say(losses, planes_unreadable_loss(e.why))
+            let _ = doctored.refusal.bytes_handed(losses, planes_unreadable_loss(e.why))
             return []
         }
     }
@@ -286,16 +281,10 @@ pub fn export_native_end(name: [u8], mut out: u64) -> i32 {
 
 @export("drb_spot_limit_loss")
 pub fn export_limit_loss(n: u64, context: u64) -> i32 needs { doctored.source.Source } {
-    doctored.refusal.handed(context, channel_limit_loss(n))
+    doctored.refusal.bytes_handed(context, channel_limit_loss(n))
 }
 
 @export("drb_spot_unreadable_loss")
 pub fn export_unreadable_loss(reason: [u8], context: u64) -> i32 needs { doctored.source.Source } {
-    doctored.refusal.handed(context, planes_unreadable_loss(std.text.from_utf8_lossy(reason)))
-}
-
-/// Each name ends in `names` where `ends` says.
-@export("drb_spot_observation")
-pub fn export_observation(names: [u8], ends: [u64], context: u64) -> i32 needs { doctored.source.Source } {
-    doctored.refusal.bytes_handed(context, observation(names, ends))
+    doctored.refusal.bytes_handed(context, planes_unreadable_loss(std.text.from_utf8_lossy(reason)))
 }

@@ -70,7 +70,17 @@ fn every_fixed_palette_matches() {
     assert_eq!(live::web(), want::web());
     assert_eq!(live::system_mac(), want::system_mac());
     assert_eq!(live::system_windows(), want::system_windows());
-    assert_eq!(live::system_mac().len(), 256);
+    for system in [live::system_mac(), live::system_windows()] {
+        assert_eq!((system.len(), system.capacity()), (256, 256));
+    }
+}
+
+/// A palette beside its room, which a document keeps and counts.
+fn held(palette: Result<Vec<Rgb>, String>) -> Result<(Vec<Rgb>, usize), String> {
+    palette.map(|p| {
+        let room = p.capacity();
+        (p, room)
+    })
 }
 
 #[test]
@@ -94,8 +104,8 @@ fn the_forced_colours_and_the_uniform_palette_match() {
                     fitted += usize::from(palette.is_ok());
                     refused += usize::from(palette.is_err());
                     assert_eq!(
-                        live::uniform(colors, (set, &table), transparent),
-                        palette,
+                        held(live::uniform(colors, (set, &table), transparent)),
+                        held(palette),
                         "{round}: {colors} colours, set {set}, transparent {transparent}"
                     );
                 }
@@ -128,13 +138,17 @@ fn an_exact_palettes_order_and_its_limit_match() {
             .collect();
         let palette = exact.finish(finish);
         let (got, made) = live::exact(&rows, budget, finish);
-        assert_eq!(made, palette, "{round}: {budget}, then {finish}");
+        over += usize::from(palette.is_err());
+        assert_eq!(
+            held(made),
+            held(palette),
+            "{round}: {budget}, then {finish}"
+        );
         // A row with no opaque pixel answers what the ones before it did.
         let opaque = rows.iter().map(|row| row.iter().any(Option::is_some));
         for ((got, want), _) in got.iter().zip(&within).zip(opaque).filter(|p| p.1) {
             assert_eq!(got, want, "{round}");
         }
-        over += usize::from(palette.is_err());
     }
     assert!(over > 20 && over < 130, "{over}");
 }
@@ -175,8 +189,8 @@ fn a_median_cuts_entries_match_in_their_order() {
             let transparent = random.below(2) == 0;
             let palette = want::adaptive(&oracle, colors, &forced(set, &table), transparent);
             assert_eq!(
-                histogram.adaptive(colors, (set, &table), transparent),
-                palette,
+                held(histogram.adaptive(colors, (set, &table), transparent)),
+                held(palette),
                 "{round}: {colors} colours, set {set}, transparent {transparent}"
             );
         }

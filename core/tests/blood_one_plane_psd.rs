@@ -404,3 +404,24 @@ fn a_file_is_the_same_bytes_and_reads_back() {
         );
     }
 }
+
+#[test]
+fn every_palette_and_transparent_index_is_written_and_read_back() {
+    let mut r = Random(4204);
+    for colors in 1..=256usize {
+        let palette: Vec<[u8; 3]> = (0..colors)
+            .map(|_| [r.next() as u8, r.next() as u8, r.next() as u8])
+            .collect();
+        let any = (r.below(colors)) as u8;
+        for transparent in [None, Some(0), Some(any), Some((colors - 1) as u8)] {
+            let indices = [0, any, (colors - 1) as u8];
+            let got = live::indexed_file([3, 1], false, &[], &palette, transparent, &indices);
+            let want = indexed::file((3, 1), false, &[], (&palette, transparent), &indices);
+            assert_eq!(got, want, "{colors} {transparent:?}");
+            assert_eq!(
+                live::indexed_plane(&got.unwrap()),
+                Ok((palette.clone(), transparent, indices.to_vec()))
+            );
+        }
+    }
+}

@@ -176,7 +176,9 @@ impl HueSaturation {
 
     fn prepared(sliders: Sliders) -> HueSaturation {
         let (mut sliders, mut has_table) = ([sliders], false);
-        let mut table = vec![0.0; WHEEL_UNITS + 1];
+        // The wheel, and its first entry pushed after it: a CMYK layer and the parse memo count the room that push leaves.
+        let mut table = Vec::with_capacity(2 * WHEEL_UNITS);
+        table.resize(WHEEL_UNITS + 1, 0.0);
         blood::hue_saturation_prepare(&mut sliders, &mut table, &mut has_table);
         if !has_table {
             table = Vec::new();

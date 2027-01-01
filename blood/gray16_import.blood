@@ -8,7 +8,7 @@ namespace doctored.gray16_import
 /// the answer is that luminance re-encoded by `encoder` (sRGB's forward
 /// curve) as a CONTINUOUS code in [0, 1]. Each caller rounds it to its own
 /// depth.
-fn encoded_gray(
+pub fn encoded_gray(
     curve: doctored.icc_transform.Curve,
     samples: [u16],
     encoder: doctored.icc_precision.Encoder,

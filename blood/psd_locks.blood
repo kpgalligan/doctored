@@ -55,6 +55,11 @@ fn laid(word: u32, mut body: [u8]) {
     for i in 0..4 { body[i] = (word >> (24 - 8 * i).to_u32()).to_u8() }
 }
 
+/// An `lclr` body: the layer's colour label as the first of four big-endian words, the others 0.
+fn label_body(label: u8, mut body: [u8]) {
+    for i in 0..8 { body[i] = if i == 1 { label } else { 0 } }
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/psd_locks.rs`. `body` is four bytes. A trap answers 0.
 
@@ -69,5 +74,12 @@ pub fn export_encode(locks: u32, mut body: [u8], mut found: bool) -> i32 {
 @export("drb_lspf_background_body")
 pub fn export_background_body(locks: u32, mut body: [u8]) -> i32 {
     laid(background_word(locks), mut body)
+    1
+}
+
+/// `body` is eight bytes.
+@export("drb_lclr_body")
+pub fn export_label_body(label: u8, mut body: [u8]) -> i32 {
+    label_body(label, mut body)
     1
 }

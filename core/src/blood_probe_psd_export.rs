@@ -32,6 +32,13 @@ pub fn encode_plane(samples: &[u8], row_bytes: u32, height: u32, large: bool) ->
     encode::encode_plane(samples, row_bytes, height, large)
 }
 
+/// The most a plane's rows take packed.
+pub fn plane_worst_case(row_bytes: u64, height: u64, large: bool) -> u64 {
+    let mut out = 0;
+    blood::psd_plane_worst_case(row_bytes, height, large, &mut out);
+    out
+}
+
 pub fn image_resources(
     icc: &[u8],
     resolution: Resolution,

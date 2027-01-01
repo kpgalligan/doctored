@@ -207,7 +207,22 @@ pub fn encoded_gray(
     encoder: &crate::icc_transform::PrecisionToneEncoder,
     x: f64,
 ) -> f64 {
-    gray16::encoded_gray(curve, encoder, x)
+    let (record, tones) = curve.lent();
+    let ([r, g, b], [r_starts, g_starts, b_starts]) = encoder.lent();
+    let mut out = 0.0;
+    crate::blood::encoded_gray(
+        &[record],
+        tones,
+        r,
+        g,
+        b,
+        r_starts,
+        g_starts,
+        b_starts,
+        x,
+        &mut out,
+    );
+    out
 }
 
 /// 1 for a PNG, 2 for a TIFF, 3 for a JPEG.

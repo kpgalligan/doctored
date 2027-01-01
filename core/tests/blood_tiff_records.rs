@@ -207,9 +207,7 @@ fn same_spots(file: &[u8], run: Option<&[u8]>, case: &str) -> Option<(usize, Vec
     let (_, (kept, _, losses)) = got?;
     // A document that keeps one of these counts its room.
     for (got, want) in losses.iter().zip(want?.1 .2) {
-        if got.starts_with("Spot channels in this TIFF") {
-            assert_eq!(got.capacity(), want.capacity(), "{case}: {got}");
-        }
+        assert_eq!(got.capacity(), want.capacity(), "{case}: {got}");
     }
     Some((kept.len(), losses))
 }

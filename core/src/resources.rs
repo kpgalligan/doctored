@@ -36,6 +36,25 @@ struct Allocation {
     cache: bool,
 }
 
+/// A value counted at a size of its own: what it took before its fields were laid out as Blood has them. A document's figures, and what is
+/// admitted beside them, do not follow that layout.
+pub(crate) trait Counted {
+    const BYTES: usize;
+}
+
+impl Counted for crate::adjust_hue_saturation::HueSaturation {
+    const BYTES: usize = 320;
+}
+impl Counted for crate::adjust_levels::Levels {
+    const BYTES: usize = 264;
+}
+impl Counted for crate::adjust_mix::BlackAndWhite {
+    const BYTES: usize = 68;
+}
+impl Counted for crate::style_render::Contribution {
+    const BYTES: usize = 168;
+}
+
 /// Collected heap payloads. The allocation address is internal to one report.
 #[derive(Default)]
 pub(crate) struct Inventory {
@@ -96,6 +115,22 @@ impl Inventory {
 
     pub(crate) fn object<T>(&mut self, value: &T, category: &'static str, cache: bool) {
         self.record(value as *const T as usize, size_of::<T>(), category, cache);
+    }
+
+    /// [`Self::vec`] with each place at its value's [`Counted`] size.
+    pub(crate) fn counted_vec<T: Counted>(
+        &mut self,
+        v: &Vec<T>,
+        category: &'static str,
+        cache: bool,
+    ) {
+        let bytes = v.capacity() * T::BYTES;
+        self.record(v.as_ptr() as usize, bytes, category, cache);
+    }
+
+    /// [`Self::object`] at the value's [`Counted`] size.
+    pub(crate) fn counted<T: Counted>(&mut self, value: &T, category: &'static str, cache: bool) {
+        self.record(value as *const T as usize, T::BYTES, category, cache);
     }
 
     pub(crate) fn effects(&mut self, effects: &[Effect], cache: bool) {

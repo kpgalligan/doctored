@@ -79,7 +79,6 @@ use crate::raw_local_effective::{EffectiveMask, LocalSettings};
 use crate::raw_local_mask::RawLocalMask;
 use crate::raw_local_range::{lab, window_mean};
 use crate::sampling_develop_filter::DevelopFilter;
-use crate::sampling_radial::sample_exact;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -241,32 +240,24 @@ impl FilterLocal {
 }
 
 /// A host map read bilinearly onto the target's pixel centres
-/// (`sample_exact`, the master bilinear read), each sample `round(v·65535)`.
-fn map_coverage(
+/// (`sample_exact`, the master bilinear read), each sample `round(v·65535)`
+/// (`blood/raw_local_coverage.blood`).
+pub(crate) fn map_coverage(
     (w, h): (u32, u32),
     (mw, mh): (u32, u32),
     samples: &[u8],
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
     let mut bytes = RawLocalMask::empty_bytes(w, h)?;
-    let read = |i: usize| {
-        let v = f32::from(samples[i]) / 255.0;
-        [v, v, v, 1.0]
-    };
-    let (sx, sy) = (f64::from(mw) / f64::from(w), f64::from(mh) / f64::from(h));
-    let header = crate::raw_local_mask::RAW_LOCAL_HEADER;
-    for y in 0..h {
-        job.check()?;
-        for x in 0..w {
-            let i = y as usize * w as usize + x as usize;
-            job.every(i)?;
-            let q = ((f64::from(x) + 0.5) * sx, (f64::from(y) + 0.5) * sy);
-            let v = sample_exact(&read, (mw as usize, mh as usize), q, true)[0];
-            let code = (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
-            bytes[header + i * 2..header + i * 2 + 2].copy_from_slice(&code.to_le_bytes());
-        }
-        job.report((y + 1) as f64 / h as f64, 3)?;
-    }
+    let stored = &mut bytes[crate::raw_local_mask::RAW_LOCAL_HEADER..];
+    crate::blood::finished(crate::blood::local_map(
+        samples,
+        &[mw, mh],
+        w,
+        h,
+        stored,
+        crate::blood::host(&job),
+    ))?;
     Ok(bytes)
 }
 

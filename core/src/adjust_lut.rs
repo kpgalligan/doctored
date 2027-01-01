@@ -443,11 +443,11 @@ fn record_payload((meta, adjustment): &MemoPayload, inventory: &mut crate::resou
         }
         Adjustment::Curves(value) => inventory.object(&**value, "lut_cache", true),
         Adjustment::HueSaturation(value) => {
-            inventory.object(&**value, "lut_cache", true);
+            inventory.counted(&**value, "lut_cache", true);
             inventory.vec(value.table(), "lut_cache", true);
         }
         Adjustment::ColorBalance(value) => inventory.object(&**value, "lut_cache", true),
-        Adjustment::BlackAndWhite(value) => inventory.object(&**value, "lut_cache", true),
+        Adjustment::BlackAndWhite(value) => inventory.counted(&**value, "lut_cache", true),
         Adjustment::SelectiveColor(value) => inventory.object(&**value, "lut_cache", true),
         Adjustment::ShadowsHighlights(value) => inventory.object(&**value, "lut_cache", true),
         Adjustment::GradientMap(value) => {

@@ -1,0 +1,14 @@
+// The samples of a CMYK document's ink in a CMYK file, ported from `core/src/cmyk_export_ink.rs`, which walks the ink's runs and has the stages.
+namespace doctored.cmyk_export_ink
+
+/// A run's four inks, its alpha left out, at 16 bits or, `eight`, as the 8-bit codes nearest them. Answers 1; a trap answers 0.
+@export("drb_cmyk_interleaved")
+pub fn export_interleaved(run: [[u16; 5]], eight: bool, mut out: [u16]) -> i32 {
+    for i in 0..run.len() {
+        for c in 0..4 {
+            let v = run[i][c]
+            out[4 * i + c] = if eight { ((v.to_u32() + 128) / 257).to_u16() } else { v }
+        }
+    }
+    1
+}

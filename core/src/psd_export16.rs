@@ -482,7 +482,7 @@ pub(crate) fn record_styles<'a>(
 /// six reserved zero bytes — and nothing for an unlabelled one, so an
 /// unlabelled document's bytes are exactly what they were (`doc_label`).
 fn label_block(layer: &PrecisionDocumentLayer) -> Option<([u8; 4], Vec<u8>)> {
-    (layer.label() != 0).then(|| (*b"lclr", vec![0, layer.label(), 0, 0, 0, 0, 0, 0]))
+    crate::psd_locks::label_block(layer.label())
 }
 
 /// One record's additional layer blocks and its blending-ranges section.

@@ -104,7 +104,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   inflate), or cuts the walk in two: what Blood says last waits for what the crate answered (`metadata_tiff.closing`).
   Tags only the crate's decoder reads are asked for as spans too, one at a time, so each check stays between the reads it stood between
   (`tiff_float.asked`; `asked` and `numbers` in `tiff_float.rs` are the other half, for any header, and a number that is no tag may
-  ask what else only Rust knows); the host keeps the crate's error, and the kernel stops at `None`.
+  ask what else only Rust knows; `open_profile.asked` for wider numbers, a list of which the host holds and hands on in parts); the host keeps the crate's error, and the kernel stops at `None`.
 - **A stream Rust writes asks what comes next** (`metadata_write.Step`): Blood looks at the bytes held back and answers a step, Rust
   makes it, and state changes only once the write has succeeded, so what follows a failed write is as it was.
 - **A native table is read by a `native_stream.Reader`** (`native_sources.parse`), handed on by `Reader::lend` of the Rust reader and handed
@@ -113,8 +113,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   needs its bytes. A count is checked against its cap before anything is made for it; caps are `drdc_capacity`'s. Where a crate or
   `serde_json` answers in mid-record (a PNG's size, a comp's JSON), the parse is an export before it and one after (`drdc_read.layer_start`
   and `layer_rest`, `comps_native.opened` and `check_comp`).
-- **A list the Rust made with room for a stated count** is made so still: a document's plans count a `Vec`'s room, not its length. A text a
-  document keeps uncopied stays `format!`'s for the same reason (the 32-bit open's warnings, `Repairs::warnings`).
+- **What a document keeps has the room and the size the Rust's had**, since its retained bytes, plans and admissions count them, and a
+  comparison with the batch before hides a slip: compare with the core before Blood. A list made for a stated count is made so still; one
+  that grew by pushes is pushed again (`indexed_palette::grown`). A sentence it keeps is told in its pieces (`psd_paths.say_of`), which
+  `blood_host::worded` lays down as `format!` does, or stays `format!`'s (`Repairs::warnings`). A value whose struct was laid out
+  again to cross is counted at the size it had (`resources::Counted`).
 - **A search through a list for every entry of it** has no way out of its loop (`comps_native.is_listed`), so that it is compared several
   at a time: with an early return, or `std.slice.any`, it took ten times as long as Rust's.
 - **A native record is laid out as `native_stream.Fields`** and put field by field by the writer's own `append` (`put_fields`), so
@@ -185,7 +188,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15) and `suite_blood_10.rs` (4.16, 4.17b). A suite's limit is 600 s. Another program that flushes the disk
+  4.15) and `suite_blood_10.rs` (4.16, 4.17b, 4.17c). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

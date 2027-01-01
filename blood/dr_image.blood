@@ -1,0 +1,44 @@
+// What a JPEG holds of an RGBA image and of its density, ported from `core/src/dr_image.rs`, and the header its reopening reads the density
+// back from (`core/src/doc_preservation.rs`).
+namespace doctored.dr_image
+
+/// A density in ppi as a JFIF header's whole number.
+fn jfif_density(ppi: f32) -> u16 { std.f64.clamp(ppi.to_f64().round(), 1.0, 65535.0).to_u16() }
+
+/// A sample over opaque white.
+fn over_white(s: u8, alpha: f32) -> u8 { (s.to_f32() * alpha + 255.0 * (1.0 - alpha)).round().to_u8() }
+
+// ------------------------------------------------------------- the exports --
+// Each answers 1; a trap answers 0.
+
+/// Alpha-composites the image over an opaque white background, producing RGB8
+/// (used for JPEG output, which has no alpha channel).
+@export("drb_over_white")
+pub fn export_over_white(pixels: [[u8; 4]], mut out: [[u8; 3]]) -> i32 {
+    for i in 0..pixels.len() {
+        let p = pixels[i]
+        let alpha = p[3].to_f32() / 255.0
+        out[i] = [over_white(p[0], alpha), over_white(p[1], alpha), over_white(p[2], alpha)]
+    }
+    1
+}
+
+@export("drb_jfif_density")
+pub fn export_density(ppi: f32, mut out: u16) -> i32 {
+    out = jfif_density(ppi)
+    1
+}
+
+/// SOI, APP0 (16 bytes), JFIF identifier, version 1.2, inches, the density of `ppi`, its x and y, and no thumbnail.
+@export("drb_jfif_header")
+pub fn export_header(ppi: [f32], context: u64) -> i32 needs { doctored.source.Source } {
+    let out: Vec<u8> = Vec.with_capacity(20)
+    out.push_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x02\x01")
+    for axis in 0..2 {
+        let density = jfif_density(ppi[axis])
+        out.push((density >> 8).to_u8())
+        out.push((density & 0xFF).to_u8())
+    }
+    out.push_bytes([0u8, 0])
+    doctored.refusal.bytes_handed(context, out)
+}

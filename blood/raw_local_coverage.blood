@@ -1,4 +1,6 @@
-// The one soft ellipse, ported from `core/src/raw_local_coverage.rs`; the RAW local masks are Rust.
+// The RAW local masks' fields, ported from `core/src/raw_local_coverage.rs`, whose module doc has their policy: what a command may ask, its
+// work, the shapes, the brush, and a host's map read onto a mask (`core/src/develop_filter_masks.rs`). A command's JSON and the blob's memory
+// are there.
 namespace doctored.raw_local_coverage
 
 /// 1 inside the `hardness` ellipse, 0 past the whole one, a smoothstep between.
@@ -16,7 +18,258 @@ pub fn radial(p: [f64; 2], center: [f64; 2], radius: [f64; 2], hardness: f64) ->
     }
 }
 
-/// For `core/src/raw_local_coverage.rs`: `places` are `p`, `center` and `radius`. Answers 1.
+const MAX_RAW_LOCAL_DABS: u64 = 4096
+const MAX_RAW_LOCAL_WORK: u64 = 256_000_000
+
+/// One dab of a brush, in pixels (`raw_local_coverage::Dab`).
+@repr(C)
+@derive(Copy)
+pub struct Dab {
+    center: [f64; 2]
+    radius: f64
+    hardness: f64
+    opacity: f64
+}
+
+/// A command by its place in `raw_local_coverage::Command`, with its numbers: a radial's center, radii and hardness, a linear's two
+/// ends. A brush's dabs are beside it.
+@derive(Copy)
+enum Command { Empty, Full, Radial, Linear, Invert, Brush }
+
+fn command_from(code: u32) -> Command {
+    match code {
+        0 => .Empty,
+        1 => .Full,
+        2 => .Radial,
+        3 => .Linear,
+        4 => .Invert,
+        _ => .Brush,
+    }
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+fn unit(v: f64) -> bool { v.is_finite() && v >= 0.0 && v <= 1.0 }
+
+fn point(x: f64, y: f64, w: u32, h: u32) -> bool {
+    x.is_finite() && y.is_finite() && x >= 0.0 && x <= w.to_f64() && y >= 0.0 && y <= h.to_f64()
+}
+
+fn is_radius(r: f64, w: u32, h: u32) -> bool {
+    r.is_finite() && r > 0.0 && r <= 2.0 * std.num.max(w, h).to_f64()
+}
+
+/// The pixels a dab may reach, clipped to the plane: the first column and row, and the ones past the last.
+fn bounds(d: Dab, w: u32, h: u32) -> [u64; 4] {
+    let (width, height) = (w.to_f64(), h.to_f64())
+    [
+        std.f64.clamp((d.center[0] - d.radius - 0.5).ceil(), 0.0, width).to_u64(),
+        std.f64.clamp((d.center[1] - d.radius - 0.5).ceil(), 0.0, height).to_u64(),
+        std.f64.clamp((d.center[0] + d.radius - 0.5).floor() + 1.0, 0.0, width).to_u64(),
+        std.f64.clamp((d.center[1] + d.radius - 0.5).floor() + 1.0, 0.0, height).to_u64(),
+    ]
+}
+
+/// Every check a command passes on a `w` by `h` plane, in the Rust's order, and the brush's evaluated
+/// pixel count (the sum of its clipped dab rectangles), 0 for any other command.
+fn checked(command: Command, n: [f64], dabs: [Dab], w: u32, h: u32) -> u64 fails { doctored.refusal.Refused } {
+    let work: u64 = 0
+    let valid = match command {
+        .Empty | .Full | .Invert => true,
+        .Radial => point(n[0], n[1], w, h) && is_radius(n[2], w, h) && is_radius(n[3], w, h) && unit(n[4]),
+        .Linear => point(n[0], n[1], w, h) && point(n[2], n[3], w, h) && !(n[0] == n[2] && n[1] == n[3]),
+        .Brush => {
+            if dabs.len() > MAX_RAW_LOCAL_DABS {
+                fail refused("local brush exceeds 4096 dabs; use a shorter stroke")
+            }
+            for d in dabs {
+                if !point(d.center[0], d.center[1], w, h) || !is_radius(d.radius, w, h) || !unit(d.hardness)
+                    || !unit(d.opacity)
+                {
+                    fail refused("invalid local brush dab")
+                }
+                // Each is at most the plane, and the sum stops at the first past the limit.
+                let b = bounds(d, w, h)
+                work += (b[2] - b[0]) * (b[3] - b[1])
+                if work > MAX_RAW_LOCAL_WORK {
+                    fail refused(
+                        "local brush exceeds 256 million evaluated pixels; use a shorter stroke or a smaller brush",
+                    )
+                }
+            }
+            true
+        }
+    }
+    if !valid { fail refused("local mask coordinates, radius or hardness are invalid") }
+    work
+}
+
+/// Sample `i` of a mask's stored samples, little-endian.
+fn stored_code(stored: [u8], i: u64) -> u16 { doctored.tiff_directory.u16_of(false, stored[2 * i..2 * i + 2]) }
+
+/// The shape at the centre of pixel (`x`, `y`) as a code; an inversion's is `prior`'s, which has the samples alone.
+fn shape_code(command: Command, n: [f64], prior: [u8], i: u64, x: u64, y: u64) -> u16
+    needs { doctored.libm.Libm }
+{
+    let p = [x.to_f64() + 0.5, y.to_f64() + 0.5]
+    match command {
+        .Empty | .Brush => 0,
+        .Full => 65535,
+        .Invert => 65535 - stored_code(prior, i),
+        .Radial => (radial(p, [n[0], n[1]], [n[2], n[3]], n[4]) * 65535.0).round().to_u16(),
+        .Linear => {
+            let d = [n[2] - n[0], n[3] - n[1]]
+            let t = ((p[0] - n[0]) * d[0] + (p[1] - n[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1])
+            (std.f64.clamp(t, 0.0, 1.0) * 65535.0).round().to_u16()
+        }
+    }
+}
+
+/// The samples of any command but a brush.
+fn shape(command: Command, n: [f64], prior: [u8], w: u32, h: u32, mut stored: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled }
+{
+    let width = w.to_u64()
+    for y in 0..h.to_u64() {
+        job.check()?
+        job.every_run(0, width)?
+        for x in 0..width {
+            let i = y * width + x
+            doctored.raw_local_mask.put(mut stored, i, shape_code(command, n, prior, i, x, y))
+        }
+        job.report((y + 1).to_f64() / h.to_f64() * 0.9, 3)?
+    }
+}
+
+/// A brush over what `prior` holds, nothing where it is empty: each dab in order over `field`, as long as the plane, which is then the
+/// samples. Coverage stays continuous until the last dab.
+fn brush(
+    dabs: [Dab],
+    add: bool,
+    prior: [u8],
+    w: u32,
+    h: u32,
+    mut field: [f32],
+    mut stored: [u8],
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let (width, count) = (w.to_u64(), field.len())
+    for i in 0..count {
+        job.every(i)?
+        field[i] = if prior.is_empty() { 0.0 } else { stored_code(prior, i).to_f32() / 65535.0 }
+    }
+    for di in 0..dabs.len() {
+        let d = dabs[di]
+        let b = bounds(d, w, h)
+        for y in b[1]..b[3] {
+            job.check()?
+            job.every_run(b[0], b[2] - b[0])?
+            for x in b[0]..b[2] {
+                let at = [x.to_f64() + 0.5, y.to_f64() + 0.5]
+                let v = (radial(at, d.center, [d.radius, d.radius], d.hardness) * d.opacity).to_f32()
+                if v == 0.0 { continue }
+                let old = field[y * width + x]
+                field[y * width + x] = if add { old + v * (1.0 - old) } else { doctored.blend.erase_alpha(old, v) }
+            }
+        }
+        job.report((di + 1).to_f64() / dabs.len().to_f64() * 0.9, 3)?
+    }
+    for i in 0..count {
+        job.every(i)?
+        doctored.raw_local_mask.put(mut stored, i, (std.f32.clamp(field[i], 0.0, 1.0) * 65535.0).round().to_u16())
+    }
+}
+
+/// A host map of `from` samples read bilinearly onto the target's pixel centres (`sampling_radial.corners_exact`, the master
+/// bilinear read), each sample `round(v * 65535)`.
+fn map(samples: [u8], from: [u32], w: u32, h: u32, mut stored: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let (width, mw, mh) = (w.to_u64(), from[0].to_u64(), from[1].to_u64())
+    let (sx, sy) = (from[0].to_f64() / w.to_f64(), from[1].to_f64() / h.to_f64())
+    for y in 0..h.to_u64() {
+        job.check()?
+        job.every_run(y * width, width)?
+        for x in 0..width {
+            let c = doctored.sampling_radial.corners_exact(mw, mh, (x.to_f64() + 0.5) * sx, (y.to_f64() + 0.5) * sy)
+            let at = c.at
+            let p = [gray(samples[at[0]]), gray(samples[at[1]]), gray(samples[at[2]]), gray(samples[at[3]])]
+            let v = doctored.sampling_radial.mixed_exact(p, c.weight)[0]
+            doctored.raw_local_mask.put(mut stored, y * width + x, (std.f64.clamp(v, 0.0, 1.0) * 65535.0).round().to_u16())
+        }
+        job.report((y + 1).to_f64() / h.to_f64(), 3)?
+    }
+}
+
+/// A map's sample as an opaque gray.
+fn gray(code: u8) -> [f32; 4] {
+    let v = code.to_f32() / 255.0
+    [v, v, v, 1.0]
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/raw_local_coverage.rs` and, `drb_local_map`, `core/src/develop_filter_masks.rs`. `prior` and `stored` are blobs past their
+// headers. 2 is a cancel and 3 a refusal; a trap answers 0.
+
+@export("drb_local_command_checked")
+pub fn export_checked(
+    code: u32,
+    numbers: [f64],
+    dabs: [Dab],
+    w: u32,
+    h: u32,
+    mut work: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        work = checked(command_from(code), numbers, dabs, w, h)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_local_shape")
+pub fn export_shape(code: u32, numbers: [f64], prior: [u8], w: u32, h: u32, mut stored: [u8], job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        shape(command_from(code), numbers, prior, w, h, mut stored, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_local_brush")
+pub fn export_brush(
+    dabs: [Dab],
+    add: bool,
+    prior: [u8],
+    w: u32,
+    h: u32,
+    mut field: [f32],
+    mut stored: [u8],
+    job: u64,
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm } {
+    try {
+        brush(dabs, add, prior, w, h, mut field, mut stored, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `from` is the map's width and height.
+@export("drb_local_map")
+pub fn export_map(samples: [u8], from: [u32], w: u32, h: u32, mut stored: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        map(samples, from, w, h, mut stored, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `places` are `p`, `center` and `radius`. Answers 1.
 @export("drb_radial")
 pub fn export_radial(places: [[f64; 2]], hardness: f64, mut out: f64) -> i32
     needs { doctored.libm.Libm }

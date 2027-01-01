@@ -56,3 +56,12 @@ pub(crate) fn background_body(locks: u32) -> [u8; 4] {
     blood::lspf_background_body(locks, &mut body);
     body
 }
+
+/// The `lclr` block of a layer's colour label, if it has one.
+pub(crate) fn label_block(label: u8) -> Option<([u8; 4], Vec<u8>)> {
+    (label != 0).then(|| {
+        let mut body = [0; 8];
+        blood::lclr_body(label, &mut body);
+        (*b"lclr", body.to_vec())
+    })
+}

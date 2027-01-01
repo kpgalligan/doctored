@@ -50,6 +50,9 @@ fn same(run: &[u8], canvas: (u32, u32), what: impl FnOnce() -> String) -> (usize
     let (want, wanted) = paths::run_paths(run, canvas);
     let note = what();
     assert_eq!(said, wanted, "{note}");
+    // A document keeps a flat TIFF's and counts their room.
+    let room = |said: &[String]| said.iter().map(String::capacity).collect::<Vec<_>>();
+    assert_eq!(room(&said), room(&wanted), "{note}: {said:?}");
     let (got, want): (Vec<Plain>, Vec<Plain>) = (
         got.iter().map(plain).collect(),
         want.iter().map(plain).collect(),

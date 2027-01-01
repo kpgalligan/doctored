@@ -626,3 +626,41 @@ fn a_files_fields_are_held_from_both_sides() {
     assert_eq!(live::file_fits(limit + 1, false), refused);
     assert_eq!(live::file_fits(usize::MAX, true), Ok(()));
 }
+
+#[test]
+fn a_planes_worst_case_is_the_same_and_never_passed() {
+    let edges = [
+        0,
+        1,
+        2,
+        127,
+        128,
+        129,
+        30_000,
+        300_000,
+        u64::from(u32::MAX),
+        u64::MAX / 4,
+        u64::MAX / 2,
+        u64::MAX - 1,
+        u64::MAX,
+    ];
+    let same = |row: u64, height: u64| {
+        for large in [false, true] {
+            assert_eq!(
+                live::plane_worst_case(row, height, large),
+                old::plane_worst_case(row, height, large),
+                "{row} x {height}"
+            );
+        }
+    };
+    for row in edges {
+        for height in edges {
+            same(row, height);
+        }
+    }
+    let mut r = Random(4143);
+    for _ in 0..200_000 {
+        let (a, b) = (r.below(64), r.below(64));
+        same(r.next() >> a, r.next() >> b);
+    }
+}

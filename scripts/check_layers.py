@@ -187,6 +187,7 @@ KERNEL_MODULES: tuple[str, ...] = (
     "sampling_smart_sharpen.rs",
     "sampling_surface.rs",
     "sampling_walk.rs",
+    "selection_paint.rs",
     "selection_quick.rs",
     "sha256.rs",
     "sky_decontaminate.rs",

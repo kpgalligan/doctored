@@ -7,9 +7,10 @@
 //! JPEG compression and GIF palette quantization remain explicit format
 //! choices; this query protects editing state, alpha and sidecar data.
 
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::doc::{BlendMode, DrDocument, LayerKind, LayerRaster};
 use crate::doc_color::{CARRIES_EXIF, CARRIES_IPTC, CARRIES_PROFILE, CARRIES_XMP};
-use crate::dr_image::clamp_jfif_density;
 use crate::flat_state::{self, EditableState};
 use crate::metadata::{self, Resolution};
 use crate::metadata_write::{png_phys, EncodeSidecar};
@@ -41,19 +42,10 @@ fn reopened_resolution(format: Format, sidecar: &EncodeSidecar<'_>) -> Resolutio
     let Some(dpi) = sidecar.dpi else {
         return Resolution::default();
     };
-    let mut header = match format {
-        Format::Png => crate::metadata::PNG_SIGNATURE.to_vec(),
-        // SOI, APP0 (16 bytes), JFIF identifier, version 1.2, inches.
-        Format::Jpeg => b"\xff\xd8\xff\xe0\x00\x10JFIF\0\x01\x02\x01".to_vec(),
-        _ => unreachable!(),
+    let header = match format {
+        Format::Png => [&crate::metadata::PNG_SIGNATURE[..], &png_phys(dpi)].concat(),
+        _ => Lists::bytes(|context| blood::jfif_header(&[dpi.x, dpi.y], context)),
     };
-    if format == Format::Png {
-        header.extend_from_slice(&png_phys(dpi));
-    } else {
-        header.extend_from_slice(&clamp_jfif_density(dpi.x).to_be_bytes());
-        header.extend_from_slice(&clamp_jfif_density(dpi.y).to_be_bytes());
-        header.extend_from_slice(&[0, 0]); // no JFIF thumbnail
-    }
     metadata::scan(&header).resolution.unwrap_or_default()
 }
 
@@ -180,36 +172,35 @@ impl DrDocument {
     }
 }
 
+/// The facts a run's scan answers (`blood/flat_scan.blood`): an alpha below the whole, a colour or an ink at alpha 0, and, at 8 bits, an alpha
+/// between.
+pub(crate) const NOT_OPAQUE: u32 = 1;
+pub(crate) const HIDDEN: u32 = 2;
+const FRACTIONAL: u32 = 4;
+
 /// `(any alpha below 255, any alpha strictly between 0 and 255, any alpha 0
 /// with colour)` of a raster: the transparency JPEG and GIF drop and the
 /// hidden colours every flat write zeroes. The host asks for this list about
 /// 25 times per `get_document`, so each raster scans once and keeps the
 /// answer (`LayerRaster::alpha_facts_once`, which says why it cannot go
-/// stale). Each run folds without branching and the early exit is tested
+/// stale). Each run is folded whole and the early exit is tested
 /// once per run, as `precision_preservation`'s scan does; a fractional alpha
 /// is also a non-opaque one, so the walk ends once the last two turn up.
 fn alpha_facts(pixels: &LayerRaster) -> (bool, bool, bool) {
     pixels.alpha_facts_once(|| {
-        let (mut not_opaque, mut fractional, mut hidden) = (false, false, false);
+        let mut found = 0;
         for run in pixels.runs() {
-            // Each sample as one little-endian word, alpha in the top byte:
-            // below 2^24 is alpha 0, and then the word is the colour.
-            let (mut all, mut lifted, mut colour) = (u32::MAX, 0u32, 0u32);
-            for p in run {
-                let word = u32::from_le_bytes(*p);
-                all &= word;
-                // Alpha + 1 in one byte: 0 and 255 lift to 1 and 0, every
-                // alpha between them to 2 or more, so a max is the GIF fact.
-                lifted = lifted.max(((word >> 24) + 1) & 0xFF);
-                colour |= if word < 1 << 24 { word } else { 0 };
-            }
-            not_opaque |= all >> 24 != 0xFF;
-            fractional |= lifted > 1;
-            hidden |= colour != 0;
-            if fractional && hidden {
+            let mut facts = 0;
+            blood::flat_scan8(run, &mut facts);
+            found |= facts;
+            if found & (FRACTIONAL | HIDDEN) == FRACTIONAL | HIDDEN {
                 break;
             }
         }
-        (not_opaque, fractional, hidden)
+        (
+            found & NOT_OPAQUE != 0,
+            found & FRACTIONAL != 0,
+            found & HIDDEN != 0,
+        )
     })
 }

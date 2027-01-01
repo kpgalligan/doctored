@@ -32,7 +32,7 @@ impl CacheSnapshot {
             inventory.object(&**planes, "style_cache_structure", true);
             inventory.vec(&planes.shape.coverage, "style_cache_planes", true);
             for contributions in [&planes.below, &planes.interior] {
-                inventory.vec(contributions, "style_cache_structure", true);
+                inventory.counted_vec(contributions, "style_cache_structure", true);
                 for contribution in contributions {
                     inventory.vec(&contribution.coverage, "style_cache_planes", true);
                     if let PlaneColor::Gradient(sampler) = &contribution.color {

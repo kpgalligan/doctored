@@ -188,8 +188,7 @@ impl Lists {
     pub(crate) fn each_text(out: &mut Vec<String>, kernel: impl FnOnce(u64) -> i32) -> i32 {
         let out = RefCell::new(out);
         let take = |given: Lists| {
-            out.borrow_mut()
-                .push(String::from_utf8(given.bytes).unwrap_or_default());
+            out.borrow_mut().push(worded(given.bytes));
         };
         let host = Hosted::<TakeLists>::new(&take);
         let answer = kernel(host.context());
@@ -199,8 +198,29 @@ impl Lists {
 
     /// The text such a kernel hands over (`blood/refusal.blood`'s `handed`).
     pub(crate) fn text(kernel: impl FnOnce(u64) -> i32) -> String {
-        String::from_utf8(Lists::bytes(kernel)).unwrap_or_default()
+        worded(Lists::bytes(kernel))
     }
+}
+
+/// A text a kernel hands over, whole or in pieces (`blood/psd_paths.blood`'s `pieced`): a sentence's own words and what stands between them by
+/// turns. A document keeps some of these and counts the room they have, so one in pieces is laid down as `format!` lays it: twice the
+/// words first, or nothing for a few of them after an opening value, and each piece in its turn.
+fn worded(bytes: Vec<u8>) -> String {
+    const BETWEEN: u8 = 0xFF;
+    if !bytes.contains(&BETWEEN) {
+        return String::from_utf8(bytes).unwrap_or_default();
+    }
+    let pieces: Vec<&str> = bytes
+        .split(|&b| b == BETWEEN)
+        .map(|piece| std::str::from_utf8(piece).unwrap_or_default())
+        .collect();
+    let words: usize = pieces.iter().step_by(2).map(|piece| piece.len()).sum();
+    let few = pieces[0].is_empty() && words < 16;
+    let mut out = String::with_capacity(if few { 0 } else { 2 * words });
+    for piece in pieces {
+        out.push_str(piece);
+    }
+    out
 }
 
 /// The bytes of a stored file at an offset, or why they cannot be read.

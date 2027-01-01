@@ -321,7 +321,7 @@ fn mask_channel(
 
 /// Photoshop's `lclr` block for a labelled record (`psd_export16`'s rule).
 fn label_block(layer: &PrecisionDocumentLayer) -> Option<([u8; 4], Vec<u8>)> {
-    (layer.label() != 0).then(|| (*b"lclr", vec![0, layer.label(), 0, 0, 0, 0, 0, 0]))
+    crate::psd_locks::label_block(layer.label())
 }
 
 /// One record's blocks in Photoshop's order — its style (`lfx2` when an

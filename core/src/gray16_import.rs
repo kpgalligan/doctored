@@ -121,31 +121,6 @@ pub(crate) fn gray_to_rgba16(
     Ok(out)
 }
 
-/// THE per-code Gray rule, shared by [`gray_to_rgba16`] and the flat open
-/// (`open_profile::gray_to_srgb8`): `x` in [0, 1] is a gray code, `y =
-/// curve(x)` the linear luminance the file's own curve says it carries, and
-/// the answer is that luminance re-encoded by `encoder` (sRGB's forward
-/// curve) as a CONTINUOUS code in [0, 1]. Each caller rounds it to its own
-/// depth.
-pub(crate) fn encoded_gray(curve: &Curve, encoder: &PrecisionToneEncoder, x: f64) -> f64 {
-    let (record, tones) = curve.lent();
-    let ([r, g, b], [r_starts, g_starts, b_starts]) = encoder.lent();
-    let mut out = 0.0;
-    blood::encoded_gray(
-        &[record],
-        tones,
-        r,
-        g,
-        b,
-        r_starts,
-        g_starts,
-        b_starts,
-        x,
-        &mut out,
-    );
-    out
-}
-
 /// The document profile every gray import lands in, and the encoder the
 /// `GrayProfile` rule re-encodes through. One call so the two can never be a
 /// different space.

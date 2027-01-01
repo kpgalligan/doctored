@@ -8,7 +8,7 @@ Detail belongs in the source file's own header comment.
 - `precision_clipboard_group.rs` / `precision_clipboard_host.rs` / `precision_clipboard_trim.rs` / `ffi_clipboard.rs` — typed clipboard: group Copy, host-stage admission, trim, FFI.
 - `lib.rs` — module declarations and re-exports only. No implementation code.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
-- `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore an embedded profile, and the one sentence that reports it.
+- `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
 - `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes as CMYK8 ink, read through `zune-jpeg` (the decoder `image` wraps) with ONE options constructor.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
@@ -198,7 +198,7 @@ Detail belongs in the source file's own header comment.
 - `selection_quick.rs` — kernel of Quick Selection: brush-disc seeding, range-gated Lab pre-smoothing, the anchored growth, enclosed-hole fill (all in `blood/selection_quick.blood`).
 - `edge_refine.rs` — kernel of Select and Mask's edge stage: the radius band, a guided filter per RGB channel, confidence blend, Smart Radius (`blood/edge_refine.blood`).
 - `selection_region.rs` / `selection_similar.rs` — the wand (`WAND_SAMPLE_SIZES`), bucket and Grow/Similar: refusals; the flood, the key form and the per-key trim are Blood's (`blood/`).
-- `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage.
+- `selection_paint.rs` — Quick Mask strokes: the live overlay and the run-length gray/alpha form (Actions/MCP) end in one integer source-over on caller-owned coverage (`blood/`).
 - `color_range_band.rs` — kernel: Color Range's hue bands (amount × (2 − max)), Skin Tones (Lab ramp, take3 MISS), the one ramp, Color Clusters' weight (`blood/`).
 - `color_range_gamut.rs` — Color Range ▸ Out Of Gamut: `soft_proof`'s one gamut rule over RGBA8 codes as coverage (source alpha where outside XOR invert).
 - `ffi_color_range_gamut.rs` — `dr_selection_out_of_gamut` and its scratch figure (`byte_proof_scratch_pixels` plus the output), on `ffi_output_color`'s parsers.
@@ -603,7 +603,7 @@ Detail belongs in the source file's own header comment.
 - `doc_scrub.rs` / `ffi_scrub.rs` — the Layers panel's 8-bit Opacity/Fill scrub cache: the composite below the entry and an adjustment's targets, in the registry; the FFI exports the typed twin too.
 - `precision_scrub.rs` — the typed scrub cache (`PrecisionScrubCache`): `doc_scrub`'s plan, key and planes over the typed scene, its walk split at the entry.
 - `native_source_resources.rs` — byte v21 / typed v22 (`blood/`): per-asset ATCH records plus ONE deduplicated RBIN pool for RAW and generic resources. Never create two pools.
-- `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 RAW local masks, shared with RBIN; the blob's rules are `blood/`'s.
+- `raw_local_mask.rs` / `raw_local_coverage.rs` / `raw_local_effective.rs` / `raw_local_preview.rs` — immutable RZLM1 u16 RAW local masks, shared with RBIN; blob, commands and samples are `blood/`'s.
 - `raw_local_range.rs` — kernel: a RAW local's luminance/colour range as coverage of the base's D50 Lab (L* clamped 0…100); requests here, laws in `blood/raw_local_range.blood`.
 - `raw_local_tone.rs` — kernel: a RAW local's tone controls onto adjustment descriptions (JSON here), Presence and `LocalDetail`; ranges, numbers in `blood/raw_local_tone.blood`.
 - `raw_local_tone_apply.rs` — `ToneStage`: binds a local's tone descriptions to the base profile, builds its guide/Presence planes, answers its sample.

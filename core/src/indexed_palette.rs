@@ -65,6 +65,17 @@ fn made(most: usize, fill: impl FnOnce(&mut [Rgb], &mut usize)) -> Vec<Rgb> {
     out
 }
 
+/// `colors` as a list that grew by its entries past the first `given`, each pushed when it came. A document keeps its palette and counts
+/// the room the list has, so the room is a list's that was filled so.
+fn grown(given: usize, colors: &[Rgb]) -> Vec<Rgb> {
+    let (given, pushed) = colors.split_at(given);
+    let mut out = given.to_vec();
+    for &rgb in pushed {
+        out.push(rgb);
+    }
+    out
+}
+
 /// The fewest and most entries an Indexed Color palette holds.
 pub(crate) const MIN_COLORS: usize = 2;
 pub(crate) const MAX_COLORS: usize = 256;
@@ -193,7 +204,7 @@ pub(crate) fn uniform(
             "The Uniform palette needs at least {needed} colours with these options."
         ));
     }
-    Ok(palette)
+    Ok(grown(forced.len(), &palette))
 }
 
 /// System (Mac OS): the 6-level cube FF→00, r slowest, without 000000
@@ -268,10 +279,11 @@ impl ExactColors {
         if self.over || self.count > budget {
             return Err(exact_refusal(budget));
         }
-        Ok(made(self.count.max(MIN_COLORS), |out, count| {
+        let palette = made(self.count.max(MIN_COLORS), |out, count| {
             out[..self.count].copy_from_slice(&self.colors[..self.count]);
             blood::indexed_pad_to_min(out, self.count, budget, count);
-        }))
+        });
+        Ok(grown(0, &palette))
     }
 }
 
@@ -344,12 +356,10 @@ pub(crate) fn adaptive(
     let forced = forced.colors();
     let cut = median_cut(histogram, budget)?;
     let most = colors - usize::from(transparent);
-    Ok(made(
-        forced.len() + cut.len().max(MIN_COLORS),
-        |out, count| {
-            blood::indexed_adaptive(&forced, &cut, most, out, count);
-        },
-    ))
+    let palette = made(forced.len() + cut.len().max(MIN_COLORS), |out, count| {
+        blood::indexed_adaptive(&forced, &cut, most, out, count);
+    });
+    Ok(grown(forced.len(), &palette))
 }
 
 /// A u16 sample's 8-bit code, `(v + 128) / 257`.
