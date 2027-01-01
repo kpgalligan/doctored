@@ -16,7 +16,7 @@
 //! The stamp is exact where the picture beneath is opaque and the layer sits
 //! in plain structure; where it is clipped, or inside a group with its own
 //! blend, opacity, mask, style or clipping, a Normal pixel layer cannot follow
-//! it, and the preflight says so per layer (`psd_export_preflight::bake_inexact`).
+//! it, and the preflight says so per layer (`psd_export_words.bake_inexact`).
 //!
 //! Both stamps are thin adapters over renders that already exist — the retouch
 //! sampling plate's cut (`retouch_sampling::excluded` /

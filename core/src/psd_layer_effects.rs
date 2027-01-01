@@ -21,7 +21,7 @@
 //! | `DrSh` `IrSh` `OrGl` `IrGl` `ebbl` `ChFX` `SoFi` `GrFl` `FrFX` | Objc, class = key | one effect each: drop shadow, inner shadow, outer glow, inner glow, bevel & emboss, satin, colour overlay, gradient overlay, stroke |
 //!
 //! Common effect keys: `enab` ←→ `enabled`; `present`/`showInDialog` → true;
-//! `Md  ` enum `BlnM` (one id table in `PSD_BLEND_KEYS` order, read through
+//! `Md  ` enum `BlnM` (one id table in `psd_layer_records.blood`'s key order, read through
 //! `psd::map_psd_blend(i + 1)`); `Clr ` Objc `RGBC` {`Rd  ` `Grn ` `Bl  `
 //! doub 0…255} in the DOCUMENT's RGB — a style colour is authored sRGB, so
 //! `→` converts with `AuthoredColors::color` and `←` with the reverse

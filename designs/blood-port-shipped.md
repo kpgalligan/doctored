@@ -232,6 +232,16 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     ids too. No difference is excused.
   - Peak memory: crafted files at the caps (40 MB of comps, 64 MB of names, 3 million paths, 40 million channel names) as Rust's or less.
 
+- 4.14, PSD writing: `psd_export_encode` (PackBits, records, resources, the files' framing), the planes and mattes of every mode and depth,
+  `psd_export_preflight` (costs, refusals, every sentence), the save plans, Gray's own form, the blend keys' second table, `truncated_name`
+  and the spot resources.
+  - Still Rust: the record walks, renders and stamps, `LayerStyle`, the report's JSON, a colour through a profile, the save.
+  - Tested: `core/tests/blood_psd_export_{encode,planes,preflight}.rs` in the new `suite_blood_8`: every short row, each limit from both
+    sides, 250,000 files, 1.3 million reports. Whole files: 1,800 generated documents in twelve modes, 246 fixtures and 5,900 spoilings
+    as the commit before. 32 drives; four fail where the all-Rust app does (PSD exchange, gradient fill, 11F's F36, Duotone).
+    No difference is excused.
+  - Peak memory: as Rust's in every mode; with one name of 90 MB, less.
+
 - 4.18, the typed native file, writing: `precision_native_write` (`WORDS`, every record), `precision_native_plan`, and both ways the tables
   `LBLD`, `LBIF`, `LCLP`, `LOPN`, `LGDE`, `LGLT`, `LLNK`, `LSTY`, `CHPR`, `ADSC`, `CMYK`, `GRAY`, `LAB `, `DUOT`, `INDX`, `BTMP`, `FLOT`, with
   `native_modes`. The counts stay.
@@ -240,5 +250,5 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
   - Tested: `core/tests/blood_typed_{tables,layout,plan}.rs` in `suite_blood_5`: 340,000 tables written, 2.6 million read, every pair of
     words, 3 million plans. Beside the commit before: 39,000 documents made of all that nine suites write, in every mode and depth, with
     40 features alone, in pairs and together, each read back; 1.3 million stopped saves, 77,000 plans. No difference is excused.
-  - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 61 drives of
+  - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 62 drives of
     the Release app pass; Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does.

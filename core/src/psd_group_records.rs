@@ -693,13 +693,3 @@ impl<'a> GroupRecords<'a> {
         Ok(())
     }
 }
-
-/// `psd_layer_records`' blend numbers as file keys, in
-/// `crate::psd::map_psd_blend` order (index + 1 is that number). The export side reads the same table backwards
-/// (`psd_export::blend_key`), so there is exactly one key table here; the reader of a layer's own key
-/// has Blood's (`blood/psd_layer_records.blood`, `pass` in front).
-pub(crate) const PSD_BLEND_KEYS: [[u8; 4]; 27] = [
-    *b"norm", *b"diss", *b"dark", *b"mul ", *b"idiv", *b"lbrn", *b"dkCl", *b"lite", *b"scrn",
-    *b"div ", *b"lddg", *b"lgCl", *b"over", *b"sLit", *b"hLit", *b"vLit", *b"lLit", *b"pLit",
-    *b"hMix", *b"diff", *b"smud", *b"fsub", *b"fdiv", *b"hue ", *b"sat ", *b"colr", *b"lum ",
-];

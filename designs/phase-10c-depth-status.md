@@ -25,7 +25,7 @@ Per-construct preserve/rasterize/refuse rules are a separate slice
   unlinked; typed pass-through/isolated groups; opacity byte; flag bit 1; ICC 1039 parsed **once** into the
   single shared profile handle; PPI 1005. Stored composite un-matted with the widened-integer twin of the
   byte formula (alpha exact; color within `ceil(32767.5/a)`).
-- Blend keys: `PSD_BLEND_KEYS` forwards, `psd_export_preflight::blend_key` backwards, filtered through
+- Blend keys: `BLEND_KEYS` (`blood/psd_layer_records.blood`) forwards, `psd_export_preflight::blend_key` backwards, filtered through
   `precision_layer_blend::COLOR_MODES`; unrepresentable keys import as Normal with a per-record report.
 - **Typed groups keep their open/closed state**: retained on import (divider 1 open / 2 closed) and
   written back the same way on export.

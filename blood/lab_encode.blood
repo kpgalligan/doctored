@@ -47,7 +47,7 @@ fn psd16_ab_sample(code: u16) -> u16 {
 /// `bits`-deep Lab PSD stores (module doc's writing): at 8 bits its nearest
 /// byte (P8), at 16 the L\* code unchanged and a\*/b\* through
 /// `psd16_ab_sample`.
-fn psd_sample(bits: u16, channel: u64, code: u16) -> u16 {
+pub fn psd_sample(bits: u16, channel: u64, code: u16) -> u16 {
     if bits == 8 { return doctored.precision_quantize.nearest(code).to_u16() }
     if channel == 0 { code } else { psd16_ab_sample(code) }
 }
@@ -56,7 +56,7 @@ fn psd_sample(bits: u16, channel: u64, code: u16) -> u16 {
 /// and rounded to the nearest code: (code·α + white·(65535 − α)) / 65535,
 /// the flat picture's matte (module doc), which `psd_import_lab`'s unmatte
 /// inverts.
-fn matte_white(channel: u64, code: u16, alpha: u16) -> u16 {
+pub fn matte_white(channel: u64, code: u16, alpha: u16) -> u16 {
     let a = alpha.to_u64()
     let white = LAB_WHITE[std.num.min(channel, 2)].to_u64()
     ratio(code.to_u64() * a + white * (65535 - a), 65535)
@@ -98,10 +98,7 @@ fn tiff_samples8(pixels: [[u16; 4]], alpha: bool, mut out: [u8]) {
     for i in 0..pixels.len() {
         let pixel = pixels[i]
         out[each * i] = doctored.precision_quantize.nearest(pixel[0])
-        for c in 1..3 {
-            let v = doctored.precision_quantize.nearest(pixel[c])
-            out[each * i + c] = (v.to_i16() - 128).to_i8().to_u8()
-        }
+        for c in 1..3 { out[each * i + c] = signed8(pixel[c]) }
         if alpha { out[each * i + 3] = doctored.precision_quantize.nearest(pixel[3]) }
     }
 }
@@ -118,7 +115,11 @@ fn tiff_samples16(pixels: [[u16; 4]], alpha: bool, mut out: [u16]) {
     }
 }
 
-fn signed(code: u16) -> u16 {
+/// An a\* or b\* code as an 8-bit CIELab sample.
+pub fn signed8(code: u16) -> u8 { (doctored.precision_quantize.nearest(code).to_i16() - 128).to_i8().to_u8() }
+
+/// The same as a 16-bit one.
+pub fn signed(code: u16) -> u16 {
     let star = 255.0 * code.to_f64() / 65535.0 - 128.0
     std.f64.clamp((star * 256.0).round(), -32768.0, 32767.0).to_i16().to_u16()
 }

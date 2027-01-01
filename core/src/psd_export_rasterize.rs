@@ -38,8 +38,10 @@ use image::RgbaImage;
 
 use crate::authored_color::AuthoredColors;
 use crate::blend::BlendMode;
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::doc::{composite_layer_into, DrDocument, Layer, MAX_PIXELS};
-use crate::psd_export_preflight::{mask_bake_reason, ExportStyle};
+use crate::psd_export_preflight::{layer_refusal, mask_bake_reason, ExportStyle, LayerRefusal};
 use crate::psd_layer_effects::{
     bake_reason, effect_block_bytes, encode_fill, encode_ranges, knockout_blocks,
 };
@@ -56,9 +58,7 @@ pub(crate) struct Bake {
 /// The refusal a styled layer whose grown rectangle is past the editing limit
 /// carries, in the preflight and in the bake alike.
 pub(crate) fn oversize_refusal(name: &str, width: u64, height: u64) -> String {
-    format!(
-        "Layer “{name}” with its rasterized style is {width} x {height} pixels, past the 100 MP layer limit; reduce the effect sizes or export the flattened composite."
-    )
+    Lists::text(|context| blood::psd_oversize_refusal(name.as_bytes(), width, height, context))
 }
 
 impl DrDocument {
@@ -99,19 +99,13 @@ impl DrDocument {
         let (x0, y0, x1, y1) = merge_extent(layer, env);
         let (uw, uh) = ((x1 - x0).max(0) as u64, (y1 - y0).max(0) as u64);
         if uw == 0 || uh == 0 {
-            return Err(format!(
-                "Layer “{}” with its rasterized style is empty; clear the style or export the flattened composite.",
-                layer.name
-            ));
+            return Err(layer_refusal(LayerRefusal::BakeEmpty, &layer.name, ""));
         }
         if uw.saturating_mul(uh) > MAX_PIXELS {
             return Err(oversize_refusal(&layer.name, uw, uh));
         }
         if x0 < i64::from(i32::MIN) || y0 < i64::from(i32::MIN) {
-            return Err(format!(
-                "Layer “{}” with its rasterized style starts past the coordinate limit; move it onto the canvas or export the flattened composite.",
-                layer.name
-            ));
+            return Err(layer_refusal(LayerRefusal::BakeOutside, &layer.name, ""));
         }
         let origin = (x0 as i32, y0 as i32);
         let mut acc = vec![[0.0f32; 4]; (uw * uh) as usize];
@@ -200,12 +194,20 @@ pub(crate) fn style_block_bytes(style: &LayerStyle) -> u64 {
             crate::psd_layer_effects::FxColours::Rgb(None),
         )
     };
-    let fill = encode_fill(style.fill_opacity).map_or(0, |_| 16);
     let ranges = style
         .blend_if
         .filter(|ranges| !ranges.is_identity())
         .map_or(0, |ranges| encode_ranges(&ranges).len() as u64);
-    let keys = knockout_blocks(style).len() as u64 * 16;
+    let small =
+        u64::from(encode_fill(style.fill_opacity).is_some()) + knockout_blocks(style).len() as u64;
     // A record's `fxrp` is in the preflight's per-record allowance.
-    effects + fill + ranges + keys
+    style_bytes(effects, small, ranges, false)
+}
+
+/// What a style's effects' blocks, `small` blocks of a 4-byte body and ranges take, or an `ink` record's charge for them
+/// (`psd_export_plans.style_bytes`, `ink_style_bytes`).
+pub(crate) fn style_bytes(effects: u64, small: u64, ranges: u64, ink: bool) -> u64 {
+    let mut out = 0;
+    blood::psd_style_bytes(effects, small, ranges, ink, &mut out);
+    out
 }

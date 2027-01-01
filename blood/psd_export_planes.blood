@@ -1,0 +1,259 @@
+// The samples of a layered export's planes, a run of pixels at a time: a layer's channels, a mask's and the white-matted composite's at 8, 16
+// and 32 bits in RGB, CMYK, Grayscale and Lab, and a layered TIFF's flat strip, ported from `core/src/psd_export_encode.rs` and
+// `core/src/psd_export_{cmyk,float,gray,gray32,lab}.rs`, whose module docs have each mode's form. The planes, their order and the walk of a
+// document's pixels are there.
+namespace doctored.psd_export_planes
+
+/// How a run's samples are stored: at 8 bits `round(v / 257)`, and matted over white, or, of an ink, as `max − v`.
+const EIGHT: u32 = 1
+const MATTED: u32 = 2
+const INVERTED: u32 = 2
+
+/// The component of an RGBA pixel that is its alpha, which nothing mattes.
+const ALPHA: u64 = 3
+
+fn nearest(v: u16) -> u8 { doctored.precision_quantize.nearest(v) }
+
+fn put16(mut out: [u8], at: u64, v: u16) {
+    out[at] = (v >> 8).to_u8()
+    out[at + 1] = (v & 0xFF).to_u8()
+}
+
+fn put32(mut out: [u8], at: u64, v: f32) {
+    let bits = v.to_bits()
+    out[at] = (bits >> 24).to_u8()
+    out[at + 1] = ((bits >> 16) & 0xFF).to_u8()
+    out[at + 2] = ((bits >> 8) & 0xFF).to_u8()
+    out[at + 3] = (bits & 0xFF).to_u8()
+}
+
+/// One sample at a file's depth, big-endian at 16 bits.
+fn put(mut out: [u8], i: u64, v: u16, eight: bool) {
+    if eight { out[i] = nearest(v) } else { put16(mut out, 2 * i, v) }
+}
+
+/// `max − v` at the file's depth: an ink as PSD stores it.
+fn put_inverted(mut out: [u8], i: u64, v: u16, eight: bool) {
+    if eight { out[i] = 255 - nearest(v) } else { put16(mut out, 2 * i, 65535 - v) }
+}
+
+/// One colour sample composited over white, the matte every classic writer
+/// applies to the stored composite. Exactly invertible at alpha 0 and 255;
+/// `psd_container.composite` removes it on the way back in.
+fn matte(color: u8, alpha: u8) -> u8 {
+    if alpha == 255 { return color }
+    if alpha == 0 { return 255 }
+    let c = color.to_u32()
+    let a = alpha.to_u32()
+    ((c * a + 255 * (255 - a) + 127) / 255).to_u8()
+}
+
+/// The same white matte in 16-bit codes, the exact twin of `matte`;
+/// `psd_container`'s 16-bit composite removes it on the way back in.
+fn matte16(color: u16, alpha: u16) -> u16 {
+    if alpha == 65535 { return color }
+    if alpha == 0 { return 65535 }
+    let c = color.to_u64()
+    let a = alpha.to_u64()
+    ((c * a + 65535 * (65535 - a) + 32767) / 65535).to_u16()
+}
+
+/// `c·a + (1 − a)` formed in f64 and rounded once to f32. Exact at alpha 1 (the
+/// colour itself) and 0 (1.0).
+fn matte32(color: f32, alpha: f32) -> f32 {
+    let a = alpha.to_f64()
+    (color.to_f64() * a + (1.0 - a)).to_f32()
+}
+
+/// One component of an 8-bit run. Alpha is stored straight.
+fn plane8(run: [[u8; 4]], component: u64, matted: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        let pixel = run[i]
+        out[i] = if matted && component != ALPHA { matte(pixel[component], pixel[3]) } else { pixel[component] }
+    }
+}
+
+/// The same of a 16-bit run, at the file's depth. At 8 bits each code is reduced first and matted in bytes.
+fn plane16(run: [[u16; 4]], component: u64, form: u32, mut out: [u8]) {
+    let eight = form & EIGHT != 0
+    let matted = form & MATTED != 0 && component != ALPHA
+    for i in 0..run.len() {
+        let pixel = run[i]
+        if !matted {
+            put(mut out, i, pixel[component], eight)
+        } else if eight {
+            out[i] = matte(nearest(pixel[component]), nearest(pixel[3]))
+        } else {
+            put16(mut out, 2 * i, matte16(pixel[component], pixel[3]))
+        }
+    }
+}
+
+/// The same of a Lab run: the alpha at the file's depth, and each code, matted over Lab white first when it is the composite's, as
+/// `lab_encode.psd_sample` has it.
+fn plane_lab(run: [[u16; 4]], component: u64, form: u32, mut out: [u8]) {
+    let eight = form & EIGHT != 0
+    let bits: u16 = if eight { 8 } else { 16 }
+    for i in 0..run.len() {
+        let pixel = run[i]
+        if component == ALPHA {
+            put(mut out, i, pixel[3], eight)
+            continue
+        }
+        let code = if form & MATTED != 0 {
+            doctored.lab_encode.matte_white(component, pixel[component], pixel[3])
+        } else {
+            pixel[component]
+        }
+        let sample = doctored.lab_encode.psd_sample(bits, component, code)
+        if eight { out[i] = sample.to_u8() } else { put16(mut out, 2 * i, sample) }
+    }
+}
+
+/// One of a CMYK run's four inks, stored inverted, or its alpha, the fifth component.
+fn plane_ink(run: [[u16; 5]], component: u64, eight: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        let v = run[i][component]
+        if component == 4 { put(mut out, i, v, eight) } else { put_inverted(mut out, i, v, eight) }
+    }
+}
+
+/// The same of a composited run: the inks flattened onto paper.
+fn composite_ink(run: [[f32; 5]], component: u64, eight: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        let pixel = run[i]
+        let paper = doctored.cmyk_composite.on_paper(pixel)
+        let flat = doctored.cmyk_composite.codes([paper[0], paper[1], paper[2], paper[3], pixel[4]])
+        if component == 4 { put(mut out, i, flat[4], eight) } else { put_inverted(mut out, i, flat[component], eight) }
+    }
+}
+
+/// A run of one plane's own samples: a mask's coverage, a fill's colour or alpha, or its ink, inverted.
+fn plane_codes(run: [u16], form: u32, mut out: [u8]) {
+    let eight = form & EIGHT != 0
+    for i in 0..run.len() {
+        if form & INVERTED != 0 { put_inverted(mut out, i, run[i], eight) } else { put(mut out, i, run[i], eight) }
+    }
+}
+
+/// One component of a float run, big-endian.
+fn plane32(run: [[f32; 4]], component: u64, matted: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        let pixel = run[i]
+        put32(mut out, 4 * i, if matted && component != ALPHA { matte32(pixel[component], pixel[3]) } else { pixel[component] })
+    }
+}
+
+/// u16 coverage as big-endian f32 `v / 65535`. The
+/// quotient is formed in f64 and rounded once to f32, so the reader's
+/// `round(v · 65535)` returns every code exactly.
+fn mask32(run: [u16], mut out: [u8]) {
+    for i in 0..run.len() { put32(mut out, 4 * i, (run[i].to_f64() / 65535.0).to_f32()) }
+}
+
+/// A layered TIFF's flat strip (L4 of `psd_export_lab.rs`): the
+/// composite matted over Lab white as three CIELab samples a pixel, alpha dropped,
+/// big-endian at 16 bits.
+fn strip_lab(run: [[u16; 4]], eight: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        let pixel = run[i]
+        for c in 0..3 {
+            let code = doctored.lab_encode.matte_white(c, pixel[c], pixel[3])
+            if eight {
+                out[3 * i + c] = if c == 0 { nearest(code) } else { doctored.lab_encode.signed8(code) }
+            } else {
+                put16(mut out, 2 * (3 * i + c), if c == 0 { code } else { doctored.lab_encode.signed(code) })
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. `out` has room for each sample of the run at its depth. Each answers 1; a trap answers 0.
+
+@export("drb_psd_plane8")
+pub fn export_plane8(run: [[u8; 4]], component: u64, matted: bool, mut out: [u8]) -> i32 {
+    plane8(run, component, matted, mut out)
+    1
+}
+
+@export("drb_psd_plane16")
+pub fn export_plane16(run: [[u16; 4]], component: u64, form: u32, mut out: [u8]) -> i32 {
+    plane16(run, component, form, mut out)
+    1
+}
+
+@export("drb_psd_plane_lab")
+pub fn export_plane_lab(run: [[u16; 4]], component: u64, form: u32, mut out: [u8]) -> i32 {
+    plane_lab(run, component, form, mut out)
+    1
+}
+
+@export("drb_psd_plane_ink")
+pub fn export_plane_ink(run: [[u16; 5]], component: u64, eight: bool, mut out: [u8]) -> i32 {
+    plane_ink(run, component, eight, mut out)
+    1
+}
+
+@export("drb_psd_composite_ink")
+pub fn export_composite_ink(run: [[f32; 5]], component: u64, eight: bool, mut out: [u8]) -> i32 {
+    composite_ink(run, component, eight, mut out)
+    1
+}
+
+@export("drb_psd_plane_codes")
+pub fn export_plane_codes(run: [u16], form: u32, mut out: [u8]) -> i32 {
+    plane_codes(run, form, mut out)
+    1
+}
+
+@export("drb_psd_plane32")
+pub fn export_plane32(run: [[f32; 4]], component: u64, matted: bool, mut out: [u8]) -> i32 {
+    plane32(run, component, matted, mut out)
+    1
+}
+
+@export("drb_psd_codes32")
+pub fn export_codes32(run: [f32], mut out: [u8]) -> i32 {
+    for i in 0..run.len() { put32(mut out, 4 * i, run[i]) }
+    1
+}
+
+@export("drb_psd_mask32")
+pub fn export_mask32(run: [u16], mut out: [u8]) -> i32 {
+    mask32(run, mut out)
+    1
+}
+
+/// A layered TIFF's straight, interleaved samples: every sample of each pixel, as big-endian words.
+@export("drb_psd_strip16")
+pub fn export_strip16(run: [[u16; 4]], mut out: [u8]) -> i32 {
+    for i in 0..run.len() {
+        for c in 0..4 { put16(mut out, 2 * (4 * i + c), run[i][c]) }
+    }
+    1
+}
+
+@export("drb_psd_strip32")
+pub fn export_strip32(run: [[f32; 4]], mut out: [u8]) -> i32 {
+    for i in 0..run.len() {
+        for c in 0..4 { put32(mut out, 4 * (4 * i + c), run[i][c]) }
+    }
+    1
+}
+
+/// The composited ink and alpha, not flattened.
+@export("drb_psd_strip_ink")
+pub fn export_strip_ink(run: [[f32; 5]], eight: bool, mut out: [u8]) -> i32 {
+    for i in 0..run.len() {
+        let codes = doctored.cmyk_composite.codes(run[i])
+        for c in 0..5 { put(mut out, 5 * i + c, codes[c], eight) }
+    }
+    1
+}
+
+@export("drb_psd_strip_lab")
+pub fn export_strip_lab(run: [[u16; 4]], eight: bool, mut out: [u8]) -> i32 {
+    strip_lab(run, eight, mut out)
+    1
+}

@@ -11,7 +11,7 @@
 //!
 //! - 1006: one Pascal string per saved channel, no padding between them.
 //!   Photoshop writes it in Mac Roman ("é" is 0x8E); this writer writes the
-//!   UTF-8 name (`psd_export_encode::truncated_name`, as a layer record's
+//!   UTF-8 name (`psd_export_encode.truncated_end`, as a layer record's
 //!   Pascal name), and the reader decodes a byte per code point. Both
 //!   readers prefer 1045, which every Photoshop file carries.
 //! - 1045: per saved channel a u32 count of UTF-16 units, the count
@@ -35,24 +35,13 @@
 //! `257 v` at 16 (Photoshop's own 8 → 16 conversion). The map is its own
 //! inverse, so ONE function reads and writes it.
 //!
-//! The four bodies are Blood's both ways, and the polarity a run at a time (`blood/psd_spot_records.blood`). What the channels are
-//! named is cut to fit here, and the resource blocks around the bodies are made.
+//! The four resources are Blood's both ways, and the polarity a run at a time (`blood/psd_spot_records.blood`).
 
 use crate::blood;
-use crate::psd_export_encode::{resource, truncated_name};
+use crate::blood_host::Lists;
 
-/// Image resource: the saved channels' Pascal names.
-pub(crate) const NAMES: u16 = 1006;
-/// Image resource: the saved channels' Unicode names.
-pub(crate) const UNICODE_NAMES: u16 = 1045;
 /// Image resource: the saved channels' DisplayInfo.
 pub(crate) const DISPLAY_INFO: u16 = 1077;
-/// Image resource: the saved channels' identifiers.
-pub(crate) const ALPHA_IDENTIFIERS: u16 = 1053;
-/// One DisplayInfo record's bytes, after the version's four.
-const DISPLAY_RECORD: usize = 13;
-/// The merged transparency's entry (module doc).
-const TRANSPARENCY_NAME: &str = "Transparency";
 
 /// One saved channel's DisplayInfo record, as stored.
 #[repr(C)]
@@ -87,38 +76,12 @@ pub(crate) fn encode_resources(spots: &[(&str, [f64; 3], u8)], transparency: boo
             solidity: solidity.into(),
         });
     }
-    // Each entry's name as 1006 and as 1045 hold it, and where each ends.
-    let (mut shorts, mut units) = (Vec::new(), Vec::new());
-    let (mut short_ends, mut unit_ends) = (Vec::new(), Vec::new());
-    let led = transparency.then_some(TRANSPARENCY_NAME);
-    for name in led.into_iter().chain(spots.iter().map(|spot| spot.0)) {
-        shorts.extend_from_slice(truncated_name(name).as_bytes());
-        units.extend(name.encode_utf16());
-        short_ends.push(shorts.len());
-        unit_ends.push(units.len());
+    let (mut names, mut ends) = (Vec::new(), Vec::new());
+    for (name, _, _) in spots {
+        names.extend_from_slice(name.as_bytes());
+        ends.push(names.len());
     }
-    let entries = short_ends.len();
-    let mut pascal = vec![0; shorts.len() + entries];
-    let mut unicode = vec![0; units.len() * 2 + entries * 6];
-    let mut display = vec![0; 4 + entries * DISPLAY_RECORD];
-    let mut identifiers = vec![0; entries * 4];
-    blood::spot_resources(
-        &inks,
-        transparency,
-        &shorts,
-        &short_ends,
-        &units,
-        &unit_ends,
-        &mut pascal,
-        &mut unicode,
-        &mut display,
-        &mut identifiers,
-    );
-    let mut out = resource(NAMES, &pascal);
-    out.extend_from_slice(&resource(UNICODE_NAMES, &unicode));
-    out.extend_from_slice(&resource(DISPLAY_INFO, &display));
-    out.extend_from_slice(&resource(ALPHA_IDENTIFIERS, &identifiers));
-    out
+    Lists::bytes(|context| blood::spot_resources(&inks, transparency, &names, &ends, context))
 }
 
 /// THE polarity (module doc) of a run of a plane's samples, turned where they are, both directions: bytes, or big-endian

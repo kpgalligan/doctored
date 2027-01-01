@@ -24,7 +24,7 @@ state exactly where the ordinary error bound holds.
   `precision_native_plan.rs`. Wrapper order `32 → 29 → 33 → body/tails → LBLD5 → MOUT → LCLP`; 33 never wraps 29
   or 32; releasing the last HSL mode restores exact prior bytes. (`DRDC_VERSION` has since advanced; see
   `core/src/drdc.rs`.)
-- **16-bit PSD carries all four both ways** via `PSD_BLEND_KEYS` (`hue `/`sat `/`colr`/`lum `), with no loss
+- **16-bit PSD carries all four both ways** via `BLEND_KEYS` (`hue `/`sat `/`colr`/`lum `), with no loss
   sentence on rasters or folders.
 - **SetSat conditioning policy (the numerical contract).** For Hue/Saturation, per pixel from authored u16
   codes before the opacity/mask lerp: the rescaled triple is the source (Hue) or backdrop (Saturation); `Δ` is its

@@ -82,6 +82,11 @@ use crate::psd_comp_limits::Weight;
 use crate::psd_comp_records::StateRecord;
 use crate::psd_comps::Tally;
 use crate::psd_container::{ContainerRecord, Head as ContainerHead};
+use crate::psd_export_encode::{FileRecord as ExportFileRecord, RecordHead as ExportRecordHead};
+use crate::psd_export_preflight::{
+    EntryRecord as ExportEntryRecord, InventoryRecord as ExportInventoryRecord,
+    PlanRecord as ExportPlan, ReportRecord as ExportReportRecord, Request as ExportRequest,
+};
 use crate::psd_feature_markers::FeatureMarkers;
 use crate::psd_group_records::{ChannelSpan, RawRecord};
 use crate::psd_layer_pixels::{Extent as RasterExtent, PeakInputs};
@@ -2537,9 +2542,7 @@ exports! {
     fn spot_lab = drb_spot_lab(
         slice display: DisplayInfo, edit lab: f64, out solidity: u8, out found: bool);
     fn spot_resources = drb_spot_resources(
-        slice inks: InkRecord, val led: bool, slice shorts: u8, slice short_ends: usize,
-        slice units: u16, slice unit_ends: usize, edit pascal: u8, edit unicode: u8,
-        edit display: u8, edit identifiers: u8);
+        slice inks: InkRecord, val led: bool, slice names: u8, slice name_ends: usize, val context: u64);
     fn psd_stored_samples = drb_psd_stored_samples(edit run: u8, val wide: bool);
     fn psd_stored_run = drb_psd_stored_run(slice run: u16, val eight: bool, edit out: u8);
     // `psd_framing` and `psd_comp_records`: `kind` is a `LayeredContainer`'s code, and words are `psd_descriptor::Told`'s.
@@ -2627,6 +2630,81 @@ exports! {
     fn record_bullets = drb_record_bullets(slice records: u64, edit out: usize);
     fn background_decide = drb_background_decide(val form: u32, out out: u32);
     fn background_lspf = drb_background_lspf(slice keys: [u8; 4], out place: usize, out replaces: bool);
+
+    // The layered export: `blood/psd_export_{encode,file,planes,preflight,words,plans,gray}.blood`. `fields` takes a record's
+    // (`native_stream::gather`), a context a text or texts, and a record, a file and a plan are slices of one.
+    fn psd_count_rows = drb_psd_count_rows(
+        slice samples: u8, val row_bytes: usize, val rows: usize, val large: bool, edit table: u8, out sum: usize);
+    fn psd_pack_rows = drb_psd_pack_rows(slice samples: u8, val row_bytes: usize, val rows: usize, edit out: u8);
+    fn psd_set_row_count = drb_psd_set_row_count(edit table: u8, val at: usize, val count: usize, val large: bool);
+    fn psd_plane_worst_case = drb_psd_plane_worst_case(
+        val row_bytes: u64, val height: u64, val large: bool, out out: u64);
+    fn psd_record_len = drb_psd_record_len(
+        slice head: ExportRecordHead, slice ids: i16, slice data: u64, slice name: u8, val ranges: usize,
+        slice keys: [u8; 4], slice bodies: u64, val large: bool, out len: usize, val refusal: u64);
+    fn psd_record = drb_psd_record(
+        slice head: ExportRecordHead, slice ids: i16, slice data: u64, slice name: u8, val ranges: usize,
+        slice keys: [u8; 4], slice bodies: u64, val large: bool, val fields: u64, val refusal: u64);
+    fn psd_record_count = drb_psd_record_count(
+        val records: usize, val merged_alpha: bool, out count: i32, val refusal: u64);
+    fn psd_info_padded = drb_psd_info_padded(val info: usize, out out: usize);
+    fn psd_folder_section = drb_psd_folder_section(
+        val divider: u32, slice blend: u8, edit body: u8, out found: bool);
+    fn psd_resource = drb_psd_resource(val id: u16, slice name: u8, val len: usize, val fields: u64);
+    fn psd_image_resources = drb_psd_image_resources(
+        val icc: usize, slice resolution: f32, slice light: f32, slice samplers: [u32; 2], slice ids: u16,
+        slice names: u8, slice name_ends: usize, slice bodies: usize, val fields: u64);
+    fn psd_file_checked = drb_psd_file_checked(
+        slice file: ExportFileRecord, slice lens: usize, out merged_alpha: bool, val refusal: u64);
+    fn psd_canvas_checked = drb_psd_canvas_checked(slice file: ExportFileRecord, val refusal: u64);
+    fn psd_spots_checked = drb_psd_spots_checked(slice file: ExportFileRecord, val refusal: u64);
+    fn psd_file_capacity = drb_psd_file_capacity(slice file: ExportFileRecord, out out: usize);
+    fn psd_file_opening = drb_psd_file_opening(slice file: ExportFileRecord, val fields: u64, val refusal: u64);
+    fn psd_file_opening32 = drb_psd_file_opening32(
+        slice file: ExportFileRecord, out total: usize, out padding: usize, val fields: u64, val refusal: u64);
+    fn psd_file_closing = drb_psd_file_closing(val zeros: usize, val compression: u16, val fields: u64);
+    fn psd_file_fits = drb_psd_file_fits(val len: usize, val large: bool, val refusal: u64);
+    // A run of pixels into one plane, or a strip: `form` is a `psd_export_encode::Form`'s bits.
+    fn psd_plane8 = drb_psd_plane8(slice run: [u8; 4], val component: usize, val matted: bool, edit out: u8);
+    fn psd_plane16 = drb_psd_plane16(slice run: [u16; 4], val component: usize, val form: u32, edit out: u8);
+    fn psd_plane_lab = drb_psd_plane_lab(slice run: [u16; 4], val component: usize, val form: u32, edit out: u8);
+    fn psd_plane_ink = drb_psd_plane_ink(slice run: [u16; 5], val component: usize, val eight: bool, edit out: u8);
+    fn psd_composite_ink = drb_psd_composite_ink(
+        slice run: [f32; 5], val component: usize, val eight: bool, edit out: u8);
+    fn psd_plane_codes = drb_psd_plane_codes(slice run: u16, val form: u32, edit out: u8);
+    fn psd_plane32 = drb_psd_plane32(slice run: [f32; 4], val component: usize, val matted: bool, edit out: u8);
+    fn psd_codes32 = drb_psd_codes32(slice run: f32, edit out: u8);
+    fn psd_mask32 = drb_psd_mask32(slice run: u16, edit out: u8);
+    fn psd_strip16 = drb_psd_strip16(slice run: [u16; 4], edit out: u8);
+    fn psd_strip32 = drb_psd_strip32(slice run: [f32; 4], edit out: u8);
+    fn psd_strip_ink = drb_psd_strip_ink(slice run: [f32; 5], val eight: bool, edit out: u8);
+    fn psd_strip_lab = drb_psd_strip_lab(slice run: [u16; 4], val eight: bool, edit out: u8);
+    // `says` are three contexts that take a text at a time: the refusal, the losses and the observations. `mode` is an inventory's flags.
+    fn psd_preflight = drb_psd_preflight(
+        slice inventory: ExportInventoryRecord, slice entries: ExportEntryRecord, slice texts: u8,
+        slice path_ends: usize, val paths_from: usize, slice request: ExportRequest, slice envelope: u8,
+        edit report: ExportReportRecord, slice says: u64);
+    fn psd_spots_written = drb_psd_spots_written(
+        val mode: u32, val sample_bytes: u64, val container: u32, out out: bool);
+    fn psd_spots_capacity = drb_psd_spots_capacity(val composite_planes: usize, out out: usize);
+    fn psd_spot_bytes = drb_psd_spot_bytes(
+        val written: u64, val name_units: u64, val row_bytes: u64, val height: u64, val large: bool, out out: u64);
+    fn psd_blend_key = drb_psd_blend_key(val mode: i32, edit key: u8);
+    fn psd_general_limitations = drb_psd_general_limitations(
+        val container: u32, val depth: u32, val cmyk: bool, val context: u64);
+    fn psd_mode_limitation = drb_psd_mode_limitation(val which: u32, val container: u32, val context: u64);
+    fn psd_oversize_refusal = drb_psd_oversize_refusal(slice name: u8, val width: u64, val height: u64, val context: u64);
+    fn psd_layer_refusal = drb_psd_layer_refusal(val which: u32, slice name: u8, slice word: u8, val context: u64);
+    fn psd_composite_scratch = drb_psd_composite_scratch(
+        val tiff: bool, val width: u32, val height: u32, val sample_bytes: u64, out out: u64);
+    fn psd_working_plan = drb_psd_working_plan(slice of: ExportPlan, out out: u64);
+    fn psd_lab_plan = drb_psd_lab_plan(slice of: ExportPlan, val tiff: bool, out out: u64);
+    fn psd_gray_plan = drb_psd_gray_plan(slice of: ExportPlan, val duotone: bool, out out: u64);
+    fn psd_cmyk_plan = drb_psd_cmyk_plan(slice of: ExportPlan, out out: u64);
+    fn psd_float_plan = drb_psd_float_plan(slice of: ExportPlan, out out: u64, val refusal: u64);
+    fn psd_style_bytes = drb_psd_style_bytes(
+        val effects: u64, val small: u64, val ranges: u64, val ink: bool, out out: u64);
+    fn psd_gray_form = drb_psd_gray_form(slice key: u8, out flags: u8, edit ranges: u8, edit body: u8);
 
     // The PSD styles: `blood/psd_{layer_effects,pattern_fill,patterns,fill_layer}.blood`, `blood/asl.blood` and `blood/asl_write.blood`. A `mode`
     // is the file's colour mode (`FxColours::mode`), a `table` and its `places` its patterns (`PatternTable::names`), and `bytes` and
@@ -3574,6 +3652,11 @@ pub mod probe_psd_records;
 #[doc(hidden)]
 #[path = "blood_probe_psd_styles.rs"]
 pub mod probe_psd_styles;
+
+/// A layered export, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_psd_export.rs"]
+pub mod probe_psd_export;
 
 /// The adjustment records, for their tests.
 #[doc(hidden)]

@@ -74,6 +74,8 @@
 //! no layer comp, a 16-bit file's records in the layer-information section
 //! rather than an `Lr16` block, and RLE composite planes.
 //!
+//! M3 to M5, a run's samples, the plan's sum and the limitations are Blood's (`blood/psd_export_{gray,planes,plans,words}.blood`).
+//!
 //! The layered mode carries the comps, raster-less vector masks and the
 //! Background record as the RGB writer does (`psd_typed_exchange`, stamped
 //! before Photoshop's own form above); a 16-bit Duotone document's 8-bit copy
@@ -81,15 +83,22 @@
 
 use serde_json::{json, Value};
 
+use crate::blood;
 use crate::gray_document::GrayDepth;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, PrecisionImage, PrecisionStorage};
 use crate::precision_style_render::StyleEnv;
-use crate::psd_export16::{exported_fills16, knockout_written16, record_styles, records, Walk};
+use crate::psd_export16::{
+    encoded_channels, exported_fills16, knockout_written16, record_styles, records, Walk,
+};
 use crate::psd_export_cmyk::Depth;
-use crate::psd_export_encode::{encode_plane, image_resources, matte, matte16, write_psd, Record};
-use crate::psd_export_preflight::{PsdExportMode, PsdExportReport};
+use crate::psd_export_encode::{
+    form, image_resources, planes_of, write_psd, Record, MATTED, RECORD_ORDER,
+};
+use crate::psd_export_preflight::{
+    mode_limitation, ModeLimit, PlanRecord, PsdExportMode, PsdExportReport,
+};
 use crate::psd_framing::LayeredContainer;
 use crate::psd_layer_pixels::import_envelope_bytes;
 
@@ -101,27 +110,8 @@ const DUOTONE_EIGHT_REQUEST: &str = r#"{"op":"depth","depth":8}"#;
 const DUOTONE_EIGHT_LOSS: &str =
     "16-bit Duotone samples written at 8 bits (Photoshop's Duotone is 8-bit)";
 
-/// A Duotone document's first general limitation (#1 Duotone phase 1b).
-const DUOTONE_LIMITATION: &str = "A Duotone document is written as a Duotone PSD or PSB (colour mode 8) at 8 bits, Photoshop's Duotone depth (a 16-bit document from an 8-bit copy, the document unchanged): its gray channel as a Grayscale file's, with PackBits (RLE) channel compression, and its inks as Photoshop's duotone specification. Inks unchanged since the file was opened keep its duotone data byte for byte.";
-
 /// A Duotone document's refusal of a layered TIFF.
 const DUOTONE_TIFF_REFUSAL: &str = "A Duotone document is written as a PSD or PSB; a TIFF with layers has no Duotone form. Export a PSD or PSB, or convert to Grayscale first.";
-
-/// The first general limitation of a Gray export, in place of the RGB one;
-/// `thirty_two` for a 32-bit Gray document (phase 3c).
-fn first_limitation(container: LayeredContainer, thirty_two: bool) -> &'static str {
-    if thirty_two {
-        return match container {
-            LayeredContainer::Psb => "A 32-bit Grayscale document is written as a 32-bit Grayscale large-document PSB with Raw (uncompressed) channels and the linear (gamma 1.0) twin of its Gray profile embedded, as Photoshop embeds at 32 bits; a 32-bit Grayscale document is never written as RGB.",
-            _ => "A 32-bit Grayscale document is written as a 32-bit Grayscale classic PSD with Raw (uncompressed) channels and the linear (gamma 1.0) twin of its Gray profile embedded, as Photoshop embeds at 32 bits; a TIFF with layers is not written at 32 bits, and a 32-bit Grayscale document is never written as RGB.",
-        };
-    }
-    match container {
-        LayeredContainer::Psd => "A Grayscale document is written as a Grayscale classic PSD at its declared depth (8 or 16 bits) with its Gray profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Grayscale document is never written as RGB.",
-        LayeredContainer::Psb => "A Grayscale document is written as a Grayscale large-document PSB at its declared depth (8 or 16 bits) with its Gray profile embedded, with PackBits (RLE) channel compression; ZIP is not written, and a Grayscale document is never written as RGB.",
-        LayeredContainer::Tiff => "A Grayscale document is written as a Grayscale TIFF at its declared depth (8 or 16 bits): an uncompressed flat one-channel image of the gray composited over white with Photoshop's layer block beside it, its channels PackBits (RLE) compressed, and its Gray profile embedded.",
-    }
-}
 
 /// An RGBA16 image's alpha and gray (its R) channels at `depth`, ids `-1`
 /// and `0` in that order, from ONE walk of its samples; `None` for f32
@@ -132,31 +122,23 @@ pub(crate) fn channels_gray(
     large: bool,
 ) -> Option<Vec<(i16, Vec<u8>)>> {
     let (width, height) = image.dimensions();
-    let count = width as usize * height as usize * depth.bytes() as usize;
-    let mut planes: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::with_capacity(count));
-    for pixel in image.runs_rgba16()?.flatten() {
-        let [a, gray] = &mut planes;
-        depth.push(a, pixel[3]);
-        depth.push(gray, pixel[0]);
-    }
-    Some(
-        [-1i16, 0]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| {
-                (
-                    id,
-                    encode_plane(&bytes, width * depth.bytes(), height, large),
-                )
-            })
-            .collect(),
-    )
+    let (count, bytes) = (width as usize * height as usize, depth.bytes());
+    let form = form(depth.eight, 0);
+    let planes = planes_of::<_, 2>(
+        count,
+        bytes as usize,
+        image.runs_rgba16()?,
+        |k, run, out| {
+            blood::psd_plane16(run, RECORD_ORDER[k], form, out);
+        },
+    );
+    Some(encoded_channels(planes, width * bytes, height, large))
 }
 
 /// A Gray document's ONE composite plane (M1): its gray, white-matted, at
 /// the file's `depth`. At 8 bits each code is reduced first (`round(v /
-/// 257)`, `Depth::push`'s rule) and matted in bytes (`matte`); at 16 bits
-/// `matte16`, big-endian. The alpha is not written: Photoshop's own gray
+/// 257)`, [`Depth`]'s rule) and matted in bytes; at 16 bits as codes, big-endian
+/// (`psd_export_planes.plane16`). The alpha is not written: Photoshop's own gray
 /// files carry no merged-alpha plane.
 pub(crate) fn composite_plane_gray(
     composite: &PrecisionImage,
@@ -170,69 +152,28 @@ pub(crate) fn composite_plane_gray(
     let runs = composite
         .runs_rgba16()
         .ok_or("a Grayscale PSD export requires an RGBA16 UNORM projection")?;
-    let mut plane = Vec::with_capacity(width as usize * height as usize * depth.bytes() as usize);
-    for pixel in runs.flatten() {
-        if depth.eight {
-            let byte = |v: u16| ((u32::from(v) + 128) / 257) as u8;
-            plane.push(matte(byte(pixel[0]), byte(pixel[3])));
-        } else {
-            plane.extend_from_slice(&matte16(pixel[0], pixel[3]).to_be_bytes());
-        }
-    }
+    let (count, bytes) = (width as usize * height as usize, depth.bytes() as usize);
+    let form = form(depth.eight, MATTED);
+    let [plane] = planes_of(count, bytes, runs, |_, run, out| {
+        blood::psd_plane16(run, 0, form, out);
+    });
     Ok(plane)
 }
-
-/// The default blending-range slot (`0000ffff0000ffff`): the full ramp for
-/// this layer and the underlying one.
-const RANGE_DEFAULT: [u8; 8] = [0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff];
-
-/// A `levl` record that changes nothing: input 0–255, output 0–255, gamma
-/// 1.00 (`100`).
-const LEVELS_IDENTITY: [u8; 10] = [0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 100];
 
 /// The record walk's output in Photoshop's own Grayscale form (module doc,
 /// M3, M4 and M5), applied after `psd_export16::records`.
 pub(crate) fn photoshop_form(records: &mut [Record]) {
     for record in records.iter_mut() {
-        // M3: a pixel-less adjustment record sets bit 4 (pixel data
-        // irrelevant to the appearance), 0x18 as Photoshop writes it.
-        if record.adjustment.is_some() {
-            record.flags |= 0x10;
-        }
         // M4: an open or closed folder's `lsct` is 16 bytes, the sub-type
         // (0, normal) after the blend key; the block moves to the head of
         // `blocks`, the same byte position `divider` gave it.
         crate::psd_export_encode::photoshop_folder_lsct(record);
-        // M5: Blend If's Gray range in slot 1, every other slot the default.
-        if record.ranges.len() == 40 {
-            let gray: [u8; 8] = record.ranges[..8].try_into().unwrap_or(RANGE_DEFAULT);
-            let mut ranges = Vec::with_capacity(40);
-            for slot in 0..5 {
-                ranges.extend_from_slice(if slot == 1 { &gray } else { &RANGE_DEFAULT });
-            }
-            record.ranges = ranges;
-        }
-        // M5: Levels on the Gray channel record. With no channel stage the
-        // master moves to record 1 and record 0 is the identity; with one,
-        // record 0 stays the master and record 1 is the channel's. Records
-        // 2–28 (no Green or Blue in a gray file) are the identity.
-        if let Some((key, body)) = record.adjustment.as_mut() {
-            if key == b"levl" && body.len() >= 2 + 29 * 10 {
-                let at = |i: usize| 2 + 10 * i;
-                let master: [u8; 10] = body[at(0)..at(1)].try_into().unwrap_or(LEVELS_IDENTITY);
-                let channel: [u8; 10] = body[at(1)..at(2)].try_into().unwrap_or(LEVELS_IDENTITY);
-                let (zero, one) = if channel == LEVELS_IDENTITY {
-                    (LEVELS_IDENTITY, master)
-                } else {
-                    (master, channel)
-                };
-                body[at(0)..at(1)].copy_from_slice(&zero);
-                body[at(1)..at(2)].copy_from_slice(&one);
-                for i in 2..29 {
-                    body[at(i)..at(i + 1)].copy_from_slice(&LEVELS_IDENTITY);
-                }
-            }
-        }
+        // M3 and M5, where the bodies are (`blood/psd_export_gray.blood`).
+        let (key, body) = match record.adjustment.as_mut() {
+            Some((key, body)) => (key.as_slice(), body.as_mut_slice()),
+            None => (&[][..], &mut [][..]),
+        };
+        blood::psd_gray_form(key, &mut record.flags, &mut record.ranges, body);
     }
 }
 
@@ -258,26 +199,21 @@ impl PrecisionDocument {
     /// transients. Saturating.
     fn gray_save_plan(&self, report: &PsdExportReport) -> u64 {
         let (width, height) = self.dimensions();
-        let canvas = u64::from(width)
-            .saturating_mul(u64::from(height))
-            .saturating_mul(8);
         let wide = if crate::wide_color_native::styles_wide16(self) {
             crate::authored_color::wide_scratch_bytes()
         } else {
             0
         };
-        let duotone = if self.gray_policy().is_some_and(|p| p.duotone().is_some()) {
-            report.worst_case_bytes
-        } else {
-            0
+        let plan = PlanRecord {
+            wide_bytes: wide,
+            width: width.into(),
+            height: height.into(),
+            ..report.plan()
         };
-        report
-            .worst_case_bytes
-            .saturating_add(report.held_bytes)
-            .saturating_add(canvas)
-            .saturating_add(report.bake_scratch_bytes)
-            .saturating_add(wide)
-            .saturating_add(duotone)
+        let duotone = self.gray_policy().is_some_and(|p| p.duotone().is_some());
+        let mut out = 0;
+        blood::psd_gray_plan(&[plan], duotone, &mut out);
+        out
     }
 
     /// The Gray export report (`dr_precision_doc_psd_export_report`'s Gray
@@ -334,14 +270,19 @@ impl PrecisionDocument {
         }
         out["color_mode"] = json!("gray");
         if let Some(first) = out["general_limitations"].get_mut(0) {
-            *first = json!(first_limitation(container, depth == GrayDepth::ThirtyTwo));
+            let limit = if depth == GrayDepth::ThirtyTwo {
+                ModeLimit::Gray32
+            } else {
+                ModeLimit::Gray
+            };
+            *first = json!(mode_limitation(limit, container));
         }
         // A Duotone document (#1 Duotone phase 1b) writes colour mode 8
         // (`duotone_files`); a layered TIFF has no Duotone form.
         if self.is_duotone() {
             out["color_mode"] = json!("duotone");
             if let Some(first) = out["general_limitations"].get_mut(0) {
-                *first = json!(DUOTONE_LIMITATION);
+                *first = json!(mode_limitation(ModeLimit::Duotone, container));
             }
             if container == LayeredContainer::Tiff {
                 out["available"] = json!(false);

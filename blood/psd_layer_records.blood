@@ -61,6 +61,15 @@ pub fn blend_number(key: [u8; 4]) -> Option<u64> {
     .None
 }
 
+/// The same read backwards, for what a writer writes: a folder's Pass Through is `pass`, and a mode of no key Normal's.
+pub fn blend_key(mode: doctored.blend.BlendMode) -> [u8; 4] {
+    if mode == .PassThrough { return BLEND_KEYS[0] }
+    for number in 1..BLEND_KEYS.len() {
+        if doctored.psd_blend_ids.map_psd_blend(number) == mode { return BLEND_KEYS[number] }
+    }
+    BLEND_KEYS[1]
+}
+
 /// The refusal wherever the crate panicked, which its caller caught.
 fn malformed() -> doctored.refusal.Refused {
     doctored.refusal.Refused { why: "PSD layer parser refused malformed or unsupported data" }

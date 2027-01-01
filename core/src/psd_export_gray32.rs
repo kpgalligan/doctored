@@ -33,6 +33,7 @@
 //! for each full-canvas record (`channels_gray32`), which the 28 B do not
 //! cover. The report still states no plan.
 
+use crate::blood;
 use crate::gray_document::GrayDepth;
 use crate::icc_builtin::gray_linear_twin;
 use crate::precision_document::PrecisionDocument;
@@ -40,7 +41,8 @@ use crate::precision_image::PrecisionImage;
 use crate::precision_style_render::StyleEnv;
 use crate::psd_export16::{knockout_written16, record_styles, records, Walk};
 use crate::psd_export_cmyk::Depth;
-use crate::psd_export_encode::{raw_plane, write_psd32, Record};
+use crate::psd_export_encode::{appended, planes_of, write_psd32, Record, RECORD_ORDER};
+use crate::psd_export_float::raw_channels;
 use crate::psd_export_gray::photoshop_form;
 use crate::psd_export_preflight::PsdExportMode;
 use crate::psd_framing::LayeredContainer;
@@ -56,20 +58,11 @@ pub(crate) const TIFF_REFUSAL: &str = "A TIFF with layers is not written for a 3
 /// u16 storage.
 pub(crate) fn channels_gray32(image: &PrecisionImage) -> Option<Vec<(i16, Vec<u8>)>> {
     let (width, height) = image.dimensions();
-    let count = width as usize * height as usize * 4;
-    let mut planes: [Vec<u8>; 2] = std::array::from_fn(|_| Vec::with_capacity(count));
-    image.runs_rgba32()?.flatten().for_each(|pixel| {
-        let [a, gray] = &mut planes;
-        a.extend_from_slice(&pixel[3].to_be_bytes());
-        gray.extend_from_slice(&pixel[0].to_be_bytes());
+    let count = width as usize * height as usize;
+    let planes = planes_of::<_, 2>(count, 4, image.runs_rgba32()?, |k, run, out| {
+        blood::psd_plane32(run, RECORD_ORDER[k], false, out);
     });
-    Some(
-        [-1i16, 0]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| (id, raw_plane(&bytes)))
-            .collect(),
-    )
+    Some(raw_channels(planes))
 }
 
 /// The ONE composite plane of a 32-bit Gray canvas appended to `out`,
@@ -88,9 +81,10 @@ pub(crate) fn append_composite_gray32(
     let runs = composite
         .runs_rgba32()
         .ok_or("32-bit PSD export requires an RGBA32 float projection")?;
-    for pixel in runs.flatten() {
-        let (c, a) = (f64::from(pixel[0]), f64::from(pixel[3]));
-        out.extend_from_slice(&((c * a + (1.0 - a)) as f32).to_be_bytes());
+    for run in runs {
+        appended(out, run.len() * 4, |out| {
+            blood::psd_plane32(run, 0, true, out);
+        });
     }
     Ok(())
 }

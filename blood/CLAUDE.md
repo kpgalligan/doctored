@@ -156,6 +156,10 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   `std.bytes.of_str` and `clone` copy, and count a list of millions before it is made.
 - **Sums over the host's records that a kernel needs midway** are asked for: what to add up goes out as lists, and a `Values` context
   answers (`psd_comp_limits.weights`), so the file is parsed once.
+- **A walk of a document tells what it finds** as one `@repr(C)` record an entry over one buffer of texts, each text a start and an end
+  in it (`psd_export_preflight::Entries`), so no name is held twice and Blood goes over the whole without asking.
+- **A result whose length is found only by making it** is counted first, then made in place (`psd_export_encode.count_rows`, `pack_rows`):
+  nothing is made at its worst case, and nothing is copied out.
 - **A crate the port replaces** stays a dev-dependency, its parity test's oracle as it is (`psd_layer_records`): only what the core used
   of it is ported, with its license notice at the head of the file and in the app's acknowledgements. Where it panicked and a caller
   caught that, the port refuses with the caller's sentence, at the same point.
@@ -166,7 +170,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
-  typed file, and what comes after them in lane A) and `suite_blood_6.rs` (4.13 on). A suite's limit is 600 s. Another program that flushes the disk
+  typed file, and what comes after them in lane A), `suite_blood_6.rs` (4.13) and `suite_blood_8.rs` (4.14). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

@@ -22,7 +22,7 @@ to bound the metadata walk so hostile files cannot drive the legacy recursive em
   Through. Visibility: record flag bit 1 set = hidden. *Why:* Adobe spec; the dependency gets this wrong.
 - Correlation with the dependency's tree is by parent/ordinal sequence, never by name (duplicate names
   are legal).
-- Recognized keys map through the existing blend conversion (`PSD_BLEND_KEYS`) and the existing group
+- Recognized keys map through the existing blend conversion (`BLEND_KEYS`, `blood/psd_layer_records.blood`) and the existing group
   compositor; an **unknown folder blend key refuses layered import**.
 - Refuse on incoherent framing: duplicate/unknown divider records, unsupported `lsdk`, malformed Unicode
   names. The `luni` count must stay inside its own block (the dependency otherwise reads ahead and can

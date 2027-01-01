@@ -1,6 +1,6 @@
 // A PSD's saved-channel resources both ways and the polarity a spot channel's samples are stored in, ported from
 // `core/src/psd_spot_records.rs`, whose module doc has the four resources, the merged transparency's entry and the
-// polarity. The names to write as text and the resource blocks around the four bodies are there.
+// polarity.
 namespace doctored.psd_spot_records
 
 /// Image resource: the saved channels' Pascal names.
@@ -9,6 +9,8 @@ pub const NAMES: u16 = 1006
 pub const UNICODE_NAMES: u16 = 1045
 /// Image resource: the saved channels' DisplayInfo.
 pub const DISPLAY_INFO: u16 = 1077
+/// Image resource: the saved channels' identifiers.
+const ALPHA_IDENTIFIERS: u16 = 1053
 /// DisplayInfo's colour space for Lab (take1: every spot ink).
 pub const LAB_SPACE: u16 = 7
 /// DisplayInfo's kind for a spot channel (take1: every spot channel).
@@ -187,70 +189,61 @@ fn lab_words(lab: [f64; 3]) -> [u16; 4] { [lab_word(lab[0]), lab_word(lab[1]), l
 
 fn lab_word(v: f64) -> u16 { (v * 100.0).round().to_i16().to_u16() }
 
-/// The bodies of resources 1006, 1045, 1077 and 1053 for `inks`; with
+/// Resources 1006, 1045, 1077 and 1053 for `inks`, whole resource blocks in Photoshop's order; with
 /// `led` (the file declares merged alpha) each list leads with the
-/// merged transparency's entry (module doc), whose name leads the names. `shorts` and `units` are every entry's name, as
-/// 1006 and 1045 hold it, the second without its NUL, and `short_ends` and `unit_ends` where each ends.
-fn encode_resources(
-    inks: [Ink],
-    led: bool,
-    shorts: [u8],
-    short_ends: [u64],
-    units: [u16],
-    unit_ends: [u64],
-    mut pascal: [u8],
-    mut unicode: [u8],
-    mut display: [u8],
-    mut identifiers: [u8],
-) {
-    put32(mut display, 0, DISPLAY_VERSION)
-    let lead: u64 = if led { 1 } else { 0 }
-    let short_from: u64 = 0
-    let unit_from: u64 = 0
-    let unicode_at: u64 = 0
-    for k in 0..inks.len() + lead {
-        let short_end = short_ends[k]
-        pascal[short_from + k] = (short_end - short_from).to_u8()
-        for i in short_from..short_end { pascal[k + 1 + i] = shorts[i] }
-        short_from = short_end
-
-        // The count includes the NUL, which `unicode`'s zeros hold.
-        let unit_end = unit_ends[k]
-        put32(mut unicode, unicode_at, (unit_end - unit_from + 1).to_u32())
-        unicode_at += 4
-        for i in unit_from..unit_end {
-            put16(mut unicode, unicode_at, units[i])
-            unicode_at += 2
-        }
-        unicode_at += 2
-        unit_from = unit_end
-
-        let info = if k < lead { transparency() } else {
-            DisplayInfo {
-                color_space: LAB_SPACE,
-                color: lab_words(inks[k - lead].lab),
-                opacity: inks[k - lead].solidity.to_u16(),
-                kind: KIND_SPOT,
-                unused: 0,
-            }
-        }
-        let at = 4 + k * DISPLAY_RECORD
-        put16(mut display, at, info.color_space)
-        for i in 0..4 { put16(mut display, at + 2 + 2 * i, info.color[i]) }
-        put16(mut display, at + 10, info.opacity)
-        display[at + 12] = info.kind
-
-        put32(mut identifiers, 4 * k, if k < lead { 0 } else { FIRST_IDENTIFIER + (k - lead).to_u32() })
+/// merged transparency's entry (module doc). `names` are the inks' names one after another, and `name_ends` where each ends.
+fn encode_resources(inks: [Ink], led: bool, names: [u8], name_ends: [u64]) -> Vec<u8> {
+    let pascal: Vec<u8> = []
+    let unicode: Vec<u8> = []
+    let display: Vec<u8> = []
+    let identifiers: Vec<u8> = []
+    display.push_u32_be(DISPLAY_VERSION)
+    if led {
+        push_name(mut pascal, mut unicode, b"Transparency")
+        push_display(mut display, transparency())
+        identifiers.push_u32_be(0)
     }
+    let from: u64 = 0
+    for k in 0..inks.len() {
+        push_name(mut pascal, mut unicode, names[from..name_ends[k]])
+        from = name_ends[k]
+        push_display(mut display, DisplayInfo {
+            color_space: LAB_SPACE,
+            color: lab_words(inks[k].lab),
+            opacity: inks[k].solidity.to_u16(),
+            kind: KIND_SPOT,
+            unused: 0,
+        })
+        identifiers.push_u32_be(FIRST_IDENTIFIER + k.to_u32())
+    }
+    let out: Vec<u8> = []
+    doctored.psd_export_encode.push_resource(mut out, NAMES, pascal)
+    doctored.psd_export_encode.push_resource(mut out, UNICODE_NAMES, unicode)
+    doctored.psd_export_encode.push_resource(mut out, DISPLAY_INFO, display)
+    doctored.psd_export_encode.push_resource(mut out, ALPHA_IDENTIFIERS, identifiers)
+    out
+}
+
+/// A name as 1006 holds it, cut to fit, and as 1045 does: its units and a NUL, which its count includes.
+fn push_name(mut pascal: Vec<u8>, mut unicode: Vec<u8>, name: [u8]) {
+    let end = doctored.psd_export_encode.truncated_end(name)
+    pascal.push(end.to_u8())
+    pascal.push_bytes(name[0..end])
+    unicode.push_u32_be((doctored.psd_export_encode.name_units(name) + 1).to_u32())
+    doctored.psd_export_encode.push_units(mut unicode, name)
+    unicode.push_u16_be(0)
+}
+
+fn push_display(mut display: Vec<u8>, info: DisplayInfo) {
+    display.push_u16_be(info.color_space)
+    for word in info.color { display.push_u16_be(word) }
+    display.push_u16_be(info.opacity)
+    display.push(info.kind)
 }
 
 fn put16(mut out: [u8], at: u64, v: u16) {
     out[at] = (v >> 8).to_u8()
     out[at + 1] = (v & 0xFF).to_u8()
-}
-
-fn put32(mut out: [u8], at: u64, v: u32) {
-    for i in 0..4 { out[at + i] = (v >> (24 - 8 * i).to_u32()).to_u8() }
 }
 
 /// THE polarity (module doc), both directions: a coverage sample as stored,
@@ -312,25 +305,11 @@ pub fn export_lab(display: [DisplayInfo], mut lab: [f64], mut solidity: u8, mut 
     1
 }
 
-/// Each body is zeros, as many as its entries take.
 @export("drb_spot_resources")
-pub fn export_resources(
-    inks: [Ink],
-    led: bool,
-    shorts: [u8],
-    short_ends: [u64],
-    units: [u16],
-    unit_ends: [u64],
-    mut pascal: [u8],
-    mut unicode: [u8],
-    mut display: [u8],
-    mut identifiers: [u8],
-) -> i32 {
-    encode_resources(
-        inks, led, shorts, short_ends, units, unit_ends,
-        mut pascal, mut unicode, mut display, mut identifiers,
-    )
-    1
+pub fn export_resources(inks: [Ink], led: bool, names: [u8], name_ends: [u64], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.bytes_handed(context, encode_resources(inks, led, names, name_ends))
 }
 
 @export("drb_psd_stored_samples")
@@ -340,7 +319,7 @@ pub fn export_stored_samples(mut run: [u8], wide: bool) -> i32 {
 }
 
 /// 16-bit coverage as a file stores it, big-endian, or at 8 bits when `eight`: the stored value narrowed by
-/// `round(v / 257)`, the rule whose master copy is `psd_export_cmyk::Depth::push`.
+/// `round(v / 257)`, the rule whose master copy is `psd_export_planes.put`.
 @export("drb_psd_stored_run")
 pub fn export_stored_run(run: [u16], eight: bool, mut out: [u8]) -> i32 {
     for i in 0..run.len() {

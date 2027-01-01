@@ -1,0 +1,48 @@
+// A record in Photoshop's own Grayscale form, ported from `core/src/psd_export_gray.rs`, whose module doc has the differences (M3 to M5) and
+// where each was seen. The record and its bodies are the host's, changed where they are.
+namespace doctored.psd_export_gray
+
+/// The default blending-range slot (`0000ffff0000ffff`): the full ramp for
+/// this layer and the underlying one.
+const RANGE_DEFAULT: [u8; 8] = [0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]
+
+/// A `levl` record that changes nothing: input 0–255, output 0–255, gamma
+/// 1.00 (`100`).
+const LEVELS_IDENTITY: [u8; 10] = [0, 0, 0, 0xff, 0, 0, 0, 0xff, 0, 100]
+
+/// M5: Blend If's Gray range in slot 1, every other slot the default. Ranges of another length are left.
+fn ranges_form(mut ranges: [u8]) {
+    if ranges.len() != 40 { return }
+    for i in 0..8 { ranges[8 + i] = ranges[i] }
+    for slot in 0..5 {
+        if slot == 1 { continue }
+        for i in 0..8 { ranges[8 * slot + i] = RANGE_DEFAULT[i] }
+    }
+}
+
+/// M5: Levels on the Gray channel record. With no channel stage the
+/// master moves to record 1 and record 0 is the identity; with one,
+/// record 0 stays the master and record 1 is the channel's. Records
+/// 2–28 (no Green or Blue in a gray file) are the identity.
+fn levels_form(mut body: [u8]) {
+    if body.len() < 2 + 29 * 10 { return }
+    if doctored.tiff_layers.same(body[12..22], LEVELS_IDENTITY) {
+        for i in 0..10 {
+            body[12 + i] = body[2 + i]
+            body[2 + i] = LEVELS_IDENTITY[i]
+        }
+    }
+    for record in 2..29 {
+        for i in 0..10 { body[2 + 10 * record + i] = LEVELS_IDENTITY[i] }
+    }
+}
+
+/// For `core/src/psd_export_gray.rs`: `key` is the record's adjustment's, or empty, and `body` its body. M3: a pixel-less adjustment record
+/// sets bit 4 (pixel data irrelevant to the appearance), 0x18 as Photoshop writes it. Answers 1; a trap answers 0.
+@export("drb_psd_gray_form")
+pub fn export_gray_form(key: [u8], mut flags: u8, mut ranges: [u8], mut body: [u8]) -> i32 {
+    if !key.is_empty() { flags = flags | 0x10 }
+    ranges_form(mut ranges)
+    if doctored.tiff_layers.same(key, b"levl") { levels_form(mut body) }
+    1
+}

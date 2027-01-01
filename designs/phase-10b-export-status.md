@@ -22,7 +22,7 @@ is refused with a reason before a byte is written or listed in the report both t
     flag. Density, feather and PSD link state are not written.
   - Groups: `lsct` 1/2 (open/closed) folder records with an `lsct` 3 closing divider and four empty channels.
   - Opacity byte `round(opacity*255)`; visibility flag bit 1; clipping byte; blend keys via
-    `psd_group_records::PSD_BLEND_KEYS` read backwards, Pass Through on folders.
+    `BLEND_KEYS` of `blood/psd_layer_records.blood` read backwards, Pass Through on folders.
   - Names: truncated Pascal name + full UTF-16BE name in `8BIM luni`.
   - ICC: resource 1039 byte-identical; PPI: resource 1005 (16.16).
   - Composite preview: PackBits, RGB **matted against white** — alpha exact; color exact at alpha 0/255,

@@ -42,6 +42,8 @@
 //! 3, ExtraSamples 2), not matted; tag 34675 and resource 1039 the profile's
 //! linear twin. Little-endian is read (`tiff_layers_order`), not written.
 //!
+//! A run's samples, the admission's sum and the refusals' words are Blood's (`blood/psd_export_{planes,plans,words}.blood`).
+//!
 //! # Admission
 //!
 //! The 16-bit export's shape: the preflight's worst-case file bytes plus a
@@ -67,6 +69,8 @@
 //! 1,446,082,660 (1.2545 × E; ⌈1.25 × max E⌉ = 1,440,851,000), so the 28 B
 //! term stands unchanged.
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::icc_builtin::linear_twin;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, PrecisionImage, PrecisionStorage};
@@ -76,9 +80,12 @@ use crate::psd_export16::{
     Walk,
 };
 use crate::psd_export_encode::{
-    image_resources, layer_info_counted_into, layer_info_len, raw_plane, write_psd32, Record,
+    appended, image_resources, layer_info_counted_into, layer_info_len, planes_of, raw_plane,
+    write_psd32, Record, RECORD_ORDER,
 };
-use crate::psd_export_preflight::PsdExportMode;
+use crate::psd_export_preflight::{
+    layer_refusal as named, LayerRefusal, PlanRecord, PsdExportMode,
+};
 use crate::psd_framing::LayeredContainer;
 use crate::style::GlobalLight;
 use crate::tiff_layers::{write_with, ByteOrder, LayeredTiff};
@@ -90,22 +97,15 @@ use crate::tiff_layers::{write_with, ByteOrder, LayeredTiff};
 pub(crate) fn layer_refusal(layer: &PrecisionDocumentLayer) -> Option<String> {
     let name = layer.name();
     if let Some(fill) = exported_fill16(layer).filter(|fill| !fill.written_at_32()) {
-        return Some(format!(
-            "the {} fill layer “{name}” has no 32-bit PSD record in Doctored; rasterize it, or export Flattened",
-            fill.kind_word()
-        ));
+        return Some(named(LayerRefusal::FloatFill, name, fill.kind_word()));
     }
     if export_style16(layer, false).is_some_and(|style| style.bake.is_some()) {
-        return Some(format!(
-            "the layer style on “{name}” would have to be rasterized, which Doctored does not do at 32 bits; export Flattened"
-        ));
+        return Some(named(LayerRefusal::FloatStyle, name, ""));
     }
     if let Content::Adjustment(state) = &layer.content {
         if crate::psd_adjustment::encode(state.description()).is_none() {
-            return Some(format!(
-                "the {} adjustment layer “{name}” has no Photoshop record and is not baked at 32 bits; export Flattened",
-                state.kernel.operation()
-            ));
+            let op = state.kernel.operation();
+            return Some(named(LayerRefusal::FloatAdjustment, name, op));
         }
     }
     None
@@ -126,32 +126,28 @@ pub(crate) fn layers_refusal(layers: &[PrecisionDocumentLayer]) -> Option<String
 /// of big-endian f32, ids -1, 0, 1, 2; `None` for u16 storage.
 pub(crate) fn channels32(image: &PrecisionImage) -> Option<Vec<(i16, Vec<u8>)>> {
     let (width, height) = image.dimensions();
-    let count = width as usize * height as usize * 4;
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(count));
-    image.runs_rgba32()?.flatten().for_each(|pixel| {
-        let [a, r, g, b] = &mut planes;
-        a.extend_from_slice(&pixel[3].to_be_bytes());
-        r.extend_from_slice(&pixel[0].to_be_bytes());
-        g.extend_from_slice(&pixel[1].to_be_bytes());
-        b.extend_from_slice(&pixel[2].to_be_bytes());
+    let count = width as usize * height as usize;
+    let planes = planes_of::<_, 4>(count, 4, image.runs_rgba32()?, |k, run, out| {
+        blood::psd_plane32(run, RECORD_ORDER[k], false, out);
     });
-    Some(
-        [-1i16, 0, 1, 2]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| (id, raw_plane(&bytes)))
-            .collect(),
-    )
+    Some(raw_channels(planes))
+}
+
+/// A record's Raw channels from -1 on, each plane dropped once its channel is made.
+pub(crate) fn raw_channels<const N: usize>(planes: [Vec<u8>; N]) -> Vec<(i16, Vec<u8>)> {
+    (-1i16..)
+        .zip(planes)
+        .map(|(id, bytes)| (id, raw_plane(&bytes)))
+        .collect()
 }
 
 /// A u16 coverage plane as a Raw plane of big-endian f32 `v / 65535`. The
 /// quotient is formed in f64 and rounded once to f32, so the reader's
 /// `round(v · 65535)` returns every code exactly.
-pub(crate) fn mask_plane32(samples: impl Iterator<Item = u16>) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(samples.size_hint().0 * 4);
-    for sample in samples {
-        bytes.extend_from_slice(&((f64::from(sample) / 65535.0) as f32).to_be_bytes());
-    }
+pub(crate) fn mask_plane32<'a>(pixels: usize, runs: impl Iterator<Item = &'a [u16]>) -> Vec<u8> {
+    let [bytes] = planes_of(pixels, 4, runs, |_, run, out| {
+        blood::psd_mask32(run, out);
+    });
     raw_plane(&bytes)
 }
 
@@ -169,18 +165,14 @@ pub(crate) fn append_composite32(
     if composite.dimensions() != (width, height) {
         return Err("PSD composite preview does not match the canvas".into());
     }
-    let matte = |c: f32, a: f32| (f64::from(c) * f64::from(a) + (1.0 - f64::from(a))) as f32;
     for component in 0..4 {
         let runs = composite
             .runs_rgba32()
             .ok_or("32-bit PSD export requires an RGBA32 float projection")?;
-        for pixel in runs.flatten() {
-            let value = if component == 3 {
-                pixel[3]
-            } else {
-                matte(pixel[component], pixel[3])
-            };
-            out.extend_from_slice(&value.to_be_bytes());
+        for run in runs {
+            appended(out, run.len() * 4, |out| {
+                blood::psd_plane32(run, component, true, out);
+            });
         }
     }
     Ok(())
@@ -201,10 +193,10 @@ pub(crate) fn append_flat32(
     let runs = projection
         .runs_rgba32()
         .ok_or("32-bit PSD export requires an RGBA32 float projection")?;
-    for pixel in runs.flatten() {
-        for sample in pixel {
-            out.extend_from_slice(&sample.to_be_bytes());
-        }
+    for run in runs {
+        appended(out, run.len() * 16, |out| {
+            blood::psd_strip32(run, out);
+        });
     }
     Ok(())
 }
@@ -233,12 +225,6 @@ impl PrecisionDocument {
         if projection.profile().bytes() != self.profile().bytes() {
             return Err("the supplied projection does not carry this document's ICC bytes".into());
         }
-        // 28 B a canvas pixel beside the preflight's worst case: MEASURED
-        // (module doc), the 16-bit shape's 16 having missed the 1.25 margin.
-        let canvas_bytes = u64::from(width)
-            .checked_mul(u64::from(height))
-            .and_then(|pixels| pixels.checked_mul(28))
-            .ok_or("32-bit PSD export size calculation overflow")?;
         let mut fills = Vec::new();
         exported_fills16(self.root_layers(), &mut fills);
         let wide_fill = fills.iter().any(crate::psd_fill_layer::Exported::is_wide);
@@ -247,14 +233,16 @@ impl PrecisionDocument {
         } else {
             0
         };
-        admit(
-            self.retained_bytes(),
-            worst_case_bytes
-                .saturating_add(canvas_bytes)
-                .saturating_add(wide_bytes),
-            other,
-            limit,
-        )
+        let record = PlanRecord {
+            worst_case_bytes,
+            wide_bytes,
+            width: width.into(),
+            height: height.into(),
+            ..PlanRecord::default()
+        };
+        let mut plan = 0;
+        refusable(|refusal| blood::psd_float_plan(&[record], &mut plan, refusal))?;
+        admit(self.retained_bytes(), plan, other, limit)
     }
 
     /// Writes this float document as a 32-bit RGB PSD, PSB or layered TIFF

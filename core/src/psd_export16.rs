@@ -57,6 +57,7 @@
 
 use std::sync::Arc;
 
+use crate::blood;
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
@@ -66,13 +67,13 @@ use crate::psd_adjustment;
 use crate::psd_export_bake::inexact_group16;
 use crate::psd_export_cmyk::Depth;
 use crate::psd_export_encode::{
-    composite_planes16, encode_plane, flattened_planes16, image_resources, write_psd, MaskBody,
-    Record,
+    appended, composite_planes16, encode_plane, flattened_planes16, image_resources, planes_of,
+    write_psd, MaskBody, Record, RECORD_ORDER,
 };
 use crate::psd_export_preflight::{
-    bake_inexact, blend_key, mask_bake_reason, preflight, rgb_composite_scratch, stamps,
-    ExportAdjustment, ExportEntry, ExportInventory, ExportMask, ExportStyle, PsdExportMode,
-    PsdExportReport, CLOSER_NAME, UNKNOWN_MODE,
+    blend_key, layer_refusal, mask_bake_reason, preflight, rgb_composite_scratch, stamps, Entries,
+    ExportAdjustment, ExportEntry, ExportInventory, ExportMask, ExportStyle, LayerRefusal, Place,
+    PsdExportMode, PsdExportReport, CLOSER_NAME, UNKNOWN_MODE,
 };
 use crate::psd_export_rasterize::style_block_bytes;
 use crate::psd_framing::LayeredContainer;
@@ -239,7 +240,7 @@ fn entries(
     inexact: Option<&str>,
     vector: &[u64],
     depth: u32,
-    out: &mut Vec<ExportEntry>,
+    out: &mut Entries,
 ) {
     for (index, layer) in layers.iter().enumerate() {
         if let Some(children) = layer.children() {
@@ -271,11 +272,12 @@ fn entries(
                     psd_adjustment::encode(state.description())
                 };
                 Some(ExportAdjustment {
-                    op: state.kernel.operation().to_string(),
-                    inexact: (encoded.is_none() || baked)
-                        .then(|| bake_inexact(layer.clipped(), inexact))
-                        .flatten(),
+                    op: state.kernel.operation(),
                     encoded,
+                    place: Some(Place {
+                        clipped: layer.clipped(),
+                        inside: inexact,
+                    }),
                 })
             }
             _ => None,
@@ -297,20 +299,18 @@ fn entries(
         let fill_rect = fill
             .as_ref()
             .map(|fill| fill_rect16(layer, canvas, fill, depth));
-        let planes = match (layer.source(), extent) {
-            _ if stamped => vec![(u64::from(canvas.0), u64::from(canvas.1)); 4],
+        let plane = match (layer.source(), extent) {
+            _ if stamped => (u64::from(canvas.0), u64::from(canvas.1)),
             _ if fill_rect.is_some() => {
                 let [top, left, bottom, right] = fill_rect.unwrap_or_default();
-                vec![((right - left) as u64, (bottom - top) as u64); 4]
+                ((right - left) as u64, (bottom - top) as u64)
             }
-            (Some(_), Some((x0, y0, x1, y1))) => {
-                vec![((x1 - x0).max(0) as u64, (y1 - y0).max(0) as u64); 4]
-            }
+            (Some(_), Some((x0, y0, x1, y1))) => ((x1 - x0).max(0) as u64, (y1 - y0).max(0) as u64),
             (Some(image), None) => {
                 let (w, h) = image.dimensions();
-                vec![(u64::from(w), u64::from(h)); 4]
+                (u64::from(w), u64::from(h))
             }
-            (None, _) => vec![(0, 0); 4],
+            (None, _) => (0, 0),
         };
         let offset = match extent {
             _ if fill_rect.is_some() => {
@@ -327,8 +327,8 @@ fn entries(
         // disabled one — and every mask beside a PRESERVED style — is written
         // exactly as it is today.
         let baked_mask = baked && style.as_ref().is_some_and(|style| style.masked) && !group;
-        out.push(ExportEntry {
-            name: layer.name().to_string(),
+        let entry = ExportEntry {
+            name: layer.name(),
             group,
             visible: layer.visible(),
             clipped: layer.clipped(),
@@ -339,7 +339,7 @@ fn entries(
             },
             opacity: if stamped { 1.0 } else { layer.opacity() },
             offset: if stamped { (0, 0) } else { offset },
-            planes,
+            plane,
             mask: layer
                 .mask()
                 .filter(|_| !baked_mask && !stamped)
@@ -361,7 +361,8 @@ fn entries(
             warp: layer.effective_warp(profile).is_some(),
             locked: layer.locks() != 0,
             link_group: layer.link() != 0,
-        });
+        };
+        out.push(entry, 4);
     }
 }
 
@@ -388,36 +389,40 @@ fn samples16(image: &PrecisionImage) -> Option<impl Iterator<Item = &[u16; 4]> +
     image.runs_rgba16().map(Iterator::flatten)
 }
 
+/// A record's channels -1, 0, 1, 2 from its planes in that order, each dropped once it is encoded.
+pub(crate) fn encoded_channels<const N: usize>(
+    planes: [Vec<u8>; N],
+    row_bytes: u32,
+    height: u32,
+    large: bool,
+) -> Vec<(i16, Vec<u8>)> {
+    (-1i16..)
+        .zip(planes)
+        .map(|(id, bytes)| (id, encode_plane(&bytes, row_bytes, height, large)))
+        .collect()
+}
+
 /// An RGBA16 image's alpha, red, green and blue channels as [`plane16`]
 /// encodes them, ids -1, 0, 1, 2 in that order, from ONE walk of its
 /// samples; `None` for f32 storage.
 pub(crate) fn channels16(image: &PrecisionImage, large: bool) -> Option<Vec<(i16, Vec<u8>)>> {
     let (width, height) = image.dimensions();
-    let count = width as usize * height as usize * 2;
-    let mut planes: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::with_capacity(count));
-    samples16(image)?.for_each(|pixel| {
-        let [a, r, g, b] = &mut planes;
-        a.extend_from_slice(&pixel[3].to_be_bytes());
-        r.extend_from_slice(&pixel[0].to_be_bytes());
-        g.extend_from_slice(&pixel[1].to_be_bytes());
-        b.extend_from_slice(&pixel[2].to_be_bytes());
+    let count = width as usize * height as usize;
+    let planes = planes_of::<_, 4>(count, 2, image.runs_rgba16()?, |k, run, out| {
+        blood::psd_plane16(run, RECORD_ORDER[k], 0, out);
     });
-    Some(
-        [-1i16, 0, 1, 2]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| (id, encode_plane(&bytes, width * 2, height, large)))
-            .collect(),
-    )
+    Some(encoded_channels(planes, width * 2, height, large))
 }
 
 /// One 16-bit plane as PSD stores it: big-endian samples, PackBits rows of
 /// `width * 2` BYTES.
-fn plane16(samples: impl Iterator<Item = u16>, width: u32, height: u32, large: bool) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(width as usize * height as usize * 2);
-    for sample in samples {
-        bytes.extend_from_slice(&sample.to_be_bytes());
-    }
+fn plane16<'a>(
+    runs: impl Iterator<Item = &'a [u16]>,
+    width: u32,
+    height: u32,
+    large: bool,
+) -> Vec<u8> {
+    let bytes = (Depth { eight: false }).plane(width as usize * height as usize, runs, false);
     encode_plane(&bytes, width * 2, height, large)
 }
 
@@ -438,15 +443,12 @@ fn mask_channel(
     channels.push((
         -2,
         if float {
-            crate::psd_export_float::mask_plane32(mask.plane().runs().flatten().copied())
+            crate::psd_export_float::mask_plane32(w as usize * h as usize, mask.plane().runs())
         } else if let Some(depth) = depth {
-            let mut bytes = Vec::with_capacity(w as usize * h as usize * depth.bytes() as usize);
-            for sample in mask.plane().runs().flatten() {
-                depth.push(&mut bytes, *sample);
-            }
+            let bytes = depth.plane(w as usize * h as usize, mask.plane().runs(), false);
             encode_plane(&bytes, w * depth.bytes(), h, large)
         } else {
-            plane16(mask.plane().runs().flatten().copied(), w, h, large)
+            plane16(mask.plane().runs(), w, h, large)
         },
     ));
     Some(MaskBody {
@@ -618,12 +620,8 @@ impl Walk<'_> {
 /// The sentence a float walk's fill, stamp or bake arm refuses with: the
 /// record's own `layers_refusal` sentence, which the report already gave.
 fn float_refusal(layer: &PrecisionDocumentLayer) -> String {
-    crate::psd_export_float::layer_refusal(layer).unwrap_or_else(|| {
-        format!(
-            "the layer “{}” has no 32-bit PSD record in Doctored; export Flattened",
-            layer.name()
-        )
-    })
+    crate::psd_export_float::layer_refusal(layer)
+        .unwrap_or_else(|| layer_refusal(LayerRefusal::Float, layer.name(), ""))
 }
 
 /// The complete record list in FILE order: each group's closing divider before
@@ -701,13 +699,13 @@ pub(crate) fn records(
             let export = export_style16(layer, false);
             // A Lab document's adjustment is its stamp (module doc).
             let adjustment = ExportAdjustment {
-                op: String::new(),
+                op: "",
                 encoded: if lab {
                     None
                 } else {
                     psd_adjustment::encode(state.description())
                 },
-                inexact: None,
+                place: None,
             };
             let stamped = stamps(Some(&adjustment), export.as_ref());
             let Some(encoded) = adjustment.encoded.filter(|_| !stamped) else {
@@ -776,10 +774,7 @@ pub(crate) fn records(
         if let Some(fill) = exported_fill16(layer) {
             if gray {
                 // A Gray document holds no fill layer (`gray_document`).
-                return Err(format!(
-                    "the layer “{}” is a fill layer, which a Grayscale PSD export does not write",
-                    layer.name()
-                ));
+                return Err(layer_refusal(LayerRefusal::GrayFill, layer.name(), ""));
             }
             // At 32 bits only Photoshop's shown `SoCo` is written (module doc).
             if float && !fill.written_at_32() {
@@ -808,7 +803,8 @@ pub(crate) fn records(
                 );
                 ids.zip(planes)
                     .map(|(id, samples)| {
-                        let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_be_bytes()).collect();
+                        let mut bytes = vec![0; samples.len() * 4];
+                        blood::psd_codes32(&samples, &mut bytes);
                         (id, crate::psd_export_encode::raw_plane(&bytes))
                     })
                     .collect()
@@ -823,7 +819,12 @@ pub(crate) fn records(
                     0u16,
                 );
                 ids.zip(planes)
-                    .map(|(id, samples)| (id, plane16(samples.into_iter(), w, h, large)))
+                    .map(|(id, samples)| {
+                        (
+                            id,
+                            plane16(std::iter::once(samples.as_slice()), w, h, large),
+                        )
+                    })
                     .collect()
             };
             let mask = mask_channel(layer, &mut channels, large, float, depth);
@@ -908,7 +909,11 @@ impl PrecisionDocument {
     /// reading a single pixel: `sample_bytes` 2, or 4 for a float document
     /// (1 for an 8-bit Gray or Lab one).
     fn export_inventory(&self, sample_bytes: u64) -> ExportInventory {
-        let mut out = Vec::new();
+        let mut out = Entries::default();
+        out.set_path_losses(crate::psd_paths::export_losses(
+            self.paths(),
+            self.dimensions(),
+        ));
         // The vector masks written as pixels: a raster-less one a PSD path
         // can hold is written as its `vmsk` (`psd_typed_exchange`).
         let vector = crate::psd_typed_exchange::baked_vector_masks(self);
@@ -995,7 +1000,6 @@ impl PrecisionDocument {
                 &knockout_written16,
                 &|style| bake_reason(style).is_some(),
             ),
-            path_losses: crate::psd_paths::export_losses(self.paths(), self.dimensions()),
             has_metadata: !self.metadata().is_empty(),
             nondefault_global_light: self.global_light() != GlobalLight::default(),
             // D13: a qualifying bottom is written as Photoshop's Background
@@ -1032,7 +1036,7 @@ impl PrecisionDocument {
                     .is_some_and(|p| p.depth() == crate::lab_document::LabDepth::Eight);
             let sample_bytes = if eight { 1 } else { 2 };
             return preflight(
-                &self.export_inventory(sample_bytes),
+                self.export_inventory(sample_bytes),
                 container,
                 mode,
                 file,
@@ -1051,7 +1055,7 @@ impl PrecisionDocument {
                 held_bytes: 0,
             };
         }
-        let mut report = preflight(&self.export_inventory(4), container, mode, file, reopen);
+        let mut report = preflight(self.export_inventory(4), container, mode, file, reopen);
         if mode == PsdExportMode::Layers && report.refusal.is_none() {
             report.refusal = crate::psd_export_float::layers_refusal(self.root_layers());
         }
@@ -1448,11 +1452,9 @@ impl PrecisionDocument {
                     let crate::precision_image::PrecisionRun::Rgba16(run) = run else {
                         return Err("16-bit PSD export requires an RGBA16 UNORM projection".into());
                     };
-                    for pixel in run {
-                        for sample in pixel {
-                            flat.extend_from_slice(&sample.to_be_bytes());
-                        }
-                    }
+                    appended(flat, run.len() * 8, |out| {
+                        blood::psd_strip16(run, out);
+                    });
                 }
                 Ok(())
             };

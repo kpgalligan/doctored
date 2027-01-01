@@ -47,20 +47,25 @@
 //! FLATTENED mode is the CMYK save's own bytes: a zero-record colour-mode-4
 //! PSD (`cmyk_io::cmyk_flat_psd`; a PSB at version 2) or the plain CMYK TIFF
 //! (`cmyk_io::cmyk_encoded`).
+//!
+//! A run's samples and the plan's sum are Blood's (`blood/psd_export_{planes,plans}.blood`).
 
 use serde_json::{json, Value};
 
-use crate::cmyk_composite::{codes, on_paper};
+use crate::blood;
 use crate::cmyk_document::CmykDepth;
 use crate::cmyk_io::SaveFormat;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, pixel_count, BOOKKEEPING_BYTES};
+use crate::precision_image::{admit, pixel_count};
 use crate::psd_adjustment::encode_cmyk;
-use crate::psd_export_encode::{encode_plane, image_resources, write_psd, MaskBody, Record};
+use crate::psd_export_encode::{
+    appended, encode_plane, form, image_resources, planes_of, write_psd, MaskBody, Record, INVERTED,
+};
 use crate::psd_export_preflight::{
-    blend_key, cmyk_general_limitations, preflight, ExportAdjustment, ExportEntry, ExportInventory,
-    ExportMask, ExportStyle, PsdExportMode, PsdExportReport, CLOSER_NAME,
+    blend_key, cmyk_general_limitations, preflight, Entries, ExportAdjustment, ExportEntry,
+    ExportInventory, ExportMask, ExportStyle, PlanRecord, PsdExportMode, PsdExportReport,
+    CLOSER_NAME,
 };
 use crate::psd_fill_layer::Exported;
 use crate::psd_framing::LayeredContainer;
@@ -69,20 +74,6 @@ use crate::psd_layer_effects::{
     encode_ranges_for, knockout_blocks, mask_bake_reason, FxColours,
 };
 use crate::style::{GlobalLight, LayerStyle};
-
-/// The measured floor of a LAYERED CMYK export's canvas term beside the
-/// file's worst case: the composite's accumulator rows and five stored
-/// planes, the layered TIFF's strip, each layer's contiguous samples and the
-/// file's assembly copies. Declared before measuring;
-/// `scripts/cmyk-admission/measure.py`'s `export-psd-layers-16` holds the
-/// plan to ⌈1.25 × its measured peak⌉, and a miss raises this term: declared
-/// 42, the first Release measurement (24 MP, max E 2.10 GB) missed at 0.964,
-/// so it is 68, the smallest whole term that clears ⌈1.25 × max E⌉. Each
-/// full-canvas layer's record held beside the file grows the peak by its
-/// planes while this term stays put, so the plan takes the counted term
-/// (`held_bytes` and the five composite planes) where it is larger: at 16
-/// bits from six full-canvas layers, at 8 bits from thirteen.
-pub(crate) const LAYERED_SAVE_BYTES_PER_PIXEL: u64 = 68;
 
 /// A placeholder record's channels: alpha and the four inks, each an empty
 /// raw plane.
@@ -170,7 +161,7 @@ fn export_style(
         clip_base,
         bake,
         writes_effects: merged.has_enabled_effects(),
-        block_bytes: effects_bytes + 12 + 4 + 2 * (12 + 4) + 40,
+        block_bytes: crate::psd_export_rasterize::style_bytes(effects_bytes, 0, 0, true),
     })
 }
 
@@ -204,7 +195,7 @@ fn entries(
     policy: &crate::cmyk_document::CmykPolicy,
     light: GlobalLight,
     canvas: (u32, u32),
-    out: &mut Vec<ExportEntry>,
+    out: &mut Entries,
 ) {
     for (index, layer) in layers.iter().enumerate() {
         if let Some(children) = layer.children() {
@@ -223,33 +214,31 @@ fn entries(
         };
         let fill_rect = exported_fill(layer)
             .map(|fill| crate::psd_export16::fill_rect16(layer, canvas, &fill, bits));
-        let planes = match (layer.cmyk_source(), fill_rect) {
-            (_, Some([top, left, bottom, right])) => {
-                vec![((right - left) as u64, (bottom - top) as u64); 5]
-            }
+        let plane = match (layer.cmyk_source(), fill_rect) {
+            (_, Some([top, left, bottom, right])) => ((right - left) as u64, (bottom - top) as u64),
             (Some(image), None) => {
                 let (w, h) = image.dimensions();
-                vec![(u64::from(w), u64::from(h)); 5]
+                (u64::from(w), u64::from(h))
             }
-            (None, None) => vec![(0, 0); 5],
+            (None, None) => (0, 0),
         };
         let adjustment = match &layer.content {
             Content::CmykAdjustment(state) => Some(ExportAdjustment {
-                op: state.operation().to_string(),
+                op: state.operation(),
                 encoded: encode_cmyk(state.description()),
-                inexact: None,
+                place: None,
             }),
             _ => None,
         };
-        out.push(ExportEntry {
-            name: layer.name().to_string(),
+        let entry = ExportEntry {
+            name: layer.name(),
             group: layer.children().is_some(),
             visible: layer.visible(),
             clipped: layer.clipped(),
             blend: layer.blend_mode(),
             opacity: layer.opacity(),
             offset: fill_rect.map_or(layer.offset(), |[top, left, _, _]| (left, top)),
-            planes,
+            plane,
             mask: layer.mask().map(|mask| {
                 let (w, h) = mask.plane().dimensions();
                 ExportMask {
@@ -271,12 +260,13 @@ fn entries(
             warp: false,
             locked: layer.locks() != 0,
             link_group: layer.link() != 0,
-        });
+        };
+        out.push(entry, 5);
     }
 }
 
-/// The record walk's per-depth sample writer: one u16 code as the file
-/// stores it, at 8 bits `round(v / 257)`.
+/// The record walk's per-depth sample writer: a u16 code as the file
+/// stores it, at 8 bits `round(v / 257)` (`blood/psd_export_planes.blood`).
 #[derive(Clone, Copy)]
 pub(crate) struct Depth {
     pub(crate) eight: bool,
@@ -291,21 +281,18 @@ impl Depth {
         }
     }
 
-    pub(crate) fn push(self, out: &mut Vec<u8>, value: u16) {
-        if self.eight {
-            out.push(((u32::from(value) + 128) / 257) as u8);
-        } else {
-            out.extend_from_slice(&value.to_be_bytes());
-        }
-    }
-
-    /// `max − v` at the file's depth: an ink as PSD stores it.
-    pub(crate) fn push_inverted(self, out: &mut Vec<u8>, value: u16) {
-        if self.eight {
-            out.push(255 - ((u32::from(value) + 128) / 257) as u8);
-        } else {
-            out.extend_from_slice(&(65535 - value).to_be_bytes());
-        }
+    /// A plane of `pixels` samples from `runs`, an ink's `inverted` (`max − v`, as PSD stores it).
+    pub(crate) fn plane<'a>(
+        self,
+        pixels: usize,
+        runs: impl Iterator<Item = &'a [u16]>,
+        inverted: bool,
+    ) -> Vec<u8> {
+        let form = form(self.eight, if inverted { INVERTED } else { 0 });
+        let [plane] = planes_of(pixels, self.bytes() as usize, runs, |_, run, out| {
+            blood::psd_plane_codes(run, form, out);
+        });
+        plane
     }
 }
 
@@ -318,10 +305,7 @@ fn mask_channel(
     let mask = layer.mask()?;
     let (w, h) = mask.plane().dimensions();
     let (mx, my) = mask.properties().offset;
-    let mut bytes = Vec::with_capacity(w as usize * h as usize * depth.bytes() as usize);
-    for sample in mask.plane().runs().flatten() {
-        depth.push(&mut bytes, *sample);
-    }
+    let bytes = depth.plane(w as usize * h as usize, mask.plane().runs(), false);
     channels.push((-2, encode_plane(&bytes, w * depth.bytes(), h, large)));
     Some(MaskBody {
         bounds: [
@@ -496,15 +480,7 @@ fn records(
             let (size, [a, c, m, y, k]) =
                 crate::psd_fill_layer::planes(samples.into_iter(), (w, h), (ox, oy), rect, 0u16);
             let bytes = |plane: Vec<u16>, inverted: bool| {
-                let mut out = Vec::with_capacity(plane.len() * depth.bytes() as usize);
-                for v in plane {
-                    if inverted {
-                        depth.push_inverted(&mut out, v);
-                    } else {
-                        depth.push(&mut out, v);
-                    }
-                }
-                out
+                depth.plane(plane.len(), std::iter::once(plane.as_slice()), inverted)
             };
             let planes = [
                 bytes(a, false),
@@ -515,14 +491,11 @@ fn records(
             ];
             (rect, size, planes)
         } else {
-            let count = samples.len() * depth.bytes() as usize;
-            let mut planes: [Vec<u8>; 5] = std::array::from_fn(|_| Vec::with_capacity(count));
-            for sample in &samples {
-                depth.push(&mut planes[0], sample[4]);
-                for c in 0..4 {
-                    depth.push_inverted(&mut planes[c + 1], sample[c]);
-                }
-            }
+            let bytes = depth.bytes() as usize;
+            let runs = std::iter::once(samples.as_slice());
+            let planes: [Vec<u8>; 5] = planes_of(samples.len(), bytes, runs, |k, run, out| {
+                blood::psd_plane_ink(run, [4, 0, 1, 2, 3][k], depth.eight, out);
+            });
             drop(samples);
             let bounds = [
                 oy,
@@ -532,11 +505,8 @@ fn records(
             ];
             (bounds, [w, h], planes)
         };
-        let mut channels: Vec<(i16, Vec<u8>)> = [-1i16, 0, 1, 2, 3]
-            .into_iter()
-            .zip(planes)
-            .map(|(id, bytes)| (id, encode_plane(&bytes, w * depth.bytes(), h, large)))
-            .collect();
+        let mut channels =
+            crate::psd_export16::encoded_channels(planes, w * depth.bytes(), h, large);
         let mask = mask_channel(layer, depth, &mut channels, large);
         let (blocks, ranges) = blocks(layer, walk)?;
         out.push(Record {
@@ -563,7 +533,11 @@ impl PrecisionDocument {
     /// This CMYK document as the preflight sees it, without a pixel.
     fn cmyk_export_inventory(&self) -> Result<ExportInventory, String> {
         let policy = self.require_cmyk_policy("A CMYK PSD export")?;
-        let mut out = Vec::new();
+        let mut out = Entries::default();
+        out.set_path_losses(crate::psd_paths::export_losses(
+            self.paths(),
+            self.dimensions(),
+        ));
         // The vector masks written as pixels: a raster-less one a PSD path
         // can hold is written as its `vmsk` (`psd_typed_exchange`).
         let vector = crate::psd_typed_exchange::baked_vector_masks(self);
@@ -622,7 +596,6 @@ impl PrecisionDocument {
                         .map_or(true, |inked| bake_reason(&inked).is_some())
                 },
             ),
-            path_losses: crate::psd_paths::export_losses(self.paths(), self.dimensions()),
             has_metadata: !self.metadata().is_empty(),
             nondefault_global_light: self.global_light != GlobalLight::default(),
             // D13 on ink: a qualifying bottom is written as Photoshop's
@@ -638,7 +611,7 @@ impl PrecisionDocument {
     /// The working memory of this export (`working_memory_plan_bytes`): the
     /// flattened mode is the CMYK save's own plan (a PSD's, or a TIFF's); the
     /// layered mode the file's worst case, beside it the larger of
-    /// [`LAYERED_SAVE_BYTES_PER_PIXEL`] a canvas pixel and the counted term
+    /// `LAYERED_SAVE_BYTES_PER_PIXEL` (`blood/psd_export_plans.blood`) a canvas pixel and the counted term
     /// (the records and resources held beside the file, `held_bytes`, and the
     /// five composite planes, `5 · n · d`, d the inventory's `sample_bytes`,
     /// built whole for a PSD and a TIFF alike), then the composite stack's
@@ -658,16 +631,17 @@ impl PrecisionDocument {
                 let policy = self.require_cmyk_policy("A CMYK PSD export")?;
                 let sample_bytes = u64::from(policy.depth().bits() / 8);
                 let (w, h) = self.dimensions();
-                let pixels = pixel_count(w, h)? as u64;
-                let measured = pixels.saturating_mul(LAYERED_SAVE_BYTES_PER_PIXEL);
-                let counted = report
-                    .held_bytes
-                    .saturating_add(pixels.saturating_mul(5 * sample_bytes));
-                Ok(report
-                    .worst_case_bytes
-                    .saturating_add(measured.max(counted))
-                    .saturating_add(self.cmyk_stack_scratch_bytes()?)
-                    .saturating_add(BOOKKEEPING_BYTES))
+                pixel_count(w, h)?;
+                let plan = PlanRecord {
+                    scratch: self.cmyk_stack_scratch_bytes()?,
+                    width: w.into(),
+                    height: h.into(),
+                    sample_bytes,
+                    ..report.plan()
+                };
+                let mut out = 0;
+                blood::psd_cmyk_plan(&[plan], &mut out);
+                Ok(out)
             }
         }
     }
@@ -693,7 +667,8 @@ impl PrecisionDocument {
                     "bake_scratch_bytes": 0})
             }
         };
-        let report = preflight(&inventory, container, mode, file, reopen);
+        let bit_depth = inventory.sample_bytes * 8;
+        let report = preflight(inventory, container, mode, file, reopen);
         let plan = self.cmyk_psd_plan(container, mode, &report).ok();
         json!({
             "format": container.name(),
@@ -701,7 +676,7 @@ impl PrecisionDocument {
             "bake_scratch_bytes": 0,
             "mode": mode.name(),
             "depth": "cmyk",
-            "bit_depth": inventory.sample_bytes * 8,
+            "bit_depth": bit_depth,
             "available": report.refusal.is_none(),
             "refusal": report.refusal,
             "losses": report.losses,
@@ -737,19 +712,17 @@ impl PrecisionDocument {
         for y in 0..h {
             job.check()?;
             stack.row(i64::from(y), 0, &mut acc);
-            for ink in &acc {
-                if tiff {
-                    for v in codes(*ink) {
-                        depth.push(&mut planes[0], v);
-                    }
-                    continue;
-                }
-                let paper = on_paper(*ink);
-                let flat = codes([paper[0], paper[1], paper[2], paper[3], ink[4]]);
-                for c in 0..4 {
-                    depth.push_inverted(&mut planes[c], flat[c]);
-                }
-                depth.push(&mut planes[4], flat[4]);
+            let bytes = w as usize * depth.bytes() as usize;
+            if tiff {
+                appended(&mut planes[0], 5 * bytes, |out| {
+                    blood::psd_strip_ink(&acc, depth.eight, out);
+                });
+                continue;
+            }
+            for (k, plane) in planes.iter_mut().enumerate() {
+                appended(plane, bytes, |out| {
+                    blood::psd_composite_ink(&acc, k, depth.eight, out);
+                });
             }
         }
         Ok(planes)
@@ -770,7 +743,7 @@ impl PrecisionDocument {
         let policy = self.require_cmyk_policy("A CMYK PSD export")?.clone();
         let inventory = self.cmyk_export_inventory()?;
         let report = preflight(
-            &inventory,
+            inventory,
             container,
             mode,
             container.max_file_bytes(),
