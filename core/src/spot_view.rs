@@ -95,7 +95,7 @@ pub fn image_spot_overprint_region(
     let encoded = ink_encoded(ink, profile)?;
     let mut pixels = image.pixels.clone();
     if !overprint_rgba8(
-        &mut pixels,
+        pixels.samples_mut(),
         &sampled,
         encoded,
         f32::from(ink.solidity()) / 100.0,
@@ -253,7 +253,7 @@ impl DrDocument {
             let coverage = sampled_plane_coverage(&channel.data, canvas, origin, divisor, output)?;
             let encoded = ink_encoded(&ink, Some(&self.profile))?;
             let solidity = f32::from(ink.solidity()) / 100.0;
-            if !overprint_rgba8(&mut pixels, &coverage, encoded, solidity) {
+            if !overprint_rgba8(pixels.samples_mut(), &coverage, encoded, solidity) {
                 return Err("a spot channel does not match this document's canvas".into());
             }
         }

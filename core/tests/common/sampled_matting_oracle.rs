@@ -3,8 +3,8 @@
 
 use crate::job_oracle::JobContext;
 use crate::matting_samples_oracle::{Nearby, Sample, SampleIndex, CANDIDATES};
+use doctored_core::pixels::GrayImage;
 use doctored_core::sampled_matting::MattingParams;
-use image::GrayImage;
 
 const MAX_PIXELS: u64 = 100_000_000;
 

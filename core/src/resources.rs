@@ -36,8 +36,8 @@ struct Allocation {
     cache: bool,
 }
 
-/// A value counted at a size of its own: what it took before its fields were laid out as Blood has them. A document's figures, and what is
-/// admitted beside them, do not follow that layout.
+/// A value counted at a size of its own: what it took before its fields were laid out as Blood has them, or a pixel buffer as the
+/// `image` crate had them (with a colour space). A document's figures, and what is admitted beside them, do not follow that layout.
 pub(crate) trait Counted {
     const BYTES: usize;
 }
@@ -53,6 +53,13 @@ impl Counted for crate::adjust_mix::BlackAndWhite {
 }
 impl Counted for crate::style_render::Contribution {
     const BYTES: usize = 168;
+}
+
+impl<const N: usize> Counted for crate::pixels::Buffer<u8, N> {
+    const BYTES: usize = 40;
+}
+impl Counted for DrImage {
+    const BYTES: usize = 40;
 }
 
 /// Collected heap payloads. The allocation address is internal to one report.
@@ -393,7 +400,7 @@ pub(crate) fn mixed_report_with_masks(
     }
     for image in images {
         if seen_images.insert(*image as *const DrImage as usize) {
-            inventory.object(*image, "image_structure", false);
+            inventory.counted(*image, "image_structure", false);
             inventory.vec(image.pixels.as_raw(), "image_pixels", false);
         }
     }

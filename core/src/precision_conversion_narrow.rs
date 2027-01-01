@@ -89,7 +89,6 @@
 use std::iter;
 use std::sync::Arc;
 
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::blend::BlendMode;
@@ -98,6 +97,7 @@ use crate::doc_channel::Channel;
 use crate::doc_evaluation::Evaluation;
 use crate::doc_group::MAX_GROUP_DEPTH;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::precision_adjustment::{AdjustmentAdmission, PrecisionAdjustmentState};
 use crate::precision_conversion_structure::{
     ConversionDirection, StructureConversionPlan, StructureRow,

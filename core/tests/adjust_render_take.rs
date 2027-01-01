@@ -32,8 +32,8 @@ use doctored_core::ffi::{dr_image_free, dr_image_from_rgba};
 use doctored_core::ffi_calibrated::dr_doc_adjust_image;
 use doctored_core::ffi_filters::dr_image_threshold;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{pixels, take_err_string};

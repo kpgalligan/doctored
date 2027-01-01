@@ -113,7 +113,7 @@ fn stable_candidate(
     }
     Ok(shared::AlphaResult {
         foreground: None,
-        alpha: image::GrayImage::from_raw(width, height, alpha)
+        alpha: doctored_core::pixels::GrayImage::from_raw(width, height, alpha)
             .ok_or("invalid stable prior extent")?,
         diagnostics: json!({"method":"unchanged supplied prior except explicit user constraints",
             "input_policy_version":1,"explicit_user_changed_pixels":changed,

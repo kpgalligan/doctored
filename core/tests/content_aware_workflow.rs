@@ -1,6 +1,7 @@
 //! Independent exact-fill ABI contracts: analytic soft coverage, source geometry,
 //! omitted-versus-all permission equivalence, immutable output placement and
 //! active cancellation.
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::{
     doc::DrDocument,
     ffi::dr_string_free,
@@ -13,7 +14,6 @@ use doctored_core::{
     precision_document::PrecisionDocument,
     precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES},
 };
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::{
     ffi::{CStr, CString},

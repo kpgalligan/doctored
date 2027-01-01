@@ -12,7 +12,7 @@ use std::ptr;
 use common::*;
 use doctored_core::doc::{DrDocument, MaskKind};
 use doctored_core::ffi_doc::*;
-use image::GrayImage;
+use doctored_core::pixels::GrayImage;
 use tempfile::TempDir;
 
 /// The fixture every test starts from: a 6-wide, `rows`-tall red canvas

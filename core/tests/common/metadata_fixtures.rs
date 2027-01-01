@@ -15,7 +15,8 @@ use std::ptr;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_color::*;
 use doctored_core::ffi_doc::*;
-use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use doctored_core::pixels::RgbaImage;
+use image::{ExtendedColorType, ImageEncoder};
 use tempfile::TempDir;
 
 use super::{apply, cpath, take_err_string};

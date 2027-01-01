@@ -2,7 +2,7 @@
 //! own code as it stood, a reservation being its checkpoint alone.
 
 use crate::job_oracle::JobContext;
-use image::{GrayImage, RgbaImage};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 
 const MAX_PIXELS: u64 = 100_000_000;
 

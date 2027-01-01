@@ -52,7 +52,7 @@ use doctored_core::ffi_jobs::*;
 use doctored_core::ffi_regional::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use serde_json::Value;
 
 use crate::common;

@@ -7,7 +7,7 @@ use std::io::Cursor;
 use doctored_core::blood::probe_metadata::scan_report;
 use doctored_core::blood::probe_writing::{self as live, Samples, Side, Spots};
 use doctored_core::metadata::Resolution;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use tiff::decoder::{Decoder, DecodingResult};
 use tiff::tags::Tag;
 

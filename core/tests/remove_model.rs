@@ -31,9 +31,9 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_insert::InsertPosition;
 use doctored_core::layer_raster::LayerRaster;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::retouch_sampling::RetouchSampling;
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::cmyk_fixture::press_profile;

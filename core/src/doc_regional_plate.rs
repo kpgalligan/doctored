@@ -40,8 +40,6 @@
 //! the one tile figure), reserving `base + 20·tile + preparation`, bound `T_f + c_tree_row` (one
 //! full tile row of ROOT samples through the whole tree).
 
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_evaluation::encode_projection_with_job;
 use crate::doc_group::{subtree, RenderBudget, Unit};
@@ -50,6 +48,7 @@ use crate::doc_regional_progress::Run;
 use crate::doc_regional_run::SampleRun;
 use crate::doc_regional_walk::style_of;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::regional::RegionRequest;
 use crate::style::LayerStyle;
 use crate::style_composite::{CompositeEnv, Cut};
@@ -215,7 +214,7 @@ impl DrDocument {
                 for row in 0..h as usize {
                     let dest = ((y as usize + row) * width as usize + x as usize) * 4;
                     let src = row * span;
-                    out.as_mut()[dest..dest + span]
+                    out.samples_mut()[dest..dest + span]
                         .copy_from_slice(&encoded.as_raw()[src..src + span]);
                 }
             }

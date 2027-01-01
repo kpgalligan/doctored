@@ -15,7 +15,7 @@ use doctored_core::brush_coverage::band_bound;
 use doctored_core::ffi_brush::*;
 use doctored_core::ffi_doc::{dr_doc_free, dr_doc_painting_layer};
 use doctored_core::icc::IccProfile;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ptr;
 

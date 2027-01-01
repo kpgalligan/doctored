@@ -24,12 +24,13 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;
+use crate::common::image_crate::Ours;
 use crate::float_fixture::float_doc;
 use common::{flat_pixels, styled};
 
@@ -377,9 +378,12 @@ fn residual(got: &[[f64; 3]], photoshop: &[[f64; 3]]) -> (f64, f64, f64) {
 /// no pixel; 16 bits within 0.06.
 #[test]
 fn photoshops_a4_gray_renders() {
-    let base = image::open(fixture("base.png")).unwrap().to_rgba8();
-    let inverted = image::open(fixture("inverted.png")).unwrap().to_rgba8();
-    let solid = image::open(fixture("solid.png")).unwrap().to_rgba8();
+    let base = image::open(fixture("base.png")).unwrap().to_rgba8().ours();
+    let inverted = image::open(fixture("inverted.png"))
+        .unwrap()
+        .to_rgba8()
+        .ours();
+    let solid = image::open(fixture("solid.png")).unwrap().to_rgba8().ours();
     let rows8 =
         |img: &RgbaImage| -> Vec<[u8; 3]> { img.pixels().map(|p| [p[0], p[1], p[2]]).collect() };
     let (w, h) = base.dimensions();
@@ -390,7 +394,8 @@ fn photoshops_a4_gray_renders() {
         // 8 bits: the whole 64 x 64 picture through the FFI, row by row.
         let ps8 = image::open(fixture(&format!("{name}_8.png")))
             .unwrap()
-            .to_rgba8();
+            .to_rgba8()
+            .ours();
         let (b8, l8) = (rows8(&base), rows8(layer));
         let mut got = Vec::new();
         for y in 0..h as usize {

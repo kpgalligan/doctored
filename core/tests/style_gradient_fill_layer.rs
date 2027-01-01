@@ -26,9 +26,9 @@ use doctored_core::ffi_artwork::{
 use doctored_core::ffi_doc::{dr_doc_layer_meta, dr_doc_open, dr_doc_save_native};
 use doctored_core::ffi_precision::{dr_precision_doc_open, dr_precision_doc_save_native};
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, PrecisionStorage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

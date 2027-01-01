@@ -61,6 +61,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::{ImageCrate, Ours};
 use crate::psd_mask_fixture as psd_fixture;
 
 use common::psd_photoshop::{fixture as family_file, import_report, open_psd, strings, LAYERS};
@@ -810,13 +811,14 @@ fn p7_39_no_clip_base_case_discloses_anything_at_either_depth() {
 fn p7_39_interior_on_a_clip_base_matches_photoshop_at_both_depths() {
     let family =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/psd_photoshop/knockout_bottom");
-    let png = |name: &str| image::open(family.join(name)).unwrap().to_rgba8();
+    let png = |name: &str| image::open(family.join(name)).unwrap().to_rgba8().ours();
     let (bottom, extra, high) = (png("base.png"), png("extra.png"), png("high.png"));
     let side = bottom.width();
     let style = "{\"blend_interior_as_group\":true,\"effects\":\
          [{\"type\":\"color_overlay\",\"blend\":\"normal\",\"color\":\"#00ff00\",\"opacity\":1}]}";
     let mut member = image::RgbaImage::new(side, side);
-    image::imageops::overlay(&mut member, &high, 16, 16);
+    image::imageops::overlay(&mut member, &high.lent(), 16, 16);
+    let member = member.ours();
     let residual = |got: Vec<[f64; 3]>, want: Vec<[f64; 3]>| {
         let diffs: Vec<f64> = got
             .iter()
@@ -850,14 +852,14 @@ fn p7_39_interior_on_a_clip_base_matches_photoshop_at_both_depths() {
     let (max, mean) = residual(got8, want8);
     assert!(max <= 2.0 && mean <= 0.5, "8 bits: max {max}, mean {mean}");
 
-    let promote = |img: &image::RgbaImage| -> PrecisionImage {
+    let promote = |img: &doctored_core::pixels::RgbaImage| -> PrecisionImage {
         let pixels = img
             .pixels()
             .map(|p| p.0.map(|c| u16::from(c) * 257))
             .collect();
         PrecisionImage::from_rgba16(side, side, pixels, IccProfile::srgb(), None).unwrap()
     };
-    let raster = |name: &str, img: &image::RgbaImage| {
+    let raster = |name: &str, img: &doctored_core::pixels::RgbaImage| {
         TLayer::raster(name, promote(img), (0, 0), 1.0, true).unwrap()
     };
     let base = raster("ClipBase", &extra)

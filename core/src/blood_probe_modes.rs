@@ -353,7 +353,7 @@ pub fn cmyk_save_scratch(pixels: u64, width: u32, per_pixel: u64, stack: u64) ->
 pub fn cmyk_turned(
     samples: Vec<[u16; 5]>,
     size: (u32, u32),
-    orientation: image::metadata::Orientation,
+    orientation: crate::pixels::Orientation,
 ) -> (Vec<[u16; 5]>, (u32, u32)) {
     crate::cmyk_io::oriented(samples, size, orientation)
 }

@@ -22,10 +22,10 @@ use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::perspective_crop::{CORNERS_INVALID, QUAD_INVALID, SIZE_INVALID, SOURCE_LAYERS};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionChannel, PrecisionMask, PrecisionPlane};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

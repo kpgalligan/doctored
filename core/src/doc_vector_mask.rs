@@ -73,13 +73,12 @@
 
 use std::sync::Arc;
 
-use image::GrayImage;
-
 use crate::doc::{translated_offset, DrDocument, GrayRaster, Layer, LayerKind};
 use crate::doc_lock::EditKind;
 use crate::doc_mask::MaskProperties;
 use crate::job_control::JobContext;
 use crate::path_geometry::PathShape;
+use crate::pixels::GrayImage;
 use crate::vector_mask_common::{
     anchor_refusal, bake_rect, path_on, shifted, slot_outside, union_rect, RasterPartView,
     VectorMaskView,

@@ -22,6 +22,7 @@
 //! never the core's reader; written planes are the document's own samples.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::CString;
 use std::path::Path;
@@ -36,7 +37,6 @@ use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{GrayImage, Luma};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

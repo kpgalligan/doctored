@@ -366,7 +366,7 @@ pub(crate) fn report(original: &[u8], path: &str) -> Result<Value, String> {
                 .map(|pixels| below_full(&pixels, blood::import_below_full32))
         } else {
             container.composite().map(|image| {
-                let pixels = image.as_flat_samples().samples.as_chunks().0;
+                let pixels = image.as_raw().as_chunks().0;
                 below_full(pixels, blood::import_below_full8)
             })
         })

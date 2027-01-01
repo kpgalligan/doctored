@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use doctored_core::doc::{DrDocument, LayerRaster, MaskKind};
 use doctored_core::ffi_doc::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use crate::serial;

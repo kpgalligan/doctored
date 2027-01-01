@@ -22,7 +22,7 @@ use doctored_core::doc::{DrDocument, LayerRaster, MaskKind};
 use doctored_core::ffi_doc::{dr_doc_free, dr_doc_layer_count};
 use doctored_core::ffi_insert::dr_doc_adding_layer_at;
 use doctored_core::layer_insert::InsertPosition;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::common;
 use common::{adjust_meta, opaque_pattern, solid};
@@ -315,12 +315,14 @@ fn e_an_insert_above_a_clip_base_joins_the_run() {
     // [Base, ClipBase (opaque on the left half, absent on the right),
     //  ClipTop (clipped, fully transparent)] — so the only visible effect of
     // the inserted invert is where the clip run confines it.
-    let base = RgbaImage::from_fn(4, 1, |x, _| image::Rgba([20 + x as u8, 60, 200, 255]));
+    let base = RgbaImage::from_fn(4, 1, |x, _| {
+        doctored_core::pixels::Rgba([20 + x as u8, 60, 200, 255])
+    });
     let clip_base = RgbaImage::from_fn(4, 1, |x, _| {
         if x < 2 {
-            image::Rgba([100, 150, 30, 255])
+            doctored_core::pixels::Rgba([100, 150, 30, 255])
         } else {
-            image::Rgba([0, 0, 0, 0])
+            doctored_core::pixels::Rgba([0, 0, 0, 0])
         }
     });
     let doc = DrDocument::from_pixels(base.clone());

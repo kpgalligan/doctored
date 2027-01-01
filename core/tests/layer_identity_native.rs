@@ -32,10 +32,10 @@ use doctored_core::ffi_identity::dr_doc_layer_id;
 use doctored_core::ffi_precision_conversion::dr_precision_capability;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

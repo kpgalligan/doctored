@@ -29,9 +29,9 @@ use doctored_core::ffi_artwork::{dr_artwork_render, dr_doc_artwork, dr_precision
 use doctored_core::ffi_cmyk_artwork::dr_precision_doc_cmyk_artwork;
 use doctored_core::ffi_gradient::dr_gradient_midpoint_fraction;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

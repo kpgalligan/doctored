@@ -45,6 +45,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 use std::sync::OnceLock;
 
+use crate::common::image_crate::Ours;
 use crate::common::selected_pixels::take_err;
 use crate::float_fixture::float_doc;
 use doctored_core::doc::{DrDocument, LayerRaster};
@@ -54,9 +55,9 @@ use doctored_core::ffi_align_projection::{dr_doc_project_layer, dr_doc_project_l
 use doctored_core::ffi_group::dr_doc_layer_bounds;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -81,7 +82,7 @@ fn photo() -> &'static RgbaImage {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/registration_photo/sky.jpg"
         );
-        image::open(path).unwrap().to_rgba8()
+        image::open(path).unwrap().to_rgba8().ours()
     })
 }
 
@@ -193,7 +194,7 @@ fn byte_doc(frames: &[Vec<[f64; 3]>]) -> DrDocument {
     let image = |samples: &Vec<[f64; 3]>| {
         RgbaImage::from_fn(SIZE.0, SIZE.1, |x, y| {
             let p = samples[(y * SIZE.0 + x) as usize];
-            image::Rgba([
+            doctored_core::pixels::Rgba([
                 (p[0] * 255.0).round() as u8,
                 (p[1] * 255.0).round() as u8,
                 (p[2] * 255.0).round() as u8,
@@ -545,7 +546,7 @@ fn plane_refusals_name_the_reason() {
     let doc = DrDocument::from_pixels(RgbaImage::from_pixel(
         60,
         40,
-        image::Rgba([90, 120, 150, 255]),
+        doctored_core::pixels::Rgba([90, 120, 150, 255]),
     ));
     let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
     let good = plane(0, &identity, Some(-0.05));

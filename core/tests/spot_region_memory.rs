@@ -22,9 +22,9 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba, dr_string_free};
 use doctored_core::ffi_spot_channel::dr_doc_spot_overprint;
 use doctored_core::ffi_spot_merge::dr_doc_spot_overprint_region;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::spot_channel::SpotInk;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 // ------------------------------------------------------------ allocator --
 

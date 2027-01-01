@@ -47,7 +47,7 @@ use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi::dr_image_free;
 use doctored_core::ffi_doc::{dr_doc_flattened, dr_doc_free, dr_doc_layer_canvas_image};
 use doctored_core::ffi_regional::dr_doc_render_region;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 
 mod common;
 #[path = "common/region_plan.rs"]

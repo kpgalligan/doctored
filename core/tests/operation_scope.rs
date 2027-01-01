@@ -3,6 +3,7 @@
 //! scalar targets, partial coverage, neighborhood reads and no-op refusals.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ptr;
 
 use doctored_core::doc::{DrDocument, LayerKind, LayerRaster};
@@ -12,13 +13,12 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_group::*;
 use doctored_core::ffi_scope::*;
 use doctored_core::DrImage;
-use image::{GrayImage, Rgba, RgbaImage};
 
 use crate::common;
 use common::*;
 
 fn image(src: &RgbaImage) -> *mut DrImage {
-    let out = unsafe { dr_image_from_rgba(src.as_ptr(), src.width(), src.height()) };
+    let out = unsafe { dr_image_from_rgba(src.as_raw().as_ptr(), src.width(), src.height()) };
     assert!(!out.is_null());
     out
 }
@@ -202,7 +202,9 @@ fn blur_samples_outside_selection_but_only_writes_feathered_coverage() {
 fn layer_mask_scoping_preserves_pixels_properties_and_disabled_state() {
     let src = fixture(6, 4);
     let mut doc = offset_doc(&src, 4, 3, (-1, -1));
-    let mask = GrayImage::from_fn(6, 4, |x, y| image::Luma([((x * 43 + y * 17) % 256) as u8]));
+    let mask = GrayImage::from_fn(6, 4, |x, y| {
+        doctored_core::pixels::Luma([((x * 43 + y * 17) % 256) as u8])
+    });
     doc.layers[0].mask_properties.offset = doc.layers[0].offset;
     doc.layers[0].mask = Some(GrayRaster::new(mask.clone()));
     doc.layers[0].mask_enabled = false;
@@ -383,7 +385,7 @@ fn scoped_writers_enforce_locks_and_do_not_create_phantom_alpha_edits() {
     doc.layers[0].mask = Some(GrayRaster::new(GrayImage::from_pixel(
         4,
         3,
-        image::Luma([100]),
+        doctored_core::pixels::Luma([100]),
     )));
     let result = gray(&[0; 12], 4, 3);
     let locked = unsafe { dr_doc_with_layer_locks(&doc, 0, LOCK_PIXELS) };

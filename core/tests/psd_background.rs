@@ -461,7 +461,7 @@ fn an_unmarked_qualifying_bottom_under_a_deep_knockout_is_written_as_the_backgro
     unsafe { dr_doc_free(doc) };
 
     let mut holed = solid(8, 6, [20, 40, 60, 255]);
-    holed.put_pixel(0, 0, image::Rgba([20, 40, 60, 0]));
+    holed.put_pixel(0, 0, doctored_core::pixels::Rgba([20, 40, 60, 0]));
     let mut doc = doc_from(&dir, "h.png", &holed);
     doc = add_layer(
         &dir,

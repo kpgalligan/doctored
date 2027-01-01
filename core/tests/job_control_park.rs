@@ -17,7 +17,7 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_regional::*;
 use doctored_core::job_control::{DrJobControl, Report};
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::probe::*;

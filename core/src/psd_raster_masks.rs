@@ -25,10 +25,9 @@
 
 use std::sync::OnceLock;
 
-use image::GrayImage;
-
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
+use crate::pixels::GrayImage;
 
 use crate::doc::{Layer, LayerKind};
 use crate::doc_mask::MaskProperties;

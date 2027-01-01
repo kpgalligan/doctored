@@ -609,7 +609,9 @@ fn strip_metadata_keeps_profile_and_fractional_document_ppi_in_independent_reade
 fn straight_alpha_is_declared_and_decodes_in_an_independent_reader() {
     let dir = TempDir::new().unwrap();
     let expected = vec![120, 60, 200, 64, 30, 90, 210, 192];
-    let doc = DrDocument::from_pixels(image::RgbaImage::from_raw(2, 1, expected.clone()).unwrap());
+    let doc = DrDocument::from_pixels(
+        doctored_core::pixels::RgbaImage::from_raw(2, 1, expected.clone()).unwrap(),
+    );
     let path = dir.path().join("alpha.tif");
     save(&doc, &path, false);
     let bytes = std::fs::read(&path).unwrap();
@@ -771,8 +773,8 @@ fn a_bigtiff_headed_png_exif_blob_is_not_read() {
         (283, 5, 1, b.rational(300, 1)),
         (296, 3, 1, b.short(2)),
     ]);
-    let pixels = image::RgbaImage::from_fn(3, 2, |x, y| {
-        image::Rgba([(x * 40) as u8, (y * 90) as u8, 7, 255])
+    let pixels = doctored_core::pixels::RgbaImage::from_fn(3, 2, |x, y| {
+        doctored_core::pixels::Rgba([(x * 40) as u8, (y * 90) as u8, 7, 255])
     });
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("big-exif.png");

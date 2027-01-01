@@ -19,12 +19,12 @@
 
 use crate::doc::{DrDocument, LayerKind};
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES};
 use crate::precision_structure_ops::flatten;
 use crate::scoped_auto::{self, AutoAnalysis};
 use crate::scoped_statistics::{self, AnalysisRequest, AnalysisSource, STATISTICS_SCRATCH};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 fn fields(result: &mut Value, profile: &crate::icc::IccProfile) {

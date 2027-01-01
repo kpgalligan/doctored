@@ -60,11 +60,10 @@
 //! to mid-grey with room to spare, and `2^±20` is far inside f32. A wider
 //! range would buy nothing the samples can hold.
 
-use image::RgbaImage;
-
 use crate::display_encoding::extended_display_run;
 use crate::float_document::{display_scratch, encoded_u16_gained, ToneMap};
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, pixel_count, PrecisionImage, BOOKKEEPING_BYTES};
 use crate::precision_quantize::PrecisionDither;

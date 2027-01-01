@@ -166,7 +166,7 @@ fn the_query_refuses_what_the_move_refuses() {
         .unwrap_err()
         .contains("is a group"));
     let mut adjusted = byte_doc(canvas, &plane8)
-        .adding_image_layer(0, image::RgbaImage::new(8, 6), "Fx")
+        .adding_image_layer(0, doctored_core::pixels::RgbaImage::new(8, 6), "Fx")
         .unwrap();
     adjusted.layers[1].meta = Some(adjustment_meta().into());
     assert!(bounds8(&adjusted, 1, &cov, None)

@@ -21,9 +21,9 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_artwork::{dr_artwork_render, dr_doc_artwork, dr_precision_doc_artwork};
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{bracket_ramp, layer_pixels, smooth_ramp};

@@ -76,13 +76,12 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
 use crate::doc::DrDocument;
 use crate::icc::IccProfile;
 use crate::metadata::Resolution;
+use crate::pixels::RgbaImage;
 use crate::psd_framing::LayeredContainer;
 use crate::psd_samplers::SamplerImport;
 use crate::style::GlobalLight;
@@ -432,7 +431,7 @@ impl<'a> Container<'a> {
         }
         let planes = self.composite_planes(self.kept_planes(), 1)?;
         let mut image = RgbaImage::new(self.width, self.height);
-        let pixels = image.as_flat_samples_mut().samples.as_chunks_mut().0;
+        let pixels = image.samples_mut().as_chunks_mut().0;
         blood::composite_pixels8(&planes, &self.head(), pixels);
         Ok(image)
     }

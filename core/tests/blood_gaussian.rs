@@ -194,21 +194,24 @@ fn a_byte_blur_matches() {
                 _ => random.next() as u8,
             })
             .collect();
-        let image = image::RgbaImage::from_raw(w, h, raw).expect("fits");
+        let image = doctored_core::pixels::RgbaImage::from_raw(w, h, raw).expect("fits");
         let sigma = random.unit() * 20.0 + 0.3;
         for fitted in [false, true] {
             let case = format!("sigma {sigma} over {w}x{h}, fitted {fitted}, opaque {opaque}");
             same_run(
                 &mut random,
                 &case,
-                |job| live::blur8(&image, sigma, fitted, job).map(image::RgbaImage::into_raw),
+                |job| {
+                    live::blur8(&image, sigma, fitted, job)
+                        .map(doctored_core::pixels::RgbaImage::into_raw)
+                },
                 |job| {
                     let blurred = if fitted {
                         sampling_oracle::fitted_blur(&image, sigma, job)
                     } else {
                         sampling_oracle::blur(&image, sigma, job)
                     };
-                    blurred.map(image::RgbaImage::into_raw)
+                    blurred.map(doctored_core::pixels::RgbaImage::into_raw)
                 },
             );
         }

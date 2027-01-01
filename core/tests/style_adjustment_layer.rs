@@ -24,7 +24,7 @@ use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi::dr_image_free;
 use doctored_core::ffi_doc::{dr_doc_free, dr_doc_open, dr_doc_save_native};
 use doctored_core::ffi_regional::dr_doc_render_region;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common::{adjust_meta, cpath, ffi_style, styled, take_err_string, try_styled};

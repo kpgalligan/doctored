@@ -203,7 +203,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a) and `suite_blood_10.rs` (4.16, 4.17b, 4.17c). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (4b-1, 4b-2). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

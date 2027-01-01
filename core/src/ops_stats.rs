@@ -20,10 +20,9 @@
 //! [`counted`] is that rule, written once; `ops_auto` calls it too, so
 //! "the image's own histogram" has exactly one definition in this build.
 
-use image::{Rgba, RgbaImage};
-
 use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
 use crate::blood;
+use crate::pixels::{Rgba, RgbaImage};
 
 /// Whether pixel `i` (row-major) takes part in a statistic — the module
 /// doc's one counting rule. `mask` is a coverage buffer of exactly

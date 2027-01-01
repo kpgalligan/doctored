@@ -28,9 +28,9 @@ use crate::blood;
 use crate::filter_kernels::{neighborhood_plan, neighborhood_plane, zeros};
 use crate::filter_kernels::{FilterKind, Neighborhood};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::sampling::Unorm;
 use crate::sampling_gaussian::destructive_work_cap;
-use image::RgbaImage;
 
 /// `f32::from(v) / 255.0` for every byte code `v`: the value the former n×16
 /// straight copy stored, so reading through it is bit-identical. The plane
@@ -85,7 +85,14 @@ pub(crate) fn apply(
     )?;
     let mut out: Vec<u8> = zeros(source.len() * 4, 0)?;
     let (code, a, b) = kind.code();
-    valid(blood::photo_combined(code, a, b, img, &plane, &mut out))?;
+    valid(blood::photo_combined(
+        code,
+        a,
+        b,
+        img.as_raw(),
+        &plane,
+        &mut out,
+    ))?;
     RgbaImage::from_raw(width, height, out)
         .map(Some)
         .ok_or_else(|| "invalid filtered image dimensions".into())

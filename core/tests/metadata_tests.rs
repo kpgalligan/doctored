@@ -18,10 +18,12 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::*;
 use doctored_core::ffi_color::*;
 use doctored_core::ffi_doc::*;
-use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use doctored_core::pixels::RgbaImage;
+use image::{ExtendedColorType, ImageEncoder};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::metadata_fixtures::{
     bim, build_exif, jpeg_segments, open_file, packet, png_chunk_bytes, png_chunks, png_with, save,
     set_packet,
@@ -108,7 +110,7 @@ fn jpeg_segment(marker: u8, id: &[u8], payload: &[u8]) -> Vec<u8> {
 /// which is where a writer would put them.
 fn jpeg_with(pixels: &RgbaImage, quality: u8, segments: &[Vec<u8>]) -> Vec<u8> {
     let mut base = Vec::new();
-    let rgb = image::DynamicImage::ImageRgba8(pixels.clone()).to_rgb8();
+    let rgb = image::DynamicImage::ImageRgba8(pixels.clone().theirs()).to_rgb8();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut base, quality)
         .write_image(
             rgb.as_raw(),

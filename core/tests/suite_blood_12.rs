@@ -1,4 +1,4 @@
-//! The codec crate's tests, Phase 4b: what it answers against the libraries it wraps (`blood_*`), as one binary.
+//! Phase 4b's tests: the codec crate against the libraries it wraps, and the core's pixel buffers against the `image` crate's (`blood_*`).
 #![allow(clippy::duplicate_mod)]
 
 #[path = "common/blocks_left.rs"]
@@ -14,3 +14,5 @@ mod random_bits;
 
 #[path = "blood_codecs.rs"]
 mod blood_codecs;
+#[path = "blood_pixels.rs"]
+mod blood_pixels;

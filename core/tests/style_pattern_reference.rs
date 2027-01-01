@@ -27,11 +27,11 @@ use doctored_core::ffi_psd::{dr_doc_open_psd, dr_psd_import_report};
 use doctored_core::ffi_retained_source::dr_doc_mixed_source_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_clipboard::{ClipboardPayload, PasteRequest};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -266,7 +266,7 @@ fn every_translation_accumulates_the_reference() {
         .transform_layer(
             1,
             translate(4.0, -2.0),
-            image::imageops::FilterType::Nearest,
+            doctored_core::pixels::FilterType::Nearest,
         )
         .unwrap();
     assert_eq!(doc.layers[1].reference, (11, 1));
@@ -300,7 +300,7 @@ fn every_translation_accumulates_the_reference() {
 #[test]
 fn a_retained_source_layer_accumulates_a_pure_translation() {
     let source = DrDocument::from_pixels(RgbaImage::from_fn(32, 24, |x, y| {
-        image::Rgba([(x * 7) as u8, (y * 9) as u8, 90, 255])
+        doctored_core::pixels::Rgba([(x * 7) as u8, (y * 9) as u8, 90, 255])
     }));
     let request = CString::new(
         json!({"op":"place","source_id":"fixture-a","name":"Placed","x":0,"y":0}).to_string(),
@@ -326,7 +326,11 @@ fn a_retained_source_layer_accumulates_a_pure_translation() {
         "a retained source"
     );
     let moved = placed
-        .transform_layer(1, translate(5.0, 6.0), image::imageops::FilterType::Nearest)
+        .transform_layer(
+            1,
+            translate(5.0, 6.0),
+            doctored_core::pixels::FilterType::Nearest,
+        )
         .unwrap();
     assert!(moved.layers[1].retained_source.is_some());
     assert_eq!(moved.layers[1].reference, (5, 6));
@@ -340,7 +344,7 @@ fn a_retained_source_layer_accumulates_a_pure_translation() {
         .transform_layer(
             1,
             Affine::from_array([0.5, 0.0, 0.0, 0.5, 0.0, 0.0]),
-            image::imageops::FilterType::Triangle,
+            doctored_core::pixels::FilterType::Triangle,
         )
         .unwrap();
     assert_eq!(scaled.layers[1].reference, (2, 4));
@@ -354,7 +358,7 @@ fn transforms_map_the_reference_and_delete_cropped_pixels_leaves_it() {
         .transform_layer(
             1,
             Affine::from_array([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]),
-            image::imageops::FilterType::Nearest,
+            doctored_core::pixels::FilterType::Nearest,
         )
         .unwrap();
     assert_eq!(scaled.layers[1].reference, (14, 6));

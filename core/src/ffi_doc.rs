@@ -6,9 +6,6 @@ use std::ffi::{c_char, c_double, c_int, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
-use image::imageops::FilterType;
-use image::{GrayImage, RgbaImage};
-
 use crate::adjust::Adjustment;
 use crate::doc::{BlendMode, DrDocument, LayerKind, MaskKind, MAX_PIXELS};
 use crate::doc_transform::Affine;
@@ -18,6 +15,7 @@ use crate::ffi_util::{
 };
 use crate::job_control::{DrJobControl, JobContext};
 use crate::ops::CompositeMode;
+use crate::pixels::{FilterType, GrayImage, RgbaImage};
 use crate::style_composite::Cut;
 use crate::DrImage;
 

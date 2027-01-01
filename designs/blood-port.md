@@ -50,7 +50,7 @@ What stays Rust in a ported module, and why:
   placed picture. Blood asks for a row, a run or a batch (`blood/source.blood`, `blood_host`), never for one sample.
 - **What runs in the middle of a formula and is a document's:** Dodge and Burn's master (A), the Gray curve of a duotone's mix, a
   conversion's ink, an adjustment's kernel in a Lab document. The kernel is the halves before and after it.
-- **Third-party code:** the `image` crate's turns, crops, resizes and blur; the PNG codec of a stored picture; the gray
+- **Third-party code:** the `image` crate's resizes and blur; the PNG codec of a stored picture; the gray
   encoders; OpenEXR, JPEG XL, the PNG compressors, deflate and the `tiff` decoder, with the row loops around them.
 - **Files:** streams, sinks, tiles, and the tile pool's files, flushes, order, maps and memo. A parser reads through
   `read(offset, length)`, over a file or bytes in memory (`blood/CLAUDE.md`).
@@ -86,7 +86,7 @@ What stays Rust in them, and why, beside the decisions above:
 - **ICC:** the types, their memory and what is built once; a description and a look's params as JSON, a look file's reads, `rebake_meta`;
   which profile is asked for which refusal. `ColorPipeline` holds its fast path's two transforms, each colour through them one call.
 - **Metadata:** the sidecar with the order of its blocks, the injector's stream and its writes; a deflated packet's inflate; the `tiff` crate's
-  encoder and tree, the `image` crate's `Orientation`; File Info's JSON.
+  encoder and tree, `pixels.rs`'s `Orientation`; File Info's JSON.
 - **Codecs:** every call of a crate's decoder or encoder and the refusals of its answers; files, sinks, tiles, admissions; a Gray profile's
   check; the IDAT window's buffer and CRC; the clipboard's editable section. `extended_pixel` is in both languages.
   `precision_io`, `gray_raster` and `gray_encode` are Rust alone: a choice of reader, tiles, a crate's calls.

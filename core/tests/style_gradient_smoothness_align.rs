@@ -29,10 +29,10 @@ use doctored_core::ffi_cmyk_artwork::dr_precision_doc_cmyk_artwork;
 use doctored_core::ffi_fill_align::{dr_doc_fill_align_box, dr_precision_doc_fill_align_box};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::cmyk_structure_fixture::{cmyk_layers, free, varied, with_mask, RgbLayer};

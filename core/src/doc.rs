@@ -17,9 +17,6 @@
 
 use std::sync::Arc;
 
-use image::imageops::{self, FilterType};
-use image::{GenericImageView, GrayImage, ImageBuffer, Luma, Pixel, RgbaImage};
-
 use crate::adjust::Adjustment;
 use crate::blend::{
     blend_kind_byte, composite_buffer_into, composite_source_into, dissolve_threshold, BlendKind,
@@ -37,6 +34,7 @@ use crate::doc_sampler;
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{Metadata, Resolution};
+use crate::pixels::{self, Buffer, Channels, FilterType, GrayImage, Luma, RgbaImage};
 use crate::style::{scaled_style, GlobalLight, LayerStyle};
 use crate::style_composite::{composite_styled_into, merge_extent, CompositeEnv, Cut};
 use crate::DrImage;
@@ -920,20 +918,16 @@ pub(crate) enum Geometry {
 }
 
 impl Geometry {
-    pub(crate) fn apply<I>(
-        self,
-        img: &I,
-    ) -> ImageBuffer<I::Pixel, Vec<<I::Pixel as Pixel>::Subpixel>>
+    pub(crate) fn apply<const N: usize>(self, img: &Buffer<u8, N>) -> Buffer<u8, N>
     where
-        I: GenericImageView,
-        I::Pixel: 'static,
+        [u8; N]: Channels,
     {
         match self {
-            Geometry::Rotate90 => imageops::rotate90(img),
-            Geometry::Rotate180 => imageops::rotate180(img),
-            Geometry::Rotate270 => imageops::rotate270(img),
-            Geometry::FlipH => imageops::flip_horizontal(img),
-            Geometry::FlipV => imageops::flip_vertical(img),
+            Geometry::Rotate90 => pixels::rotate90(img),
+            Geometry::Rotate180 => pixels::rotate180(img),
+            Geometry::Rotate270 => pixels::rotate270(img),
+            Geometry::FlipH => pixels::flip_horizontal(img),
+            Geometry::FlipV => pixels::flip_vertical(img),
         }
     }
 
@@ -985,7 +979,11 @@ pub(crate) fn quantize_with_job(
         return Ok(out);
     }
     let row = w as usize;
-    for (dst_row, src_row) in out.chunks_exact_mut(row * 4).zip(acc.chunks(row)) {
+    for (dst_row, src_row) in out
+        .samples_mut()
+        .chunks_exact_mut(row * 4)
+        .zip(acc.chunks(row))
+    {
         job.check()?;
         for (dst, src) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(src_row) {
             dst.copy_from_slice(&quantize_sample(*src));
@@ -1182,7 +1180,7 @@ impl DrDocument {
         // must not wrap; the clip keeps every run inside the canvas.
         let (off_x, off_y) = (i64::from(layer.offset.0), i64::from(layer.offset.1));
         let stride = self.width as usize * 4;
-        let target: &mut [u8] = &mut out;
+        let target: &mut [u8] = out.samples_mut();
         for ly in y..y + h {
             let cy = (off_y + i64::from(ly)) as usize;
             for (rx, run) in layer.pixels.row_segments(ly, x, x + w) {
@@ -2430,7 +2428,7 @@ impl DrDocument {
         let (mw, mh) = mask.dimensions();
         Some(RgbaImage::from_fn(mw, mh, |x, y| {
             let v = mask.get_pixel(x, y)[0];
-            image::Rgba([v, v, v, 255])
+            crate::pixels::Rgba([v, v, v, 255])
         }))
     }
 }

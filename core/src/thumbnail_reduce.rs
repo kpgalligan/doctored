@@ -25,13 +25,11 @@
 //! The box mean is Blood's (`blood/thumbnail_reduce.blood`), which takes a row at a time as bytes.
 //! [`gray_resized`] is the `image` crate's.
 
-use image::imageops::{self, FilterType};
-use image::{GrayImage, RgbaImage};
-
 use crate::blood;
 use crate::blood_host::{Hosted, Runs};
 use crate::doc_plane::gray_image;
 use crate::job_control::JobContext;
+use crate::pixels::{FilterType, GrayImage, RgbaImage};
 use crate::precision_image::reserved_vec;
 
 /// Where sample `s` of an axis of `n` samples lands when that axis is cut
@@ -169,6 +167,6 @@ pub(crate) fn box_reduced_rows<'a, T: Copy + 'a, R: Iterator<Item = (u32, &'a [T
 /// dimension is zero. The tail every plane and mask thumbnail shares.
 pub(crate) fn gray_resized(buffer: Vec<u8>, w: u32, h: u32, tw: u32, th: u32) -> Option<RgbaImage> {
     let source = GrayImage::from_raw(w, h, buffer)?;
-    let small = imageops::resize(&source, tw, th, FilterType::Triangle);
+    let small = crate::pixels_image::resize(&source, tw, th, FilterType::Triangle);
     gray_image(small.as_raw(), tw, th)
 }

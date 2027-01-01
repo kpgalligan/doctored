@@ -58,7 +58,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use image::RgbaImage;
+use crate::pixels::RgbaImage;
 
 use crate::block::WeakBlock;
 use crate::resources::Inventory;

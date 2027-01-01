@@ -18,7 +18,7 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_group::*;
 use doctored_core::ffi_insert::dr_doc_adding_layer_at;
 use doctored_core::ffi_style::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

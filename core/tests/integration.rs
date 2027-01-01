@@ -8,8 +8,8 @@ use std::ptr;
 
 use doctored_core::ffi::*;
 use doctored_core::ffi_doc::{dr_doc_free, dr_doc_painting_layer};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

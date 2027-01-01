@@ -15,9 +15,10 @@ use doctored_core::doc::{DrDocument, MaskKind};
 use doctored_core::drdc_reopen_plan::DECODE_OVERHEAD_BYTES;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_doc::{dr_doc_native_reopen_plan, dr_doc_open, dr_doc_save_native};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::SourceEdit;
-use image::{DynamicImage, ImageBuffer, ImageFormat, Rgba, RgbaImage};
+use image::{DynamicImage, ImageBuffer, ImageFormat};
 use serde_json::json;
 use std::ffi::{c_char, CStr, CString};
 use std::io::Cursor;
@@ -25,6 +26,7 @@ use std::path::Path;
 use std::ptr;
 use tempfile::TempDir;
 
+use crate::common::image_crate::ImageCrate;
 use crate::common::sha256;
 use crate::resource_report;
 use crate::serial;
@@ -303,14 +305,14 @@ fn decode_pins() {
         "i-rgb8",
         spliced(dir.path(), "rgb8.rz", |raster| {
             encode(DynamicImage::ImageRgb8(
-                DynamicImage::ImageRgba8(raster.clone()).to_rgb8(),
+                DynamicImage::ImageRgba8(raster.clone().theirs()).to_rgb8(),
             ))
         }),
     ));
     seen.push((
         "i-rgba16",
         spliced(dir.path(), "rgba16.rz", |raster| {
-            let wide: ImageBuffer<Rgba<u16>, Vec<u16>> = ImageBuffer::from_raw(
+            let wide: ImageBuffer<image::Rgba<u16>, Vec<u16>> = ImageBuffer::from_raw(
                 raster.width(),
                 raster.height(),
                 raster

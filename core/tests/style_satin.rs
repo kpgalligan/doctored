@@ -11,8 +11,8 @@
 //! `tests/common`.
 
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::style::*;
-use image::RgbaImage;
 
 use crate::common;
 use common::*;
@@ -138,7 +138,7 @@ fn abs_difference(a: u8, b: u8) -> u8 {
 }
 
 /// The white canvas with a `layer`-sized rect at `RECT`'s position.
-fn doc_with_rect(layer: image::RgbaImage) -> DrDocument {
+fn doc_with_rect(layer: doctored_core::pixels::RgbaImage) -> DrDocument {
     DrDocument::from_pixels(solid(CANVAS.0, CANVAS.1, WHITE))
         .adding_image_layer(0, layer, "Rect")
         .expect("add layer")

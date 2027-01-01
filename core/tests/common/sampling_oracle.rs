@@ -1,7 +1,8 @@
 //! The Rust kernel `blood/sampling.blood` replaced, kept as its oracle: the core's own code as it stood.
 
-use image::imageops::{self, FilterType};
-use image::{GenericImageView, Rgba, RgbaImage};
+use doctored_core::pixels::{FilterType, Rgba, RgbaImage};
+use image::imageops;
+use image::GenericImageView;
 
 use crate::job_oracle::{reserved_vec, Job, JobContext};
 use crate::sampling_gaussian_fast_oracle::BAND_ROWS;
@@ -261,12 +262,28 @@ pub fn resize_fields<const C: usize>(
     Ok(out)
 }
 
+/// `src` as the `image` crate reads it.
+fn lent(src: &RgbaImage) -> image::ImageBuffer<image::Rgba<u8>, &[u8]> {
+    image::ImageBuffer::from_raw(src.width(), src.height(), src.as_raw().as_slice()).unwrap()
+}
+
+fn library_filter(filter: FilterType) -> imageops::FilterType {
+    match filter {
+        FilterType::Nearest => imageops::FilterType::Nearest,
+        FilterType::Triangle => imageops::FilterType::Triangle,
+        FilterType::CatmullRom => imageops::FilterType::CatmullRom,
+        FilterType::Gaussian => imageops::FilterType::Gaussian,
+        FilterType::Lanczos3 => imageops::FilterType::Lanczos3,
+    }
+}
+
 pub fn resize(src: &RgbaImage, w: u32, h: u32, filter: FilterType) -> RgbaImage {
     if matches!(filter, FilterType::Nearest)
         || src.dimensions() == (w, h)
         || src.pixels().all(|p| p[3] == 255)
     {
-        return imageops::resize(src, w, h, filter);
+        let made = imageops::resize(&lent(src), w, h, library_filter(filter));
+        return RgbaImage::from_raw(w, h, made.into_raw()).unwrap();
     }
     let kernel = match filter {
         FilterType::Nearest => unreachable!(),
@@ -301,7 +318,7 @@ struct PremultipliedView<'a> {
 }
 
 impl GenericImageView for PremultipliedView<'_> {
-    type Pixel = Rgba<f32>;
+    type Pixel = image::Rgba<f32>;
 
     fn dimensions(&self) -> (u32, u32) {
         (self.image.width(), self.rows)
@@ -310,7 +327,7 @@ impl GenericImageView for PremultipliedView<'_> {
     fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
         let mut acc = [0.0; 4];
         accumulate(&mut acc, &self.image.get_pixel(x, self.top + y).0, 1.0);
-        Rgba(acc)
+        image::Rgba(acc)
     }
 }
 
@@ -355,7 +372,10 @@ pub fn blur(src: &RgbaImage, sigma: f32, job: JobContext<'_>) -> Result<RgbaImag
             let skip = (start - top) as usize * width * 4;
             let kept = &mut out[start as usize * width * 4..end as usize * width * 4];
             if opaque {
-                let low = imageops::blur(&*imageops::crop_imm(src, 0, top, w, bottom - top), sigma);
+                let low = imageops::blur(
+                    &*imageops::crop_imm(&lent(src), 0, top, w, bottom - top),
+                    sigma,
+                );
                 kept.copy_from_slice(&low.as_raw()[skip..skip + kept.len()]);
             } else {
                 let view = PremultipliedView {

@@ -21,7 +21,7 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_output_color::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::icc_transform::Transform;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

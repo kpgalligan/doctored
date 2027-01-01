@@ -15,10 +15,11 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_evaluation::*;
 use doctored_core::ffi_precision::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder};
 use tempfile::TempDir;
 
 const LINEAR: std::ffi::c_int = 1;

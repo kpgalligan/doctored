@@ -18,13 +18,13 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_spot_merge::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::precision_mask_edit::MaskEdit;
 use doctored_core::spot_channel::{SpotInk, DUOTONE_MERGE_REFUSAL, NOT_SPOT_REFUSAL};
 use doctored_core::spot_cmyk::spot_ink_cmyk;
 use doctored_core::spot_view::ink_encoded;
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 
 use crate::cmyk_fixture::press_profile;

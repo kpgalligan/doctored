@@ -39,13 +39,13 @@ use crate::doc::DrDocument;
 use crate::doc_transform::{Affine, SourceMap};
 use crate::float_view::extended_display_scratch;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };
 use crate::precision_quantize::nearest;
 use crate::precision_sampling::{transform_image, GeometryFilter};
-use image::RgbaImage;
 
 const MAX_DETAIL_SIDE: u32 = 1024;
 const MAX_PREVIEW_SIDE: u32 = 1600;

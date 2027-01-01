@@ -54,7 +54,6 @@
 //! `seamless`), seams, masks, then with `seamless` blend and write back;
 //! report.
 
-use image::{GrayImage, RgbaImage};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -68,6 +67,7 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_insert::InsertSlot;
 use crate::panorama_gain;
 use crate::panorama_seam;
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::precision_image::{admit, reserved_vec};
 
 /// The whole selection is transparent inside the canvas.

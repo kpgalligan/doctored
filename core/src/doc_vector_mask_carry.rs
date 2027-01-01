@@ -5,13 +5,12 @@
 //! is its "Following geometry"); the typed twin is
 //! `precision_vector_mask_carry`.
 
-use image::GrayImage;
-
 use crate::doc::{DrDocument, Layer};
 use crate::doc_vector_mask::{RasterPart, VectorMaskRecord};
 use crate::job_control::JobContext;
 use crate::path_geometry::PathShape;
 use crate::path_native::{TableMask, TablePlane, TableRaster};
+use crate::pixels::GrayImage;
 use crate::vector_mask_common::{table_mask_agrees, VectorMaskSeed, TABLE_MISMATCH};
 
 impl DrDocument {

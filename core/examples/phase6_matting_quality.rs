@@ -1,13 +1,14 @@
 //! Experimental alpha and foreground-color qualification. Original24-case alpha
 //! corpus/gate stay unchanged. Photo references must first pass the pinned
 //! phase6_reference_fixtures.py --verify-only check. All RGB math is encoded.
+use doctored_core::pixels::{self, GrayImage, Rgba, RgbaImage};
 use doctored_core::{
     ffi::*,
     ffi_doc::*,
     ffi_foreground::dr_image_estimate_foreground,
     sampled_matting::{estimate, MattingParams},
 };
-use image::{GrayImage, Rgba, RgbaImage};
+use image_crate::{ImageCrate, Ours};
 use serde_json::{json, Value};
 use std::{
     ffi::{CStr, CString},
@@ -17,6 +18,8 @@ use std::{
 };
 #[path = "../tests/common/selection_quality.rs"]
 mod corpus;
+#[path = "../tests/common/image_crate.rs"]
+pub(crate) mod image_crate;
 #[path = "../tests/common/matting_quality.rs"]
 pub(crate) mod quality;
 
@@ -25,14 +28,14 @@ pub(crate) fn prior(truth: &GrayImage, kind: &str) -> GrayImage {
     if kind == "blurred" {
         unsafe {
             assert!(dr_selection_feather(
-                result.as_mut_ptr(),
+                result.samples_mut().as_mut_ptr(),
                 truth.width(),
                 truth.height(),
                 3.0
             ));
         }
     } else {
-        for a in result.as_mut() {
+        for a in result.samples_mut() {
             *a = if *a >= 128 { 255 } else { 0 };
         }
     }
@@ -143,8 +146,8 @@ fn panels(
         let h = source.height().min(512);
         let mut panel = RgbaImage::new(w * 4, h);
         for (i, image) in images.iter().enumerate() {
-            let cropped = image::imageops::crop_imm(image, 0, 0, w, h).to_image();
-            image::imageops::replace(&mut panel, &cropped, i as i64 * i64::from(w), 0);
+            let cropped = pixels::crop(image, 0, 0, w, h);
+            pixels::replace(&mut panel, &cropped, i as i64 * i64::from(w), 0);
         }
         panel
             .save(root.join(format!("{name}-{background}-native-panel.png")))
@@ -303,9 +306,11 @@ pub(crate) fn evaluate_candidate_with_labels(
     let automatic_constraint_audit = quality::constraint_audit(truth, &trimap, &before);
     let constraints = match candidate.input_policy {
         InputPolicy::LegacyAutomaticHardLabels => trimap.clone(),
-        InputPolicy::AutomaticSoftPriorV1 => {
-            GrayImage::from_pixel(source.width(), source.height(), image::Luma([128]))
-        }
+        InputPolicy::AutomaticSoftPriorV1 => GrayImage::from_pixel(
+            source.width(),
+            source.height(),
+            doctored_core::pixels::Luma([128]),
+        ),
         InputPolicy::AssistedHumanLabelsV1 => {
             let labels = labels.expect("assisted policy needs a label plane");
             assert_eq!(
@@ -541,12 +546,12 @@ pub(crate) fn run(root: &Path, photo_directory: Option<&Path>, candidate: Candid
                 Path::new(name).file_name().and_then(|s| s.to_str()),
                 Some(name)
             );
-            let full = image::open(directory.join(name)).unwrap().to_rgba8();
+            let full = image::open(directory.join(name)).unwrap().to_rgba8().ours();
             assert_eq!(full.dimensions(), (2304, 3456));
             assert_eq!(reference["crop"], json!([512, 384, 1280, 1280]));
-            let crop = image::imageops::crop_imm(&full, 512, 384, 1280, 1280).to_image();
+            let crop = pixels::crop(&full, 512, 384, 1280, 1280);
             let truth = GrayImage::from_fn(crop.width(), crop.height(), |x, y| {
-                image::Luma([crop.get_pixel(x, y)[3]])
+                doctored_core::pixels::Luma([crop.get_pixel(x, y)[3]])
             });
             let truth_f = quality::colors(&crop);
             for background in ["light", "dark", "checker"] {

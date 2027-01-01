@@ -5,6 +5,7 @@
 //! keeps its answer.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{CStr, CString};
 use std::ptr;
 use std::sync::Arc;
@@ -20,7 +21,6 @@ use doctored_core::ffi_preservation::dr_doc_flat_save_losses;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::Resolution;
 use doctored_core::style::LayerStyle;
-use image::{GrayImage, Rgba, RgbaImage};
 
 use crate::common;
 use common::take_err_string;
@@ -100,7 +100,7 @@ fn rich_single_layer_properties_require_native_preservation() {
             d.layers[0].mask = Some(GrayRaster::new(GrayImage::from_pixel(
                 3,
                 2,
-                image::Luma([255]),
+                doctored_core::pixels::Luma([255]),
             )))
         }),
         ("layer masks", |d| d.layers[0].mask_enabled = false),
@@ -513,7 +513,7 @@ mod bench {
     use std::time::{Duration, Instant};
 
     use doctored_core::doc::{DrDocument, LayerRaster};
-    use image::RgbaImage;
+    use doctored_core::pixels::RgbaImage;
 
     use super::losses;
 

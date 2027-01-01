@@ -1,6 +1,6 @@
 //! Independent hand-computed checks for qualification metrics, not kernel tests.
 use crate::matting_quality as quality;
-use image::{GrayImage, RgbaImage};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 
 #[test]
 fn foreground_and_recomposition_oracles_distinguish_alpha_from_color() {
@@ -46,7 +46,7 @@ fn foreground_and_recomposition_oracles_distinguish_alpha_from_color() {
 
 #[test]
 fn metrics_reject_invalid_dimensions_and_colors() {
-    let a = GrayImage::from_pixel(1, 1, image::Luma([128]));
+    let a = GrayImage::from_pixel(1, 1, doctored_core::pixels::Luma([128]));
     let source = RgbaImage::new(1, 1);
     for values in [vec![], vec![[f32::NAN; 3]], vec![[1.1; 3]]] {
         assert!(quality::color_metrics(&a, &a, &[[0.0; 3]], &values, &source).is_err());
@@ -68,7 +68,7 @@ fn metrics_reject_invalid_dimensions_and_colors() {
 #[test]
 fn trimap_is_prior_only_and_does_not_invent_opaque_glass() {
     let prior = GrayImage::from_fn(25, 1, |x, _| {
-        image::Luma([if x < 10 {
+        doctored_core::pixels::Luma([if x < 10 {
             0
         } else if x < 15 {
             128
@@ -81,7 +81,7 @@ fn trimap_is_prior_only_and_does_not_invent_opaque_glass() {
         trimap.into_raw(),
         [vec![0; 7], vec![128; 11], vec![255; 7]].concat()
     );
-    let glass = GrayImage::from_pixel(15, 15, image::Luma([170]));
+    let glass = GrayImage::from_pixel(15, 15, doctored_core::pixels::Luma([170]));
     assert!(quality::trimap_from_prior(&glass)
         .pixels()
         .all(|p| p[0] == 128));

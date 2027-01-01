@@ -13,13 +13,12 @@
 //! that departs from it is [`image_plane`], whose buffer is the image's own
 //! size.
 
-use image::RgbaImage;
-
 use crate::blend::{BlendKind, BlendMode, LUMA_B, LUMA_G, LUMA_R};
 use crate::doc::{DrDocument, Layer};
 use crate::doc_lock::EditKind;
 use crate::doc_paint::overlay_rect;
 use crate::layer_rect::canvas_clip;
+use crate::pixels::RgbaImage;
 use crate::plane_scale_offset::PlaneBlend;
 
 /// One 8-bit plane of a colour image. Mirrors `DrPlane` in the C header.

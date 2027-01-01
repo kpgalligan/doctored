@@ -295,7 +295,7 @@ impl PrecisionDocument {
         limit: u64,
         other: u64,
         control: Option<&DrJobControl>,
-    ) -> Result<image::RgbaImage, String> {
+    ) -> Result<crate::pixels::RgbaImage, String> {
         if !self.is_duotone() {
             return Err(NOT_DUOTONE.into());
         }

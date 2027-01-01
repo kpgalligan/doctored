@@ -358,7 +358,7 @@ impl DrDocument {
         let (lw, lh) = layer.pixels.dimensions();
         let (off_x, off_y) = (i64::from(layer.offset.0), i64::from(layer.offset.1));
         let mut pixels = layer.pixels.to_contiguous().ok()?;
-        let raw: &mut [u8] = &mut pixels;
+        let raw: &mut [u8] = pixels.samples_mut();
         let mut any = false;
         for ly in 0..i64::from(lh) {
             for lx in 0..i64::from(lw) {

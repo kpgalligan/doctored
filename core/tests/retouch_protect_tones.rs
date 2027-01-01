@@ -11,7 +11,7 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::{dr_doc_dodge_burn_layer, dr_doc_free};
 use doctored_core::icc::IccProfile;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::float_fixture::float_doc;

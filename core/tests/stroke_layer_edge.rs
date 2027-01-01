@@ -23,8 +23,8 @@ use doctored_core::ffi_jobs::{
 use doctored_core::ffi_retained_source::dr_doc_mixed_source_edit;
 use doctored_core::ffi_retouch::dr_doc_expand_retouch_destination;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::common;

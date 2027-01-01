@@ -96,7 +96,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::blood;
@@ -106,6 +105,7 @@ use crate::float_document::ToneMap;
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
+use crate::pixels::RgbaImage;
 use crate::precision_clipboard::PasteProfile;
 use crate::precision_image::{
     admit, filled, reserved_vec, rgba8_preview_scratch, PrecisionImage, PrecisionStorage,

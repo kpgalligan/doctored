@@ -14,7 +14,7 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_retouch_brush::{
     dr_doc_history_brush_layer, dr_doc_retouch_brush_layer, dr_doc_smudge_layer,
 };
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

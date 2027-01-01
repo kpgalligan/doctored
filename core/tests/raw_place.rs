@@ -26,9 +26,9 @@ use doctored_core::ffi_retained_source::{
     dr_precision_doc_source_info,
 };
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::icc_chain::Chain;

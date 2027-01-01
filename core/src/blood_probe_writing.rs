@@ -3,10 +3,9 @@
 
 use std::io::{Seek, Write};
 
-use image::RgbaImage;
-
 use crate::metadata::Resolution;
 use crate::metadata_write::{self as write, EncodeSidecar, MetadataInjector};
+use crate::pixels::RgbaImage;
 use crate::tiff_encode::{self as tiff, TiffSpotPlanes};
 use crate::tiff_float::{self as float, FloatSampleType, FloatTiff};
 

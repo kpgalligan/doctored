@@ -17,11 +17,10 @@
 //! document capacity; the working limit; a cancel; and members with no pixel
 //! anywhere. Never `Ok(None)`.
 
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, LayerKind, MAX_PIXELS};
 use crate::doc_geometry_set::is_adjustment;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_image::admit;
 use crate::retained_source::SourcePlan;
 use crate::stack_stat::{

@@ -7,6 +7,7 @@
 //! under test.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
@@ -25,7 +26,6 @@ use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::SourceEdit;
 use doctored_core::tiff_float::FloatTiff;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;

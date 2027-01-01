@@ -53,7 +53,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::cmyk_color::{document_xyz, ToDevice};
@@ -63,6 +62,7 @@ use crate::icc_intent::{self, RenderingIntent};
 use crate::icc_lut::{self, ProofProfile, D50};
 use crate::icc_transform::PrecisionToneEncoder;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::precision_image::{reserved_vec, PrecisionImage};
 
 /// How far a colour may sit from its own proof round trip and still count as

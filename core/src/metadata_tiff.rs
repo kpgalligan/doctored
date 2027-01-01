@@ -173,19 +173,19 @@ pub(crate) fn first_image_only() -> String {
 /// Orientation is a scalar TIFF tag; this supplements the image adapter's
 /// optional orientation implementation without interpreting EXIF twice.
 /// For an EXIF blob, which is always classic.
-pub(crate) fn orientation(blob: &[u8]) -> Option<image::metadata::Orientation> {
+pub(crate) fn orientation(blob: &[u8]) -> Option<crate::pixels::Orientation> {
     orientation_in(blob, false)
 }
 
 /// [`orientation`] for a whole TIFF file, classic or BigTIFF.
-pub(crate) fn orientation_of_file(bytes: &[u8]) -> Option<image::metadata::Orientation> {
+pub(crate) fn orientation_of_file(bytes: &[u8]) -> Option<crate::pixels::Orientation> {
     orientation_in(bytes, true)
 }
 
-fn orientation_in(bytes: &[u8], whole: bool) -> Option<image::metadata::Orientation> {
+fn orientation_in(bytes: &[u8], whole: bool) -> Option<crate::pixels::Orientation> {
     let (mut code, mut found) = (0, false);
     blood::tiff_orientation(bytes, whole.into(), &mut code, &mut found);
-    found.then(|| image::metadata::Orientation::from_exif(code))?
+    found.then(|| crate::pixels::Orientation::from_exif(code))?
 }
 
 /// True when a whole TIFF file's IFD0 declares its first extra sample an

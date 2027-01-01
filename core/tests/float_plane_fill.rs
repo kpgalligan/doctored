@@ -25,10 +25,10 @@ use doctored_core::ffi_precision_edit::*;
 use doctored_core::ffi_retained_source::dr_precision_doc_mixed_source_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::Metadata;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::tiff_float::FloatTiff;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::float_fixture::float_doc;

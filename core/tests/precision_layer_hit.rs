@@ -6,6 +6,7 @@
 //! coverage, a hit at >= 0.5), never computed by the code under test.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::collections::BTreeSet;
 use std::ptr;
 
@@ -21,7 +22,6 @@ use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLaye
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::tiff_float::FloatTiff;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
 const W: u32 = 40;

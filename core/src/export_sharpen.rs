@@ -15,13 +15,13 @@
 //! then exported. A 32-bit export refuses either method (`doc_export`).
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::{Map, Value};
 
 use crate::doc_export::{known_keys, number_of, object_of};
 use crate::filter_kernels::Neighborhood;
 use crate::job_control::JobContext;
 use crate::ops_spatial::{spatial_bytes, SpatialKernel};
+use crate::pixels::RgbaImage;
 use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage};
 use crate::sampling_gaussian::{destructive_work_cap, CONTROLLED_JOB_WORK};
 use crate::sampling_smart_sharpen::SmartSharpen;

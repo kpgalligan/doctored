@@ -14,13 +14,12 @@
 //!
 //! The filters are Blood's (`blood/ops_filters.blood`); the refusals of their arguments are here.
 
-use image::RgbaImage;
-
 use crate::adjust_levels::LevelsStage;
 use crate::blood;
 use crate::blood_host::{Hosted, Pixels, Read};
 use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::rng::SplitMix64;
 
 /// The hueRotate matrix from the SVG filter effects specification, built
@@ -39,7 +38,7 @@ pub(crate) fn hue_rotate(img: &RgbaImage, degrees: f32) -> Option<RgbaImage> {
         return None;
     }
     let mut out = img.clone();
-    blood::hue_rotate(&mut out, degrees);
+    blood::hue_rotate(out.samples_mut(), degrees);
     Some(out)
 }
 
@@ -63,7 +62,7 @@ pub(crate) fn levels_channels(
         LevelsStage::input(black[2], white[2], gamma[2])?,
     ];
     let mut out = img.clone();
-    blood::levels_channels(&mut out, &stages);
+    blood::levels_channels(out.samples_mut(), &stages);
     Some(out)
 }
 
@@ -76,7 +75,7 @@ pub(crate) fn threshold(img: &RgbaImage, level: f32) -> Option<RgbaImage> {
         return None;
     }
     let mut out = img.clone();
-    blood::threshold_bytes(&mut out, level);
+    blood::threshold_bytes(out.samples_mut(), level);
     Some(out)
 }
 
@@ -88,7 +87,7 @@ pub(crate) fn posterize(img: &RgbaImage, levels: u32) -> Option<RgbaImage> {
         return None;
     }
     let mut out = img.clone();
-    blood::posterize_bytes(&mut out, levels);
+    blood::posterize_bytes(out.samples_mut(), levels);
     Some(out)
 }
 
@@ -106,7 +105,7 @@ pub(crate) fn pixelate(img: &RgbaImage, block: u32) -> Option<RgbaImage> {
         return Some(out);
     }
     let (w, h) = (img.width() as usize, img.height() as usize);
-    blood::pixelate_bytes(img, w, h, block as usize, &mut out);
+    blood::pixelate_bytes(img.as_raw(), w, h, block as usize, out.samples_mut());
     Some(out)
 }
 
@@ -119,7 +118,7 @@ pub(crate) fn noise(img: &RgbaImage, amount: f32, seed: u64) -> Option<RgbaImage
         return None;
     }
     let mut out = img.clone();
-    blood::noise_bytes(&mut out, amount, seed);
+    blood::noise_bytes(out.samples_mut(), amount, seed);
     Some(out)
 }
 
@@ -127,7 +126,13 @@ pub(crate) fn noise(img: &RgbaImage, amount: f32, seed: u64) -> Option<RgbaImage
 fn relief(img: &RgbaImage, emboss: bool) -> RgbaImage {
     let (w, h) = img.dimensions();
     let mut out = RgbaImage::new(w, h);
-    blood::relief_bytes(img, w as usize, h as usize, emboss, &mut out);
+    blood::relief_bytes(
+        img.as_raw(),
+        w as usize,
+        h as usize,
+        emboss,
+        out.samples_mut(),
+    );
     out
 }
 

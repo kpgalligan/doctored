@@ -189,7 +189,7 @@
 //! and each step of the new-layer deposit.
 
 use crate::job_control::JobContext;
-use image::RgbaImage;
+use crate::pixels::RgbaImage;
 
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
@@ -571,7 +571,7 @@ pub(crate) fn heal_window_into_pixels_with_context(
     crate::heal_writeback::heal(
         canvas,
         dimensions,
-        pixels.as_mut(),
+        pixels.samples_mut(),
         offset,
         win,
         source,

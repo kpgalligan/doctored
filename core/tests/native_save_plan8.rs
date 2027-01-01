@@ -14,12 +14,12 @@ use doctored_core::ffi_doc::{dr_doc_native_save_scratch_bytes, dr_doc_save_nativ
 use doctored_core::ffi_raw_source::dr_doc_attach_raw_source;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput};
 use doctored_core::style::LayerStyle;
 use doctored_core::warp::WarpEdit;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

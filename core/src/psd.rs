@@ -15,8 +15,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::blend::BlendMode;
 use crate::blood;
 use crate::blood_host::refusable;
@@ -25,6 +23,7 @@ use crate::doc_group::validate_structure;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::metadata::{Metadata, Resolution};
+use crate::pixels::RgbaImage;
 use crate::psd_group_records::GroupRecords;
 use crate::psd_import_rules::OpenRefusal;
 use crate::psd_layer_effects::StyleBody;

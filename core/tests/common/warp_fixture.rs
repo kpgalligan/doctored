@@ -1,10 +1,10 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::warp::WarpEdit;
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 pub const LIMIT: u64 = 2_000_000_000;

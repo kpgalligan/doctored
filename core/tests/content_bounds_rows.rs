@@ -30,10 +30,10 @@ use doctored_core::ffi_precision_inspect::dr_precision_doc_layer_bounds;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{Rgba, RgbaImage};
 
 use common::probe::{cancelled_parked_at, entry_count};
 use common::{opaque_pattern, take_doc, take_err_string, BLEND_NORMAL, MASK_FROM_SELECTION};

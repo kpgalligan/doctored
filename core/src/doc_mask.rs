@@ -30,9 +30,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use image::imageops::FilterType;
-use image::{GrayImage, Luma, RgbaImage};
-
 use crate::blood;
 use crate::cache_registry::{retain, CacheClass, Ticket};
 use crate::doc::{saturating_i32, DrDocument, Geometry, GrayRaster, Layer, LayerKind};
@@ -40,6 +37,7 @@ use crate::doc_lock::EditKind;
 use crate::doc_transform::{transform_gray, Affine};
 use crate::gray_raster::GrayRasterKey;
 use crate::job_control::JobContext;
+use crate::pixels::{FilterType, GrayImage, Luma, RgbaImage};
 use crate::style_render::blur_plane_with_job;
 
 /// Shared density arithmetic in the caller's scalar range. Byte callers round
@@ -246,11 +244,11 @@ impl MaskProperties {
         };
         let mut plane = GrayImage::from_pixel(w, h, Luma([self.outside_coverage]));
         // The raw plane pasted at (pad, pad), row run by row run: the
-        // `imageops::replace` it replaced, unpolled as that was.
+        // `pixels::replace` it replaced, unpolled as that was.
         {
             let (rw, rh) = raw.dimensions();
             let stride = w as usize;
-            let dst: &mut [u8] = &mut plane;
+            let dst: &mut [u8] = plane.samples_mut();
             for y in 0..rh {
                 let at = (y + pad) as usize * stride + pad as usize;
                 for (x, run) in raw.row_segments(y, 0, rw) {
@@ -263,13 +261,13 @@ impl MaskProperties {
         // is white. The shared multiresolution blur zero-extends its workspace;
         // complementing avoids a dark seam at that workspace's outer edge.
         if self.outside_coverage == 255 {
-            for value in plane.as_mut() {
+            for value in plane.samples_mut() {
                 *value = 255 - *value;
             }
         }
-        blur_plane_with_job(plane.as_mut(), w, h, self.sigma(), job)?;
+        blur_plane_with_job(plane.samples_mut(), w, h, self.sigma(), job)?;
         if self.outside_coverage == 255 {
-            for value in plane.as_mut() {
+            for value in plane.samples_mut() {
                 *value = 255 - *value;
             }
         }
@@ -561,7 +559,7 @@ impl Layer {
             return None;
         }
         let image = raw.to_image().ok()?;
-        self.mask = Some(GrayRaster::new(image::imageops::resize(
+        self.mask = Some(GrayRaster::new(crate::pixels_image::resize(
             &image, dims.0, dims.1, filter,
         )));
         self.mask_properties.offset = (

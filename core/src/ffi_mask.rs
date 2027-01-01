@@ -116,8 +116,11 @@ pub unsafe extern "C" fn dr_doc_set_layer_content_preserving_mask(
         doc_op(doc, |d| {
             d.raster_layer(idx)?;
             let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-            let pixels =
-                image::RgbaImage::from_raw(w, h, std::slice::from_raw_parts(src, len).to_vec())?;
+            let pixels = crate::pixels::RgbaImage::from_raw(
+                w,
+                h,
+                std::slice::from_raw_parts(src, len).to_vec(),
+            )?;
             d.set_layer_content_preserving_mask(idx, pixels, (x, y))
         })
     }
@@ -153,7 +156,7 @@ pub unsafe extern "C" fn dr_doc_set_mask(
     unsafe {
         doc_op(doc, |d| {
             let len = (w as usize).checked_mul(h as usize)?;
-            let plane = image::GrayImage::from_raw(
+            let plane = crate::pixels::GrayImage::from_raw(
                 w,
                 h,
                 std::slice::from_raw_parts(coverage, len).to_vec(),

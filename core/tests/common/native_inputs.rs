@@ -412,7 +412,7 @@ fn pixels(random: &mut Random, depth: u8, (width, height): (u32, u32)) -> Source
     match depth {
         8 => {
             let codes = (0..count * 4).map(|_| random.next() as u8).collect();
-            let image = image::RgbaImage::from_raw(width, height, codes).unwrap();
+            let image = doctored_core::pixels::RgbaImage::from_raw(width, height, codes).unwrap();
             SourcePixels::Rgba8 {
                 pixels: LayerRaster::new(image),
                 profile,

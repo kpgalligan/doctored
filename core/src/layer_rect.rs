@@ -21,13 +21,12 @@
 //! The heal's and the byte inpaint's union reads go through
 //! [`rect_image_with_job`], which polls once per visited tile.
 
-use image::RgbaImage;
-
 use crate::blood;
 use crate::blood_host::{Hosted, Values};
 use crate::doc::Layer;
 use crate::job_control::JobContext;
 use crate::layer_raster::LayerRaster;
+use crate::pixels::RgbaImage;
 
 /// The layer's canvas intersection, in layer space: the clip
 /// `doc_paint::source_rect_in` makes (the master copy of this clip, which the

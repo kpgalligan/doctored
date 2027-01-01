@@ -3,8 +3,8 @@
 use crate::common;
 use common::probe::{cancelled_parked_at, entry_then_cancel, parked_line};
 use common::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::{ffi::*, ffi_doc::*, ffi_jobs::*, ffi_selection_tools::*};
-use image::{Rgba, RgbaImage};
 use std::{ffi::CString, ptr};
 
 fn json(s: &str) -> CString {

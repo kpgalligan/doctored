@@ -17,9 +17,9 @@ use doctored_core::ffi_fill_stroke::{
 };
 use doctored_core::ffi_group::dr_doc_with_layer_locks;
 use doctored_core::metadata::Metadata;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::tiff_float::FloatTiff;
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::common;

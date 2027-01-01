@@ -28,10 +28,10 @@
 //! the u16 endpoint test. A NaN or non-positive alpha shows the ground; a NaN channel is not clipped.
 //! [`above_white_float`] (a channel strictly above 1.0) is the one home of Develop's Visualize HDR
 //! test, beside the float endpoint predicate.
+use crate::pixels::{Rgba, RgbaImage};
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };
-use image::{Rgba, RgbaImage};
 
 /// Which endpoint the display thresholds; the codes are the header's
 /// `DR_CLIP_DISPLAY_*` values.

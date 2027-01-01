@@ -13,6 +13,7 @@
 //! foreign root between; a link id survives only when two copies share it.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 use std::sync::Arc;
@@ -32,7 +33,6 @@ use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLaye
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionChannel, PrecisionMask, PrecisionPlane};
 use doctored_core::style::{GlobalLight, LayerStyle};
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -108,7 +108,7 @@ fn fixture8_in(evaluation: Evaluation) -> DrDocument {
         masked.mask = Some(GrayRaster::new(GrayImage::from_pixel(
             5,
             4,
-            image::Luma([77]),
+            doctored_core::pixels::Luma([77]),
         )));
         masked.opacity = 0.5;
         masked.blend = BlendMode::Multiply;

@@ -19,10 +19,10 @@ use doctored_core::ffi_cmyk::dr_precision_doc_save_cmyk;
 use doctored_core::ffi_psd::{dr_precision_doc_open_gray_psd, dr_precision_doc_save_psd};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::spot_channel::SpotInk;
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

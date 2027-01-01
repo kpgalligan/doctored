@@ -3,10 +3,10 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 fn byte(w: u32, h: u32) -> DrDocument {
     DrDocument::from_pixels(RgbaImage::from_pixel(w, h, Rgba([31, 63, 127, 255])))

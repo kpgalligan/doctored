@@ -9,12 +9,13 @@
 use std::ptr;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::{adjust_meta, img_pixels, plasma, styled, take_err_string};
 use doctored_core::doc::{BlendMode, DrDocument, GrayRaster, LayerRaster};
 use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi::dr_image_free;
 use doctored_core::ffi_regional::dr_doc_render_region;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 
 /// The canvas, and the smaller canvas the adjustment layer was made at.
 const W: u32 = 29;
@@ -96,7 +97,7 @@ fn region(doc: &DrDocument, (x, y, w, h): (u32, u32, u32, u32)) -> Vec<u8> {
 
 /// The whole canvas and four windows of the regional render equal the projection.
 fn assert_regions(doc: &DrDocument, what: &str) {
-    let whole = doc.flattened().unwrap();
+    let whole = doc.flattened().unwrap().theirs();
     for (x, y, w, h) in [(0, 0, W, H), (12, 6, 11, 9), (20, 0, 9, 19), (0, 13, 8, 6)] {
         let want = image::imageops::crop_imm(&whole, x, y, w, h).to_image();
         assert!(

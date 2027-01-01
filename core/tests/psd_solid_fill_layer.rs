@@ -17,6 +17,7 @@
 //! are the document's own samples over the record's rectangle.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma};
 use std::ffi::CString;
 use std::path::Path;
 use std::ptr;
@@ -29,7 +30,6 @@ use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{GrayImage, Luma};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -386,7 +386,7 @@ fn an_8_and_16_bit_solid_fill_layer_round_trips_in_photoshops_soco_form() {
     let path = dir.path().join("solid8.psd");
     save8(&doc, &path);
     let bytes = std::fs::read(&path).unwrap();
-    let layer_pixels: Vec<image::RgbaImage> = (1..3)
+    let layer_pixels: Vec<doctored_core::pixels::RgbaImage> = (1..3)
         .map(|i| doc.layers[i].pixels.to_contiguous().unwrap())
         .collect();
     for (index, (name, rect)) in [("Fill 0", MASKED_RECT), ("Fill 1", CANVAS_RECT)]

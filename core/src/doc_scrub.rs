@@ -65,8 +65,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::adjust::Adjustment;
 use crate::cache_registry::{self, retain, CacheClass, Ticket};
 use crate::doc::{DrDocument, GrayRaster, Layer, LayerKind, LayerRaster};
@@ -74,6 +72,7 @@ use crate::doc_evaluation::ByteTransfer;
 use crate::doc_group::{self, RenderBudget, Unit};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::resources::Inventory;
 use crate::style::GlobalLight;
 use crate::style_composite::{CompositeEnv, Cut};

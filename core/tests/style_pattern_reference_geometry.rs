@@ -36,10 +36,9 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::ffi_psd::{dr_doc_open_psd, dr_psd_import_report};
 use doctored_core::ffi_retained_source::dr_doc_mixed_source_edit;
+use doctored_core::pixels::{FilterType, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::imageops::FilterType;
-use image::RgbaImage;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -366,7 +365,7 @@ fn a_masked_and_a_retained_source_layer_follow() {
     }
 
     let source = DrDocument::from_pixels(RgbaImage::from_fn(32, 24, |x, y| {
-        image::Rgba([(x * 7) as u8, (y * 9) as u8, 90, 255])
+        doctored_core::pixels::Rgba([(x * 7) as u8, (y * 9) as u8, 90, 255])
     }));
     let request = CString::new(
         json!({"op":"place","source_id":"fixture-a","name":"Placed","x":0,"y":0}).to_string(),

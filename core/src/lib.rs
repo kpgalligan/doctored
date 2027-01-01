@@ -561,6 +561,8 @@ mod pattern_samples_native;
 mod pattern_tile;
 pub mod perspective_crop;
 mod pixel_orientation;
+pub mod pixels;
+mod pixels_image;
 mod plane_blur;
 mod plane_scale_offset;
 mod plane_swatch;

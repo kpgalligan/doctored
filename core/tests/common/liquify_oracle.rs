@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::filter_kernels_oracle::SampleRange;
 use crate::job_oracle::{reserved_vec, Job, JobContext};

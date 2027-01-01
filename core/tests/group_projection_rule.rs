@@ -33,6 +33,7 @@ use doctored_core::ffi_precision::{dr_precision_doc_layer_canvas_image, dr_preci
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_clipboard::{ClipboardPayload, ClipboardRead};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, PrecisionStorage, REFERENCE_WORKING_BYTES};
@@ -40,7 +41,6 @@ use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::scoped_statistics::AnalysisRequest;
 use doctored_core::style::LayerStyle;
 use doctored_core::tiff_float::FloatTiff;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;

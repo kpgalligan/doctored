@@ -11,6 +11,7 @@
 //! projects exactly what the clip projects.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 use std::sync::Arc;
@@ -31,7 +32,6 @@ use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::style::LayerStyle;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;

@@ -14,11 +14,11 @@ use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
 use crate::drdc::Reader;
 use crate::icc::IccProfile;
 use crate::native_stream::{gather, put_words};
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::PrecisionImage;
 use crate::precision_mask::PrecisionPlane;
 use crate::warp::{WarpBinding16, WarpBinding8, WarpField, WarpFilter, WarpTarget};
-use image::{GrayImage, RgbaImage};
 
 pub(crate) const BYTE_VERSION: u32 = 53;
 pub(crate) const PRECISION_VERSION: u32 = 54;

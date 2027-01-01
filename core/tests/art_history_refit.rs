@@ -24,8 +24,8 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_retouch_brush::{
     dr_doc_art_history_brush_layer, dr_precision_doc_art_history_brush,
 };
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::cmyk_fixture::press_profile;

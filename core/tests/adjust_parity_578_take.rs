@@ -27,7 +27,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba};
 use doctored_core::ffi_calibrated::dr_doc_adjust_image;
 use doctored_core::icc::IccProfile;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::take_err_string;

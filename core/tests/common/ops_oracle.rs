@@ -1,6 +1,6 @@
 //! The Rust loops `blood/ops.blood` replaced, kept as its oracle: the core's own code as it stood.
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::blend_oracle::{LUMA_B, LUMA_G, LUMA_R};
 use crate::job_oracle::{Job, JobContext};

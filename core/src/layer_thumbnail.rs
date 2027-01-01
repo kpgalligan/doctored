@@ -59,9 +59,6 @@
 
 use std::sync::Arc;
 
-use image::imageops::FilterType;
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_channel::{padded_plane_with_coverage, placed_row};
 use crate::doc_plane::gray_image;
@@ -70,6 +67,7 @@ use crate::ffi_util::thumb_dims;
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_raster::LayerRaster;
+use crate::pixels::{FilterType, RgbaImage};
 use crate::precision_image::{
     admit, pixel_count, reserved_vec, PrecisionImage, PrecisionRun, PrecisionStorage,
     BOOKKEEPING_BYTES, FLOAT_RGBA8_REFUSAL,

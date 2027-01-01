@@ -616,6 +616,8 @@ Detail belongs in the source file's own header comment.
 - `raw_local_develop.rs` / `raw_local_attachment.rs` / `ffi_raw_local.rs` — RAW local develop: alternate RAW variants mixed through the shared premultiplied gate, vignette, one final u16 quantization.
 - `raw_float_develop.rs` — the f32 arm of the RAW local develop: blend, tone (rule L), linear-gain vignette and range sample over a scene-linear base, unclamped; `float_document`.
 - `raw_source_geometry.rs` / `raw_local_remap.rs` / `ffi_raw_geometry.rs` — strict inverse EXIF/affine/lens maps, exact permutation copies, f64 u16 image/mask sampling, plans; normalised mask resize.
+- `pixels.rs` — LEAF: the pixel buffers (`Buffer<C, N>`: `RgbaImage`, `GrayImage`), `Rgba`, `Luma`; turns, flips, `crop`, `replace` of whole ones; `Orientation`, `FilterType`.
+- `pixels_image.rs` — where `pixels.rs` meets the `image` crate, no copy: `lent`, `taken`, `From` both ways, its `resize`; goes with 4b-7.
 - `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — `blood/`: RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF.
 - `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF of ExtraSamples 1 (`blood/`).
 - `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from a HEIF file's own boxes, no decode; the walk is `blood/`'s.

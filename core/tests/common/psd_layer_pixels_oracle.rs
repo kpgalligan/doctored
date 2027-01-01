@@ -1,6 +1,6 @@
 //! `core/src/psd_layer_pixels.rs` as it was before Blood took it (`blood/psd_layer_pixels.blood`): the parity tests' oracle.
 
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::psd_framing_oracle::{rle_rows, unpack_packbits, validate_packbits};
 

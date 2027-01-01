@@ -17,8 +17,8 @@ use doctored_core::doc::DrDocument;
 use doctored_core::doc_heal::{heal_window_into_layer, MAX_SOLVE_WINDOW_PIXELS};
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_heal::dr_doc_heal_layer;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::poisson::{solve_membrane, sweep_budget, Region};
-use image::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

@@ -86,7 +86,7 @@ impl RawLocalMask {
         limit: u64,
         other: u64,
         control: Option<&DrJobControl>,
-    ) -> Result<image::RgbaImage, String> {
+    ) -> Result<crate::pixels::RgbaImage, String> {
         let _run = control.map(DrJobControl::begin).transpose()?;
         let job = control.map_or(JobContext::NONE, JobContext::new);
         job.check()?;
@@ -148,7 +148,7 @@ impl RawLocalMask {
             }
         }
         job.report(1.0, 5)?;
-        image::RgbaImage::from_raw(w, h, pixels)
+        crate::pixels::RgbaImage::from_raw(w, h, pixels)
             .ok_or_else(|| "invalid local-mask preview output".into())
     }
 }

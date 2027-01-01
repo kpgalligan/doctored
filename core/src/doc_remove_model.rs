@@ -42,14 +42,13 @@
 //! coverage mix is on the L\*a\*b\* values, as Normal compositing mixes Lab
 //! codes. Each plan adds the pipeline's prepared tables.
 
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, Layer, LayerRaster};
 use crate::doc_lock::{EditKind, LOCK_TRANSPARENCY};
 use crate::icc_intent::ColorPipeline;
 use crate::inpaint_source::{plate_scratch_bound, sampling_source};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_insert::InsertPosition;
+use crate::pixels::RgbaImage;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, reserved_vec, PrecisionImage};
 use crate::remove_model::{
@@ -328,7 +327,7 @@ impl DrDocument {
                     covered.0 + (k % covered.2 as usize) as u32,
                     covered.1 + (k / covered.2 as usize) as u32,
                 );
-                image.put_pixel(x, y, image::Rgba(bytes));
+                image.put_pixel(x, y, crate::pixels::Rgba(bytes));
             }
             if !any {
                 return Ok(None);

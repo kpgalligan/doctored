@@ -7,10 +7,9 @@
 //! in world coordinates. The explicit replacement variant accepts a new
 //! content-aligned mask and resets its nondestructive properties.
 
-use image::{GrayImage, RgbaImage};
-
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
+use crate::pixels::{GrayImage, RgbaImage};
 
 impl DrDocument {
     /// Re-rasterizes content while retaining the complete independent mask in

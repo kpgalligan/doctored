@@ -6,7 +6,7 @@ use crate::closed_form_matting_oracle::{estimate_input_job, ConstraintInput, MAX
 use crate::job_oracle::JobContext;
 use doctored_core::closed_form_matting::ClosedFormParams;
 use doctored_core::matting_input::SoftPriorInput;
-use image::GrayImage;
+use doctored_core::pixels::GrayImage;
 
 const MAX_PIXELS: u64 = 100_000_000;
 

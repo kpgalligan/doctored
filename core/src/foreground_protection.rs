@@ -13,12 +13,12 @@
 //!
 //! The passes over the picture are Blood's (`blood/foreground_protection.blood`); the refusals, the cap and
 //! the reservation are here.
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::{
     blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
 };
-use image::{GrayImage, RgbaImage};
 
 /// How far Blood looks around a pixel each way.
 const RADIUS: u32 = 16;

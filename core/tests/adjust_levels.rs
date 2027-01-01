@@ -22,8 +22,8 @@ use doctored_core::adjust_precision::PrecisionAdjustment;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_adjust::{dr_image_adjust_op, dr_image_levels_channels};
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

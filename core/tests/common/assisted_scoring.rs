@@ -11,7 +11,8 @@
 #![allow(dead_code)]
 
 use doctored_core::assisted_replay::{self, Event, EventKind, Origin, Outcome, Replay, Summary};
-use image::{DynamicImage, GrayImage, RgbImage};
+use doctored_core::pixels::GrayImage;
+use image::{DynamicImage, RgbImage};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -168,7 +169,8 @@ pub fn solver_inputs(workspace: &Path, case: &CaseInputs) -> Result<SolverInputs
 
     Ok(SolverInputs {
         source,
-        prior,
+        prior: GrayImage::from_raw(prior.width(), prior.height(), prior.into_raw())
+            .ok_or("prior samples do not match its size")?,
         replay,
         read_files,
     })

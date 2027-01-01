@@ -16,13 +16,13 @@
 //! `document_clone::clone_with_job` for <=64KiB UTF-8-safe owned-string copies while Arc-sharing
 //! all immutable planes/sources/blobs. Uncontrolled insertion and general compositor defaults are
 //! unchanged.
+use crate::pixels::RgbaImage;
 use crate::{
     blend::BlendMode,
     doc::{composite_layer_into, DrDocument, Layer, LayerKind, MAX_PIXELS},
     drdc::MAX_DRDC_LAYERS,
     job_control::JobContext,
 };
-use image::RgbaImage;
 
 const CHUNK_PIXELS: usize = 4096;
 const BOOKKEEPING_BYTES: u64 = 1_048_576;

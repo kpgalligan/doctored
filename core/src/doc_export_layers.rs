@@ -47,7 +47,7 @@
 //! compositor (`flattened` / `render_with_context`) — so the item's opacity, blend, mask, style and
 //! Blend If apply against TRANSPARENCY, and a clipped top-level item composites unclipped because
 //! its base is a different item. `trimmed` takes the alpha bounding box (`alpha_bounds8` /
-//! `alpha_bounds16` / `alpha_bounds32` → `imageops::crop_imm` / `crop_rect`, the ONE bare-image
+//! `alpha_bounds16` / `alpha_bounds32` → `pixels::crop` / `crop_rect`, the ONE bare-image
 //! crop, one `read_rect_rgba16/32` in the render's own storage — so a 32-bit float item trims too
 //! and its samples are copied exactly) and is the ONLY place a fully transparent item refuses; the
 //! byte `alpha_bounds8` polls the export's own job once per row (`edge_bounds`, H checkpoints), so
@@ -61,13 +61,13 @@
 //! output); `export_layer_plan` and its FFI stay canvas-based, because the cut is unknown before
 //! the render. Float Export Layers takes size modes too.
 
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::doc::DrDocument;
 use crate::doc_export::{ExportRequest, ExportResult};
 use crate::doc_group;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{PrecisionImage, PrecisionRun, PrecisionStorage};
 use crate::tile_store::TILE_EDGE;
@@ -316,8 +316,7 @@ impl DrDocument {
         job.check()?;
         let (source, origin, size) = if trimmed {
             let rect = alpha_bounds8(&rendered, job)?.ok_or_else(|| empty_refusal(&name))?;
-            let cropped =
-                image::imageops::crop_imm(&rendered, rect.0, rect.1, rect.2, rect.3).to_image();
+            let cropped = crate::pixels::crop(&rendered, rect.0, rect.1, rect.2, rect.3);
             (cropped, (rect.0, rect.1), (rect.2, rect.3))
         } else {
             let dims = rendered.dimensions();

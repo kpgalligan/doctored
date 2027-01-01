@@ -9,11 +9,10 @@
 //! (inside the canvas or not). No layer is added. `precision_panorama_blend`
 //! is the same at 16 bits and float.
 
-use image::RgbaImage;
-
 use crate::doc::DrDocument;
 use crate::job_control::JobContext;
 use crate::panorama_gain::gained;
+use crate::pixels::RgbaImage;
 use crate::precision_image::reserved_vec;
 
 /// A unit value as the byte it stores.

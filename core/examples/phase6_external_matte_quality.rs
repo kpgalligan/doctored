@@ -2,7 +2,9 @@
 //! Imported native L8 alpha is scored by the unchanged Rust qualification path.
 //! No model/runtime is linked into the core or app. Use a separately pinned
 //! inference script and record its model/environment/input/output provenance.
-use image::{codecs::png::PngDecoder, ColorType, DynamicImage, GrayImage, ImageDecoder, RgbImage};
+use doctored_core::pixels::GrayImage;
+use full::frozen::image_crate::{ImageCrate, Ours};
+use image::{codecs::png::PngDecoder, ColorType, DynamicImage, ImageDecoder, RgbImage};
 use serde_json::json;
 use std::{
     fs::File,
@@ -188,7 +190,7 @@ fn external(
     };
     Ok(qualification::AlphaResult {
         foreground: None,
-        alpha,
+        alpha: alpha.ours(),
         diagnostics: json!({"artifact":output,"input_pixels_verified":true,
             "solver":"external pinned inference; see companion provenance"}),
         confidence: None,

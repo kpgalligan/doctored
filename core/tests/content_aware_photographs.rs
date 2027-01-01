@@ -37,7 +37,8 @@ fn fill(
     let mut error = ptr::null_mut();
     if depth == 8 {
         let raw: Vec<u8> = pixels.iter().flatten().map(|v| *v as u8).collect();
-        let source = DrDocument::from_pixels(image::RgbaImage::from_raw(w, h, raw).unwrap());
+        let source =
+            DrDocument::from_pixels(doctored_core::pixels::RgbaImage::from_raw(w, h, raw).unwrap());
         let output = unsafe {
             dr_doc_content_aware_fill_edit(
                 &source,

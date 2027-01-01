@@ -107,6 +107,7 @@ use crate::filter_kernels::{FilterKind, Neighborhood, SampleRange};
 use crate::job_control::JobContext;
 use crate::liquify::LiquifyStroke;
 use crate::ops_photographic::valid;
+use crate::pixels::RgbaImage;
 use crate::precision_image::{pixel_count, BOOKKEEPING_BYTES};
 use crate::render_clouds::{clouds_plan, clouds_plane};
 use crate::sampling_box::BoxRows;
@@ -121,7 +122,6 @@ use crate::sampling_presence::Presence;
 use crate::sampling_radial::{radial_plan, radial_plane, RadialMethod, RadialQuality};
 use crate::sampling_smart_sharpen::SmartSharpen;
 use crate::selected_filter::SelectedFilter;
-use image::RgbaImage;
 use serde_json::{Map, Value};
 
 /// The `params_json` ceiling of `dr_image_filter_op`: every op but `liquify`
@@ -943,7 +943,7 @@ pub(crate) fn spatial_bytes(
     let mut out: Vec<u8> = zeros(raw.len() * 4, 0)?;
     valid(blood::spatial_bytes(
         &[kernel.step()],
-        img,
+        img.as_raw(),
         &plane,
         &mut out,
     ))?;

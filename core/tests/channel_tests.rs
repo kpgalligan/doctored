@@ -12,6 +12,7 @@
 //! with no rounding of its own). No golden images anywhere.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::ptr;
 
@@ -21,10 +22,10 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_channel::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::DrImage;
-use image::{GrayImage, Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 // The DrPlane values, mirrored from the header the way `common` mirrors
@@ -1186,7 +1187,11 @@ fn the_total_channel_pixel_budget_holds_at_both_ends() {
     let base = DrDocument::from_pixels(solid(2, 2, RED))
         .canvas_resize(2000, 2000, (0, 0))
         .expect("canvas resize");
-    let plane = GrayRaster::new(GrayImage::from_pixel(2000, 2000, image::Luma([200])));
+    let plane = GrayRaster::new(GrayImage::from_pixel(
+        2000,
+        2000,
+        doctored_core::pixels::Luma([200]),
+    ));
     let mut doc = base.clone();
     for i in 0..225 {
         doc.channels.push(Channel {
@@ -1842,7 +1847,7 @@ fn straighten_carries_the_channels_with_the_picture() {
         unsafe { &*base }
             .transform_channels(
                 doctored_core::doc_transform::Affine::from_array(identity),
-                image::imageops::FilterType::Triangle,
+                doctored_core::pixels::FilterType::Triangle,
             )
             .is_none(),
         "an identity transform must refuse rather than mint an undo step"

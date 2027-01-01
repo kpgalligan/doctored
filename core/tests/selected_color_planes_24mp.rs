@@ -24,10 +24,10 @@ use doctored_core::ffi_retouch_brush::{
 use doctored_core::ffi_selected_pixels::dr_doc_selected_pixels_edit_plan;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_clipboard::ClipboardPayload;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 const W: u32 = 6000;

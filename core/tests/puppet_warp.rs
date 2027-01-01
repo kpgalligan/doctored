@@ -13,6 +13,7 @@
 use crate::common;
 use crate::warp_oracle::taps;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, RgbaImage};
 
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -28,7 +29,6 @@ use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::puppet_arap::PuppetPose;
 use doctored_core::puppet_mesh::PuppetMesh;
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 pub const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -60,7 +60,7 @@ pub fn ellipse(x: u32, y: u32) -> [u8; 4] {
 }
 
 pub fn byte_layer(size: (u32, u32), f: impl Fn(u32, u32) -> [u8; 4]) -> RgbaImage {
-    RgbaImage::from_fn(size.0, size.1, |x, y| image::Rgba(f(x, y)))
+    RgbaImage::from_fn(size.0, size.1, |x, y| doctored_core::pixels::Rgba(f(x, y)))
 }
 
 pub fn byte_doc_with(canvas: (u32, u32), offset: (i32, i32), layer: RgbaImage) -> DrDocument {
@@ -824,7 +824,7 @@ fn a_linked_mask_warps_along_and_an_unlinked_mask_stays() {
     for linked in [true, false] {
         let mut doc = byte_doc();
         let mask = GrayRaster::new(GrayImage::from_fn(SIZE.0, SIZE.1, |x, y| {
-            image::Luma([gradient(x, y)])
+            doctored_core::pixels::Luma([gradient(x, y)])
         }));
         let mut properties = MaskProperties::at(OFFSET);
         properties.linked = linked;

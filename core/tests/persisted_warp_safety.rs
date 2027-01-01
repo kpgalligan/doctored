@@ -193,8 +193,10 @@ fn reedit_uses_original_instead_of_prior_filtered_output_and_stale_binding_canno
         fresh.layers[0].pixels.contiguous_image().as_raw()
     );
     assert_eq!(from_a.layers[0].offset, fresh.layers[0].offset);
-    let replacement =
-        image::RgbaImage::new(a.layers[0].pixels.width(), a.layers[0].pixels.height());
+    let replacement = doctored_core::pixels::RgbaImage::new(
+        a.layers[0].pixels.width(),
+        a.layers[0].pixels.height(),
+    );
     let destructive = a.with_layer_pixels(0, replacement).unwrap();
     assert!(destructive.warp_info(0).unwrap()["field"].is_null());
     assert!(destructive
@@ -453,14 +455,17 @@ fn active_job_cancellation_drains_its_own_scratch_at_both_depths() {
     let width = 800;
     let height = 800;
     let request = edit(field(3, 3, "bicubic"));
-    let byte_doc =
-        || {
-            let mut byte = doctored_core::doc::DrDocument::from_pixels(
-                image::RgbaImage::from_pixel(width, height, image::Rgba([173, 71, 39, 127])),
-            );
-            byte.layers[0].offset = (-3, 2);
-            byte
-        };
+    let byte_doc = || {
+        let mut byte = doctored_core::doc::DrDocument::from_pixels(
+            doctored_core::pixels::RgbaImage::from_pixel(
+                width,
+                height,
+                doctored_core::pixels::Rgba([173, 71, 39, 127]),
+            ),
+        );
+        byte.layers[0].offset = (-3, 2);
+        byte
+    };
     let byte_warp = |byte: &doctored_core::doc::DrDocument, token: usize| {
         let control = unsafe { &*(token as *const DrJobControl) };
         match byte.warp_edit(&request, LIMIT, 0, Some(control)) {

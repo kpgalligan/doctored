@@ -47,6 +47,7 @@ use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_insert::InsertPosition;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_codec::{self, PrecisionFormat};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_geometry::GeometryEdit;
@@ -55,7 +56,7 @@ use doctored_core::precision_mask_edit::MaskEdit;
 use doctored_core::precision_quantize::PrecisionDither;
 use doctored_core::retained_source::SourceEdit;
 use doctored_core::tiff_float::FloatTiff;
-use image::{ImageDecoder, Rgba, RgbaImage};
+use image::ImageDecoder;
 use serde_json::{json, Value};
 
 use crate::common::sha256;

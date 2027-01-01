@@ -4,13 +4,14 @@
 
 use std::io::Cursor;
 
-use image::{DynamicImage, RgbaImage};
+use image::DynamicImage;
 
 use crate::blood;
 use crate::blood_host::Lists;
 use crate::cmyk_tiff_read::AlphaKind;
 use crate::icc_transform::Curve;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::raw_local_coverage::Command;
 use crate::{develop_filter_masks, dr_image, open_profile, selection_paint};
 

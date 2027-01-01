@@ -10,7 +10,7 @@ use std::ptr;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_heal::dr_doc_red_eye_layer;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

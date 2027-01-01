@@ -14,8 +14,8 @@
 //! foreground's alpha is zero everywhere (the typed rule,
 //! `precision_cutout.rs`).
 
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::{doc::DrDocument, job_control::JobContext, DrImage};
-use image::{GrayImage, RgbaImage};
 
 impl DrDocument {
     /// New RGBA/mask storage plus cloned document records/strings. Existing

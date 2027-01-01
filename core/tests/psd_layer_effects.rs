@@ -10,6 +10,7 @@
 //! (`common/psd_descriptor_fixture.rs`), never from the crate's writer.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CString};
 use std::path::Path;
 use std::ptr;
@@ -26,7 +27,6 @@ use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as PLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

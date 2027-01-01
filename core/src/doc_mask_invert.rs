@@ -36,7 +36,7 @@ impl DrDocument {
             let canvas = (doc.width, doc.height);
             let Some(selection) = selection else {
                 let mut plane = before.to_image().ok()?;
-                for value in plane.iter_mut() {
+                for value in plane.samples_mut().iter_mut() {
                     *value = 255 - *value;
                 }
                 let mut out = doc.clone();

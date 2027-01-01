@@ -7,6 +7,7 @@
 
 use crate::serial;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ptr;
 
 use doctored_core::doc::{BlendMode, DrDocument, Layer, LayerKind};
@@ -21,7 +22,6 @@ use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLaye
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::tiff_float::FloatTiff;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::json;
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;

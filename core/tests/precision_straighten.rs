@@ -34,6 +34,7 @@
 //! `abs(angle) > 45`), so it has no drive or probe twin and is asserted here.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
@@ -51,7 +52,6 @@ use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, PrecisionStorage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionChannel, PrecisionMask, PrecisionPlane};
 use doctored_core::style::{Effect, EffectKind, LayerStyle};
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::inverse_mapping;
@@ -449,7 +449,7 @@ fn byte_fixture() -> DrDocument {
 fn byte_chain(
     doc: &DrDocument,
     matrix: [f64; 6],
-    filter: image::imageops::FilterType,
+    filter: doctored_core::pixels::FilterType,
     window: (u32, u32, u32, u32),
 ) -> DrDocument {
     let m = Affine::from_array(matrix);
@@ -642,7 +642,12 @@ fn an_integer_translation_shares_allocations_and_matches_the_byte_twin() {
         );
     }
 
-    let twin = byte_chain(&byte, matrix, image::imageops::FilterType::Triangle, window);
+    let twin = byte_chain(
+        &byte,
+        matrix,
+        doctored_core::pixels::FilterType::Triangle,
+        window,
+    );
     for (index, name) in ["Base", "Small"].iter().enumerate() {
         let layer = named(&out, name);
         assert_eq!(
@@ -965,7 +970,12 @@ fn the_chrome_is_cropped_star_and_every_extent_equals_the_byte_chain() {
         "hand-written: (4 - 3, 6 - 2), inside the 18 x 13 window"
     );
 
-    let twin = byte_chain(&byte, matrix, image::imageops::FilterType::Triangle, WINDOW);
+    let twin = byte_chain(
+        &byte,
+        matrix,
+        doctored_core::pixels::FilterType::Triangle,
+        WINDOW,
+    );
     assert_eq!(
         pairs(out.guides()),
         pairs(&twin.guides),

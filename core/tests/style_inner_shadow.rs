@@ -10,7 +10,7 @@
 //! cases, the global light, and purity.
 
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::common;
 use common::*;

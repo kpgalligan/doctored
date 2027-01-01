@@ -21,12 +21,13 @@ use doctored_core::ffi_precision::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 
+use crate::common::image_crate::ImageCrate;
 use crate::common::{
     add_layer, cpath, doc_from, flat_pixels, layer_dims, layer_offset, layer_pixels, solid,
     take_err_string, test_pattern,

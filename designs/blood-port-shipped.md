@@ -157,6 +157,13 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Peak memory: as before, but that a JPEG decoder's 29 KB are on the heap, not the stack.
   - Found, in the all-Rust core as well and left: an 8-bit PNG stored uncompressed has a wrong IDAT length when its filtered rows come to a
     multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document does not reopen.
+- 4b-2, the core's own pixel buffers (`core/src/pixels.rs`): `RgbaImage`, `GrayImage`, `Rgba`, `Luma`, whole turns, flips, crop and paste,
+  `Orientation` and `FilterType` in place of the `image` crate's, whose resize, blur and codecs read them where they lie
+  (`pixels_image.rs`). Rust; the counts stay. A buffer takes 32 bytes where `image`'s took 40, and is counted at 40.
+  - Tested: `core/tests/blood_pixels.rs`, each method, panic and room against `image`'s. As the commit before and the all-Rust core:
+    nine suites' records, whole files, documents in every mode, and 1,350 random stacks turned, cropped, resized, filtered, saved and
+    exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
+  - Drives: 34 pass; PSD exchange (AUTHORED) and 12F-1b (e3, e7) fail as the all-Rust app does; 8C lacks its camera files.
 - 5-1, counted blocks (`block.rs`, `block.blood`) and nurseries; `tile_store`'s operations over them, one body for the six sample types.
   The pool's memo and the view cache know a tile and a plane by weak blocks. 24 bytes a plane, 8 a tile; no caller changed.
   - Still Rust: counts and memory, and what lends samples in place (`row_segments`, `sample_at`, `tile`).

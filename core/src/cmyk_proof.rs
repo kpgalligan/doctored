@@ -52,7 +52,6 @@
 
 use std::collections::HashMap;
 
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::cmyk_color::{
@@ -63,6 +62,7 @@ use crate::icc::IccProfile;
 use crate::icc_intent::RenderingIntent;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::soft_proof::{

@@ -133,7 +133,7 @@ pub(crate) fn preview_rgba8(bytes: &[u8]) -> Option<Result<DrImage, String>> {
             let path = path.as_bytes();
             blood::indexed_preview(&indices, palette, transparent, &mut pixels, path, refusal)
         })?;
-        let pixels = image::RgbaImage::from_raw(tiff.file.width, tiff.file.height, pixels)
+        let pixels = crate::pixels::RgbaImage::from_raw(tiff.file.width, tiff.file.height, pixels)
             .ok_or("failed to decode the encoded export: the preview's size is invalid")?;
         Ok(DrImage { pixels })
     })())

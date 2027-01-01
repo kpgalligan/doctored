@@ -16,9 +16,9 @@ use doctored_core::ffi_output_color::dr_proof_gamut_mask;
 use doctored_core::icc::IccProfile;
 use doctored_core::icc_intent::RenderingIntent;
 use doctored_core::icc_lut::{self, ProofProfile};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 use crate::common::take_err_string;
 

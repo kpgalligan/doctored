@@ -301,7 +301,7 @@ impl DrDocument {
         drop(image);
         let origin = (dest.0 as i32, dest.1 as i32);
         let pixels = LayerRaster::unseeded(
-            image::RgbaImage::from_raw(dest.2, dest.3, out)
+            crate::pixels::RgbaImage::from_raw(dest.2, dest.3, out)
                 .ok_or("puppet warp output dimensions are invalid")?,
         );
         let mask = match &entry.mask {
@@ -324,7 +324,7 @@ impl DrDocument {
                     job,
                 )?;
                 Some(crate::doc::GrayRaster::new(
-                    image::GrayImage::from_raw(dest.2, dest.3, warped)
+                    crate::pixels::GrayImage::from_raw(dest.2, dest.3, warped)
                         .ok_or("puppet warp mask dimensions are invalid")?,
                 ))
             }

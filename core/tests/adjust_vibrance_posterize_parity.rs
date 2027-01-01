@@ -52,10 +52,11 @@ use doctored_core::ffi_doc::{dr_doc_free, dr_doc_with_layer_meta};
 use doctored_core::ffi_filters::dr_image_posterize;
 use doctored_core::ffi_insert::dr_doc_adding_layer_at;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
+use crate::common::image_crate::Ours;
 use crate::common::take_err_string;
 use crate::vibrance_reference;
 
@@ -470,8 +471,11 @@ fn photoshops_viba_render_is_inside_the_forms_residual() {
     let dir =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/psd_photoshop/adjustments");
     let p = vibrance_params(40.0, -20.0);
-    let base = image::open(dir.join("base.png")).unwrap().to_rgba8();
-    let want = image::open(dir.join("vibA_8.png")).unwrap().to_rgba8();
+    let base = image::open(dir.join("base.png")).unwrap().to_rgba8().ours();
+    let want = image::open(dir.join("vibA_8.png"))
+        .unwrap()
+        .to_rgba8()
+        .ours();
     let got = adjusted(&doc_in(&base, IccProfile::srgb()), &base, "vibrance", &p);
     let errs: Vec<f64> = got
         .as_chunks::<4>()

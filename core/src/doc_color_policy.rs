@@ -99,7 +99,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::{json, Map, Value};
 
 use crate::adjust_calibrated::evaluates_in;
@@ -108,6 +107,7 @@ use crate::doc_color_destination::{calibrated_bake_reason, calibrated_sentence};
 use crate::icc::IccProfile;
 use crate::icc_intent::{ColorPipeline, RenderingIntent};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::retained_source::SourceEdit;
 use crate::style_composite::Cut;
 
@@ -678,7 +678,13 @@ impl DrDocument {
                 continue;
             }
             let mut pixels = layer.pixels.to_contiguous_with_job(job)?;
-            for (i, px) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            for (i, px) in pixels
+                .samples_mut()
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
                 if i & 4095 == 0 {
                     job.check()?;
                 }

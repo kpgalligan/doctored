@@ -20,13 +20,13 @@
 //! tiled copy the output image makes of its codes (n×8 each) and the
 //! precision encoder's tables. The caller's buffers and the input image are
 //! the caller's own.
-use image::RgbaImage;
 
 use crate::adjust_calibrated::{precision_model, Encoder};
 use crate::icc::IccProfile;
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, ToneEncoder};
 use crate::job_control::{DrJobControl, JobContext, JobRun};
 use crate::neural_colorize::{adjusted_plane, check_side, input, reconstruct, Adjust};
+use crate::pixels::RgbaImage;
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };

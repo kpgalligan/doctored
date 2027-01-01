@@ -15,12 +15,14 @@
 //! `--synthetic-dry-run` accepts a synthetic replay so the plumbing can be
 //! exercised end to end. Such a run is a pipeline exercise and NEVER an
 //! assisted result: the report says so in `assisted_result_claimable`.
+use doctored_core::pixels::{GrayImage, Luma};
 use doctored_core::{
     assisted_replay, closed_form_matting::ClosedFormParams, matting_input::SoftPriorInput,
 };
-use image::{DynamicImage, GrayImage, Luma};
+use image::DynamicImage;
 use serde_json::{json, Value};
 use std::path::Path;
+use workspace::full::frozen::image_crate::{ImageCrate, Ours};
 #[allow(dead_code)]
 #[path = "phase9i_assisted_workspace.rs"]
 mod workspace;
@@ -206,7 +208,8 @@ fn main() {
         let (width, height) = foreground.dimensions();
         let truth = GrayImage::from_fn(width, height, |x, y| Luma([foreground.get_pixel(x, y)[3]]));
         assert_eq!(
-            DynamicImage::ImageRgba8(frozen::photo_source(&foreground, background)).to_rgb8(),
+            DynamicImage::ImageRgba8(frozen::photo_source(&foreground, background).theirs())
+                .to_rgb8(),
             inputs.source,
             "the workspace source for {case} is not the frozen recipe's own"
         );
@@ -269,7 +272,9 @@ fn main() {
                 labels
                     .save(output.join(format!("{case}-labels.png")))
                     .unwrap();
-                let source = DynamicImage::ImageRgb8(inputs.source.clone()).to_rgba8();
+                let source = DynamicImage::ImageRgb8(inputs.source.clone())
+                    .to_rgba8()
+                    .ours();
                 frozen::evaluate_candidate_with_labels(
                     (output, case),
                     &source,

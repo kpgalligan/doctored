@@ -20,7 +20,7 @@ use doctored_core::doc_lock::LOCK_TRANSPARENCY;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_fill_stroke::*;
 use doctored_core::ffi_group::dr_doc_with_layer_locks;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

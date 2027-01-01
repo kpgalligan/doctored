@@ -508,10 +508,10 @@ fn a_patch_after_a_paint_dab_equals_a_fresh_render() {
     // A canvas-sized layer holding the rect: a dab beside it and a hole in
     // it change the shape locally; the Shape Burst field spans the whole
     // plane, so the cache re-renders it whole and must equal a fresh style.
-    let mut content = image::RgbaImage::new(CANVAS.0, CANVAS.1);
+    let mut content = doctored_core::pixels::RgbaImage::new(CANVAS.0, CANVAS.1);
     for y in 10..28 {
         for x in 12..34 {
-            content.put_pixel(x, y, image::Rgba(RED));
+            content.put_pixel(x, y, doctored_core::pixels::Rgba(RED));
         }
     }
     let base = DrDocument::from_pixels(solid(CANVAS.0, CANVAS.1, WHITE))

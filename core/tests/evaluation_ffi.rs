@@ -9,10 +9,10 @@ use std::ptr;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::*;
 use doctored_core::ffi_evaluation::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, PrecisionStorage, REFERENCE_WORKING_BYTES};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 fn take(pointer: *mut c_char) -> String {
     assert!(!pointer.is_null());

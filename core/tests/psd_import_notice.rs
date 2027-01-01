@@ -6,7 +6,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_psd::{dr_doc_open_psd, dr_psd_import_report};
 use doctored_core::icc::IccProfile;
-use image::Rgba;
+use doctored_core::pixels::Rgba;
 use serde_json::Value;
 use std::ffi::CString;
 use std::ptr;

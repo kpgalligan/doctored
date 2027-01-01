@@ -24,9 +24,9 @@ use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::path_geometry::{
     Anchor, FillRule, PathShape, Subpath, MAX_COORDINATE, MAX_PATH_ANCHORS, MAX_SUBPATHS,
 };
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{byte_geometry_edit, take_err_string};

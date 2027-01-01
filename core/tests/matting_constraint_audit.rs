@@ -1,6 +1,6 @@
 //! The audit is an impossibility bound, not truth-assisted candidate input.
 use crate::matting_quality as quality;
-use image::GrayImage;
+use doctored_core::pixels::GrayImage;
 
 #[test]
 fn counterfactual_bound_equals_exhaustive_unknown_search() {

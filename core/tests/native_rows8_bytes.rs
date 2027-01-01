@@ -11,10 +11,11 @@
 use doctored_core::doc::{DrDocument, MaskKind};
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_doc::dr_doc_save_native;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::SourceEdit;
 use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder};
 use serde_json::json;
 use std::ffi::{CStr, CString};
 use std::ptr;

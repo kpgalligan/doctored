@@ -10,7 +10,9 @@
 //! `phase9i_assisted_workspace <jobs.json> <cases_dir> <crops_dir> <full_dir>`
 //! with jobs `{"schema_version":1,"cases":[{"case","anonymous_id"}]}`. One
 //! JSON line per case is printed: `{"anonymous_id","width","height"}`.
-use image::{DynamicImage, GrayImage, Luma, RgbaImage};
+use doctored_core::pixels::{self, GrayImage, Luma, RgbaImage};
+use full::frozen::image_crate::{ImageCrate, Ours};
+use image::DynamicImage;
 use serde_json::{json, Value};
 use std::path::Path;
 #[allow(dead_code)]
@@ -70,10 +72,10 @@ pub(crate) fn case_foreground(case: &str, crops: &Path, full_dir: &Path) -> Rgba
             Path::new(name).file_name().and_then(|value| value.to_str()),
             Some(name)
         );
-        let image = image::open(crops.join(name)).unwrap().to_rgba8();
+        let image = image::open(crops.join(name)).unwrap().to_rgba8().ours();
         assert_eq!(image.dimensions(), (2304, 3456));
         assert_eq!(entry["crop"], json!([512, 384, 1280, 1280]));
-        return image::imageops::crop_imm(&image, 512, 384, 1280, 1280).to_image();
+        return pixels::crop(&image, 512, 384, 1280, 1280);
     }
     let manifest: Value =
         serde_json::from_slice(&std::fs::read(full_dir.join("full-references.json")).unwrap())
@@ -85,7 +87,7 @@ pub(crate) fn case_foreground(case: &str, crops: &Path, full_dir: &Path) -> Rgba
         Path::new(name).file_name().and_then(|value| value.to_str()),
         Some(name)
     );
-    let image = image::open(full_dir.join(name)).unwrap().to_rgba8();
+    let image = image::open(full_dir.join(name)).unwrap().to_rgba8().ours();
     assert_eq!(
         entry["dimensions"],
         json!([image.width(), image.height()]),
@@ -121,7 +123,7 @@ fn main() {
         let source = frozen::photo_source(&foreground, &background);
         let prior = frozen::prior(&truth, &start);
         std::fs::create_dir(&directory).unwrap();
-        DynamicImage::ImageRgba8(source)
+        DynamicImage::ImageRgba8(source.theirs())
             .to_rgb8()
             .save(directory.join("source.png"))
             .unwrap();

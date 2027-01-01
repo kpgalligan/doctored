@@ -194,7 +194,7 @@ fn a_linked_mask_bounds_the_range_and_a_re_edit_reads_the_originals() {
     let mut doc = byte_document();
     let raw: Vec<u8> = (0..mw * mh).map(|i| ((i * 43 + 7) % 256) as u8).collect();
     doc.layers[0].mask = Some(GrayRaster::new(
-        image::GrayImage::from_raw(mw, mh, raw).unwrap(),
+        doctored_core::pixels::GrayImage::from_raw(mw, mh, raw).unwrap(),
     ));
     doc.layers[0].mask_properties = MaskProperties::at((1, -4));
     doc.layers[0].mask_properties.linked = true;

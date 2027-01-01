@@ -10,7 +10,7 @@ use crate::common::{classic_ramp, layer_pixels};
 use doctored_core::doc::DrDocument;
 use doctored_core::doc_lock::{LOCK_PIXELS, LOCK_TRANSPARENCY};
 use doctored_core::ffi_gradient::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use std::f64::consts::TAU;
 use std::ptr;
 

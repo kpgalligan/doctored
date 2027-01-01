@@ -23,6 +23,7 @@
 //! `core/tests/float_exact_geometry.rs`.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CString};
 use std::ptr;
 
@@ -39,7 +40,6 @@ use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLaye
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionChannel, PrecisionMask, PrecisionPlane};
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;

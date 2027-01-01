@@ -27,11 +27,10 @@
 //! carries the decontaminated edge, the colour the New Layers group's
 //! "Foreground Edge" child holds.
 
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, Layer, LayerRaster};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_insert::InsertPosition;
+use crate::pixels::RgbaImage;
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, reserved_vec, unit_to_u16, PrecisionImage};
 use crate::sky_harmonize::{coverage_at, replace, scratch_bytes, SkyOutput, SkyParams, NO_SKY};

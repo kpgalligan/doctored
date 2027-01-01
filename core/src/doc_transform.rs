@@ -18,14 +18,12 @@
 //!   extent. An unlinked mask retains its canvas location and raw pixels.
 //!   Coverage uses the scalar sampler shared with selection transforms.
 
-use image::imageops::FilterType;
-use image::{GrayImage, RgbaImage};
-
 use crate::blood;
 use crate::doc::{DrDocument, Geometry, GrayRaster, Layer, LayerRaster};
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_lock::EditKind;
 use crate::job_control::JobContext;
+use crate::pixels::{FilterType, GrayImage, RgbaImage};
 use crate::reference_point::ReferenceOp;
 use crate::sampling::{quantize_coverage, straight, Kernel, Stored};
 use crate::sampling_linear::{straight_linear, Linear};
@@ -182,7 +180,7 @@ pub(crate) fn exact_form(m: &Affine) -> Option<Exact> {
         return None;
     }
     // Linear parts as [a, b, c, d]. Rotate90 is the canvas-space map
-    // (x, y) -> (-y, x), matching `imageops::rotate90` on a y-down canvas.
+    // (x, y) -> (-y, x), matching `pixels::rotate90` on a y-down canvas.
     let forms: [([f64; 4], Option<Geometry>); 6] = [
         ([1.0, 0.0, 0.0, 1.0], None),
         ([-1.0, 0.0, 0.0, 1.0], Some(Geometry::FlipH)),
@@ -335,7 +333,7 @@ pub(crate) fn resample_rgba_with_context(
     let (_, _, dw, dh) = dest;
     let raw = src.as_raw();
     let mut out = RgbaImage::new(dw, dh);
-    let dst: &mut [u8] = &mut out;
+    let dst: &mut [u8] = out.samples_mut();
     let read = |i: usize| [raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2], raw[i * 4 + 3]];
     let write = |i: usize, px: [u8; 4]| dst[i * 4..i * 4 + 4].copy_from_slice(&px);
     match transfer {
@@ -393,8 +391,8 @@ pub(crate) fn resample_mask_outside(
 ) -> Result<GrayImage, String> {
     let (_, _, dw, dh) = dest;
     let raw = src.as_raw();
-    let mut out = GrayImage::from_pixel(dw, dh, image::Luma([outside]));
-    let dst: &mut [u8] = &mut out;
+    let mut out = GrayImage::from_pixel(dw, dh, crate::pixels::Luma([outside]));
+    let dst: &mut [u8] = out.samples_mut();
     crate::sampling::resample_into(
         src.dimensions(),
         (dw, dh),

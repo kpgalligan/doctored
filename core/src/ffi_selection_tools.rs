@@ -2,6 +2,7 @@
 //! coverage refinement. Caller output is published only after successful work;
 //! cancellation/refusal never leaves a partially written selection behind.
 
+use crate::pixels::GrayImage;
 use crate::{
     doc::DrDocument,
     doc_transform::{resample_canvas_plane_with_context, Affine},
@@ -10,7 +11,6 @@ use crate::{
     job_control::{DrJobControl, JobContext},
     DrImage,
 };
-use image::GrayImage;
 use std::ffi::{c_char, c_int, CStr};
 
 /// Bound the parameter copy before allocating the owned UTF8 string.

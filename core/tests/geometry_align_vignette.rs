@@ -20,6 +20,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
@@ -40,7 +41,6 @@ use doctored_core::icc_transform::PrecisionToneEncoder;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -152,7 +152,7 @@ fn byte_doc(frames: &[Vec<[f64; 3]>]) -> DrDocument {
     let image = |samples: &Vec<[f64; 3]>| {
         RgbaImage::from_fn(SIZE.0, SIZE.1, |x, y| {
             let p = samples[(y * SIZE.0 + x) as usize];
-            image::Rgba([
+            doctored_core::pixels::Rgba([
                 (p[0] * 255.0).round() as u8,
                 (p[1] * 255.0).round() as u8,
                 (p[2] * 255.0).round() as u8,
@@ -460,7 +460,11 @@ fn alpha_transparency_and_masks_are_kept() {
         }
     }
     byte.layers[1].pixels = LayerRaster::new(image);
-    let mask = GrayRaster::new(GrayImage::from_pixel(SIZE.0, SIZE.1, image::Luma([180])));
+    let mask = GrayRaster::new(GrayImage::from_pixel(
+        SIZE.0,
+        SIZE.1,
+        doctored_core::pixels::Luma([180]),
+    ));
     byte.layers[1].mask = Some(mask.clone());
     byte.layers[1].mask_properties = MaskProperties::at((0, 0));
     let before = TestDoc::Byte(byte);
@@ -493,7 +497,11 @@ fn alpha_transparency_and_masks_are_kept() {
 /// change and the plan fits no falloff.
 #[test]
 fn a_flat_stack_changes_nothing() {
-    let flat = RgbaImage::from_pixel(SIZE.0, SIZE.1, image::Rgba([128, 128, 128, 255]));
+    let flat = RgbaImage::from_pixel(
+        SIZE.0,
+        SIZE.1,
+        doctored_core::pixels::Rgba([128, 128, 128, 255]),
+    );
     let mut doc = DrDocument::from_pixels(flat);
     let base = doc.layers[0].clone();
     doc.layers.push(base.clone());

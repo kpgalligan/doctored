@@ -1,6 +1,6 @@
 //! The Rust kernel `blood/puppet_render.blood` replaced, kept as its oracle: the core's own code as it stood.
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::align_projection_oracle::LayerProjection;
 use crate::job_oracle::{Job, JobContext};

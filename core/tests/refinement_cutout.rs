@@ -4,8 +4,8 @@ use crate::common;
 use common::probe::{cancelled_parked_at, entry_then_cancel, parked_line};
 use common::*;
 use doctored_core::doc::LayerRaster;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::{ffi::*, ffi_cutout::*, ffi_doc::*, ffi_jobs::*, ffi_mask::*};
-use image::RgbaImage;
 use std::ptr;
 
 #[test]
@@ -200,7 +200,11 @@ fn live_cancel_during_pixel_copy_never_publishes_and_releases_scratch() {
     // The worker is PARKED inside the copy, so the bench twin's retry ladder
     // is not needed here: rung 0's 4096 x 4096 canvas, parked once.
     let height = 4096;
-    let bytes = RgbaImage::from_pixel(4096, height, image::Rgba([17, 73, 209, 255]));
+    let bytes = RgbaImage::from_pixel(
+        4096,
+        height,
+        doctored_core::pixels::Rgba([17, 73, 209, 255]),
+    );
     let alpha = vec![127; 4096 * height as usize];
     unsafe {
         let image = dr_image_from_rgba(bytes.as_raw().as_ptr(), 4096, height);
@@ -236,7 +240,7 @@ fn live_cancel_during_pixel_copy_never_publishes_and_releases_scratch() {
         );
         assert_eq!(dr_doc_layer_count(doc), 1);
         assert_eq!(
-            std::slice::from_raw_parts(dr_image_pixels_rgba(image), bytes.len()),
+            std::slice::from_raw_parts(dr_image_pixels_rgba(image), bytes.as_raw().len()),
             bytes.as_raw()
         );
         dr_doc_free(doc);
@@ -264,7 +268,11 @@ mod bench {
         let mut observed_live = false;
         for attempt in 0..2 {
             let height = 4096 * (1 + attempt);
-            let bytes = RgbaImage::from_pixel(4096, height, image::Rgba([17, 73, 209, 255]));
+            let bytes = RgbaImage::from_pixel(
+                4096,
+                height,
+                doctored_core::pixels::Rgba([17, 73, 209, 255]),
+            );
             let alpha = vec![127; 4096 * height as usize];
             unsafe {
                 let image = dr_image_from_rgba(bytes.as_raw().as_ptr(), 4096, height);
@@ -318,7 +326,7 @@ mod bench {
                 assert_eq!(dr_job_control_scratch_bytes(token), 0);
                 assert_eq!(dr_doc_layer_count(doc), 1);
                 assert_eq!(
-                    std::slice::from_raw_parts(dr_image_pixels_rgba(image), bytes.len()),
+                    std::slice::from_raw_parts(dr_image_pixels_rgba(image), bytes.as_raw().len()),
                     bytes.as_raw()
                 );
                 dr_job_control_free(token);

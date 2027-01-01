@@ -228,11 +228,13 @@ fn byte_doc() -> DrDocument {
         .expect("the mask");
     // The mask as its own rectangle, so the record's rectangle is smaller
     // than the canvas.
-    doc.layers[1].mask = Some(GrayRaster::new(image::GrayImage::from_pixel(
-        MASK_SIZE.0,
-        MASK_SIZE.1,
-        image::Luma([255]),
-    )));
+    doc.layers[1].mask = Some(GrayRaster::new(
+        doctored_core::pixels::GrayImage::from_pixel(
+            MASK_SIZE.0,
+            MASK_SIZE.1,
+            doctored_core::pixels::Luma([255]),
+        ),
+    ));
     doc.layers[1].mask_properties = doctored_core::doc_mask::MaskProperties::at(MASK_AT);
     doc.with_layer_opacity(1, 0.6).expect("the opacity")
 }

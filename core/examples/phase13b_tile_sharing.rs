@@ -737,7 +737,8 @@ fn regional_window((width, height): (u32, u32), masked: bool) {
             .into_iter()
             .map(|v| (v >> 8) as u8)
             .collect();
-        let coverage = image::GrayImage::from_raw(width, height, coverage).expect("a byte mask");
+        let coverage = doctored_core::pixels::GrayImage::from_raw(width, height, coverage)
+            .expect("a byte mask");
         document = document
             .set_mask(1, coverage, (0, 0), true, 0)
             .expect("a masked document");
@@ -2665,7 +2666,7 @@ fn typed_plates() {
             (float, projection)
         },
         |(float, projection)| float.display_rgba8(projection, REFERENCE_WORKING_BYTES, 0, None),
-        |image: &image::RgbaImage| image.as_raw().clone(),
+        |image: &doctored_core::pixels::RgbaImage| image.as_raw().clone(),
     );
 
     for (name, request) in [
@@ -4371,7 +4372,7 @@ struct Decoded {
     payload: Option<ClipboardPayload>,
     _narrowed: Option<DrDocument>,
     preview: Option<Box<DrImage>>,
-    flat: Option<image::RgbaImage>,
+    flat: Option<doctored_core::pixels::RgbaImage>,
 }
 
 fn decoded_bytes(answer: &Decoded) -> Vec<u8> {

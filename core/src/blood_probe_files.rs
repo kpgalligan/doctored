@@ -30,7 +30,7 @@ pub fn png_chunk_data(head: &[u8]) -> Vec<(&[u8], &[u8])> {
     crate::gray_io::png_chunk_data(head)
 }
 
-pub fn encode_jxl(pixels: &image::RgbaImage) -> Result<Vec<u8>, String> {
+pub fn encode_jxl(pixels: &crate::pixels::RgbaImage) -> Result<Vec<u8>, String> {
     crate::jxl_encode::encode_rgba8(pixels)
 }
 

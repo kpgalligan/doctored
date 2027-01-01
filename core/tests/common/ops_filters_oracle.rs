@@ -1,6 +1,6 @@
 //! The Rust kernels `blood/ops_filters.blood` replaced, kept as its oracle: the core's own code as it stood.
 
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::adjust_levels_oracle::LevelsStage;
 use crate::adjust_math_oracle as adjust_math;

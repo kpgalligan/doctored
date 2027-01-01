@@ -84,7 +84,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::blood;
@@ -95,6 +94,7 @@ use crate::icc::IccProfile;
 use crate::icc_intent::ColorPipeline;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::lab_document::{lab_twin, LabDepth, LabPolicy};
+use crate::pixels::RgbaImage;
 use crate::precision_clipboard::{ClipboardPayload, PasteProfile, PasteRequest};
 use crate::precision_clipboard_codec::UNREAD_DEPTH;
 use crate::precision_document::PrecisionDocument;

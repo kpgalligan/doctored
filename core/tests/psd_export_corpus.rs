@@ -12,6 +12,7 @@
 //! manifest equal the committed `tests/fixtures/psd_10b/<case>/` copies.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::path::{Path, PathBuf};
 use std::ptr;
@@ -27,7 +28,6 @@ use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::style::{
     BlendIf, BlendIfChannel, ColorOverlay, DropShadow, Effect, LayerStyle, Stroke, StrokePosition,
 };
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Map, Value};
 use tempfile::TempDir;
 

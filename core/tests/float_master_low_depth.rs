@@ -27,10 +27,10 @@ use doctored_core::ffi_retained_source::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

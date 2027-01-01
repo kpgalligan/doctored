@@ -16,8 +16,8 @@ use std::ptr;
 use doctored_core::doc::DrDocument;
 use doctored_core::doc_comps::{CompCaptures, CompRequest};
 use doctored_core::ffi_style::dr_pattern_presets_json;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::style::LayerStyle;
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::common;

@@ -338,7 +338,7 @@ impl DrDocument {
             let radial = Radial::of(frame.rect);
             let mut changed = false;
             if width > 0 {
-                for (row, line) in image.chunks_exact_mut(width * 4).enumerate() {
+                for (row, line) in image.samples_mut().chunks_exact_mut(width * 4).enumerate() {
                     let y = frame.rect.1 as f64 + row as f64 + 0.5;
                     for (column, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                         part.every(row * width + column)?;

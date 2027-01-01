@@ -23,7 +23,6 @@
 //! the ordinary reference rule, and a gradient fill layer as its `GdFl`, with
 //! pixels at 8 bits as Photoshop writes it, its stops in the document's numbers.
 
-use image::RgbaImage;
 use serde_json::json;
 
 use crate::authored_color::AuthoredColors;
@@ -32,6 +31,7 @@ use crate::doc::{DrDocument, Layer, LayerKind};
 use crate::doc_group;
 use crate::dr_image::DrImage;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::psd_adjustment;
 use crate::psd_export_encode::{
     composite_planes8, encode_plane, image_resources, planes_of, write_psd, MaskBody, Record,

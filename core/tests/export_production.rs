@@ -19,10 +19,10 @@ use doctored_core::ffi::{dr_image_free, dr_image_pixels_rgba, dr_string_free};
 use doctored_core::ffi_export::*;
 use doctored_core::ffi_jobs::{dr_job_control_cancel, dr_job_control_create, dr_job_control_free};
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

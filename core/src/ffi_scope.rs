@@ -4,11 +4,10 @@
 use std::ffi::c_int;
 use std::ptr;
 
-use image::RgbaImage;
-
 use crate::doc::{DrDocument, MAX_PIXELS};
 use crate::doc_plane::Plane;
 use crate::ffi_util::{boxed, doc_get, doc_op, fallible_op, mask_slice};
+use crate::pixels::RgbaImage;
 use crate::DrImage;
 
 /// Shared pointer/size validation for the four scoped writers. `w`/`h`
@@ -182,7 +181,7 @@ unsafe fn placed_mask(
     doc: *const DrDocument,
     offset_x: *mut i32,
     offset_y: *mut i32,
-    read: impl FnOnce(&DrDocument) -> Option<(image::RgbaImage, (i32, i32))>,
+    read: impl FnOnce(&DrDocument) -> Option<(crate::pixels::RgbaImage, (i32, i32))>,
 ) -> *mut DrImage {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {

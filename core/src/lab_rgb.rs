@@ -20,14 +20,13 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::icc::IccProfile;
 use crate::icc_intent::{ColorPipeline, RenderingIntent};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::lab_convert::converted_image;
 use crate::lab_document::lab_twin;
 use crate::layer_thumbnail::{fit_u16, fit_u16_scratch, fitted_dims};
+use crate::pixels::RgbaImage;
 use crate::precision_image::{admit, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES};
 use crate::precision_quantize::PrecisionDither;
 

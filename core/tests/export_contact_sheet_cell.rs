@@ -17,7 +17,7 @@ use doctored_core::ffi_export::{dr_contact_sheet_cell, dr_contact_sheet_compose}
 use doctored_core::ffi_jobs::{dr_job_control_cancel, dr_job_control_create, dr_job_control_free};
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use std::ffi::{c_char, CString};
 use std::ptr;

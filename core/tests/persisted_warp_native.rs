@@ -156,10 +156,10 @@ fn reopened_pixel_reedit_uses_original_and_destructive_reopen_cannot_restore_old
     );
     assert_eq!(restored.layers[0].offset, original.layers[0].offset);
 
-    let replacement = image::RgbaImage::from_pixel(
+    let replacement = doctored_core::pixels::RgbaImage::from_pixel(
         first.layers[0].pixels.width(),
         first.layers[0].pixels.height(),
-        image::Rgba([251, 17, 93, 63]),
+        doctored_core::pixels::Rgba([251, 17, 93, 63]),
     );
     let destructed = first.with_layer_pixels(0, replacement).unwrap();
     assert!(destructed.warp_info(0).unwrap()["field"].is_null());
@@ -447,7 +447,7 @@ fn pixel_warp_without_original_mask_refuses_linked_fallback_before_png_decode() 
     let mut before = byte_document();
     let raw: Vec<u8> = (0..11 * 19).map(|i| ((i * 43 + 7) % 256) as u8).collect();
     before.layers[0].mask = Some(GrayRaster::new(
-        image::GrayImage::from_raw(11, 19, raw).unwrap(),
+        doctored_core::pixels::GrayImage::from_raw(11, 19, raw).unwrap(),
     ));
     let mut props = MaskProperties::at((1, -4));
     props.linked = false;
@@ -500,14 +500,15 @@ fn warp_and_projective_source_tables_compose_and_downgrade_independently() {
         .to_string(),
     )
     .unwrap();
-    let master = DrDocument::from_pixels(image::RgbaImage::from_fn(4, 4, |x, y| {
-        image::Rgba([
-            (x * 43 + 1) as u8,
-            (y * 37 + 3) as u8,
-            199,
-            if x == 0 { 0 } else { 255 },
-        ])
-    }));
+    let master =
+        DrDocument::from_pixels(doctored_core::pixels::RgbaImage::from_fn(4, 4, |x, y| {
+            doctored_core::pixels::Rgba([
+                (x * 43 + 1) as u8,
+                (y * 37 + 3) as u8,
+                199,
+                if x == 0 { 0 } else { 255 },
+            ])
+        }));
     let byte = byte_document()
         .source_edit(Some(&master), &place, LIMIT, 0, None)
         .unwrap()
@@ -667,7 +668,7 @@ fn mask_only_group_and_adjustment_survive_native_and_reedit_without_touching_pix
             .into(),
     );
     byte.layers[0].mask = Some(GrayRaster::new(
-        image::GrayImage::from_raw(11, 19, raw.clone()).unwrap(),
+        doctored_core::pixels::GrayImage::from_raw(11, 19, raw.clone()).unwrap(),
     ));
     byte.layers[0].mask_properties = props.clone();
     let original_pixels = byte.layers[0].pixels.clone();
@@ -765,7 +766,7 @@ fn mask_only_group_and_adjustment_survive_native_and_reedit_without_touching_pix
     let mut grouped = byte_document().group_layers(&[0], "Group").unwrap().0;
     let group = 1;
     grouped.layers[group].mask = Some(GrayRaster::new(
-        image::GrayImage::from_raw(11, 19, raw).unwrap(),
+        doctored_core::pixels::GrayImage::from_raw(11, 19, raw).unwrap(),
     ));
     grouped.layers[group].mask_properties = MaskProperties::at((1, -4));
     let mut request = field(3, 3, "bilinear");

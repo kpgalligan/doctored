@@ -21,8 +21,8 @@ use doctored_core::ffi_gradient::dr_doc_gradient_stops;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit_plan;
 use doctored_core::ffi_selection_u16::dr_selection_u16_plan;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::cmyk_structure_fixture::{cmyk_layers, free as free_doc, RgbLayer};

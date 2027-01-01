@@ -7,11 +7,11 @@ use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_retained_source::{dr_doc_mixed_source_plan, dr_precision_doc_source_plan};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::retained_source::SourceEdit;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -178,7 +178,7 @@ fn exact_accumulated_source_still_charges_filtered_incremental_mask_sampling() {
     reduced.layers[1].mask = Some(GrayRaster::new(GrayImage::from_pixel(
         10,
         10,
-        image::Luma([127]),
+        doctored_core::pixels::Luma([127]),
     )));
     reduced.layers[1].mask_properties = MaskProperties::at((0, 0));
     // RGBA returns to identity (no sample taps), while the independent mask

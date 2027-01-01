@@ -139,6 +139,7 @@ KERNEL_MODULES: tuple[str, ...] = (
     "path_edit.rs",
     "path_flatten.rs",
     "path_geometry.rs",
+    "pixels.rs",
     "path_trace.rs",
     "pattern_define.rs",
     "pattern_presets.rs",

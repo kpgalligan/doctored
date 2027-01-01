@@ -39,9 +39,9 @@ use doctored_core::ffi_output_color::dr_doc_convert_to_profile_with;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_raster::contiguous_view_bytes;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::tile_store::{TilePlane, TILE_EDGE};
 use doctored_core::warp::WarpEdit;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::tempdir;
 

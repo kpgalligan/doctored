@@ -40,7 +40,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi::*;
 use doctored_core::ffi_calibrated::dr_doc_adjust_image;
 use doctored_core::icc::IccProfile;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::common;

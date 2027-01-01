@@ -15,12 +15,13 @@
 //! among its chunks is Blood's to find (`blood/flat_png.blood`).
 
 use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder};
 
 use crate::blood;
 use crate::job_control::JobContext;
 use crate::metadata_write::EncodeSidecar;
 use crate::native_stream::NativeSink;
+use crate::pixels::RgbaImage;
 use crate::png_rows8::{put_png8, Png8};
 
 /// Writes `pixels` as the PNG `side` describes to `out`.

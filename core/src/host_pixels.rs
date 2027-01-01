@@ -190,7 +190,7 @@ impl HostPixelPlan {
         let mut bytes = filled(count * 4, 0)?;
         let host = blood::host(&job);
         blood::finished(blood::host_byte(input, &[*self], &mut bytes, host))?;
-        let image = image::RgbaImage::from_raw(self.width, self.height, bytes)
+        let image = crate::pixels::RgbaImage::from_raw(self.width, self.height, bytes)
             .ok_or("host byte output extent mismatch")?;
         let mut doc = crate::doc::DrDocument::from_pixels(image);
         doc.profile = profile;

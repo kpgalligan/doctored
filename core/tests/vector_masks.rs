@@ -20,8 +20,7 @@ use doctored_core::doc::{DrDocument, MaskKind};
 use doctored_core::doc_transform::Affine;
 use doctored_core::ffi_psd::dr_doc_psd_export_report;
 use doctored_core::ffi_vector_mask::*;
-use image::imageops::FilterType;
-use image::{GrayImage, Rgba, RgbaImage};
+use doctored_core::pixels::{FilterType, GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -957,7 +956,7 @@ fn with_outside(part: &Value, outside: u8) -> Value {
 /// as the raster part, and the product is right where the two overlap.
 #[test]
 fn a_raster_part_off_the_layers_rectangle_keeps_its_place() {
-    let plane = GrayImage::from_pixel(20, 16, image::Luma([255]));
+    let plane = GrayImage::from_pixel(20, 16, doctored_core::pixels::Luma([255]));
     let doc = DrDocument::from_pixels(RgbaImage::from_pixel(W, H, Rgba([1, 2, 3, 255])))
         .set_mask(0, plane, (10, 6), true, 0)
         .expect("a placed mask");

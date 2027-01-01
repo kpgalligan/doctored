@@ -11,7 +11,7 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{ColorType, DynamicImage, ImageBuffer, ImageDecoder, Rgba};
+use image::{ColorType, DynamicImage, ImageBuffer, ImageDecoder};
 
 fn image(width: u32, height: u32, profile: &Arc<IccProfile>) -> PrecisionImage {
     PrecisionImage::from_rgba16(
@@ -66,7 +66,7 @@ fn document() -> PrecisionDocument {
     .unwrap()
 }
 fn png() -> Vec<u8> {
-    let pixels = ImageBuffer::<Rgba<u16>, Vec<u16>>::from_raw(
+    let pixels = ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(
         2,
         1,
         vec![30000, 12345, 40000, 1, 30001, 12346, 40001, 0],
@@ -472,7 +472,9 @@ fn admission_cancellation_and_failed_save_leave_the_destination_intact() {
 fn legacy_byte_files_remain_version_ten_and_reject_current_typed_version() {
     let directory = tempfile::tempdir().unwrap();
     let legacy_path = directory.path().join("legacy.rz");
-    let source = image::RgbaImage::from_raw(2, 1, vec![12, 34, 56, 78, 200, 100, 50, 255]).unwrap();
+    let source =
+        doctored_core::pixels::RgbaImage::from_raw(2, 1, vec![12, 34, 56, 78, 200, 100, 50, 255])
+            .unwrap();
     let legacy = DrDocument::from_pixels(source.clone());
     legacy.save_native(legacy_path.to_str().unwrap()).unwrap();
     let bytes = std::fs::read(&legacy_path).unwrap();

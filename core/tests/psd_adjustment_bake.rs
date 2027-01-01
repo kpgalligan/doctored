@@ -15,9 +15,9 @@ use std::sync::Arc;
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
-use image::RgbaImage;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -121,7 +121,7 @@ fn the_stamp_stops_at_its_layer_and_keeps_a_hidden_layer_hidden() {
     // [base, grayscale, an opaque block above]: the stamp is the picture of
     // the first two alone.
     let below = adjusted("grayscale", &json!({}), "Gray");
-    let block = RgbaImage::from_pixel(2, 2, image::Rgba([250, 10, 10, 255]));
+    let block = RgbaImage::from_pixel(2, 2, doctored_core::pixels::Rgba([250, 10, 10, 255]));
     let mut document = below.adding_image_layer(1, block, "Block").expect("add");
     document.layers[2].offset = (1, 1);
     let (parsed, path, _keep) = written(&document, PSD);
@@ -155,7 +155,7 @@ fn the_stamp_inside_a_hidden_group_is_what_showing_the_group_would_show() {
     // [base, Set { Member, Gray }] with Set hidden. A hidden group renders
     // nothing, so a stamp that forced only the adjustment visible would be the
     // base alone and would cover Member once Set is shown in the file.
-    let member = RgbaImage::from_pixel(2, 2, image::Rgba([250, 10, 10, 255]));
+    let member = RgbaImage::from_pixel(2, 2, doctored_core::pixels::Rgba([250, 10, 10, 255]));
     let mut document = DrDocument::from_pixels(base())
         .adding_image_layer(0, member, "Member")
         .expect("add member");

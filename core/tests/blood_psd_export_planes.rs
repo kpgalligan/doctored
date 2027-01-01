@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use doctored_core::blood::probe_psd_export::{self as live, Form};
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_image::PrecisionImage;
-use image::RgbaImage;
 
 use crate::psd_export_encode_oracle as old;
 use crate::psd_export_modes_oracle::{self as modes, Depth};
@@ -73,7 +73,7 @@ fn same16(image: &PrecisionImage) {
 #[test]
 fn every_8_bit_colour_and_alpha_mattes_the_same() {
     let image = RgbaImage::from_fn(256, 256, |c, a| {
-        image::Rgba([c as u8, 255 - c as u8, (c * 7) as u8, a as u8])
+        doctored_core::pixels::Rgba([c as u8, 255 - c as u8, (c * 7) as u8, a as u8])
     });
     assert!(live::composite8(&image) == old::composite_planes8(&image));
 }

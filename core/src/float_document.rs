@@ -175,7 +175,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
@@ -185,6 +184,7 @@ use crate::blood_host::refusable;
 use crate::icc::IccProfile;
 use crate::icc_transform::PrecisionToneEncoder;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{
     admit, pixel_count, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,

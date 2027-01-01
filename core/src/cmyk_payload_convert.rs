@@ -35,8 +35,6 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::cmyk_clipboard_codec::{cmyk_payload_bytes, CmykClipboardPayload};
 use crate::cmyk_color::{CmykToCmyk, CmykToRgb, ConversionOptions, RgbToCmyk};
 use crate::cmyk_convert::{
@@ -46,6 +44,7 @@ use crate::cmyk_convert::{
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_clipboard::{ClipboardPayload, PasteProfile};
 use crate::precision_clipboard_codec::payload_bytes;
 use crate::precision_document::PrecisionDocument;

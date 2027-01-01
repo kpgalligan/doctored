@@ -315,7 +315,8 @@ fn every_proof_refusal_names_itself() {
 fn rgb_proof(profile: &[u8], setup: &str) -> Result<Vec<u8>, String> {
     let dir = TempDir::new().unwrap();
     let image =
-        image::RgbaImage::from_raw(2, 1, vec![200, 40, 90, 255, 30, 160, 220, 255]).unwrap();
+        doctored_core::pixels::RgbaImage::from_raw(2, 1, vec![200, 40, 90, 255, 30, 160, 220, 255])
+            .unwrap();
     let flat = open_image(&dir, "flat.png", &image);
     let doc = IccProfile::srgb().bytes().to_vec();
     let text = CString::new(setup).unwrap();

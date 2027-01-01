@@ -45,9 +45,9 @@ use doctored_core::ffi_retained_source::dr_doc_mixed_source_edit;
 use doctored_core::ffi_retouch::dr_doc_expand_retouch_destination;
 use doctored_core::ffi_scoped_statistics::dr_doc_scoped_analysis;
 use doctored_core::layer_raster::contiguous_view_bytes;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::{SourceAsset, SourcePixels};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::resource_report;

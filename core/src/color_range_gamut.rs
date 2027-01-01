@@ -15,11 +15,10 @@
 //! CMYK document is all in gamut, which the host answers without calling
 //! here.
 
-use image::RgbaImage;
-
 use crate::icc::IccProfile;
 use crate::icc_lut::ProofProfile;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::soft_proof::{self, ProofSetup};
 
 /// Out Of Gamut coverage for `flat` (module doc): one byte per pixel, the

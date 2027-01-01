@@ -30,9 +30,9 @@ use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::common;
@@ -114,7 +114,7 @@ fn backdrop(x: u32) -> [u8; 3] {
 fn striped(w: u32, h: u32) -> RgbaImage {
     RgbaImage::from_fn(w, h, |x, _| {
         let c = backdrop(x);
-        image::Rgba([c[0], c[1], c[2], 255])
+        doctored_core::pixels::Rgba([c[0], c[1], c[2], 255])
     })
 }
 
@@ -123,7 +123,7 @@ fn rect_over_stripes(color: [u8; 3]) -> DrDocument {
     let rect = RgbaImage::from_pixel(
         RECT.2,
         RECT.3,
-        image::Rgba([color[0], color[1], color[2], 255]),
+        doctored_core::pixels::Rgba([color[0], color[1], color[2], 255]),
     );
     doc.adding_image_layer(0, rect, "Rect")
         .and_then(|d| d.with_layer_offset(1, RECT.0, RECT.1))
@@ -237,7 +237,7 @@ fn an_anti_aliased_rim_under_a_full_band_is_the_disjoint_mix() {
     // the layer is gone there, never the band over a half-covered pixel.
     let doc = DrDocument::from_pixels(striped(CANVAS.0, CANVAS.1));
     let rect = RgbaImage::from_fn(RECT.2, RECT.3, |x, _| {
-        image::Rgba([
+        doctored_core::pixels::Rgba([
             SOURCE[0],
             SOURCE[1],
             SOURCE[2],
@@ -287,7 +287,7 @@ fn na1_leaves_the_binary_part_of_a_partial_plane_unchanged_at_integer_sizes() {
             } else {
                 0
             };
-            image::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], alpha])
+            doctored_core::pixels::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], alpha])
         });
         DrDocument::from_pixels(striped(CANVAS.0, CANVAS.1))
             .adding_image_layer(0, pixels, "Rect")
@@ -328,7 +328,7 @@ fn a_styled_clip_base_and_its_members_are_replaced_under_the_band() {
     let member = RgbaImage::from_pixel(
         CANVAS.0,
         CANVAS.1,
-        image::Rgba([green[0], green[1], green[2], 255]),
+        doctored_core::pixels::Rgba([green[0], green[1], green[2], 255]),
     );
     let doc = rect_over_stripes(SOURCE)
         .adding_image_layer(1, member, "Member")
@@ -395,7 +395,7 @@ fn a_knockout_layers_band_punches_to_the_backdrop_its_pixels_punch_to() {
             RgbaImage::from_pixel(
                 CANVAS.0,
                 CANVAS.1,
-                image::Rgba([middle[0], middle[1], middle[2], 255]),
+                doctored_core::pixels::Rgba([middle[0], middle[1], middle[2], 255]),
             ),
             "Middle",
         )
@@ -403,7 +403,7 @@ fn a_knockout_layers_band_punches_to_the_backdrop_its_pixels_punch_to() {
     let rect = RgbaImage::from_pixel(
         RECT.2,
         RECT.3,
-        image::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], 255]),
+        doctored_core::pixels::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], 255]),
     );
     let doc = doc
         .adding_image_layer(1, rect, "Rect")
@@ -925,12 +925,12 @@ fn photoshops_take2_band_pixels_at_every_depth() {
             8 => {
                 let back = RgbaImage::from_fn(w, h, |x, _| {
                     let c = t2_back(x);
-                    image::Rgba([c[0], c[1], c[2], 255])
+                    doctored_core::pixels::Rgba([c[0], c[1], c[2], 255])
                 });
                 let rect = RgbaImage::from_pixel(
                     96,
                     32,
-                    image::Rgba([source[0], source[1], source[2], 255]),
+                    doctored_core::pixels::Rgba([source[0], source[1], source[2], 255]),
                 );
                 let doc = DrDocument::from_pixels(back)
                     .adding_image_layer(0, rect, "Rect")

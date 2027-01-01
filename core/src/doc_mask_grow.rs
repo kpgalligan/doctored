@@ -9,11 +9,10 @@
 //! `with_mask_on`, so a group's own offset, which mirrors its mask's
 //! (`doc_align`), always follows. The typed twin is `precision_scalar_edit`.
 
-use image::{GrayImage, RgbaImage};
-
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_plane::gray_image;
 use crate::mask_grow::{grown, union_with_canvas, PlaneRect};
+use crate::pixels::{GrayImage, RgbaImage};
 
 impl DrDocument {
     /// Entry `idx`'s stored mask rect; `None` without a mask.

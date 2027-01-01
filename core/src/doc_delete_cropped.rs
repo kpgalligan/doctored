@@ -25,9 +25,8 @@
 
 use std::collections::HashMap;
 
-use image::RgbaImage;
-
 use crate::doc::{translated_offset, DrDocument, Layer, LayerKind, LayerRaster};
+use crate::pixels::RgbaImage;
 
 /// Whether Delete Cropped Pixels trims `layer` (the module doc's rule).
 pub(crate) fn eligible(layer: &Layer) -> bool {

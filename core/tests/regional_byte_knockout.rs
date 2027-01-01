@@ -12,6 +12,7 @@
 //! sampled here in plain index arithmetic, byte for byte.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::thread;
@@ -33,7 +34,6 @@ use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLaye
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
 use doctored_core::RegionRequest;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::Value;
 
 use crate::common;

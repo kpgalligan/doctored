@@ -72,11 +72,11 @@ use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::tiff_float::{self, FloatTiff};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 const FILTER_BILINEAR: i32 = 1;

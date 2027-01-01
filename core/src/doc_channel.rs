@@ -13,14 +13,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use image::imageops::{self, FilterType};
-use image::GrayImage;
-
 use crate::doc::{sane_opacity, DrDocument, Geometry, GrayRaster, MAX_PIXELS};
 use crate::doc_plane::Plane;
 use crate::doc_transform::{cancel_or_refuse, resample_canvas_plane_with_context, Affine};
 use crate::drdc::MAX_DRDC_TOTAL_CHANNEL_PIXELS;
 use crate::job_control::JobContext;
+use crate::pixels::{self, FilterType, GrayImage};
 use crate::spot_channel::SpotInk;
 
 /// One alpha channel: a named canvas-sized coverage plane plus the rubylith a
@@ -198,7 +196,7 @@ impl DrDocument {
         let data = if (w, h) == (self.width, self.height) {
             source
         } else {
-            imageops::resize(&source, self.width, self.height, FilterType::Triangle)
+            crate::pixels_image::resize(&source, self.width, self.height, FilterType::Triangle)
         };
         let mut doc = self.clone();
         doc.channels.push(Channel {
@@ -302,7 +300,7 @@ impl DrDocument {
     pub fn invert_channel(&self, i: usize) -> Option<Self> {
         let channel = self.channels.get(i)?;
         let mut inverted = channel.data.to_image().ok()?;
-        let raw: &mut [u8] = &mut inverted;
+        let raw: &mut [u8] = inverted.samples_mut();
         for v in raw.iter_mut() {
             *v = 255 - *v;
         }
@@ -500,13 +498,13 @@ pub(crate) fn geometry_plane(plane: &GrayImage, geom: Geometry) -> GrayImage {
 /// (unlike a layer, which merely shifts its offset) is genuinely cut down to
 /// the rect.
 pub(crate) fn cropped_plane(plane: &GrayImage, x: u32, y: u32, w: u32, h: u32) -> GrayImage {
-    imageops::crop_imm(plane, x, y, w, h).to_image()
+    pixels::crop(plane, x, y, w, h)
 }
 
 /// Pads ONE canvas-sized plane into the new canvas, with the old canvas's
 /// top-left corner landing at `origin`. New area is 0 — unselected for a
 /// channel, hidden for a group mask, which is the same thing an absent plane
-/// means in both. `imageops::replace` clips, so a negative origin (the canvas
+/// means in both. `pixels::replace` clips, so a negative origin (the canvas
 /// shrinking around the content) is handled by construction.
 pub(crate) fn padded_plane(plane: &GrayImage, w: u32, h: u32, origin: (i32, i32)) -> GrayImage {
     padded_plane_with_coverage(plane, w, h, origin, 0)
@@ -519,8 +517,8 @@ pub(crate) fn padded_plane_with_coverage(
     origin: (i32, i32),
     outside: u8,
 ) -> GrayImage {
-    let mut out = GrayImage::from_pixel(w, h, image::Luma([outside]));
-    imageops::replace(&mut out, plane, i64::from(origin.0), i64::from(origin.1));
+    let mut out = GrayImage::from_pixel(w, h, crate::pixels::Luma([outside]));
+    pixels::replace(&mut out, plane, i64::from(origin.0), i64::from(origin.1));
     out
 }
 
@@ -537,7 +535,7 @@ pub(crate) fn padded_plane_with_coverage(
 /// place (a tiled mask's `row_segments`), called only when the row meets
 /// the plane.
 ///
-/// The row form of [`padded_plane_with_coverage`] (its `imageops::replace`
+/// The row form of [`padded_plane_with_coverage`] (its `pixels::replace`
 /// placement, clipped on every side, is the master; `fill` is its
 /// `outside`), for samples of any width without the canvas-sized copy.
 /// `fill.len() >= width` is the caller's; a shorter slice yields a shorter
@@ -582,7 +580,7 @@ pub(crate) fn placed_row<'a, T: 'a, R: Iterator<Item = (u32, &'a [T])> + 'a>(
 /// per-layer size — a canvas plane has no layer), with the same filter the
 /// layer pixels take.
 pub(crate) fn resized_plane(plane: &GrayImage, w: u32, h: u32, filter: FilterType) -> GrayImage {
-    imageops::resize(plane, w, h, filter)
+    crate::pixels_image::resize(plane, w, h, filter)
 }
 
 /// `plane` applied to one transient copy of each channel, tiled again; `None`

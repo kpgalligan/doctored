@@ -64,9 +64,9 @@ use crate::blood_host::{Hosted, Pixels, Read, Recolour};
 use crate::filter_kernels::{zeros, SampleRange};
 use crate::job_control::JobContext;
 use crate::ops_photographic::valid;
+use crate::pixels::RgbaImage;
 use crate::precision_image::{pixel_count, reserved_vec, BOOKKEEPING_BYTES};
 use crate::sampling_linear::LinearUnit;
-use image::RgbaImage;
 use serde_json::{Map, Value};
 
 pub(crate) const MAX_STROKES: usize = 2048;
@@ -593,7 +593,7 @@ impl LiquifyField {
             &[self.grid],
             &[self.dimensions.0, self.dimensions.1],
             &self.displacement,
-            image,
+            image.as_raw(),
             &[w, h, rx, ry, rw, rh],
             &mut band,
             &mut out,

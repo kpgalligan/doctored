@@ -38,12 +38,12 @@ use doctored_core::ffi_raw_source::dr_precision_doc_attach_raw_source;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_render::MAX_WORK_UNITS;
 use doctored_core::retained_source::SourceEdit;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::json;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -180,7 +180,7 @@ fn every_measured_turn_plan_covers_its_peak() {
     covers(&large, &rotate(), 1_002_271_470); // max E 801,817,176
     drop(large);
     // T7: 32 saved channels.
-    let plane = GrayImage::from_pixel(4000, 3000, image::Luma([128]));
+    let plane = GrayImage::from_pixel(4000, 3000, doctored_core::pixels::Luma([128]));
     let mut channels = DrDocument::from_pixels(solid(4000, 3000));
     for _ in 0..32 {
         channels = channels
@@ -209,7 +209,7 @@ fn a_channel_heavy_12_mp_straighten_charges_both_channel_planes() {
     // 1,325,241,430. The edit is admitted, consistently with that
     // measurement.
     let plane = GrayImage::from_fn(4000, 3000, |x, y| {
-        image::Luma([((x * 3 + y * 5) % 256) as u8])
+        doctored_core::pixels::Luma([((x * 3 + y * 5) % 256) as u8])
     });
     let mut doc = photo();
     for _ in 0..40 {

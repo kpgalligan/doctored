@@ -13,11 +13,11 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{
     PrecisionDocument, PrecisionDocumentLayer as PrecisionLayer,
 };
 use doctored_core::precision_image::PrecisionImage;
-use image::{Rgba, RgbaImage};
 
 use crate::linear_oracle::{
     assert_within, encode_opaque, flatten, lerp3, lin, linear, pixel, region, typed_code,

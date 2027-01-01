@@ -56,7 +56,11 @@ fn stack(width: u32, height: u32) -> DrDocument {
         doc.layers[top].opacity = opacity;
     }
     doc = doc
-        .adding_image_layer(doc.layers.len() - 1, image::RgbaImage::new(1, 1), "Levels")
+        .adding_image_layer(
+            doc.layers.len() - 1,
+            doctored_core::pixels::RgbaImage::new(1, 1),
+            "Levels",
+        )
         .expect("an adjustment layer");
     let top = doc.layers.len() - 1;
     doc.layers[top].meta = Some(

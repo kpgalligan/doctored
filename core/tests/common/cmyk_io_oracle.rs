@@ -13,9 +13,9 @@ pub type SourceOf = dyn Fn(usize, usize) -> (usize, usize);
 pub fn oriented(
     samples: Vec<CmykSample>,
     (w, h): (u32, u32),
-    orientation: image::metadata::Orientation,
+    orientation: doctored_core::pixels::Orientation,
 ) -> (Vec<CmykSample>, (u32, u32)) {
-    use image::metadata::Orientation::*;
+    use doctored_core::pixels::Orientation::*;
     let (w, h) = (w as usize, h as usize);
     let (dw, dh, map): (usize, usize, Box<SourceOf>) = match orientation {
         NoTransforms => return (samples, (w as u32, h as u32)),

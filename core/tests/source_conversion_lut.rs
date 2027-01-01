@@ -14,7 +14,7 @@ use doctored_core::ffi_output_color::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::icc_intent::{ColorPipeline, RenderingIntent};
 use doctored_core::icc_lut::{ProofProfile, D50};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use live_filter_support::*;
 use serde_json::{json, Value};
 use std::{ffi::CString, ptr, sync::Arc};

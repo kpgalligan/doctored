@@ -4,33 +4,31 @@
 //! byte Invert is `ops::invert` behind `dr_image_invert` (RGB → 255 − c on encoded bytes, straight
 //! alpha and latent RGB kept, no ICC).
 //!
-//! The byte loops are Blood's (`blood/ops.blood`); the turns, the flips and the crop are the `image`
-//! crate's.
-
-use image::imageops::{self, FilterType};
-use image::RgbaImage;
+//! The byte loops are Blood's (`blood/ops.blood`); the turns, the flips and the crop are
+//! [`pixels`](crate::pixels)'.
 
 use crate::blood;
 use crate::doc::MAX_PIXELS;
+use crate::pixels::{self, FilterType, RgbaImage};
 
 pub(crate) fn rotate90(img: &RgbaImage) -> RgbaImage {
-    imageops::rotate90(img)
+    pixels::rotate90(img)
 }
 
 pub(crate) fn rotate180(img: &RgbaImage) -> RgbaImage {
-    imageops::rotate180(img)
+    pixels::rotate180(img)
 }
 
 pub(crate) fn rotate270(img: &RgbaImage) -> RgbaImage {
-    imageops::rotate270(img)
+    pixels::rotate270(img)
 }
 
 pub(crate) fn flip_horizontal(img: &RgbaImage) -> RgbaImage {
-    imageops::flip_horizontal(img)
+    pixels::flip_horizontal(img)
 }
 
 pub(crate) fn flip_vertical(img: &RgbaImage) -> RgbaImage {
-    imageops::flip_vertical(img)
+    pixels::flip_vertical(img)
 }
 
 /// Returns `None` if the rect is empty or not fully inside the image
@@ -45,7 +43,7 @@ pub(crate) fn crop(img: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> Option<Rg
     if x_end > iw || y_end > ih {
         return None;
     }
-    Some(imageops::crop_imm(img, x, y, w, h).to_image())
+    Some(pixels::crop(img, x, y, w, h))
 }
 
 /// Returns `None` if either dimension is zero or the target exceeds
@@ -67,26 +65,26 @@ pub(crate) fn adjust(
     saturation: f32,
 ) -> RgbaImage {
     let mut out = img.clone();
-    blood::ops_adjust(&mut out, brightness, contrast, saturation);
+    blood::ops_adjust(out.samples_mut(), brightness, contrast, saturation);
     out
 }
 
 pub(crate) fn grayscale(img: &RgbaImage) -> RgbaImage {
     let mut out = img.clone();
-    blood::ops_grayscale(&mut out);
+    blood::ops_grayscale(out.samples_mut());
     out
 }
 
 /// The byte inversion (RGB → 255 − c, alpha untouched); `adjust.rs`'s float Invert is its twin.
 pub(crate) fn invert(img: &RgbaImage) -> RgbaImage {
     let mut out = img.clone();
-    blood::ops_invert(&mut out);
+    blood::ops_invert(out.samples_mut());
     out
 }
 
 pub(crate) fn sepia(img: &RgbaImage) -> RgbaImage {
     let mut out = img.clone();
-    blood::ops_sepia(&mut out);
+    blood::ops_sepia(out.samples_mut());
     out
 }
 
@@ -127,7 +125,7 @@ pub(crate) fn apply_mask(img: &RgbaImage, mask: &[u8]) -> Option<RgbaImage> {
         return None;
     }
     let mut out = img.clone();
-    blood::ops_apply_mask(&mut out, mask);
+    blood::ops_apply_mask(out.samples_mut(), mask);
     Some(out)
 }
 
@@ -152,6 +150,6 @@ pub(crate) fn sharpen(img: &RgbaImage, amount: f32) -> Option<RgbaImage> {
     let mut out = img.clone();
     // Preserve the existing threshold-zero formula (including alpha), but
     // route its Gaussian neighborhood through the shared alpha-correct blur.
-    blood::ops_sharpen(&mut out, &blurred);
+    blood::ops_sharpen(out.samples_mut(), blurred.as_raw());
     Some(out)
 }
