@@ -262,6 +262,15 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     where the all-Rust app does (PSD exchange, gradient fill, Duotone, 11F's F36 and F46).
   - Peak memory: as Rust's in every mode and at the caps; a Duotone's report less.
 
+- 4.19, the typed native file, reading: `precision_native_read` (the words, the head, records, channels) and `precision_native_attach` (what
+  a table may give a record, what the words claim, the sums). The counts stay.
+  - Still Rust: the tables' order, `LayerStyle`, JSON, profiles, layers, planes. A source bound to a record that is declared and not there
+    panics in both, as before.
+  - Tested: `core/tests/blood_typed_read.rs` in the new `suite_blood_7`. Whole files beside the commit before: 48,900 of every mode saved and
+    read back, 5.6 million cuts, 5.3 million chains of words, 350,000 stopped, limited or shrunk, 107,000 spoilt, and what nine suites
+    read. No difference is excused.
+  - Peak memory: as Rust's in every mode and at the caps; 1,024 records take 0.35 MB more.
+
 - 4.16, TIFF layers, paths and spots, Gray's edits: `tiff_layers_order`, `tiff_layers_write`, `tiff_paths`, `tiff_spot`, `gray_profile`,
   `gray_export`. The counts stay.
   - Still Rust: documents, profiles, the `tiff` decoder, the deflate of a 32-bit plane, a Gray edit's JSON, files, and the three
@@ -269,5 +278,5 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
   - Tested: `core/tests/blood_tiff_{layers,writing,records}.rs`, `blood_gray_edits.rs` in the new `suite_blood_10`: every block kind, mode,
     depth and order, 200,000 cuts, 1.7 million spoilings, 260,000 writes, every refusal and its order. Whole files, as the commit before:
     39,000 generated, 1,100 documents in twelve modes with their saves, exports and Gray edits, 246 fixtures, 23,000 spoilings. No difference is
-    excused. @D@
+    excused. 26 drives pass; CMYK geometry, 12F-1b, Duotone, 11F (F36, F46) and PSD exchange fail where the all-Rust app does.
   - Peak memory: as Rust's for saves, flat opens and Gray's edits; a little-endian layered open less.

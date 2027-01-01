@@ -18,7 +18,7 @@
 //! is a pixel payload — a raster PNG (8- or 16-bit), a float raster, a mask
 //! or channel plane, an RSRC asset's PNG or f32 body, a skipped SOCT entry —
 //! recorded as an offset and a length and read again only when it decodes
-//! ([`Payload`]). Everything else is a SMALL TAKE ([`Reader::take`]): a
+//! ([`Payload`]). Everything else is a SMALL TAKE ([`NativeReads::take`]): a
 //! slot, a table, a WARP original, a RAW or RBIN blob. In file mode a take
 //! is copied into an arena that lives as long as the [`NativeFile`], so it
 //! can be borrowed exactly as a slice of a whole buffer was; each arena
@@ -43,8 +43,8 @@
 //!
 //! **Blood's half** (`blood/native_stream.blood`): a table ported to Blood is read there by a `Reader` of its own, which goes on from
 //! this one ([`Reader::lend`]) and asks here for each number, each take and each payload's head, so the file is read as it was. A
-//! record ported to Blood is laid out there as fields, and [`put_fields`] puts them one by one. The cursor and its reads of one
-//! number are in both languages while a parser is Rust.
+//! record ported to Blood is laid out there as fields, and [`put_fields`] puts them one by one. What a table reads is asked for there
+//! alone: numbers, takes and spans.
 
 use std::cell::{Cell, RefCell};
 use std::fs::File;
@@ -623,7 +623,11 @@ impl<'a> Reader<'a> {
         if let Some(why) = host.failed().or_else(|| refusals.failed()) {
             return Err(why);
         }
-        let (_, lists) = made?;
+        // A kernel that hands over no list has none to settle its answer with.
+        let (answer, lists) = made?;
+        if answer == crate::blood::CANCELLED {
+            return Err(crate::job_control::CANCELLED.into());
+        }
         let takes = reads.takes.into_inner();
         [_, self.pos, self.taken] = cursor;
         Ok((takes, lists))
@@ -653,14 +657,6 @@ impl<'a> Reader<'a> {
             .ok_or_else(|| END.to_string())
     }
 
-    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self.end(n as u64)?;
-        let slice = self.source.take(self.pos, n)?;
-        self.pos = end;
-        self.taken += n as u64;
-        Ok(slice)
-    }
-
     /// Records the next `n` bytes as a span without reading them.
     pub(crate) fn take_payload(&mut self, n: u64) -> Result<Payload<'a>, String> {
         let end = self.end(n)?;
@@ -672,39 +668,6 @@ impl<'a> Reader<'a> {
     /// The bytes `take` returned plus the fixed window (module doc).
     pub(crate) fn held_bytes(&self) -> u64 {
         self.taken + NATIVE_STREAM_WINDOW_BYTES
-    }
-
-    /// A fixed-width field, not counted in [`Self::held_bytes`].
-    fn fixed<const N: usize>(&mut self) -> Result<[u8; N], String> {
-        let end = self.end(N as u64)?;
-        let mut out = [0_u8; N];
-        self.source.number(self.pos, &mut out)?;
-        self.pos = end;
-        Ok(out)
-    }
-
-    pub(crate) fn u8(&mut self) -> Result<u8, String> {
-        Ok(self.fixed::<1>()?[0])
-    }
-
-    pub(crate) fn u16(&mut self) -> Result<u16, String> {
-        Ok(u16::from_le_bytes(self.fixed()?))
-    }
-
-    pub(crate) fn u32(&mut self) -> Result<u32, String> {
-        Ok(u32::from_le_bytes(self.fixed()?))
-    }
-
-    pub(crate) fn i32(&mut self) -> Result<i32, String> {
-        Ok(i32::from_le_bytes(self.fixed()?))
-    }
-
-    pub(crate) fn f32(&mut self) -> Result<f32, String> {
-        Ok(f32::from_le_bytes(self.fixed()?))
-    }
-
-    pub(crate) fn u64(&mut self) -> Result<u64, String> {
-        Ok(u64::from_le_bytes(self.fixed()?))
     }
 }
 

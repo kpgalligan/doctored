@@ -38,6 +38,30 @@ pub fn raster_capacity(width: u32, height: u32, mut total: u64) -> u64 fails { d
     )?
 }
 
+/// What a document of a word below 84 refuses a group or any other of the structure with.
+pub const STRUCTURE_REFUSAL: str = "a CMYK layer group, clipping mask, blend mode or fill opacity requires DRDC 84"
+
+/// Each word of the ladder from 83 on: what a file of a word below it, which may not hold what it claims, is refused with, and what
+/// one of this word that holds nothing it claims is. A record that needs 83 is refused as it is read.
+const CLAIMS: [(u32, str, str); 6] = [
+    (83, "", "invalid native CMYK edit word"),
+    (84, STRUCTURE_REFUSAL, "invalid native CMYK structure word"),
+    (85, "a CMYK alpha channel or vector mask requires DRDC 85", "invalid native CMYK channel word"),
+    (86, "a CMYK layer style requires DRDC 86", "invalid native CMYK effects word"),
+    (87, "a CMYK text, shape or fill layer requires DRDC 87", "invalid native CMYK description word"),
+    (88, "a CMYK stacked layer effect requires DRDC 88", "invalid native CMYK stacked effects word"),
+]
+
+/// Checks a file of `word` against whether it holds what the rung `of` the ladder claims, both directions. Each word admits what
+/// those below it do, and need not hold it.
+pub fn claim(word: u32, of: u32, carries: bool) fails { doctored.refusal.Refused } {
+    for (rung, missing, invalid) in CLAIMS {
+        if rung != of { continue }
+        if carries && word < of && !missing.is_empty() { fail doctored.drdc_capacity.refused(missing) }
+        if !carries && word == of { fail doctored.drdc_capacity.refused(invalid) }
+    }
+}
+
 const REFUSALS: [str; 3] = [
     "unsupported native CMYK schema",
     "invalid native CMYK depth",

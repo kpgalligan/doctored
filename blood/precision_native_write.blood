@@ -9,8 +9,8 @@ const MADE_HERE: u32 = 0
 
 /// The conditional words in the order a file has them inside the identity wrapper, ahead of the body's own version. One is written
 /// only when the document needs it, so a document that needs none of them has exactly the prior writer's bytes. A file has at most
-/// one of the first twelve and one of the blend modes' seven.
-const WORDS: [u32; 71] = [
+/// one of the first twelve and one of the blend modes' seven. Three are only read: nothing writes them any more.
+const WORDS: [u32; 74] = [
     82, 83, 84, 85, 86, 87, 88, // `cmyk_native`: a CMYK document; its CMYK table is the last one before LIDS.
     106, // `gray_native`: a Grayscale document; its GRAY table goes where the CMYK table goes.
     109, // `duotone_native`: a Gray one with a description; its DUOT table follows GRAY.
@@ -45,8 +45,11 @@ const WORDS: [u32; 71] = [
     MADE_HERE,
     75, // `path_native`; its PATH table follows CSMP.
     71, // `look_native`, no table.
+    70, // `native_sources`, only read: a Stack Mode; its SOSM table follows SOCT. It requires 66.
+    68, // `native_sources`, only read, no table: a smart object's 32-bit float contents. It requires 66 too.
     78, // `float_native`, no table: a float master with a camera original, whose word 67 must follow.
     67, // `float_native`, no table: a float master.
+    66, // `native_sources`, only read: a smart object's contents; its SOCT table follows CSMP.
     64, // `curves_native`, no table.
     62, // `levels_native`, no table.
     MADE_HERE,

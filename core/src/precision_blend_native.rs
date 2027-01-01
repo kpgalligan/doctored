@@ -57,6 +57,16 @@ pub const HSL_VERSION: u32 = 33;
 pub const THRESHOLD_VERSION: u32 = 34;
 /// Schema 7: schema6's twenty-six modes, now also on adjustment records.
 pub const ADJUSTMENT_VERSION: u32 = 37;
+/// The words, of which a file has at most one.
+pub(crate) const VERSIONS: [u32; 7] = [
+    BASIC_VERSION,
+    SEPARABLE_VERSION,
+    FOUR_MODE_VERSION,
+    FIVE_MODE_VERSION,
+    HSL_VERSION,
+    THRESHOLD_VERSION,
+    ADJUSTMENT_VERSION,
+];
 
 /// A record's mode, and whether it is an adjustment's (`Blended` in `blood/precision_blend_native.blood`).
 #[repr(C)]

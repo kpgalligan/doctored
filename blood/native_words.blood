@@ -5,17 +5,22 @@ namespace doctored.native_words
 
 /// A word, its refusal in a file that holds nothing it claims, and the refusal of a file that holds such a thing without it, which is
 /// empty for a word checked one way.
-const CLAIMS: [(u32, str, str); 27] = [
-    // `style_knockout`, `levels_native`, `curves_native` and `look_native`. A typed file's words for the second and third (62, 64)
-    // have sentences of their own.
+const CLAIMS: [(u32, str, str); 32] = [
+    // `style_knockout`, `levels_native` and `curves_native`, each with a byte file's word and a typed one's, and `look_native`.
     (49, "invalid native knockout word", "native knockout styles require DRDC 49"),
+    (50, "invalid native knockout word", "native knockout styles require DRDC 50"),
     (61, "invalid native levels word", "native per-channel levels require DRDC 61"),
+    (62, "invalid native levels word", "native per-channel levels require DRDC 62"),
     (63, "invalid native curves word", "native curve maps require DRDC 63"),
+    (64, "invalid native curves word", "native curve maps require DRDC 64"),
     (71, "invalid native look word", "Color Lookup abstract looks require DRDC 71"),
     // `float_native`, typed and byte: the source table refused a float master without its word.
     (67, "invalid native float master word", ""),
     (72, "invalid native float master word", ""),
-    // `native_sources`: its table refused float contents without the word.
+    // The same of one that carries a camera original, which is typed only.
+    (78, RAW_MASTER_WORD_REFUSAL, ""),
+    // `native_sources`, typed and byte: its table refused float contents without the word.
+    (68, CONTENTS_WORD_REFUSAL, ""),
     (73, CONTENTS_WORD_REFUSAL, ""),
     // `raw_locals_native`.
     (
@@ -49,6 +54,9 @@ const CLAIMS: [(u32, str, str); 27] = [
 
 /// The refusal of a contents or stack-mode word whose companion is missing.
 pub const CONTENTS_WORD_REFUSAL: str = "invalid native smart object contents word"
+
+/// The same of a float RAW master's word.
+pub const RAW_MASTER_WORD_REFUSAL: str = "invalid native float RAW master word"
 
 /// Checks `word` against what the file holds, both directions: a claim that does not match the file is a broken RELATION, never
 /// something to repair. `form` is 1 when the file has the word, and 2 more when it holds what the word claims.

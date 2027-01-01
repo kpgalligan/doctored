@@ -1,5 +1,5 @@
-// The typed styles' one depth reduction, ported from `core/src/precision_style_render.rs`. The rest of that module is Rust
-// still.
+// The typed styles' one depth reduction and the size of their planes, ported from `core/src/precision_style_render.rs`. The rest of
+// that module is Rust still.
 namespace doctored.precision_style_render
 
 /// `typed_shape`'s pixel (module doc): `round(a16 · coverage / 257)` clamped
@@ -10,9 +10,31 @@ pub fn typed_coverage_byte(a16: f32, coverage: f32) -> u8 {
     std.f32.clamp((a16 * coverage / 257.0).round(), 0.0, 255.0).to_u8()
 }
 
-/// For `core/src/precision_style_render.rs`. Answers 1; a trap answers 0.
+/// `(w + 2·pad) · (h + 2·pad)`, checked — the ONE padded-plane arithmetic
+/// the edit, the native reader and the geometry plan all gate on.
+pub fn plane_pixels(size: [u32; 2], pad: u32) -> u64 fails { doctored.refusal.Refused } {
+    // Each side is within 34 bits.
+    let w = size[0].to_u64() + 2 * pad.to_u64()
+    let h = size[1].to_u64() + 2 * pad.to_u64()
+    if h != 0 && w > std.u64.MAX / h {
+        fail doctored.refusal.Refused { why: "typed layer style plane arithmetic overflow" }
+    }
+    w * h
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_style_render.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
 @export("drb_typed_coverage_byte")
 pub fn export_typed_coverage_byte(a16: f32, coverage: f32, mut out: u8) -> i32 {
     out = typed_coverage_byte(a16, coverage)
     1
+}
+
+@export("drb_style_plane_pixels")
+pub fn export_plane_pixels(size: [u32], pad: u32, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = plane_pixels([size[0], size[1]], pad)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }

@@ -128,9 +128,7 @@ pub(crate) use precision::precision_sources;
 pub(crate) use raw::payload_capacity as raw_capacity;
 
 pub(crate) const BYTE_SOURCE_VERSION: u32 = 14;
-pub(crate) const PRECISION_SOURCE_VERSION: u32 = 15;
 pub(crate) const BYTE_LINK_VERSION: u32 = 16;
-pub(crate) const PRECISION_LINK_VERSION: u32 = 17;
 pub(crate) const BYTE_RAW_VERSION: u32 = 18;
 pub(crate) const PRECISION_RAW_VERSION: u32 = 19;
 pub(crate) const BYTE_RESOURCE_VERSION: u32 = 21;
@@ -376,8 +374,6 @@ pub(crate) const FLOAT_CONTENTS_PRECISION_WORD: u32 = 68;
 /// Byte word 69 / typed word 70: the file holds a `SOSM` table after `SOCT`.
 pub(crate) const STACK_MODE_BYTE_WORD: u32 = 69;
 pub(crate) const STACK_MODE_PRECISION_WORD: u32 = 70;
-/// The refusal of a contents or stack-mode word whose companion is missing.
-pub(crate) const CONTENTS_WORD_REFUSAL: &str = "invalid native smart object contents word";
 
 /// Skips the `SOCT` table, checking its framing: a float entry is allowed only under `float_contents`, and an alias only under
 /// `aliases`. Answers each entry's asset index and whether some entry was float contents.

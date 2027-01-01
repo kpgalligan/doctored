@@ -26,7 +26,7 @@ use planes::{put_channel, put_layer, put_mask, put_pending};
 #[path = "drdc_read.rs"]
 mod read;
 pub(crate) use crate::native_stream::Reader;
-pub(crate) use read::{guides_of, parse_native};
+pub(crate) use read::{guides_of, parse_native, Words};
 
 /// Hard caps applied while reading DRDC files so corrupt headers cannot ask
 /// for absurd allocations. The meta cap is shared by BOTH per-layer string
@@ -35,12 +35,6 @@ pub(crate) use read::{guides_of, parse_native};
 /// refuse. Channel names share the layer-name slot rule (same cap, same
 /// truncation, same `put_name` writer).
 pub(crate) const MAX_DRDC_LAYERS: u32 = 1024;
-/// Independent masks have a separate serialized-plane ceiling, retaining the
-/// previous active-group plus raster budgets. Host working-memory admission is
-/// separate; versions1–9 retain their original read contract (disabled groups
-/// historically did not contribute to the active group-rendering budget).
-pub(crate) const MAX_DRDC_TOTAL_MASK_PIXELS: u64 =
-    MAX_DRDC_GROUP_CANVAS_PIXELS + MAX_DRDC_TOTAL_LAYER_PIXELS;
 pub(crate) const MAX_DRDC_NAME_LEN: u32 = 64 * 1024;
 pub(crate) const MAX_DRDC_PNG_LEN: u32 = 1024 * 1024 * 1024;
 pub(crate) const MAX_DRDC_META_LEN: u32 = 16 * 1024 * 1024;
@@ -196,35 +190,6 @@ pub(crate) const MAX_DRDC_BLOB_LEN: u32 = 16 * 1024 * 1024;
 /// and their tables are read and skipped, never written
 /// (`native_sources`' module doc).
 pub(crate) const DRDC_VERSION: u32 = 89;
-
-/// Parse-time ceiling on the canvas area a file's ISOLATED groups could ask
-/// the compositor for: the canvas pixel count summed over every Group record
-/// whose STORED properties already force isolation. It is a cheap, friendly
-/// refusal for an absurd file — checked before a single layer PNG is decoded —
-/// and deliberately NOT the guarantee, which is `doc_group`'s runtime
-/// `MAX_GROUP_BUFFER_PIXELS`: that one is charged before every allocation and
-/// released when the buffer is dropped, so it bounds what a NEST holds at
-/// once whatever the file says, and it is the only check that can be right,
-/// because a group's real extent and the `has_visible_clipped_members`
-/// isolation are not knowable from stored properties alone.
-///
-/// SIXTY-FOUR canvases, not the runtime budget's four, and the two numbers do
-/// not compare because they do not measure the same thing. This one is a SUM
-/// over every isolated group in the file — the only quantity a parse can
-/// compute, since a group's real extent is not knowable from stored
-/// properties — while the runtime budget is a PEAK over the buffers alive at
-/// once, which sibling groups never add to (each is dropped before the next
-/// is built). Sixty-four sibling groups therefore cost the compositor ONE
-/// canvas, not sixty-four, and this check refuses only the shape whose
-/// sheer count says the file is not a document. It over-counts a real one
-/// badly if made tight: at four canvases a perfectly ordinary 24 MP composite
-/// would be refused at SIXTEEN isolated groups, and refusing to open (or
-/// save) a real document is far worse than rendering a crafted one slowly.
-/// Sixty-four puts the line at 266 isolated groups on that canvas and 64 on
-/// the largest canvas this build allows, which no hand-made document reaches
-/// and which still catches the "one tiny file, tens of gigabytes" shape
-/// early.
-const MAX_DRDC_GROUP_CANVAS_PIXELS: u64 = 64 * MAX_PIXELS;
 
 /// Ceiling on the SUM of decoded layer pixels across one DRDC file: even when
 /// every individual layer looks reasonable, a crafted file must not be able

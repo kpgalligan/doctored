@@ -64,6 +64,13 @@ pub fn Reader.start(r: Reader, held: Held, n: u64) -> Vec<u8> needs { doctored.s
     r.bytes(Held { place: held.place, len: n })?
 }
 
+/// Whether what a take holds is UTF-8. The host looks, so a long text is not copied for it.
+pub fn Reader.is_text(r: Reader, held: Held) -> bool needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    let valid = false
+    doctored.source.answered(doctored.source.Source.native_is_text(r.context, held.place, mut valid))?
+    valid
+}
+
 /// Whether the next bytes, taken, are `tag`.
 pub fn Reader.is_next(mut r: Reader, tag: [u8]) -> bool needs { doctored.source.Source }
     fails { doctored.refusal.Refused, doctored.job.Cancelled }
@@ -76,6 +83,13 @@ pub fn Reader.is_next(mut r: Reader, tag: [u8]) -> bool needs { doctored.source.
 pub fn Reader.span(mut r: Reader, n: u64) -> Span fails { doctored.refusal.Refused } {
     let at = r.step(n)?
     Span { at, len: n }
+}
+
+/// The first `n` bytes of a span, or all of one that has fewer.
+pub fn Reader.lead(r: Reader, span: Span, n: u64) -> Vec<u8> needs { doctored.source.Source } fails { doctored.job.Cancelled } {
+    let out: Vec<u8> = Vec.filled(std.num.min(n, span.len), 0)
+    doctored.source.answered(doctored.source.Source.native_read(r.context, span.at, false, mut out))?
+    out
 }
 
 /// The first four bytes of a span, which has them.

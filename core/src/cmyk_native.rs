@@ -27,37 +27,37 @@
 //! (`style_pattern`, a pattern overlay, whose tile converts to ink at
 //! composite time) after its rung, in that order, so there is no CMYK rung
 //! for any. The words are a ladder, each admitting everything below it:
-//! [`STACKED_VERSION`] 88 when the document [`needs_stacked`] (a stacked
+//! word 88 when the document [`needs_stacked`] (a stacked
 //! style — two or more instances of one effect kind, `style_instances` — on
 //! a record or in a comp's recorded appearance; the instances ride in the
 //! ordinary `LSTY` JSON, so 88 adds no table and admits everything 87 does;
-//! under 82 to 87 such a style refuses ([`STACKED_REFUSAL`]) and an 88
+//! under 82 to 87 such a style refuses and an 88
 //! holding none refuses as "invalid native CMYK stacked effects word", both
 //! checked over the records and the parsed comps before any pixel decodes;
 //! the RGB format's word 89 is never written beside it), else
-//! [`DESCRIPTION_VERSION`] 87 when the document [`needs_descriptions`] (a
+//! word 87 when the document [`needs_descriptions`] (a
 //! type, shape or fill description on any record of the tree), else
-//! [`EFFECTS_VERSION`] 86 when any record anywhere in the tree
+//! word 86 when any record anywhere in the tree
 //! [`needs_effects`] (an enabled layer effect, knockout other than None,
 //! Blend Interior Effects as Group — the style rides the ordinary `LSTY`
 //! table with its inks — or a Blend If, the ordinary `LBIF` table with
-//! channel codes 0 (Gray) and 4–7 (Cyan, Magenta, Yellow, Black)), else [`CHANNEL_VERSION`] 85 when the document [`needs_channels`] (an alpha
+//! channel codes 0 (Gray) and 4–7 (Cyan, Magenta, Yellow, Black)), else word 85 when the document [`needs_channels`] (an alpha
 //! channel, or a live vector mask on any record of the tree, groups
-//! included), else [`STRUCTURE_VERSION`] 84 when any record anywhere in the
+//! included), else word 84 when any record anywhere in the
 //! tree [`needs_structure`] (a group, a clipped record, a blend mode other
-//! than Normal, or a layer style — Fill Opacity), else [`EDIT_VERSION`] 83
+//! than Normal, or a layer style — Fill Opacity), else word 83
 //! when any record holds a layer mask or is a CMYK adjustment record, else
-//! [`PRECISION_VERSION`] 82, so a document of an earlier phase writes exactly
+//! word 82, so a document of an earlier phase writes exactly
 //! as it did (paths alone stay pre-85: the PATH table and its word 75 are the
 //! RGB format's). Under 87 the descriptions are the ordinary typed `ADSC`
 //! table (`artwork_native`, the body written as version 20 or later as for
 //! RGB) on CMYK raster records; 87 admits everything 86 does, under 82 to 86
-//! an `ADSC` entry refuses ([`DESCRIPTION_REFUSAL`]) and an 87 holding none
+//! an `ADSC` entry refuses and an 87 holding none
 //! refuses as an invalid word. Under 85 the channels are the body's ordinary typed channel
 //! list (with its metadata table) and the vector masks the PATH table's mask
 //! entries, adopted as the RGB reader adopts them; 85 admits everything 84
 //! does, and under 82 to 84 a channel or a vector-mask entry refuses
-//! ([`CHANNEL_REFUSAL`]) while an 85 holding neither refuses as an invalid
+//! while an 85 holding neither refuses as an invalid
 //! word. Under 84 groups are the ordinary record kinds 1 and 2 and the
 //! modes, clipping and styles the ordinary RGB tables (`LBLD`, the clip
 //! table, `LSTY`) with their own words; 84 admits everything 83 does. Under either the body header's storage tag is 3 (straight CMYKA16)
@@ -72,7 +72,7 @@
 //! ("a CMYK layer group, clipping mask, blend mode or fill opacity requires
 //! DRDC 84"), and an 84 holding none of them refuses as an invalid word.
 //! 86 admits everything 85 does; under 82 to 85 a record that needs 86
-//! refuses ([`EFFECTS_REFUSAL`]), and an 86 holding none refuses as "invalid
+//! refuses, and an 86 holding none refuses as "invalid
 //! native CMYK effects word" — both claims checked over every record before
 //! any pixel decodes. The `CMYK` table — u32
 //! schema 1, u8 declared depth (8 or 16), u32 length plus the CMYK ICC bytes
@@ -101,46 +101,12 @@ use crate::job_control::JobContext;
 use crate::native_stream::{put_words, NativeSink, Payload};
 use crate::precision_document::PrecisionDocumentLayer;
 use crate::precision_image::pixel_count;
-use crate::precision_native::{append, append_fields, capacity};
+use crate::precision_native::{append, append_fields};
 
-/// The CMYK document word.
-pub(crate) const PRECISION_VERSION: u32 = 82;
-
-/// The CMYK document word of a document holding a mask or a CMYK
-/// adjustment record (module doc).
-pub(crate) const EDIT_VERSION: u32 = 83;
-
-/// The CMYK document word of a document holding a group, a clipping mask,
-/// a blend mode or a layer style anywhere (module doc).
-pub(crate) const STRUCTURE_VERSION: u32 = 84;
-
-/// The structure refusal of a pre-84 word (module doc).
-pub(crate) const STRUCTURE_REFUSAL: &str =
-    "a CMYK layer group, clipping mask, blend mode or fill opacity requires DRDC 84";
-
-/// The CMYK document word of a document holding an alpha channel or a
-/// vector mask (module doc).
-pub(crate) const CHANNEL_VERSION: u32 = 85;
-
-/// The channel refusal of a pre-85 word (module doc).
-pub(crate) const CHANNEL_REFUSAL: &str = "a CMYK alpha channel or vector mask requires DRDC 85";
-
-/// The CMYK document word of a document holding a type, shape or fill
-/// description on any record (module doc).
-pub(crate) const DESCRIPTION_VERSION: u32 = 87;
-
-/// The description refusal of a pre-87 word (module doc).
-pub(crate) const DESCRIPTION_REFUSAL: &str = "a CMYK text, shape or fill layer requires DRDC 87";
-
-/// The CMYK document word of a document holding a stacked style on a record
-/// or in a comp (module doc).
-pub(crate) const STACKED_VERSION: u32 = 88;
-
-/// The stacked refusal of a pre-88 word (module doc).
-pub(crate) const STACKED_REFUSAL: &str = "a CMYK stacked layer effect requires DRDC 88";
-
-/// The invalid-word sentence of an 88 holding no stacked style.
-pub(crate) const STACKED_INVALID: &str = "invalid native CMYK stacked effects word";
+/// Whether a word is one of a CMYK document's.
+pub(crate) fn is_word(word: &u32) -> bool {
+    (82..=88).contains(word)
+}
 
 /// True for a document that needs word 88 (module doc): a stacked style on
 /// any record of the tree or in any comp's recorded appearance
@@ -161,13 +127,6 @@ pub(crate) fn needs_descriptions(document: &crate::precision_document::Precision
 pub(crate) fn needs_channels(document: &crate::precision_document::PrecisionDocument) -> bool {
     !document.channels().is_empty() || !document.vector_mask_table().is_empty()
 }
-
-/// The CMYK document word of a document holding a layer effect, knockout or
-/// Blend Interior anywhere (module doc).
-pub(crate) const EFFECTS_VERSION: u32 = 86;
-
-/// The effects refusal of a pre-86 word (module doc).
-pub(crate) const EFFECTS_REFUSAL: &str = "a CMYK layer style requires DRDC 86";
 
 /// True for a record that needs word 86 (module doc): an enabled effect,
 /// knockout other than None, Blend Interior Effects as Group, or a Blend If.
@@ -227,12 +186,6 @@ pub(crate) fn version(document: &crate::precision_document::PrecisionDocument) -
 /// The body's storage tag under word 82.
 pub(crate) const STORAGE_TAG_CMYK: u32 = 3;
 
-/// One CMYK raster's raw payload, `w · h · 10` bytes, counted against the
-/// typed format's decoded cap.
-pub(crate) fn raster_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    capacity(3, dimensions, total)
-}
-
 /// Writes one CMYK raster record's payload after its dimensions (module
 /// doc): [`put_payload`], unless the tile pool's skeleton sink takes the
 /// plane as keys (13C-1).
@@ -268,19 +221,6 @@ pub(crate) fn put_payload(
         append(out, &row, bound, job)?;
     }
     Ok(())
-}
-
-/// Takes one record's payload span after its dimensions.
-pub(crate) fn take_raster<'a>(
-    reader: &mut Reader<'a>,
-    dimensions: (u32, u32),
-    decoded: &mut u64,
-) -> Result<Payload<'a>, String> {
-    let bytes = raster_capacity(dimensions, decoded)?;
-    if reader.u64()? != bytes {
-        return Err("CMYK native raster byte length differs from its dimensions".into());
-    }
-    reader.take_payload(bytes)
 }
 
 /// Decodes a payload row by row straight into tiles (a file span is read a

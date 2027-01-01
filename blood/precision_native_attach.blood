@@ -1,0 +1,381 @@
+// What the tables of a typed native file say of its records, ported from `core/src/precision_native_read.rs`: what each table may be
+// attached to, what a file's words claim of the tree, and what the document will hold. That reads the tables in the file's order
+// and asks here between them, telling what only it can find: a style's numbers, a description's JSON. Every refusal comes before a
+// pixel decodes.
+namespace doctored.precision_native_attach
+
+/// A record's `marks`, which its tables give it.
+const CLIPPED: u32 = 1
+/// Its mask covers what is outside itself.
+const OUTSIDE: u32 = 2
+/// A group the Layers panel shows shut.
+const CLOSED: u32 = 4
+const BLEND_IF: u32 = 8
+const STYLED: u32 = 16
+/// Its style has an enabled effect.
+const EFFECTS: u32 = 32
+/// Its style has a knockout, or blends its interior as a group.
+const KEYED: u32 = 64
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+fn has(p: doctored.precision_native_read.Pending, mark: u32) -> bool { p.marks & mark != 0 }
+fn is_raster(p: doctored.precision_native_read.Pending) -> bool { p.record.kind == 0 }
+fn is_group(p: doctored.precision_native_read.Pending) -> bool { p.record.kind is 1 | 2 }
+fn is_adjustment(p: doctored.precision_native_read.Pending) -> bool { p.record.kind == 3 }
+fn is_masked(p: doctored.precision_native_read.Pending) -> bool {
+    p.record.flags & doctored.precision_native_write.MASKED != 0
+}
+
+// -------------------------------------------------------------- the tables --
+
+/// Whether a record may have a mode of its own in a file of the blend modes' word `version`. Schema 7 (v37) is the ONE version that
+/// admits a kind-3 adjustment target; schemas 1-6 keep their frozen meaning.
+fn is_blended(p: doctored.precision_native_read.Pending, version: u32) -> bool {
+    match p.record.kind {
+        0 | 1 => true,
+        3 => version == 37,
+        _ => false,
+    }
+}
+
+/// A style's plane is the record's own size, and an adjustment's or a group's the canvas.
+fn plane_of(p: doctored.precision_native_read.Pending, canvas: [u32]) -> [u32; 2] {
+    if is_raster(p) { p.record.size } else { [canvas[0], canvas[1]] }
+}
+
+/// The tables a record's `value` may come from.
+const MODES: u32 = 0
+const OUTSIDES: u32 = 1
+const CLIPS: u32 = 2
+const BLEND_IFS: u32 = 3
+const STYLES: u32 = 4
+const LABELS: u32 = 5
+const LOCKS: u32 = 6
+const CLOSED_GROUPS: u32 = 7
+const REFERENCES: u32 = 8
+
+/// Gives a record the `value` its entry has in the table `which`: its mode's code; nothing of an outside mark, a clipping one, a Blend
+/// If's (which is held there) or a closed group's; a style's pad over its `EFFECTS` and `KEYED`; a label; its locks and its link; or its
+/// reference point.
+fn attach(which: u32, value: [u32; 2], form: u32, canvas: [u32], mut p: doctored.precision_native_read.Pending)
+    fails { doctored.refusal.Refused }
+{
+    match which {
+        MODES => {
+            if !is_blended(p, form) { fail refused("native blend requires a raster or isolated group") }
+            p.blend = value[0]
+        }
+        OUTSIDES => {
+            if !is_masked(p) { fail refused("native mask outside reference has no mask") }
+            p.marks |= OUTSIDE
+        }
+        CLIPS => { p.marks |= CLIPPED }
+        // Every record kind carries one: an RGB or CMYK
+        // adjustment and a Pass Through group (it then
+        // composites isolated).
+        BLEND_IFS => { p.marks |= BLEND_IF }
+        STYLES => {
+            // The plane gate runs HERE, on the record's declared dimensions,
+            // before any PNG decodes.
+            let pixels = doctored.precision_style_render.plane_pixels(plane_of(p, canvas), value[0])?
+            if pixels > doctored.precision_image.MAX_PIXELS {
+                fail refused("typed layer style plane exceeds the pixel limit")
+            }
+            p.marks |= STYLED | value[1]
+        }
+        LABELS => { p.label = value[0] }
+        LOCKS => {
+            p.locks = value[0]
+            p.link = value[1]
+        }
+        CLOSED_GROUPS => {
+            if !is_group(p) { fail refused("invalid native group open index") }
+            p.marks |= CLOSED
+        }
+        _ => { p.reference = [value[0].to_i32(), value[1].to_i32()] }
+    }
+}
+
+/// A table's entries, each a record's postorder index and its value, given to the records. One past the records a file has, of more that
+/// it declares, is no record's.
+fn attach_all(
+    which: u32,
+    indices: [u64],
+    values: [[u32; 2]],
+    form: u32,
+    canvas: [u32],
+    mut nodes: [doctored.precision_native_read.Pending],
+) fails { doctored.refusal.Refused } {
+    for i in 0..indices.len() {
+        if indices[i] >= nodes.len() { continue }
+        let value: [u32; 2] = if values.is_empty() { [0, 0] } else { values[i] }
+        attach(which, value, form, canvas, mut nodes[indices[i]])?
+    }
+}
+
+/// Refuses a description, at each of `indices`, of a record that is no raster or has a retained source, `bound` having those that do;
+/// then one in a CMYK document of a word that admits none.
+fn described(nodes: [doctored.precision_native_read.Pending], indices: [u64], bound: [u64], words: [u32])
+    fails { doctored.refusal.Refused }
+{
+    for index in indices {
+        let ordinary = index < nodes.len() && is_raster(nodes[index]) && !std.slice.any(bound, { b => b == index })
+        if !ordinary { fail refused("artwork description requires an ordinary raster fallback") }
+    }
+    let word = doctored.precision_native_read.cmyk_word(words)
+    if word != 0 { doctored.cmyk_native.claim(word, 87, !indices.is_empty())? }
+}
+
+/// A CMYK plate needs a CMYK document: another file carrying
+/// one in any range, which `plates` says, refuses.
+fn blend_if_channels(plates: bool, words: [u32]) fails { doctored.refusal.Refused } {
+    if plates && doctored.precision_native_read.cmyk_word(words) == 0 {
+        fail refused("invalid native blend-if channel")
+    }
+}
+
+// --------------------------------------------------------------- the words --
+
+/// What the words of a CMYK document and the knockout's claim of the records, once those have their modes, marks and styles: word 84's
+/// claim, both directions, over every record (a group
+/// refused as it was read), then word
+/// 83's, so a structured record under 83 is named for what it needs. `channels` is how many there are.
+fn structured(nodes: [doctored.precision_native_read.Pending], words: [u32], channels: u64)
+    fails { doctored.refusal.Refused }
+{
+    let word = doctored.precision_native_read.cmyk_word(words)
+    let keyed = std.slice.any(nodes, { p => has(p, KEYED) })
+    if word != 0 {
+        // Word 85's channel half first, so a pre-85 file holding channels is
+        // named for what it needs (its vector-mask half waits for the PATH
+        // table, `channelled`).
+        if channels != 0 { doctored.cmyk_native.claim(word, 85, true)? }
+        let effects = keyed || std.slice.any(nodes, { p => has(p, BLEND_IF | EFFECTS) })
+        doctored.cmyk_native.claim(word, 86, effects)?
+        let parted = std.slice.any(nodes, { p => is_group(p) || p.blend != 0 || has(p, CLIPPED | STYLED) })
+        doctored.cmyk_native.claim(word, 84, parted)?
+        doctored.cmyk_native.claim(word, 83, std.slice.any(nodes, { p => is_masked(p) || is_adjustment(p) }))?
+    }
+    // Word 50's two claims, whether or not the file has styles at all.
+    let form: u32 = (if std.slice.any(words, { w => w == 50 }) { 1 } else { 0 }) + (if keyed { 2 } else { 0 })
+    doctored.native_words.claim(50, form)?
+}
+
+/// A WARP table's fields are of 8- and 16-bit planes.
+fn warped(words: [u32]) fails { doctored.refusal.Refused } {
+    if std.slice.any(words, { w => w == 40 }) { fail refused("warp is unavailable at 32-bit float") }
+}
+
+/// A stacked style, in a record or a comp, is word 88's in a CMYK document and 89's in another.
+fn stacked(words: [u32], carries: bool) fails { doctored.refusal.Refused } {
+    let word = doctored.precision_native_read.cmyk_word(words)
+    if word != 0 {
+        doctored.cmyk_native.claim(word, 88, carries)?
+    } else {
+        let form: u32 = (if std.slice.any(words, { w => w == 89 }) { 1 } else { 0 }) + (if carries { 2 } else { 0 })
+        doctored.native_words.claim(89, form)?
+    }
+}
+
+/// Word 85's claim, both directions: an alpha channel or a vector mask (on any record, groups
+/// included).
+fn channelled(words: [u32], carries: bool) fails { doctored.refusal.Refused } {
+    let word = doctored.precision_native_read.cmyk_word(words)
+    if word != 0 { doctored.cmyk_native.claim(word, 85, carries)? }
+}
+
+// ---------------------------------------------------------- what is beside --
+
+/// What a WARP table's originals, `originals` bytes of them, add to the decoded bytes.
+fn warp_capacity(originals: u64, mut plan: doctored.precision_native_read.Plan) fails { doctored.refusal.Refused } {
+    if originals > std.u64.MAX - plan.decoded { fail refused("WARP decoded capacity overflow") }
+    plan.decoded += originals
+    if plan.decoded > doctored.precision_native.MAX_DECODED_BYTES {
+        fail refused("WARP originals and fallback exceed native capacity")
+    }
+}
+
+/// A vector mask's raster part is one more mask plane of its record: it
+/// counts in the mask total and in the decoded bytes the admission
+/// charges.
+fn mask_parts(parts: [[u32; 2]], mut plan: doctored.precision_native_read.Plan) fails { doctored.refusal.Refused } {
+    for size in parts {
+        plan.mask_pixels += doctored.precision_native.scalar_capacity(size[0], size[1], mut plan.decoded)?
+        doctored.precision_native_read.mask_pixels(plan)?
+    }
+}
+
+/// The retained sources as they are bound: each one's record and master, and its map's numbers, which end in `numbers` at `ends`.
+@derive(Copy)
+struct Bound {
+    places: view [[u64; 2]]
+    numbers: view [f64]
+    ends: view [u64]
+}
+
+/// Refuses a binding whose record is no raster, or whose map does not take its master onto it. A binding of a record the file declares
+/// and lacks stops the whole reading, as it always did.
+fn sources(
+    nodes: [doctored.precision_native_read.Pending],
+    bound: Bound,
+    masters: [doctored.native_sources_assets.Master],
+) fails { doctored.refusal.Refused } {
+    let from: u64 = 0
+    for i in 0..bound.places.len {
+        let layer = bound.places[i][0]
+        let record = nodes[layer].record
+        if record.kind != 0 { fail refused("embedded source requires a raster fallback") }
+        let extent = doctored.doc_transform.Extent {
+            left: record.offset[0],
+            top: record.offset[1],
+            width: record.size[0],
+            height: record.size[1],
+        }
+        let transform = doctored.source_transform.of(bound.numbers[from..bound.ends[i]])
+        doctored.native_sources_assets.validate_binding(masters[bound.places[i][1]], transform, extent)?
+        from = bound.ends[i]
+    }
+}
+
+/// Refuses a file with other records than it declares, or with bytes after its last table, `remaining` of them.
+fn finished(plan: doctored.precision_native_read.Plan, declared: u64, remaining: u64) fails { doctored.refusal.Refused } {
+    if plan.records != declared || remaining != 0 {
+        fail refused("high-depth native count mismatch or trailing bytes")
+    }
+}
+
+/// The lengths of what a file has beside its planes and its names: the profile; the packets; the descriptions; the channels'
+/// provenances; and whatever else is held as it lies in the file (the variations' pictures, an Indexed and a Bitmap document's planes,
+/// the retained sources' bytes that are no pixels).
+struct Beside {
+    profile: u64
+    packets: view [u64]
+    descriptions: view [u64]
+    provenances: view [u64]
+    held: view [u64]
+}
+
+fn total(lengths: [u64]) -> u64 {
+    let sum: u64 = 0
+    for length in lengths { sum += length }
+    sum
+}
+
+/// What the document holds once it is read. Every serialized plane is accounted separately, even if the writer originally
+/// shared pixel Arcs. The profile can parse three independent sampled TRCs. The planes are within `MAX_DECODED_BYTES` and the rest within
+/// the file, so no sum wraps.
+fn retained(plan: doctored.precision_native_read.Plan, beside: Beside) -> u64 {
+    plan.decoded + plan.names + total(beside.held) + total(beside.descriptions) + 4 * total(beside.provenances)
+        + 4 * beside.profile + total(beside.packets) + doctored.precision_image.BOOKKEEPING_BYTES
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_native_read.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `nodes` are the file's records in
+// postorder, `words` its words, and `plan` holds one.
+
+/// `which` is `MODES` or one after it; `values` has an entry's, or nothing when the table has none; `form` is the blend modes' word.
+@export("drb_typed_attach")
+pub fn export_attach(
+    which: u32,
+    indices: [u64],
+    values: [[u32; 2]],
+    form: u32,
+    canvas: [u32],
+    mut nodes: [doctored.precision_native_read.Pending],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try attach_all(which, indices, values, form, canvas, mut nodes), refusal)
+}
+
+@export("drb_typed_described")
+pub fn export_described(
+    nodes: [doctored.precision_native_read.Pending],
+    indices: [u64],
+    bound: [u64],
+    words: [u32],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try described(nodes, indices, bound, words), refusal)
+}
+
+@export("drb_typed_structured")
+pub fn export_structured(
+    nodes: [doctored.precision_native_read.Pending],
+    words: [u32],
+    channels: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try structured(nodes, words, channels), refusal)
+}
+
+/// The claims that need what only the host can find: `which` is 0 for a Blend If on a plate, 1 for a stacked style, 2 for a channel or
+/// a vector mask and 3 for a WARP table; `carries` whether the file has one.
+@export("drb_typed_claim")
+pub fn export_claim(which: u32, words: [u32], carries: bool, refusal: u64) -> i32 needs { doctored.source.Source } {
+    let made = try {
+        match which {
+            0 => blend_if_channels(carries, words)?,
+            1 => stacked(words, carries)?,
+            2 => channelled(words, carries)?,
+            _ => if carries { warped(words)? },
+        }
+    }
+    doctored.refusal.checked(made, refusal)
+}
+
+@export("drb_typed_warp_capacity")
+pub fn export_warp_capacity(originals: u64, mut plan: [doctored.precision_native_read.Plan], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try warp_capacity(originals, mut plan[0]), refusal)
+}
+
+@export("drb_typed_mask_parts")
+pub fn export_mask_parts(parts: [[u32; 2]], mut plan: [doctored.precision_native_read.Plan], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try mask_parts(parts, mut plan[0]), refusal)
+}
+
+/// `scratch` is what the sources' largest plane holds as it decodes, in rows and whole.
+@export("drb_typed_sources")
+pub fn export_sources(
+    nodes: [doctored.precision_native_read.Pending],
+    places: [[u64; 2]],
+    numbers: [f64],
+    ends: [u64],
+    masters: [doctored.native_sources_assets.Master],
+    scratch: [u64],
+    mut plan: [doctored.precision_native_read.Plan],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    plan[0].band_scratch = std.num.max(plan[0].band_scratch, scratch[0])
+    plan[0].decode_scratch = std.num.max(plan[0].decode_scratch, scratch[1])
+    doctored.refusal.checked(try sources(nodes, Bound { places, numbers, ends }, masters), refusal)
+}
+
+@export("drb_typed_finished")
+pub fn export_finished(
+    plan: [doctored.precision_native_read.Plan],
+    declared: u64,
+    remaining: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try finished(plan[0], declared, remaining), refusal)
+}
+
+/// What the document holds once it is read, its lengths those of `Beside`.
+@export("drb_typed_retained")
+pub fn export_retained(
+    plan: [doctored.precision_native_read.Plan],
+    profile: u64,
+    packets: [u64],
+    descriptions: [u64],
+    provenances: [u64],
+    held: [u64],
+    mut out: u64,
+) -> i32 {
+    out = retained(plan[0], Beside { profile, packets, descriptions, provenances, held })
+    1
+}

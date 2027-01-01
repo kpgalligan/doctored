@@ -374,8 +374,6 @@
 //! examples): their buffer is the caller's and is not charged, so each
 //! admits exactly the figure `save_native` and `open_native` admit.
 
-use crate::blood;
-use crate::blood_host::refusable;
 use crate::cancel_io::settle;
 use crate::dr_image::save_atomically;
 use crate::job_control::{DrJobControl, JobContext};
@@ -387,12 +385,15 @@ pub use crate::precision_native_plan::native_color_plan;
 
 #[path = "precision_native_read.rs"]
 mod read;
+#[path = "precision_native_records.rs"]
+mod records;
 #[path = "precision_native_write.rs"]
 mod write;
+pub(crate) use read::parse_within;
+pub(crate) use records::{Pending, Plan};
 pub(crate) use write::{append, append_fields, put_plane_samples, record_kind, Record};
 
 pub(crate) const STORAGE_TAG: u32 = 1;
-pub(crate) const EVALUATION_TAG: u32 = 1;
 /// The typed format's cap on the decoded bytes of one file: every raster,
 /// mask, channel, embedded original and WARP original, each counted
 /// separately (the writer's plan and the reader's preflight read it). 8 GiB,
@@ -423,24 +424,6 @@ pub struct PrecisionNativePlan {
     /// of that sum, at both depths (`precision_native_plan`'s record). Not
     /// retained input pixels.
     pub write_scratch_bytes: u64,
-}
-
-/// Counts one plane's bytes against `total` by the format's decoded cap (`blood/precision_native.blood`): a 16-bit raster (0), a mask
-/// or a channel (1), a float raster (2) or a CMYK one (3). Answers its bytes, or a mask's or a channel's pixels.
-pub(crate) fn capacity(
-    kind: u32,
-    (width, height): (u32, u32),
-    total: &mut u64,
-) -> Result<u64, String> {
-    let mut counted = 0;
-    refusable(|refusal| blood::typed_capacity(kind, width, height, total, &mut counted, refusal))?;
-    Ok(counted)
-}
-
-/// Shared static record-capacity rule, before encoding and before decoding:
-/// one 16-bit raster's plane.
-pub(crate) fn plane_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<(), String> {
-    capacity(0, dimensions, total).map(|_| ())
 }
 
 impl PrecisionDocument {
@@ -518,7 +501,7 @@ impl PrecisionDocument {
         }
         let out = settle(
             job,
-            read::parse_within(Reader::new(bytes), limit, other_retained, job, None),
+            parse_within(Reader::new(bytes), limit, other_retained, job, None),
         )?;
         job.report(1.0, 5)?;
         Ok(out)
@@ -569,7 +552,7 @@ fn open_streamed(
     // a failure while a cancel is pending is the cancel (`cancel_io::settle`).
     let out = settle(
         job,
-        read::parse_within(
+        parse_within(
             Reader::over_file(&file),
             limit,
             other_retained,
