@@ -1,0 +1,113 @@
+// Photoshop's Gradient Fill layer record `GdFl`, read and written, ported from `core/src/psd_gradient_fill.rs`, whose module doc has
+// the body and what a Doctored gradient fill cannot hold. Its description, its stops' colours in sRGB and its render are Rust's.
+namespace doctored.psd_gradient_fill
+
+/// A CMYK file's `GdFl` with a stop that is not a `CMYC` ink.
+const NOT_INK: str = "gradient stop colour is not a CMYK colour"
+
+/// A `GdFl` with no `Grad`.
+const NO_GRADIENT: str = "gradient fill holds no gradient"
+
+/// The interpolation method key and its enum type.
+const METHOD: [u8; 28] = b"gradientsInterpolationMethod"
+const METHOD_TYPE: [u8; 31] = b"gradientInterpolationMethodType"
+
+/// The Classic interpolation method, the one Doctored draws.
+const CLASSIC: [u8; 4] = b"Gcls"
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Whether every stop of a read gradient holds an ink.
+fn is_inked(stops: doctored.psd_style_settings.Value) -> bool {
+    let .List(listed) = stops else { return false }
+    for stop in listed {
+        let .Object(held) = stop else { return false }
+        for setting in held.items {
+            if setting.value is .Slot { colour, .. } && !(colour is .Ink(_)) { return false }
+        }
+    }
+    true
+}
+
+/// A `GdFl` descriptor as a carry (module doc's Reading), told: whether it is aligned with its layer, its gradient without that key and
+/// without its dither, and its losses, or why they do not read, which waits until the gradient has parsed. The refusal is the decline
+/// reason.
+pub fn decode(
+    mut told: doctored.psd_descriptor.Told,
+    d: doctored.psd_descriptor.Descriptor,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+) fails { doctored.refusal.Refused } {
+    let .Some(read) = doctored.psd_layer_effects_fx.gradient(d, mode, true)? else { fail refused(NO_GRADIENT) }
+    if mode == .Cmyk {
+        for setting in read.items {
+            if setting.key == "stops" && !is_inked(setting.value) { fail refused(NOT_INK) }
+        }
+    }
+    let aligned = read.take("align_with_layer")
+    let _ = read.take("dither")
+    told.flag(!(aligned is .Some(.Flag(false))))
+    doctored.psd_style_settings.tell(mut told, read)
+    match try losses(d) {
+        .Ok(lost) => {
+            told.flag(true)
+            told.words.push(lost.len())
+            for each in lost {
+                match each {
+                    .Method(named) => {
+                        told.words.push(0)
+                        told.text(named)
+                    }
+                    .Offset(h, v) => {
+                        told.words.push(1)
+                        told.number(h)
+                        told.number(v)
+                    }
+                    .Dithered => told.words.push(2),
+                }
+            }
+        }
+        .Err(why) => {
+            told.flag(false)
+            told.text(why.why)
+        }
+    }
+}
+
+/// A setting a Doctored gradient fill cannot hold, for the host's sentence.
+enum Loss {
+    /// An interpolation method other than Classic, by its id.
+    Method(str)
+    /// An Offset, in percent: its `Hrzn` and its `Vrtc`.
+    Offset(f64, f64)
+    Dithered
+}
+
+/// The settings a Doctored gradient fill cannot hold (module doc's
+/// Reading).
+fn losses(d: doctored.psd_descriptor.Descriptor) -> Vec<Loss> fails { doctored.refusal.Refused } {
+    let out: Vec<Loss> = []
+    if d.object(b"Grad")?.is_none() { fail refused(NO_GRADIENT) }
+    if d.enumeration(METHOD)? is .Some(method) && !doctored.tiff_layers.same(method, CLASSIC) {
+        out.push(.Method(doctored.refusal.signature(method)))
+    }
+    if d.object(b"Ofst")? is .Some(offset) {
+        let h = offset.unit(b"Hrzn")? ?? 0.0
+        let v = offset.unit(b"Vrtc")? ?? 0.0
+        // No number is an offset too.
+        if !(h == 0.0 && v == 0.0) { out.push(.Offset(shown(h), shown(v))) }
+    }
+    if d.bool(b"Dthr")? == .Some(true) { out.push(.Dithered) }
+    out
+}
+
+/// A percentage as a sentence has it, to two decimals.
+fn shown(x: f64) -> f64 { (x * 100.0).round() / 100.0 }
+
+/// The `GdFl` descriptor's items (module doc's Writing): the Classic method,
+/// then the `Grdn` writer's keys with the carry's `Algn` and `Intr`, each
+/// stop's colour in the document's numbers.
+pub fn items(fill: doctored.psd_style_records.Gradient) -> Vec<doctored.psd_descriptor.Entry> {
+    let out: Vec<doctored.psd_descriptor.Entry> = [doctored.psd_descriptor.entry(METHOD, .Enum(doctored.psd_descriptor.id(METHOD_TYPE), doctored.psd_descriptor.id(CLASSIC)))]
+    for each in move doctored.psd_layer_effects_fx.gradient_items(fill) { out.push(each) }
+    out
+}

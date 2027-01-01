@@ -1,0 +1,211 @@
+// The Photoshop style library writer (`.asl`), ported from `core/src/asl_write.rs`, whose module doc has a record's form and which
+// presets are skipped. `asl` reads every file written here back. The presets' JSON and their canonical form are Rust's.
+namespace doctored.asl_write
+
+const CMYK_BLEND_IF: str = "Blend If on a CMYK plate cannot be written to a style library"
+
+/// A preset's style and its blending options, as Rust's `LayerStyle` and its preset hold them.
+struct Preset {
+    name: str
+    /// The canonical style JSON, for the preset's id.
+    canonical: str
+    effects: Vec<doctored.psd_style_records.Effect>
+    fill_opacity: f64
+    interior: bool
+    /// 0 none, 1 shallow, 2 deep.
+    knockout: u64
+    /// The ranges that are not identities, in canonical order.
+    ranges: Vec<doctored.psd_layer_effects.Range>
+    /// The layer mode and opacity (0..=1).
+    blending: Option<(doctored.blend.BlendMode, f64)>
+}
+
+/// The hash of a preset's id: its name, a 0 and its canonical style JSON.
+fn id_of(name: str, canonical: str) -> str {
+    let hash: [u64; 2] = doctored.psd_patterns.fnv_start()
+    doctored.psd_patterns.fnv_put(mut hash, std.bytes.of_str(name))
+    doctored.psd_patterns.fnv_put(mut hash, [0])
+    doctored.psd_patterns.fnv_put(mut hash, std.bytes.of_str(canonical))
+    doctored.psd_patterns.uuid_text(hash)
+}
+
+/// One preset's record bytes (padded, module doc),
+/// or why it is skipped.
+fn record(preset: Preset) -> Vec<u8> fails { doctored.refusal.Refused } {
+    let lefx: Vec<doctored.psd_descriptor.Entry> = []
+    for held in move doctored.psd_layer_effects.effect_items(preset.effects)? {
+        // The PSD body's envelope keys a library's `Lefx` does not hold.
+        if held.key.is(b"masterFXSwitch") { continue }
+        if held.key.is(b"numModifyingFX") { continue }
+        lefx.push(held)
+    }
+    let blending = blend_options(preset)?
+    let identity = doctored.psd_descriptor.Descriptor {
+        class: doctored.psd_descriptor.id(b"null"),
+        items: [
+            doctored.psd_descriptor.entry(b"Nm  ", .Text(preset.name.clone())),
+            doctored.psd_descriptor.entry(b"Idnt", .Text(id_of(preset.name, preset.canonical))),
+        ],
+    }
+    let items: Vec<doctored.psd_descriptor.Entry> = [
+        doctored.psd_descriptor.entry(b"documentMode", doctored.psd_descriptor.object(b"documentMode", [])),
+        doctored.psd_descriptor.entry(b"Lefx", doctored.psd_descriptor.object(b"Lefx", lefx)),
+    ]
+    if !blending.is_empty() {
+        items.push(doctored.psd_descriptor.entry(b"blendOptions", doctored.psd_descriptor.object(b"blendOptions", blending)))
+    }
+    let bytes = doctored.psd_descriptor.write(identity)
+    bytes.push_bytes(doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor { class: doctored.psd_descriptor.id(b"Styl"), items }))
+    while bytes.len() % 4 != 0 { bytes.push(0) }
+    bytes
+}
+
+/// The `blendOptions` items (module doc).
+fn blend_options(preset: Preset) -> Vec<doctored.psd_descriptor.Entry> fails { doctored.refusal.Refused } {
+    if preset.blending.is_none()
+        && preset.fill_opacity == 1.0
+        && !preset.interior
+        && preset.knockout == 0
+        && preset.ranges.is_empty()
+    {
+        return []
+    }
+    let blending = preset.blending ?? (.Normal, 1.0)
+    // `None` is the charID of the stringID `none`, and Photoshop writes an
+    // id that has a four-char code as that code; `shallow` and `deep` have
+    // none, so they stay stringIDs with their length (S9 of `styles_b.asl`),
+    // `Item.EnumStringId` so the four-byte `deep` is not written as a charID.
+    let knockout: doctored.psd_descriptor.Item = match preset.knockout {
+        0 => .Enum(doctored.psd_descriptor.id(b"knockout"), doctored.psd_descriptor.id(b"None")),
+        1 => .EnumStringId(doctored.psd_descriptor.id(b"knockout"), doctored.psd_descriptor.id(b"shallow")),
+        _ => .EnumStringId(doctored.psd_descriptor.id(b"knockout"), doctored.psd_descriptor.id(b"deep")),
+    }
+    // The ranges in canonical order, the identity
+    // ones left out; Photoshop writes only the restricted channels.
+    let entries: Vec<doctored.psd_descriptor.Item> = []
+    for range in preset.ranges { entries.push(blnd_entry(range)?) }
+    [
+        doctored.psd_descriptor.entry(b"Opct", doctored.psd_layer_effects_fx.percent(std.f64.clamp(blending.1, 0.0, 1.0))),
+        doctored.psd_descriptor.entry(b"Md  ", doctored.psd_blend_ids.blend_item(blending.0)),
+        doctored.psd_descriptor.entry(b"fillOpacity", doctored.psd_layer_effects_fx.percent(preset.fill_opacity)),
+        doctored.psd_descriptor.entry(b"blendInterior", .Bool(preset.interior)),
+        doctored.psd_descriptor.entry(b"knockout", knockout),
+        doctored.psd_descriptor.entry(b"Blnd", .List(entries)),
+    ]
+}
+
+/// One `Blnd` entry (module doc).
+fn blnd_entry(range: doctored.psd_layer_effects.Range) -> doctored.psd_descriptor.Item
+    fails { doctored.refusal.Refused }
+{
+    if range.channel >= doctored.asl.BLND_CHANNELS.len() {
+        fail doctored.refusal.Refused { why: CMYK_BLEND_IF.clone() }
+    }
+    let named: doctored.psd_descriptor.RefItem = .Enumerated {
+        class: doctored.psd_descriptor.id(b"Chnl"),
+        kind: doctored.psd_descriptor.id(b"Chnl"),
+        value: doctored.psd_descriptor.id(doctored.asl.BLND_CHANNELS[range.channel]),
+    }
+    let items: Vec<doctored.psd_descriptor.Entry> = [doctored.psd_descriptor.entry(b"Chnl", .Reference([named]))]
+    for i in 0..8 { items.push(doctored.psd_descriptor.entry(doctored.asl.BLND_RAMPS[i], .Long(range.ramps[i].to_i32()))) }
+    doctored.psd_descriptor.object(b"Blnd", items)
+}
+
+/// The bytes of a library whose pattern section is `section` bytes and whose records end at `ends`, or the refusal of one past the
+/// reader's cap.
+fn library_bytes(section: u64, ends: [u64]) -> u64 fails { doctored.refusal.Refused } {
+    if section > std.u32.MAX.to_u64() { fail doctored.asl.too_large(section) }
+    // The head, the section and the styles' count.
+    let bytes = 12 + section + 4
+    let from: u64 = 0
+    for end in ends {
+        bytes += 4 + end - from
+        from = end
+        if bytes > doctored.asl.MAX_ASL_BYTES { fail doctored.asl.too_large(bytes) }
+    }
+    bytes
+}
+
+/// The library: its head, its pattern section, its styles' count and each style's length and record, into `out`, which
+/// `library_bytes` measured.
+fn write(section: [u8], records: [u8], ends: [u64], mut out: [u8]) {
+    let head: Vec<u8> = []
+    head.push_u16_be(2)
+    head.push_bytes(b"8BSL")
+    head.push_u16_be(3)
+    head.push_u32_be(section.len().to_u32())
+    let at: u64 = 0
+    put(mut out, mut at, head)
+    put(mut out, mut at, section)
+    put_word(mut out, mut at, ends.len())
+    let from: u64 = 0
+    for end in ends {
+        put_word(mut out, mut at, end - from)
+        put(mut out, mut at, records[from..end])
+        from = end
+    }
+}
+
+fn put(mut out: [u8], mut at: u64, bytes: [u8]) {
+    for i in 0..bytes.len() { out[at + i] = bytes[i] }
+    at += bytes.len()
+}
+
+fn put_word(mut out: [u8], mut at: u64, value: u64) {
+    let word: Vec<u8> = []
+    word.push_u32_be(value.to_u32())
+    put(mut out, mut at, word)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/asl_write.rs`. 3 is a refusal; a trap answers 0.
+
+/// A preset's record: its name, its canonical JSON, its effects, its fill opacity, its interior flag, its knockout, its ranges, each its
+/// channel and its ramps, and its mode and opacity after whether it has them.
+@export("drb_asl_record")
+pub fn export_record(bytes: [u8], words: [u64], context: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    let at = doctored.psd_descriptor.start()
+    let preset = Preset {
+        name: doctored.psd_descriptor.hear_text(bytes, words, mut at),
+        canonical: doctored.psd_descriptor.hear_text(bytes, words, mut at),
+        effects: doctored.psd_style_records.hear_effects(bytes, words, mut at),
+        fill_opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        interior: doctored.psd_descriptor.hear_flag(words, mut at),
+        knockout: doctored.psd_descriptor.hear_word(words, mut at),
+        ranges: [],
+        blending: .None,
+    }
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        let range = doctored.psd_layer_effects.Range {
+            channel: doctored.psd_descriptor.hear_word(words, mut at),
+            ramps: [0; 8],
+        }
+        for i in 0..8 { range.ramps[i] = doctored.psd_descriptor.hear_word(words, mut at).to_u8() }
+        preset.ranges.push(range)
+    }
+    if doctored.psd_descriptor.hear_flag(words, mut at) {
+        let mode = doctored.psd_style_records.hear_mode(words, mut at)
+        preset.blending = .Some((mode, doctored.psd_descriptor.hear_number(words, mut at)))
+    }
+    try {
+        doctored.refusal.bytes_handed(context, record(preset)?)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_asl_bytes")
+pub fn export_bytes(section: u64, ends: [u64], mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = library_bytes(section, ends)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_asl_write")
+pub fn export_write(section: [u8], records: [u8], ends: [u64], mut out: [u8]) -> i32 {
+    write(section, records, ends, mut out)
+    1
+}

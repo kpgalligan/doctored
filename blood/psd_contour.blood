@@ -1,0 +1,235 @@
+// The `ShpC` contour of Photoshop's layer effects (`style_contour`), both
+// ways, and the contour-family keys around it
+// (`AntA`, `Inpr`, `useShape`, `antialiasGloss`). `psd_layer_effects_fx`
+// calls in here for every effect that has a contour; the mapping table is
+// `psd_layer_effects`' module doc.
+//
+// `ShpC` = {`Nm ` TEXT, optional `Crv ` VlLs of `CrPt` {`Hrzn` doub,
+// `Vrtc` doub, optional `Cnty` bool (false = a corner)}}.
+//
+// - **Writing.** Linear writes the exact item every earlier writer wrote
+//   (`Nm ` "Linear" plus the two points), so every PSD golden stays
+//   byte-identical; another preset writes Photoshop's own name form,
+//   `$$$/Contours/Defaults/<key>=<title>`, with no curve (Photoshop 26.10.0
+//   resolves a preset by its name, `contour_take.py`); a custom curve
+//   writes `Nm ` "Custom" plus `Crv `, `Cnty` false on its corner points.
+//   `AntA` is `anti_aliased || contour is Linear`, which keeps the `true`
+//   every earlier writer wrote.
+// - **Reading.** The name is matched after `$$$/Contours/Defaults/…=`, or
+//   as plain text, against the ten preset titles (behind the prefix the
+//   key before `=` matches too, for a localized title), so a preset's `Crv` is
+//   ignored; any other name reads its `Crv` as a custom curve; a name with
+//   no curve declines (`contour <name> has no curve`), as does a curve of
+//   fewer than 2 or more than 16 points. `AntA` / `antialiasGloss` are
+//   carried only when their contour is not Linear. Each read contour is a
+//   style-JSON contour object; `LayerStyle::from_value` clamps, quantizes
+//   and sorts it.
+//
+// Ported from `core/src/psd_contour.rs`, which is gone: only the layer effects' codec calls it.
+namespace doctored.psd_contour
+
+/// A preset's Photoshop name: the `$$$/Contours/Defaults/` key and the
+/// title after `=` (the take's readbacks).
+struct PsdName {
+    key: str
+    title: str
+}
+
+/// The presets' names, each at its place among `style_contour`'s ten.
+fn psd_names() -> [PsdName; 10] {
+    [
+        PsdName { key: "Linear", title: "Linear" },
+        PsdName { key: "Cone", title: "Cone" },
+        PsdName { key: "ConeInverted", title: "Cone - Inverted" },
+        PsdName { key: "Gaussian", title: "Gaussian" },
+        PsdName { key: "HalfRound", title: "Half Round" },
+        PsdName { key: "Ring", title: "Ring" },
+        PsdName { key: "DoubleRing", title: "Ring - Double" },
+        PsdName { key: "RollingSlopeDescending", title: "Rolling Slope - Descending" },
+        PsdName { key: "RoundedSteps", title: "Rounded Steps" },
+        PsdName { key: "Sawtooth1", title: "Sawtooth 1" },
+    ]
+}
+
+const LINEAR: u64 = 0
+
+const PREFIX: str = "$$$$$$/Contours/Defaults/"
+
+/// The most points a custom curve may hold (`style_contour`).
+const MAX_CONTOUR_POINTS: u64 = 16
+
+/// A style's contour: a preset by its place, or a custom curve's points, each its x, its y and whether it is a corner.
+pub enum Contour {
+    Preset(u64)
+    Custom(Vec<(f64, f64, bool)>)
+}
+
+fn is_linear(contour: Contour) -> bool { contour is .Preset(LINEAR) }
+
+// --------------------------------------------------------------- writing --
+
+fn point(x: f64, y: f64, corner: bool) -> doctored.psd_descriptor.Item {
+    let items: Vec<doctored.psd_descriptor.Entry> = [
+        doctored.psd_descriptor.entry(b"Hrzn", .Double(x)),
+        doctored.psd_descriptor.entry(b"Vrtc", .Double(y)),
+    ]
+    if corner { items.push(doctored.psd_descriptor.entry(b"Cnty", .Bool(false))) }
+    doctored.psd_descriptor.object(b"CrPt", items)
+}
+
+fn shpc(move name: str, move curve: Option<Vec<doctored.psd_descriptor.Item>>) -> doctored.psd_descriptor.Item {
+    let items: Vec<doctored.psd_descriptor.Entry> = [doctored.psd_descriptor.entry(b"Nm  ", .Text(name))]
+    if move curve is .Some(points) { items.push(doctored.psd_descriptor.entry(b"Crv ", .List(points))) }
+    doctored.psd_descriptor.object(b"ShpC", items)
+}
+
+/// The `ShpC` item of `contour` (module doc, Writing).
+pub fn shpc_item(contour: Contour) -> doctored.psd_descriptor.Item {
+    match contour {
+        .Preset(LINEAR) => shpc("Linear", .Some([point(0.0, 0.0, false), point(255.0, 255.0, false)])),
+        .Preset(preset) => {
+            let names = psd_names()
+            shpc("$PREFIX${names[preset].key}=${names[preset].title}", .None)
+        }
+        .Custom(points) => {
+            let curve: Vec<doctored.psd_descriptor.Item> = []
+            for p in points { curve.push(point(p.0, p.1, p.2)) }
+            shpc("Custom", .Some(curve))
+        }
+    }
+}
+
+/// `AntA` (or `antialiasGloss`) for `contour` (module doc, Writing).
+pub fn anti_alias_item(anti_aliased: bool, contour: Contour) -> doctored.psd_descriptor.Item {
+    .Bool(anti_aliased || is_linear(contour))
+}
+
+// --------------------------------------------------------------- reading --
+
+/// Where the first `=` of `text` is, or its end.
+fn equals(text: str) -> u64 {
+    for i in 0..text.len() {
+        if text.byte(i) == '=' { return i }
+    }
+    text.len()
+}
+
+/// The preset a contour name names, after the `$$$` prefix or as plain
+/// text; `None` for any other name. Behind the prefix the KEY before `=`
+/// decides too, so a localized title still finds its preset.
+fn preset_named(name: str) -> Option<u64> {
+    let (named_key, title) = if name.starts_with(PREFIX) {
+        let rest = name[PREFIX.len()..name.len()]
+        let at = equals(rest)
+        if at == rest.len() {
+            (rest.clone(), rest.clone())
+        } else {
+            (rest[0..at].clone(), rest[at + 1..rest.len()].clone())
+        }
+    } else {
+        (name.clone(), name.clone())
+    }
+    let names = psd_names()
+    for preset in 0..names.len() {
+        if names[preset].title == title || names[preset].key == title || names[preset].key == named_key {
+            return .Some(preset)
+        }
+    }
+    .None
+}
+
+fn refused(move why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why } }
+
+/// A point's coordinate, or `None` when it is missing or not finite.
+fn coordinate(p: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<f64> fails { doctored.refusal.Refused } {
+    let .Some(value) = p.double(key)? else { return .None }
+    if value.is_finite() { .Some(value) } else { .None }
+}
+
+/// `d[key]` (a `ShpC`) as a style-JSON contour object (module doc,
+/// Reading); `None` when absent. The refusal is the decline reason.
+fn read_shpc(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<doctored.psd_style_settings.Value>
+    fails { doctored.refusal.Refused }
+{
+    let .Some(held) = d.object(key)? else { return .None }
+    let name = held.text(b"Nm  ") ?? ""
+    if preset_named(name) is .Some(preset) { return .Some(.Contour(preset)) }
+    let .Some(curve) = held.list(b"Crv ")? else { fail refused("contour $name has no curve") }
+    let points: Vec<doctored.psd_style_settings.Value> = Vec.with_capacity(curve.len())
+    let first: f64 = 0.0
+    // Whether two points differ in x once it is clamped into the curve's range.
+    let spread = false
+    for item in curve {
+        let .Some(p) = item.as_object() else { fail refused("contour $name has a malformed curve") }
+        let x = coordinate(p, b"Hrzn")?
+        let y = coordinate(p, b"Vrtc")?
+        let .Some(across) = x else { fail refused("contour $name has a malformed curve") }
+        let .Some(up) = y else { fail refused("contour $name has a malformed curve") }
+        let o = doctored.psd_style_settings.Settings.new()
+        o.put("x", .Number(across))
+        o.put("y", .Number(up))
+        if p.bool(b"Cnty")? == .Some(false) { o.put("corner", .Flag(true)) }
+        let clamped = std.f64.clamp(across, 0.0, 255.0)
+        if points.is_empty() {
+            first = clamped
+        } else if clamped != first {
+            spread = true
+        }
+        points.push(.Object(o))
+    }
+    if points.len() < 2 || points.len() > MAX_CONTOUR_POINTS || !spread {
+        fail refused("contour $name does not have between 2 and 16 points")
+    }
+    let made = doctored.psd_style_settings.Settings.new()
+    made.put("points", .List(points))
+    .Some(.Object(made))
+}
+
+/// Reads `d[shape]` into `o[key]` and, when that contour is not Linear,
+/// `d[aa]` into `o[aa_key]`.
+fn read_pair(
+    d: doctored.psd_descriptor.Descriptor,
+    mut o: doctored.psd_style_settings.Settings,
+    shape: [u8],
+    key: str,
+    aa: [u8],
+    aa_key: str,
+) fails { doctored.refusal.Refused } {
+    let .Some(contour) = read_shpc(d, shape)? else { return }
+    if !(contour is .Contour(LINEAR)) { o.put_flag(aa_key, d.bool(aa)?) }
+    o.put(key, contour)
+}
+
+/// One `#Prc` key as a 0..1 fraction into `o[key]`.
+fn read_range(d: doctored.psd_descriptor.Descriptor, mut o: doctored.psd_style_settings.Settings, key: str)
+    fails { doctored.refusal.Refused }
+{
+    o.put_number(key, doctored.psd_layer_effects_fx.fraction(d, b"Inpr")?)
+}
+
+/// The contour-family keys of one effect class into its style-JSON object
+/// (module doc, and `psd_layer_effects`' table). The refusal is the decline reason.
+pub fn read_keys(
+    kind: doctored.style_model.EffectKind,
+    d: doctored.psd_descriptor.Descriptor,
+    mut o: doctored.psd_style_settings.Settings,
+) fails { doctored.refusal.Refused } {
+    match kind {
+        .DropShadow | .InnerShadow => read_pair(d, mut o, b"TrnS", "contour", b"AntA", "anti_aliased")?,
+        .OuterGlow | .InnerGlow => {
+            read_pair(d, mut o, b"TrnS", "contour", b"AntA", "anti_aliased")?
+            // Carried as written, on enabled and disabled slots alike.
+            read_range(d, mut o, "range")?
+        }
+        .Satin => read_pair(d, mut o, b"MpgS", "contour", b"AntA", "anti_aliased")?,
+        .BevelEmboss => {
+            read_pair(d, mut o, b"TrnS", "gloss_contour", b"antialiasGloss", "gloss_anti_aliased")?
+            if d.bool(b"useShape")? == .Some(true) {
+                o.put("contour_enabled", .Flag(true))
+                read_pair(d, mut o, b"MpgS", "contour", b"AntA", "contour_anti_aliased")?
+                read_range(d, mut o, "contour_range")?
+            }
+        }
+        _ => {}
+    }
+}

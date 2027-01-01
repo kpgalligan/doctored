@@ -1,0 +1,201 @@
+// Photoshop's `patternFill` layer effect, the same fill inside a Pattern Stroke, a bevel's texture and a fill layer, and the `fxrp`
+// reference point, ported from `core/src/psd_pattern_fill.rs`, whose module doc has every key, both ways. The tiles and the
+// layers are Rust's: a fill names its pattern by its place in the file's table.
+namespace doctored.psd_pattern_fill
+
+const MISSING: str = "pattern overlay names a pattern the file does not carry"
+
+/// A Pattern Stroke's missing-pattern decline (module doc).
+pub const STROKE_MISSING: str = "stroke names a pattern the file does not carry"
+
+/// An enabled bevel texture's missing-pattern decline (module doc).
+pub const TEXTURE_MISSING: str = "bevel texture names a pattern the file does not carry"
+
+/// What a pattern fill needs beside its descriptor: the file's table (`psd_patterns.find` says how it lies), the record's `fxrp` and
+/// its rectangle's corner.
+@derive(Copy)
+pub struct PatternContext {
+    table: [u8]
+    places: [u64]
+    reference: Option<(f64, f64)>
+    left: i32
+    top: i32
+}
+
+pub fn context(
+    table: [u8],
+    places: [u64],
+    reference: Option<(f64, f64)>,
+    left: i32,
+    top: i32,
+) -> PatternContext from { table, places } {
+    PatternContext { table, places, reference, left, top }
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// --------------------------------------------------------------- reading --
+
+/// A number stored as `doub` or `UntF`.
+fn number(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<f64> fails { doctored.refusal.Refused } {
+    let .Some(i) = d.find(key) else { return .None }
+    if d.items[i].item is .Double(value) { return .Some(value) }
+    d.unit(key)?
+}
+
+/// The `patternFill` object as `pattern_overlay` style JSON (module doc).
+pub fn read(d: doctored.psd_descriptor.Descriptor, pattern: PatternContext) -> doctored.psd_style_settings.Settings
+    fails { doctored.refusal.Refused }
+{
+    let o = doctored.psd_style_settings.Settings.new()
+    o.put("type", .Name("pattern_overlay"))
+    o.put_flag("enabled", d.bool(b"enab")?)
+    o.put_blend("blend", doctored.psd_blend_ids.blend(d, b"Md  ")?)
+    o.put_number("opacity", doctored.psd_layer_effects_fx.fraction(d, b"Opct")?)
+    o.extend(read_fill(d, b"Algn", pattern, MISSING)?)
+    o
+}
+
+/// The `i64` an `f64` rounds to, saturating.
+fn whole(v: f64) -> i64 { v.round().to_i64() }
+
+fn clamped(v: i64) -> i64 { std.num.clamp(v, std.i32.MIN.to_i64(), std.i32.MAX.to_i64()) }
+
+/// A pattern fill's keys read from `d` (module doc) as `style_pattern_fill`
+/// JSON: `Ptrn` resolved through the table (`missing` when the file does
+/// not carry it), `Angl`, `Scl `, `link_key` (`Algn` on an overlay, `Lnkd`
+/// on a stroke; absent = linked) and `phase`, and a linked fill's anchor =
+/// the corner − round(the reference).
+pub fn read_fill(
+    d: doctored.psd_descriptor.Descriptor,
+    link_key: [u8],
+    pattern: PatternContext,
+    missing: str,
+) -> doctored.psd_style_settings.Settings fails { doctored.refusal.Refused } {
+    let o = doctored.psd_style_settings.Settings.new()
+    // Canonicalized into -180..180 by the style parser (`style_json`).
+    if number(d, b"Angl")? is .Some(angle) && angle.is_finite() { o.put("angle", .Number(angle)) }
+    let .Some(named) = d.object(b"Ptrn")? else { fail refused(missing) }
+    let name = named.text(b"Nm  ") ?? ""
+    let id = named.text(b"Idnt") ?? ""
+    let .Some(found) = doctored.psd_patterns.find(pattern.table, pattern.places, id, name) else { fail refused(missing) }
+    if !found.why.is_empty() { fail refused(found.why) }
+    o.put("pattern", .Pattern { place: found.place, name: if name.is_empty() { found.name.clone() } else { name }, id })
+    o.put_number("scale", doctored.psd_layer_effects_fx.fraction(d, b"Scl ")?)
+    let linked = d.bool(link_key)? ?? true
+    o.put("link_with_layer", .Flag(linked))
+    if d.object(b"phase")? is .Some(phase) {
+        let x = number(phase, b"Hrzn")? ?? 0.0
+        let y = number(phase, b"Vrtc")? ?? 0.0
+        o.put("phase", .List([.Number(x), .Number(y)]))
+    }
+    if linked {
+        let mx: i64 = 0
+        let my: i64 = 0
+        if pattern.reference is .Some(point) && point.0.is_finite() && point.1.is_finite() {
+            mx = whole(point.0)
+            my = whole(point.1)
+        }
+        // A reference point past i64's range wraps the difference, as Rust's release build does.
+        let x = clamped(pattern.left.to_i64().wrapping_sub(mx))
+        let y = clamped(pattern.top.to_i64().wrapping_sub(my))
+        o.put("anchor", .List([.Whole(x), .Whole(y)]))
+    }
+    o
+}
+
+/// A bevel's `ebbl` texture keys (module doc) as its `texture` JSON object:
+/// `None` when `Ptrn` is absent, or when `useTexture` is false and any part
+/// of the texture fails to read; `TEXTURE_MISSING` when the pattern is
+/// missing and `useTexture` is true.
+pub fn read_texture(d: doctored.psd_descriptor.Descriptor, pattern: PatternContext)
+    -> Option<doctored.psd_style_settings.Settings> fails { doctored.refusal.Refused }
+{
+    if d.object(b"Ptrn")?.is_none() { return .None }
+    let used = d.bool(b"useTexture")? ?? false
+    let read = try read_fill(d, b"Algn", pattern, TEXTURE_MISSING)
+    // A switched-off texture never renders, so any unreadable part of it
+    // (a missing or unsupported tile, a malformed key) drops the texture
+    // rather than declining the whole style.
+    if read.is_err() && !used { return .None }
+    let o = read?
+    let _ = o.take("angle")
+    o.put_number("depth", doctored.psd_layer_effects_fx.fraction(d, b"textureDepth")?)
+    o.put_flag("invert", d.bool(b"InvT")?)
+    .Some(o)
+}
+
+// --------------------------------------------------------------- writing --
+
+/// A bevel texture's items after `useTexture` (module doc): `fill_items`
+/// with `Algn` and no `Angl`, `textureDepth` and `InvT` after `Scl `.
+pub fn texture_items(t: doctored.psd_style_records.Texture) -> Vec<doctored.psd_descriptor.Entry> {
+    let items: Vec<doctored.psd_descriptor.Entry> = []
+    for held in move fill_items(t.fill, b"Algn") {
+        if held.key.is(b"Angl") { continue }
+        let scale = held.key.is(b"Scl ")
+        items.push(held)
+        if scale {
+            items.push(doctored.psd_descriptor.entry(b"textureDepth", doctored.psd_layer_effects_fx.percent(t.depth)))
+            items.push(doctored.psd_descriptor.entry(b"InvT", .Bool(t.invert)))
+        }
+    }
+    items
+}
+
+/// A pattern fill's items (module doc): `Ptrn` {`Nm  `, `Idnt`}, `Angl`,
+/// `Scl `, `link_key` (`Algn` on an overlay, `Lnkd` on a stroke) and
+/// `phase`.
+pub fn fill_items(fill: doctored.psd_style_records.Fill, link_key: [u8]) -> Vec<doctored.psd_descriptor.Entry> {
+    [
+        doctored.psd_descriptor.entry(b"Ptrn", doctored.psd_descriptor.object(b"Ptrn", [
+            doctored.psd_descriptor.entry(b"Nm  ", .Text(fill.name.clone())),
+            doctored.psd_descriptor.entry(b"Idnt", .Text(fill.id.clone())),
+        ])),
+        doctored.psd_descriptor.entry(b"Angl", .Unit(b"#Ang", fill.angle)),
+        doctored.psd_descriptor.entry(b"Scl ", doctored.psd_layer_effects_fx.percent(fill.scale)),
+        doctored.psd_descriptor.entry(link_key, .Bool(fill.link_with_layer)),
+        doctored.psd_descriptor.entry(b"phase", doctored.psd_descriptor.object(b"Pnt ", [
+            doctored.psd_descriptor.entry(b"Hrzn", .Double(fill.phase[0])),
+            doctored.psd_descriptor.entry(b"Vrtc", .Double(fill.phase[1])),
+        ])),
+    ]
+}
+
+// --------------------------------------------------- the reference point --
+
+/// A record's `fxrp` body as (x, y); `None` unless it is two f64.
+pub fn reference_of(body: [u8]) -> Option<(f64, f64)> {
+    if body.len() < 16 { return .None }
+    let x = std.f64.from_bits(doctored.tiff_directory.u64_of(true, body[0..8]))
+    .Some((x, std.f64.from_bits(doctored.tiff_directory.u64_of(true, body[8..16]))))
+}
+
+/// An `fxrp` body of the point.
+fn reference_body(x: f64, y: f64) -> Vec<u8> {
+    let body: Vec<u8> = Vec.with_capacity(16)
+    body.push_u64_be(x.to_bits())
+    body.push_u64_be(y.to_bits())
+    body
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_pattern_fill.rs`. A trap answers 0.
+
+@export("drb_reference_of")
+pub fn export_reference_of(body: [u8], mut point: [f64], mut found: bool) -> i32 {
+    let held = reference_of(body)
+    found = held.is_some()
+    if held is .Some(at) {
+        point[0] = at.0
+        point[1] = at.1
+    }
+    1
+}
+
+@export("drb_reference_body")
+pub fn export_reference_body(x: f64, y: f64, mut out: [u8]) -> i32 {
+    let body = reference_body(x, y)
+    for i in 0..16 { out[i] = body[i] }
+    1
+}

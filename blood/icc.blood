@@ -410,7 +410,8 @@ pub fn latin1(bytes: [u8]) -> str {
 /// UTF-16BE as Rust's `String::from_utf16_lossy` reads it: a surrogate without its other half is U+FFFD, and what follows it
 /// is read on its own. A last odd byte is none of it.
 pub fn utf16_lossy(bytes: [u8]) -> str {
-    let out = std.text.with_capacity(bytes.len())
+    // A short text lies in the `str` itself, which one given a capacity would not.
+    let out = if bytes.len() > 46 { std.text.with_capacity(bytes.len()) } else { "" }
     let count = bytes.len() / 2
     let i: u64 = 0
     while i < count {

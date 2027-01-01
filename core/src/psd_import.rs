@@ -174,9 +174,7 @@ pub(crate) fn parse_with<'a>(
     let mut patterns = crate::psd_patterns::PatternTable::default();
     for key in [*b"Patt", *b"Pat2", *b"Pat3"] {
         if let Some(body) = container.tail_block(key) {
-            patterns
-                .entries
-                .extend(crate::psd_patterns::read_table(body).entries);
+            patterns.extend(crate::psd_patterns::read_table(body));
         }
     }
     // Why a carried RGB `SoCo` cannot render in this file's profile,

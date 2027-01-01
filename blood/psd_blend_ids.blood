@@ -1,6 +1,6 @@
 // A Photoshop descriptor's blend modes, both ways, ported from `core/src/psd_layer_effects_fx.rs` and `core/src/psd.rs`
-// (`map_psd_blend`) for the layer comps, whose recorded modes they are (`psd_comp_records`). `psd_layer_effects_fx.rs` keeps the
-// copy of the ids the layer effects read until they are ported, and `psd.rs` the one of the numbers.
+// (`map_psd_blend`) for the layer effects (`psd_layer_effects_fx`), the style libraries and the layer comps, whose recorded modes they are
+// (`psd_comp_records`). `psd.rs` keeps the one of the numbers.
 namespace doctored.psd_blend_ids
 
 /// The `BlnM` enum ids, entry `i` being
@@ -72,8 +72,24 @@ pub fn map_psd_blend(mode: u64) -> doctored.blend.BlendMode {
     }
 }
 
-fn unknown(key: [u8]) -> doctored.refusal.Refused {
+/// Why an `enum` key whose id no table holds declines.
+pub fn unknown(key: [u8]) -> doctored.refusal.Refused {
     doctored.refusal.Refused { why: "descriptor key ${doctored.refusal.signature(key)} has an unrecognized value" }
+}
+
+fn named(id: [u8], key: [u8]) -> doctored.blend.BlendMode fails { doctored.refusal.Refused } {
+    for index in 0..BLEND_IDS.len() {
+        if doctored.tiff_layers.same(BLEND_IDS[index], id) { return map_psd_blend(index + 1) }
+    }
+    fail unknown(key)
+}
+
+/// One `BlnM` key as a blend mode.
+pub fn blend(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<doctored.blend.BlendMode>
+    fails { doctored.refusal.Refused }
+{
+    let .Some(id) = d.enumeration(key)? else { return .None }
+    .Some(named(id, key)?)
 }
 
 /// One `BlnM` key as a blend mode, a group's `passThrough` included: a
@@ -83,24 +99,26 @@ pub fn blend_mode(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<do
 {
     let .Some(id) = d.enumeration(key)? else { return .None }
     if doctored.tiff_layers.same(id, PASS_THROUGH) { return .Some(.PassThrough) }
-    for index in 0..BLEND_IDS.len() {
-        if doctored.tiff_layers.same(BLEND_IDS[index], id) { return .Some(map_psd_blend(index + 1)) }
-    }
-    fail unknown(key)
+    .Some(named(id, key)?)
 }
 
-fn blend_id(mode: doctored.blend.BlendMode) -> Vec<u8> {
-    if mode == .PassThrough { return PASS_THROUGH.to_vec() }
+/// A mode as its `BlnM` item; one the table does not hold is Normal's.
+pub fn blend_item(mode: doctored.blend.BlendMode) -> doctored.psd_descriptor.Item {
+    let place: u64 = 0
     for index in 0..BLEND_IDS.len() {
-        if map_psd_blend(index + 1) == mode { return BLEND_IDS[index].to_vec() }
+        if map_psd_blend(index + 1) == mode {
+            place = index
+            break
+        }
     }
-    BLEND_IDS[0].to_vec()
+    .Enum(doctored.psd_descriptor.id(b"BlnM"), doctored.psd_descriptor.id(BLEND_IDS[place]))
 }
 
-/// A mode as its `BlnM` item, and a group's pass-through as Photoshop writes it in a
+/// `blend_item`, and a group's pass-through as Photoshop writes it in a
 /// layer comp's `blendOptions`: `passThrough`, a string id.
 pub fn comp_blend_item(mode: doctored.blend.BlendMode) -> doctored.psd_descriptor.Item {
-    .Enum(b"BlnM".to_vec(), blend_id(mode))
+    if mode == .PassThrough { return .Enum(doctored.psd_descriptor.id(b"BlnM"), doctored.psd_descriptor.id(PASS_THROUGH)) }
+    blend_item(mode)
 }
 
 /// A mode's `DrBlendMode` value.

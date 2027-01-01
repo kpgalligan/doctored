@@ -2558,6 +2558,67 @@ exports! {
     fn comp_chain = drb_comp_chain(slice shmd: u8, val context: u64, val refusal: u64);
     fn comp_shmd_write = drb_comp_shmd_write(slice bytes: u8, slice words: u64, val context: u64);
 
+    // The PSD styles: `blood/psd_{layer_effects,pattern_fill,patterns,fill_layer}.blood`, `blood/asl.blood` and `blood/asl_write.blood`. A `mode`
+    // is the file's colour mode (`FxColours::mode`), a `table` and its `places` its patterns (`PatternTable::names`), and `bytes` and
+    // `words` a `Told`.
+    fn style_decode = drb_style_decode(
+        slice effects: u8, slice stacked: u8, slice fill: u8, slice knockout: u8, slice interior: u8,
+        slice ranges: u8, val mode: u32, slice table: u8, slice places: u64, slice reference: u8,
+        slice corner: i32, val context: u64, val refusal: u64);
+    fn style_comp = drb_style_comp(
+        slice bytes: u8, slice words: u64, val fill_percent: f64, val mode: u32, slice table: u8,
+        slice places: u64, out opacity: f32, out filled: bool, val context: u64, val refusal: u64);
+    fn effects_bake = drb_effects_bake(slice kinds: u32, slice sizes: f32, val refusal: u64);
+    fn effect_block = drb_effect_block(
+        slice bytes: u8, slice words: u64, out stacked: bool, val context: u64, val refusal: u64);
+    fn effect_items = drb_effect_items(
+        slice bytes: u8, slice words: u64, val context: u64, val refusal: u64);
+    fn blend_ranges = drb_blend_ranges(
+        slice channels: u32, slice ramps: [u8; 8], val cmyk: bool, edit out: u8);
+    fn fill_byte = drb_fill_byte(
+        val fill_opacity: f32, val mode: i32, out byte: u8, out written: bool);
+    fn knockout_blocks = drb_knockout_blocks(val knockout: u8, val interior: bool, val context: u64);
+    fn reference_of = drb_reference_of(slice body: u8, edit point: f64, out found: bool);
+    fn reference_body = drb_reference_body(val x: f64, val y: f64, edit out: u8);
+    fn pattern_next = drb_pattern_next(
+        slice body: u8, val read: usize, out at: usize, edit facts: usize, val context: u64);
+    fn pattern_tile = drb_pattern_tile(
+        slice bytes: u8, val colours: usize, val width: usize, val height: usize, edit rgba: u8,
+        edit codes: u16, out deep: bool, val refusal: u64);
+    fn pattern_record = drb_pattern_record(
+        slice name: u8, slice id: u8, val width: u32, val height: u32, slice rgba: u8,
+        slice codes: u16, val context: u64);
+    fn pattern_record_bytes = drb_pattern_record_bytes(
+        slice name: u8, val id_bytes: usize, val width: u32, val height: u32, val sample: u64,
+        out out: u64);
+    fn fnv1a128 = drb_fnv1a128(val first: bool, slice bytes: u8, edit hash: u64);
+    fn uuid_text = drb_uuid_text(slice hash: u64, val context: u64);
+    fn tail_head = drb_tail_head(
+        slice key: u8, val body_bytes: usize, edit head: u8, out padding: usize);
+    fn fill_record_read = drb_fill_record_read(
+        val kind: u32, slice body: u8, val mode: u32, slice table: u8, slice places: u64,
+        val context: u64, val refusal: u64);
+    fn fill_record_write = drb_fill_record_write(
+        val kind: u32, slice bytes: u8, slice words: u64, val context: u64);
+    fn fill_record_rect = drb_fill_record_rect(
+        val width: u32, val height: u32, slice mask: i32, val bounding: bool, edit out: i32);
+    fn fill_plane_row_u8 = drb_fill_plane_row_u8(
+        slice row: u8, val n: usize, val c: usize, val y: i64, slice offset: i32, slice rect: i32,
+        edit plane: u8);
+    fn fill_plane_row_u16 = drb_fill_plane_row_u16(
+        slice row: u16, val n: usize, val c: usize, val y: i64, slice offset: i32, slice rect: i32,
+        edit plane: u16);
+    fn fill_plane_row_f32 = drb_fill_plane_row_f32(
+        slice row: f32, val n: usize, val c: usize, val y: i64, slice offset: i32, slice rect: i32,
+        edit plane: f32);
+    fn asl_open = drb_asl_open(slice bytes: u8, edit head: usize, val refusal: u64);
+    fn asl_style = drb_asl_style(
+        slice bytes: u8, out at: usize, slice table: u8, slice places: u64, val context: u64,
+        val refusal: u64);
+    fn asl_record = drb_asl_record(slice bytes: u8, slice words: u64, val context: u64, val refusal: u64);
+    fn asl_bytes = drb_asl_bytes(val section: usize, slice ends: usize, out out: usize, val refusal: u64);
+    fn asl_write = drb_asl_write(slice section: u8, slice records: u8, slice ends: usize, edit out: u8);
+
     // The PSD containers: `blood/psd_{descriptor,container,zip,samplers,layer_pixels,raster_masks,feature_markers,locks}.blood`.
     // A `head` or an `inputs` is one record, a `span` a start and an end; a context takes lists.
     fn descriptor_read = drb_descriptor_read(
@@ -3233,6 +3294,11 @@ pub mod probe_records;
 #[doc(hidden)]
 #[path = "blood_probe_psd.rs"]
 pub mod probe_psd;
+
+/// A PSD's styles, patterns and fill records, and the style libraries, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_psd_styles.rs"]
+pub mod probe_psd_styles;
 
 /// The 16-bit PNG and TIFF codec, the gray files and the typed clipboard, for their tests.
 #[doc(hidden)]

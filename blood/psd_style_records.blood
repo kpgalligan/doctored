@@ -1,0 +1,407 @@
+// A layer style as its writers take it (`psd_layer_effects`, `psd_gradient_fill`, `psd_fill_layer`, `asl_write`): what the Rust core's
+// `LayerStyle` holds of each effect, told flat (`core/src/psd_layer_effects_fx.rs`, in the order the `hear_` functions here read it) as
+// the style's own numbers widened to f64.
+//
+// A light's angle is already the one to write, and a colour already the document's (`Paint`), since the conversion is a profile's.
+namespace doctored.psd_style_records
+
+/// One colour slot in the file's numbers.
+@derive(Copy)
+pub enum Paint {
+    /// An `RGBC`'s bytes.
+    Codes([f64; 3])
+    /// An `RGBC`'s numbers in 0…1.
+    Numbers([f64; 3])
+    /// A `CMYC`'s inks in 0…1.
+    Ink([f64; 4])
+    /// An `LbCl`'s L*, a* and b*.
+    Lab([f64; 3])
+    /// A `Grsc`'s K percent.
+    Gray(f64)
+}
+
+pub struct Stop {
+    pub position: f64
+    pub paint: Paint
+    pub opacity: f64
+    pub midpoint: f64
+    pub opacity_midpoint: f64
+}
+
+/// A gradient fill; `style` is `style_model.GradientStyle`'s place.
+pub struct Gradient {
+    pub stops: Vec<Stop>
+    pub style: u64
+    pub angle: f64
+    pub scale: f64
+    pub reverse: bool
+    pub align_with_layer: bool
+    pub dither: bool
+    pub smoothness: f64
+}
+
+/// A pattern fill, its pattern by name and id.
+pub struct Fill {
+    pub name: str
+    pub id: str
+    pub angle: f64
+    pub scale: f64
+    pub link_with_layer: bool
+    pub phase: [f64; 2]
+}
+
+/// The drop and inner shadow's shared keys; `spread` is the drop shadow's
+/// spread and the inner shadow's choke, which share the `Ckmt` key.
+pub struct Shadow {
+    pub enabled: bool
+    pub mode: doctored.blend.BlendMode
+    pub paint: Paint
+    pub opacity: f64
+    pub use_global_light: bool
+    pub angle: f64
+    pub distance: f64
+    pub spread: f64
+    pub size: f64
+    pub contour: doctored.psd_contour.Contour
+    pub anti_aliased: bool
+    pub noise: f64
+    /// The drop shadow's alone.
+    pub layer_knocks_out: bool
+}
+
+/// The two glows'; `gradient` is there when the glow paints with it, and `source` is the inner glow's alone.
+pub struct Glow {
+    pub enabled: bool
+    pub mode: doctored.blend.BlendMode
+    pub paint: Paint
+    pub opacity: f64
+    pub choke: f64
+    pub size: f64
+    pub noise: f64
+    pub jitter: f64
+    pub gradient: Option<Gradient>
+    pub contour: doctored.psd_contour.Contour
+    pub anti_aliased: bool
+    pub range: f64
+    pub source: u64
+}
+
+pub struct Bevel {
+    pub enabled: bool
+    pub highlight_mode: doctored.blend.BlendMode
+    pub highlight: Paint
+    pub highlight_opacity: f64
+    pub shadow_mode: doctored.blend.BlendMode
+    pub shadow: Paint
+    pub shadow_opacity: f64
+    pub style: u64
+    pub direction: u64
+    pub technique: u64
+    pub use_global_light: bool
+    pub angle: f64
+    pub altitude: f64
+    pub depth: f64
+    pub size: f64
+    pub soften: f64
+    pub gloss_contour: doctored.psd_contour.Contour
+    pub gloss_anti_aliased: bool
+    pub contour_enabled: bool
+    pub contour: doctored.psd_contour.Contour
+    pub contour_anti_aliased: bool
+    pub contour_range: f64
+    /// There when the texture is on.
+    pub texture: Option<Texture>
+}
+
+pub struct Texture {
+    pub fill: Fill
+    pub depth: f64
+    pub invert: bool
+}
+
+pub struct Satin {
+    pub enabled: bool
+    pub mode: doctored.blend.BlendMode
+    pub paint: Paint
+    pub opacity: f64
+    pub angle: f64
+    pub distance: f64
+    pub size: f64
+    pub invert: bool
+    pub anti_aliased: bool
+    pub contour: doctored.psd_contour.Contour
+}
+
+/// What the three overlays and a stroke paint with.
+pub enum Painted {
+    Colour(Paint)
+    Gradient(Gradient)
+    Pattern(Fill)
+}
+
+/// An overlay, whose kind is its fill's.
+pub struct Overlay {
+    pub enabled: bool
+    pub mode: doctored.blend.BlendMode
+    pub opacity: f64
+    pub fill: Painted
+}
+
+pub struct Stroke {
+    pub enabled: bool
+    pub position: u64
+    pub mode: doctored.blend.BlendMode
+    pub opacity: f64
+    pub size: f64
+    pub fill: Painted
+}
+
+pub enum Effect {
+    DropShadow(Shadow)
+    InnerShadow(Shadow)
+    OuterGlow(Glow)
+    InnerGlow(Glow)
+    BevelEmboss(Bevel)
+    Satin(Satin)
+    Overlay(Overlay)
+    Stroke(Stroke)
+}
+
+pub fn Effect.kind(effect: Effect) -> doctored.style_model.EffectKind {
+    match effect {
+        .DropShadow(_) => .DropShadow,
+        .InnerShadow(_) => .InnerShadow,
+        .OuterGlow(_) => .OuterGlow,
+        .InnerGlow(_) => .InnerGlow,
+        .BevelEmboss(_) => .BevelEmboss,
+        .Satin(_) => .Satin,
+        .Overlay(overlay) => match overlay.fill {
+            .Colour(_) => .ColorOverlay,
+            .Gradient(_) => .GradientOverlay,
+            .Pattern(_) => .PatternOverlay,
+        },
+        .Stroke(_) => .Stroke,
+    }
+}
+
+pub fn Effect.enabled(effect: Effect) -> bool {
+    match effect {
+        .DropShadow(e) => e.enabled,
+        .InnerShadow(e) => e.enabled,
+        .OuterGlow(e) => e.enabled,
+        .InnerGlow(e) => e.enabled,
+        .BevelEmboss(e) => e.enabled,
+        .Satin(e) => e.enabled,
+        .Overlay(e) => e.enabled,
+        .Stroke(e) => e.enabled,
+    }
+}
+
+// ------------------------------------------------------- between languages --
+
+fn hear_triple(words: [u64], mut at: doctored.psd_descriptor.Place) -> [f64; 3] {
+    let a = doctored.psd_descriptor.hear_number(words, mut at)
+    let b = doctored.psd_descriptor.hear_number(words, mut at)
+    [a, b, doctored.psd_descriptor.hear_number(words, mut at)]
+}
+
+pub fn hear_mode(words: [u64], mut at: doctored.psd_descriptor.Place) -> doctored.blend.BlendMode {
+    doctored.blend.BlendMode.from_c(doctored.psd_descriptor.hear_word(words, mut at).to_i32()) ?? .Normal
+}
+
+pub fn hear_paint(words: [u64], mut at: doctored.psd_descriptor.Place) -> Paint {
+    match doctored.psd_descriptor.hear_word(words, mut at) {
+        0 => .Codes(hear_triple(words, mut at)),
+        1 => .Numbers(hear_triple(words, mut at)),
+        2 => {
+            let first = hear_triple(words, mut at)
+            .Ink([first[0], first[1], first[2], doctored.psd_descriptor.hear_number(words, mut at)])
+        }
+        3 => .Lab(hear_triple(words, mut at)),
+        _ => .Gray(doctored.psd_descriptor.hear_number(words, mut at)),
+    }
+}
+
+/// A contour: a preset's place, or 10 and a custom curve's count and points.
+fn hear_contour(words: [u64], mut at: doctored.psd_descriptor.Place) -> doctored.psd_contour.Contour {
+    let preset = doctored.psd_descriptor.hear_word(words, mut at)
+    if preset < 10 { return .Preset(preset) }
+    let points: Vec<(f64, f64, bool)> = []
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        let x = doctored.psd_descriptor.hear_number(words, mut at)
+        let y = doctored.psd_descriptor.hear_number(words, mut at)
+        points.push((x, y, doctored.psd_descriptor.hear_flag(words, mut at)))
+    }
+    .Custom(points)
+}
+
+pub fn hear_gradient(words: [u64], mut at: doctored.psd_descriptor.Place) -> Gradient {
+    let stops: Vec<Stop> = []
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) {
+        stops.push(Stop {
+            position: doctored.psd_descriptor.hear_number(words, mut at),
+            paint: hear_paint(words, mut at),
+            opacity: doctored.psd_descriptor.hear_number(words, mut at),
+            midpoint: doctored.psd_descriptor.hear_number(words, mut at),
+            opacity_midpoint: doctored.psd_descriptor.hear_number(words, mut at),
+        })
+    }
+    Gradient {
+        stops,
+        style: doctored.psd_descriptor.hear_word(words, mut at),
+        angle: doctored.psd_descriptor.hear_number(words, mut at),
+        scale: doctored.psd_descriptor.hear_number(words, mut at),
+        reverse: doctored.psd_descriptor.hear_flag(words, mut at),
+        align_with_layer: doctored.psd_descriptor.hear_flag(words, mut at),
+        dither: doctored.psd_descriptor.hear_flag(words, mut at),
+        smoothness: doctored.psd_descriptor.hear_number(words, mut at),
+    }
+}
+
+pub fn hear_fill(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Fill {
+    Fill {
+        name: doctored.psd_descriptor.hear_text(bytes, words, mut at),
+        id: doctored.psd_descriptor.hear_text(bytes, words, mut at),
+        angle: doctored.psd_descriptor.hear_number(words, mut at),
+        scale: doctored.psd_descriptor.hear_number(words, mut at),
+        link_with_layer: doctored.psd_descriptor.hear_flag(words, mut at),
+        phase: [
+            doctored.psd_descriptor.hear_number(words, mut at),
+            doctored.psd_descriptor.hear_number(words, mut at),
+        ],
+    }
+}
+
+fn hear_painted(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Painted {
+    match doctored.psd_descriptor.hear_word(words, mut at) {
+        0 => .Colour(hear_paint(words, mut at)),
+        1 => .Gradient(hear_gradient(words, mut at)),
+        _ => .Pattern(hear_fill(bytes, words, mut at)),
+    }
+}
+
+fn hear_shadow(words: [u64], mut at: doctored.psd_descriptor.Place) -> Shadow {
+    Shadow {
+        enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+        mode: hear_mode(words, mut at),
+        paint: hear_paint(words, mut at),
+        opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        use_global_light: doctored.psd_descriptor.hear_flag(words, mut at),
+        angle: doctored.psd_descriptor.hear_number(words, mut at),
+        distance: doctored.psd_descriptor.hear_number(words, mut at),
+        spread: doctored.psd_descriptor.hear_number(words, mut at),
+        size: doctored.psd_descriptor.hear_number(words, mut at),
+        contour: hear_contour(words, mut at),
+        anti_aliased: doctored.psd_descriptor.hear_flag(words, mut at),
+        noise: doctored.psd_descriptor.hear_number(words, mut at),
+        layer_knocks_out: doctored.psd_descriptor.hear_flag(words, mut at),
+    }
+}
+
+fn hear_glow(words: [u64], mut at: doctored.psd_descriptor.Place) -> Glow {
+    Glow {
+        enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+        mode: hear_mode(words, mut at),
+        paint: hear_paint(words, mut at),
+        opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        choke: doctored.psd_descriptor.hear_number(words, mut at),
+        size: doctored.psd_descriptor.hear_number(words, mut at),
+        noise: doctored.psd_descriptor.hear_number(words, mut at),
+        jitter: doctored.psd_descriptor.hear_number(words, mut at),
+        gradient: if doctored.psd_descriptor.hear_flag(words, mut at) {
+            .Some(hear_gradient(words, mut at))
+        } else {
+            .None
+        },
+        contour: hear_contour(words, mut at),
+        anti_aliased: doctored.psd_descriptor.hear_flag(words, mut at),
+        range: doctored.psd_descriptor.hear_number(words, mut at),
+        source: doctored.psd_descriptor.hear_word(words, mut at),
+    }
+}
+
+fn hear_texture(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Option<Texture> {
+    if !doctored.psd_descriptor.hear_flag(words, mut at) { return .None }
+    .Some(Texture {
+        fill: hear_fill(bytes, words, mut at),
+        depth: doctored.psd_descriptor.hear_number(words, mut at),
+        invert: doctored.psd_descriptor.hear_flag(words, mut at),
+    })
+}
+
+fn hear_bevel(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Bevel {
+    Bevel {
+        enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+        highlight_mode: hear_mode(words, mut at),
+        highlight: hear_paint(words, mut at),
+        highlight_opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        shadow_mode: hear_mode(words, mut at),
+        shadow: hear_paint(words, mut at),
+        shadow_opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        style: doctored.psd_descriptor.hear_word(words, mut at),
+        direction: doctored.psd_descriptor.hear_word(words, mut at),
+        technique: doctored.psd_descriptor.hear_word(words, mut at),
+        use_global_light: doctored.psd_descriptor.hear_flag(words, mut at),
+        angle: doctored.psd_descriptor.hear_number(words, mut at),
+        altitude: doctored.psd_descriptor.hear_number(words, mut at),
+        depth: doctored.psd_descriptor.hear_number(words, mut at),
+        size: doctored.psd_descriptor.hear_number(words, mut at),
+        soften: doctored.psd_descriptor.hear_number(words, mut at),
+        gloss_contour: hear_contour(words, mut at),
+        gloss_anti_aliased: doctored.psd_descriptor.hear_flag(words, mut at),
+        contour_enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+        contour: hear_contour(words, mut at),
+        contour_anti_aliased: doctored.psd_descriptor.hear_flag(words, mut at),
+        contour_range: doctored.psd_descriptor.hear_number(words, mut at),
+        texture: hear_texture(bytes, words, mut at),
+    }
+}
+
+fn hear_satin(words: [u64], mut at: doctored.psd_descriptor.Place) -> Satin {
+    Satin {
+        enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+        mode: hear_mode(words, mut at),
+        paint: hear_paint(words, mut at),
+        opacity: doctored.psd_descriptor.hear_number(words, mut at),
+        angle: doctored.psd_descriptor.hear_number(words, mut at),
+        distance: doctored.psd_descriptor.hear_number(words, mut at),
+        size: doctored.psd_descriptor.hear_number(words, mut at),
+        invert: doctored.psd_descriptor.hear_flag(words, mut at),
+        anti_aliased: doctored.psd_descriptor.hear_flag(words, mut at),
+        contour: hear_contour(words, mut at),
+    }
+}
+
+/// One effect: its kind's place, then its record.
+fn hear_effect(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Effect {
+    let kind = doctored.style_model.EffectKind.from_code(doctored.psd_descriptor.hear_word(words, mut at).to_u32())
+    match kind {
+        .DropShadow => .DropShadow(hear_shadow(words, mut at)),
+        .InnerShadow => .InnerShadow(hear_shadow(words, mut at)),
+        .OuterGlow => .OuterGlow(hear_glow(words, mut at)),
+        .InnerGlow => .InnerGlow(hear_glow(words, mut at)),
+        .BevelEmboss => .BevelEmboss(hear_bevel(bytes, words, mut at)),
+        .Satin => .Satin(hear_satin(words, mut at)),
+        .ColorOverlay | .GradientOverlay | .PatternOverlay => .Overlay(Overlay {
+            enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+            mode: hear_mode(words, mut at),
+            opacity: doctored.psd_descriptor.hear_number(words, mut at),
+            fill: hear_painted(bytes, words, mut at),
+        }),
+        .Stroke => .Stroke(Stroke {
+            enabled: doctored.psd_descriptor.hear_flag(words, mut at),
+            position: doctored.psd_descriptor.hear_word(words, mut at),
+            mode: hear_mode(words, mut at),
+            opacity: doctored.psd_descriptor.hear_number(words, mut at),
+            size: doctored.psd_descriptor.hear_number(words, mut at),
+            fill: hear_painted(bytes, words, mut at),
+        }),
+    }
+}
+
+/// A style's effects, in their order.
+pub fn hear_effects(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Vec<Effect> {
+    let effects: Vec<Effect> = []
+    for _ in 0..doctored.psd_descriptor.hear_word(words, mut at) { effects.push(hear_effect(bytes, words, mut at)) }
+    effects
+}

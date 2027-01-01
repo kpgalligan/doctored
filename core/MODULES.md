@@ -107,14 +107,13 @@ Detail belongs in the source file's own header comment.
 - `psd_import_gray.rs` — 8/16-bit Grayscale PSD/PSB/layered TIFF open as a Gray document: policy (32-bit twin relabel), `Grsc` styles, Blend If copy rule, report lines.
 - `psd_import_gray32.rs` — 32-bit Grayscale PSD/PSB open as a 32-bit Gray document: f32 gray decode, the gray rules in float form, composite, float plans.
 - `psd_import_lab.rs` — 8/16-bit Lab PSD/PSB/layered TIFF open as a Lab document: admission, white-unmatted composite, `LbCl`, Blend If copy rule, report lines.
-- `psd_layer_effects.rs` / `psd_layer_effects_fx.rs` — the ONE codec for PSD layer effects and blending options, both directions and depths; the `_fx` file is the per-effect half.
-- `psd_patterns.rs` / `psd_pattern_fill.rs` — Pattern Overlay in PSD: the `Patt`/`Pat2` table both ways (CMYK too), `PtFl`'s tiles; `patternFill` with `Angl`; every `fxrp`.
+- `psd_layer_effects.rs` / `psd_layer_effects_fx.rs` — the ONE codec for PSD layer effects and blending options, `blood/`'s: here the style JSON of a record, its colours, a style told.
+- `psd_patterns.rs` / `psd_pattern_fill.rs` — Pattern Overlay in PSD, over `blood/`: the `Patt`/`Pat2` table's tiles (CMYK too), `PtFl`'s; `patternFill`; every `fxrp`.
 - `psd_fill_layer.rs` — Pattern, Solid Color, Gradient fill layers `PtFl`/`SoCo`/`GdFl` in PSD both ways, RGB and CMYK: every form read and re-rendered; written in Photoshop's form.
 - `psd_gradient_fill.rs` — every `GdFl` body: decode, named losses, description, render components, export parse, encoded body.
 - `psd_record_notes.rs` — the ONE wording and naming of the PSD import report's per-record lines, one bullet per record (`ReportLines`); `record_codes`; the merged-transparency note.
 - `asl.rs` — Photoshop style libraries (`.asl`): the reader (patterns, Lefx via `read_effect_list` leniently, blendOptions, multichannel Blnd as Blend If); `dr_asl_decode`.
 - `asl_write.rs` — the `.asl` writer: Photoshop's record form (uuid `Idnt`, padded lengths), `Lefx` via `effect_items`, full six-key blendOptions, multichannel `Blnd`; `dr_asl_encode`.
-- `psd_contour.rs` — the `ShpC` contour in PSD: presets by Photoshop's `$$$` name, custom `Crv`, and `AntA`/`Inpr`/`useShape`/`antialiasGloss` both ways.
 - `psd_export_preflight.rs` / `psd_export.rs` / `psd_export16.rs` / `psd_export_encode.rs` / `psd_export_rasterize.rs` — layered PSD, PSB or TIFF export at the DOCUMENT's own depth (8, 16, 32).
 - `psd_export_float.rs` — a float document's 32-bit PSD/PSB: Raw f32 planes and masks, `Lr32` records, white-matted composite, layered refusals.
 - `psd_export_gray.rs` — a Gray document's PSD/PSB/layered-TIFF export: report, save, Photoshop's gray layout (M1–M6) at 8 or 16 bits; 32 bits routed to `psd_export_gray32`.

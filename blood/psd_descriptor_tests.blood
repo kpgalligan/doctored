@@ -10,15 +10,15 @@ fn said(made: Result<Descriptor, doctored.refusal.Refused>) -> str {
 fn nested(levels: u64) -> Descriptor {
     let held: Item = .Long(-7)
     for _ in 0..levels { held = object(b"null", [entry(b"Next", held)]) }
-    Descriptor { class: b"null".to_vec(), items: [entry(b"Root", held)] }
+    Descriptor { class: id(b"null"), items: [entry(b"Root", held)] }
 }
 
 test "a descriptor is read as it was written, and told whole" {
-    let tree = Descriptor { class: b"null".to_vec(), items: [
+    let tree = Descriptor { class: id(b"null"), items: [
         entry(b"Opct", .Unit(b"#Prc", 12.5)),
         entry(b"comment", .Text("é\0🎨")),
         entry(b"list", .List([.Bool(true), .Other, .Double(-0.0)])),
-        entry(b"Md  ", .Enum(b"BlnM".to_vec(), b"passThrough".to_vec())),
+        entry(b"Md  ", .Enum(id(b"BlnM"), id(b"passThrough"))),
     ] }
     let body = write(tree)
     let back = read(body)?

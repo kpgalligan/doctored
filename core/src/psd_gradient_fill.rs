@@ -27,7 +27,7 @@
 //! every per-stop list here follows that order. In an RGB file a stop read off
 //! the sRGB byte grid makes the carry keep every stop's linear sRGB colour
 //! ([`GradientCarry::linear`], the others from their hex); in a CMYK file
-//! every stop must be a `CMYC` ink ([`NOT_INK`]). The gradient then parses
+//! every stop must be a `CMYC` ink (`NOT_INK`). The gradient then parses
 //! Strict through `style_json::gradient` (its error is the decline reason;
 //! Shape Burst is a stroke-only style and declines there), with its
 //! Smoothness (`Intr`, read by the `Grdn` reader), its stops'
@@ -55,19 +55,23 @@
 //! # Writing
 //!
 //! [`exported`] recognizes a version-1 RGB or version-2 CMYK gradient fill
-//! description; [`items`] is its body: the Classic method, then
+//! description; [`tell`] tells it for its body: the Classic method, then
 //! `psd_layer_effects_fx::gradient_items` (the ONE `Grdn` writer) with the
 //! description's `Algn` and `Intr`, each stop's colour in the document's numbers (a wide stop
 //! through its linear, a CMYK stop as its `CMYC`). Photoshop's form is
 //! `psd_fill_layer`'s: pixels at 8 bits, pixel-less at 16
 //! (`psd_fill_layer::Exported::pixel_less`).
+//!
+//! The body, both ways, is `blood/psd_gradient_fill.blood`'s. What a document holds is here: the stops' colours in sRGB, the
+//! gradient parsed as every style's is, the description and the render.
 
 use serde_json::{Map, Value};
 
 use crate::authored_color::{srgb_linear, LINEAR_LIMIT};
 use crate::cmyk_document::CmykPolicy;
-use crate::psd_descriptor::{Descriptor, Item};
-use crate::psd_layer_effects_fx::{gradient, gradient_items, FxColours};
+use crate::psd_descriptor::{Hear, Told};
+use crate::psd_layer_effects_fx::{hear_settings, tell_gradient, FxColours};
+use crate::psd_patterns::PatternTable;
 use crate::style::{GradientFill, Strictness};
 
 /// The record's adjustment key.
@@ -75,19 +79,6 @@ pub(crate) const KEY: [u8; 4] = *b"GdFl";
 
 /// The record's kind in the import report.
 pub(crate) const KIND: &str = "Gradient Fill";
-
-/// A CMYK file's `GdFl` with a stop that is not a `CMYC` ink.
-pub(crate) const NOT_INK: &str = "gradient stop colour is not a CMYK colour";
-
-/// A `GdFl` with no `Grad`.
-const NO_GRADIENT: &str = "gradient fill holds no gradient";
-
-/// The interpolation method key and its enum type.
-const METHOD: &[u8] = b"gradientsInterpolationMethod";
-const METHOD_TYPE: &[u8] = b"gradientInterpolationMethodType";
-
-/// The Classic interpolation method, the one Doctored draws.
-const CLASSIC: &[u8] = b"Gcls";
 
 /// A decoded `GdFl`, or a gradient fill description the export writes as one.
 pub(crate) struct GradientCarry {
@@ -104,19 +95,20 @@ pub(crate) struct GradientCarry {
     pub losses: Vec<String>,
 }
 
-/// A `GdFl` descriptor as a carry (module doc's Reading); `colours` is the
+/// What was told of a `GdFl` (`psd_gradient_fill.decode`) as a carry (module doc's Reading); `colours` is the
 /// file's colour crossing. `Err` is the decline reason.
-pub(crate) fn decode(d: &Descriptor, colours: FxColours<'_>) -> Result<GradientCarry, String> {
-    let Some(Value::Object(mut read)) = gradient(d, colours, true)? else {
-        return Err(NO_GRADIENT.into());
-    };
+pub(crate) fn hear(
+    hear: &mut Hear,
+    colours: FxColours<'_>,
+    patterns: &PatternTable,
+) -> Result<GradientCarry, String> {
+    let aligned = hear.flag();
+    let mut read = hear_settings(hear, colours, patterns);
+    // In position order, as the style parser sorts them.
     let mut stops: Vec<Map<String, Value>> = read
         .remove("stops")
         .and_then(|stops| serde_json::from_value(stops).ok())
-        .ok_or(NO_GRADIENT)?;
-    let position =
-        |stop: &Map<String, Value>| stop.get("position").and_then(Value::as_f64).unwrap_or(0.0);
-    stops.sort_by(|a, b| position(a).total_cmp(&position(b)));
+        .unwrap_or_default();
     let triple = |value: Option<&Value>| -> Option<Vec<f32>> {
         value?
             .as_array()?
@@ -132,8 +124,8 @@ pub(crate) fn decode(d: &Descriptor, colours: FxColours<'_>) -> Result<GradientC
         let ink = triple(stop.remove("ink").as_ref());
         let own = triple(stop.remove("linear").as_ref());
         if cmyk {
-            let ink = ink.filter(|ink| ink.len() == 4).ok_or(NOT_INK)?;
-            inks.push([ink[0], ink[1], ink[2], ink[3]]);
+            // Every stop of a CMYK gradient that was read holds one.
+            inks.extend(ink.and_then(|ink| <[f32; 4]>::try_from(ink).ok()));
             continue;
         }
         let hex = stop
@@ -149,11 +141,6 @@ pub(crate) fn decode(d: &Descriptor, colours: FxColours<'_>) -> Result<GradientC
             None => srgb_linear(hex.map(|v| f32::from(v) / 255.0)),
         });
     }
-    let aligned = read
-        .remove("align_with_layer")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true);
-    read.remove("dither");
     read.insert(
         "stops".into(),
         Value::from(stops.into_iter().map(Value::Object).collect::<Vec<_>>()),
@@ -167,37 +154,29 @@ pub(crate) fn decode(d: &Descriptor, colours: FxColours<'_>) -> Result<GradientC
         fill,
         linear: wide.then_some(linear),
         inks: cmyk.then_some(inks),
-        losses: losses(d)?,
+        losses: hear_losses(hear)?,
     })
 }
 
 /// The settings a Doctored gradient fill cannot hold (module doc's
-/// Reading).
-fn losses(d: &Descriptor) -> Result<Vec<String>, String> {
-    let mut out = Vec::new();
-    d.object(b"Grad")?.ok_or(NO_GRADIENT)?;
-    if let Some(method) = d.enumeration(METHOD)?.filter(|id| *id != CLASSIC) {
-        out.push(format!(
+/// Reading), or why they do not read.
+fn hear_losses(hear: &mut Hear) -> Result<Vec<String>, String> {
+    if !hear.flag() {
+        return Err(hear.text());
+    }
+    let loss = |hear: &mut Hear| match hear.word() {
+        0 => format!(
             "gradient uses the {} interpolation method, which Doctored draws as Classic",
-            String::from_utf8_lossy(method).trim_end()
-        ));
-    }
-    if let Some(offset) = d.object(b"Ofst")? {
-        let h = offset.unit(b"Hrzn")?.unwrap_or(0.0);
-        let v = offset.unit(b"Vrtc")?.unwrap_or(0.0);
-        if h != 0.0 || v != 0.0 {
-            let shown = |x: f64| (x * 100.0).round() / 100.0;
-            out.push(format!(
-                "gradient Offset is ({} %, {} %)",
-                shown(h),
-                shown(v)
-            ));
-        }
-    }
-    if d.bool(b"Dthr")? == Some(true) {
-        out.push("gradient is dithered".to_string());
-    }
-    Ok(out)
+            hear.text()
+        ),
+        1 => format!(
+            "gradient Offset is ({} %, {} %)",
+            hear.number(),
+            hear.number()
+        ),
+        _ => "gradient is dithered".to_string(),
+    };
+    Ok((0..hear.word()).map(|_| loss(hear)).collect())
 }
 
 /// The description's gradient keys into `o` (module doc's Description):
@@ -365,20 +344,14 @@ pub(crate) fn exported(root: &Map<String, Value>, cmyk: bool) -> Option<Gradient
     })
 }
 
-/// The `GdFl` descriptor's items (module doc's Writing): the Classic method,
-/// then the `Grdn` writer's keys with the carry's `Algn` and `Intr`, each
+/// The carry for its `GdFl` body (`psd_gradient_fill.items`; module doc's Writing), each
 /// stop's colour in the document's numbers (`colours`).
-pub(crate) fn items(carry: &GradientCarry, colours: FxColours<'_>) -> Vec<(Vec<u8>, Item)> {
+pub(crate) fn tell(told: &mut Told, carry: &GradientCarry, colours: FxColours<'_>) {
     let mut fill = carry.fill.clone();
     if let Some(inks) = &carry.inks {
         for (stop, ink) in fill.stops.iter_mut().zip(inks) {
             stop.ink = Some(*ink);
         }
     }
-    let mut out = vec![(
-        METHOD.to_vec(),
-        Item::Enum(METHOD_TYPE.to_vec(), CLASSIC.to_vec()),
-    )];
-    out.extend(gradient_items(&fill, colours, carry.linear.as_deref()));
-    out
+    tell_gradient(told, &fill, colours, carry.linear.as_deref());
 }

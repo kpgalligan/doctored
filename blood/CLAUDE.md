@@ -118,9 +118,21 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   record into the writer's scratch. A table's size, `encode` and `parse` are one module, `blood/<name>_native.blood`; the order of a
   file's conditional words is `drdc.WORDS`.
 - **A PSD descriptor is a tree in Blood** (`psd_descriptor`): a kernel takes the body's bytes, `read(body)?`, asks `d.long(key)?`,
-  `d.object(key)?` and the rest, and builds one with `entry(key, item)` and `object(class, items)` for `write`. Rust that still reads or
+  `d.object(key)?` and the rest, and builds one with `entry(key, item)`, `object(class, items)` and, for an id, `id(b"…")`, for `write`.
+  A key or a class is compared with `key.is(b"…")`, never lent: four bytes lie in the tree itself. Rust that still reads or
   writes one is handed a tree flat as a `Told`, bytes and u64 words in file order, an f64 as its bits; anything else that holds
-  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.11 to 4.13, `asl`).
+  trees crosses in the same words (`psd_comp_records`' chain). The Rust tree goes with the last of its callers (4.11 and 4.13).
+- **A parsed style crosses as its settings** (`psd_style_settings`): an object of the style JSON's own keys, each number raw, told flat. Rust
+  makes the JSON of it, which its parser clamps, quantizes and refuses as every style's. What only a document can finish crosses as
+  what it is made of: a colour as the file's numbers, a pattern as its place in the file's table. A refusal Rust met after that parse is
+  told beside the settings, not refused. A style to write is told field by field and heard as a record (`psd_style_records`), its
+  colours already the document's. A list a lenient reader fills is told as an effect's type and a reason, in its order.
+- **A file's tree is freed before its answer is handed over**: the export returns what is told from a function that took the tree, and a
+  library is read a style at a time. A list of a known count is given `with_capacity`, bounded by what is left of the file (`psd_descriptor.room`).
+- **The smallest buffer is 24 bytes, 32 with the allocator's rounding**, where Rust's `Vec` of four takes 16: of what a file may hold by the
+  million, keep short bytes in the value (`psd_descriptor.Id`) and short text in a `str` that was given no capacity (`icc.utf16_lossy`).
+- **A float in a sentence is written by Rust**, from the number Blood tells: `"$v"` has the form of `{:?}`, not `{}`, and where two shortest
+  texts are as near (1358116269111633.25) it picks the other one.
 - **A nested pattern that hands out a view escapes** (`.Some(.Object(v)) => .Some(v)`): find the place, then ask the item there for its
   view in a function of its own (`Descriptor.object`).
 - **A container answers places** (`psd_container`): its header as one `Head`, each section and block as a start and an end, which Rust

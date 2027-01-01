@@ -1,0 +1,667 @@
+// The one codec for Photoshop's layer-effects and blending-options constructs (`lfx2`, `lfxs` and `lmfx`, `iOpa`, `knko`, `infx` and the
+// record's blending ranges), both directions and every depth, ported from `core/src/psd_layer_effects.rs`, whose module doc is the
+// mapping. The per-effect half is `psd_layer_effects_fx`.
+//
+// What a record holds is told as `psd_style_settings`, of which Rust makes the style JSON its parser reads; a style to write comes as
+// `psd_style_records`.
+namespace doctored.psd_layer_effects
+
+const SWITCHED_OFF: str = "layer effects are switched off"
+/// A `<kind>Multi` list past `MAX_INSTANCES` (module doc, `lmfx`).
+const CAPPED: str = "list holds more than 10 instances of one effect"
+/// A `<kind>Multi` item that is not an effect object.
+const NOT_AN_EFFECT: str = "stacked effect list holds an item that is not an effect"
+const STROKE_MINIMUM: str = "stroke size is below Photoshop's 1 px minimum"
+const SATIN_RANGE: str = "satin distance is outside Photoshop's 1–250 px range"
+
+/// The most instances of one kind a style holds (`style_instances`).
+const MAX_INSTANCES: u64 = 10
+
+const FULL_RAMP: [u8; 4] = [0, 0, 255, 255]
+
+/// The `lmfx` list keys of the repeating kinds (module doc,
+/// `stacked-effects-557/take1`).
+pub const MULTI_KEYS: [[u8]; 5] = [
+    b"dropShadowMulti",
+    b"innerShadowMulti",
+    b"frameFXMulti",
+    b"solidFillMulti",
+    b"gradientFillMulti",
+]
+
+/// The `lmfx` list key of `kind`, `None` for a kind that holds one.
+fn multi_key(kind: doctored.style_model.EffectKind) -> Option<Vec<u8>> {
+    match kind {
+        .DropShadow => .Some(MULTI_KEYS[0].to_vec()),
+        .InnerShadow => .Some(MULTI_KEYS[1].to_vec()),
+        .Stroke => .Some(MULTI_KEYS[2].to_vec()),
+        .ColorOverlay => .Some(MULTI_KEYS[3].to_vec()),
+        .GradientOverlay => .Some(MULTI_KEYS[4].to_vec()),
+        _ => .None,
+    }
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// An effect a lenient read leaves out: its style JSON type, whose title the host names it by, and why.
+pub struct Dropped {
+    pub kind: str
+    pub why: str
+}
+
+// -------------------------------------------------------------- decoding --
+
+/// `effect` (read by `psd_layer_effects_fx.read`) with the pattern fill
+/// its class nests, through the file's pattern table and the record's
+/// `fxrp`: an `FrFX` whose `PntT` is `Ptrn` gains its `pattern_fill`
+/// (`psd_pattern_fill.read_fill` with the stroke's link key `Lnkd`), and an
+/// `ebbl` its `texture_enabled` and `texture`
+/// (`psd_pattern_fill.read_texture`; `useTexture` true with no texture read
+/// declines). Every other effect comes back as it is.
+fn with_pattern_fill(
+    mut o: doctored.psd_style_settings.Settings,
+    kind: doctored.style_model.EffectKind,
+    object: doctored.psd_descriptor.Descriptor,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) fails { doctored.refusal.Refused } {
+    if kind == .BevelEmboss {
+        let used = object.bool(b"useTexture")? ?? false
+        let texture = doctored.psd_pattern_fill.read_texture(object, pattern)?
+        if used && texture.is_none() { fail refused(doctored.psd_pattern_fill.TEXTURE_MISSING) }
+        if used { o.put("texture_enabled", .Flag(true)) }
+        if move texture is .Some(held) { o.put("texture", .Object(held)) }
+        return
+    }
+    if kind != .Stroke { return }
+    let .Some(id) = object.enumeration(b"PntT")? else { return }
+    if !doctored.tiff_layers.same(id, b"Ptrn") { return }
+    let fill = doctored.psd_pattern_fill.read_fill(object, b"Lnkd", pattern, doctored.psd_pattern_fill.STROKE_MISSING)?
+    o.put("pattern_fill", .Object(fill))
+}
+
+fn read_effect(
+    kind: doctored.style_model.EffectKind,
+    object: doctored.psd_descriptor.Descriptor,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> doctored.psd_style_settings.Settings fails { doctored.refusal.Refused } {
+    let effect = doctored.psd_layer_effects_fx.read(kind, object, mode)?
+    with_pattern_fill(mut effect, kind, object, pattern)?
+    effect
+}
+
+/// The `lfx2` body's descriptor, or `None` when the body is not one at all.
+fn framed(body: [u8]) -> Option<doctored.psd_descriptor.Descriptor> {
+    if body.len() < 4 || doctored.tiff_directory.u32_of(true, body[0..4]) != 0 { return .None }
+    let .Ok(descriptor) = try doctored.psd_descriptor.read(body[4..body.len()]) else { return .None }
+    if descriptor.class.is(b"null") { .Some(descriptor) } else { .None }
+}
+
+/// The one byte a four-byte body carries before its three zeros, or `None` for any other framing.
+fn framed_byte(body: [u8]) -> Option<u8> {
+    if body.len() != 4 || body[1] != 0 || body[2] != 0 || body[3] != 0 { return .None }
+    .Some(body[0])
+}
+
+/// The fill opacity an `iOpa` body carries, or `None` when it is not in
+/// Photoshop's exact framing or is the 100 % default.
+fn decode_fill(body: [u8]) -> Option<f32> {
+    let .Some(byte) = framed_byte(body) else { return .None }
+    if byte == 255 { .None } else { .Some(byte.to_f32() / 255.0) }
+}
+
+/// The knockout a `knko` body carries, 1 shallow or 2 deep, or 0 when it is not in
+/// Photoshop's exact framing or is the `none` default. Adobe specifies one
+/// value byte followed by three padding bytes.
+fn decode_knockout(body: [u8]) -> u64 {
+    let byte = framed_byte(body) ?? 0
+    if byte is 1 | 2 { byte.to_u64() } else { 0 }
+}
+
+/// Whether an `infx` body carries "Blend Interior Effects as Group", in Photoshop's exact framing.
+fn decode_interior(body: [u8]) -> bool { framed_byte(body) == .Some(1) }
+
+/// A channel's two ramps, this layer's and the underlying ones'.
+@derive(Copy)
+pub struct Range {
+    pub channel: u64
+    pub ramps: [u8; 8]
+}
+
+/// The channel of slot `index` of a file's blending ranges, or `None` past the mode's table: gray, red, green and blue, and a CMYK
+/// file's gray, cyan, magenta, yellow and black (module doc). The codes are `style_model.BlendIfChannel`'s.
+fn channel_at(index: u64, cmyk: bool) -> Option<u64> {
+    if !cmyk { return if index < 4 { .Some(index) } else { .None } }
+    if index == 0 { return .Some(0) }
+    if index < 5 { .Some(index + 3) } else { .None }
+}
+
+fn is_full(ramp: [u8]) -> bool { doctored.tiff_layers.same(ramp, FULL_RAMP) }
+
+/// Every nondefault channel pair of a blending-ranges section, in slot order, or none (no nondefault pair, a malformed length, or
+/// a nondefault pair outside the mode's slot table); a CMYK file's slots are
+/// its five (module doc).
+fn decode_ranges(bytes: [u8], cmyk: bool) -> Vec<Range> {
+    let ranges: Vec<Range> = []
+    if bytes.len() < 8 || bytes.len() % 8 != 0 { return ranges }
+    for index in 0..bytes.len() / 8 {
+        let slot = bytes[8 * index..8 * index + 8]
+        if is_full(slot[0..4]) && is_full(slot[4..8]) { continue }
+        let .Some(channel) = channel_at(index, cmyk) else { return [] }
+        let range = Range { channel, ramps: [0; 8] }
+        for i in 0..8 { range.ramps[i] = slot[i] }
+        ranges.push(range)
+    }
+    ranges
+}
+
+/// Keeps what was read, or when `lenient` drops it by name; else its refusal is the caller's.
+fn keep(
+    move read: Result<doctored.psd_style_settings.Settings, doctored.refusal.Refused>,
+    name: str,
+    lenient: bool,
+    mut kept: Vec<doctored.psd_style_settings.Value>,
+    mut dropped: Vec<Dropped>,
+) fails { doctored.refusal.Refused } {
+    match move read {
+        .Ok(effect) => kept.push(.Object(effect)),
+        .Err(why) => {
+            if !lenient { fail why }
+            dropped.push(Dropped { kind: name.clone(), why: why.why })
+        }
+    }
+}
+
+/// The instances one class's kind contributes: its `<kind>Multi` list
+/// when present (Photoshop's top-first order reversed), else its
+/// single key, else none. `lenient`: an instance whose
+/// read errs is skipped and named, and so is a list past `MAX_INSTANCES`
+/// or an item that is not an effect object.
+fn read_kind(
+    d: doctored.psd_descriptor.Descriptor,
+    kind: doctored.style_model.EffectKind,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+    lenient: bool,
+    mut dropped: Vec<Dropped>,
+) -> Vec<doctored.psd_style_settings.Value> fails { doctored.refusal.Refused } {
+    let name = doctored.psd_layer_effects_fx.type_name(kind)
+    let kept: Vec<doctored.psd_style_settings.Value> = []
+    if multi_key(kind) is .Some(key) {
+        match try d.list(key) {
+            .Err(why) => {
+                keep(.Err(why.clone()), name, lenient, mut kept, mut dropped)?
+                return kept
+            }
+            .Ok(.Some(items)) => {
+                if items.len() > MAX_INSTANCES {
+                    keep(.Err(refused(CAPPED)), name, lenient, mut kept, mut dropped)?
+                    return kept
+                }
+                for item in items {
+                    keep(try read_item(kind, item, mode, pattern), name, lenient, mut kept, mut dropped)?
+                }
+                // THE ONE list-order map (module doc): Photoshop's `<kind>Multi` list is
+                // top first, Doctored's instances bottom first, so either direction is a
+                // reversal (`stacked-effects-557/take1`, TOPFIRST).
+                kept.reverse()
+                return kept
+            }
+            .Ok(.None) => {}
+        }
+    }
+    let read = try read_single(d, kind, mode, pattern)
+    if read is .Ok(.None) { return kept }
+    keep(held(read), name, lenient, mut kept, mut dropped)?
+    kept
+}
+
+/// A read of something there as one of it, there being something.
+fn held(move read: Result<Option<doctored.psd_style_settings.Settings>, doctored.refusal.Refused>)
+    -> Result<doctored.psd_style_settings.Settings, doctored.refusal.Refused>
+{
+    match move read {
+        .Ok(.Some(effect)) => .Ok(effect),
+        .Ok(.None) => .Ok(doctored.psd_style_settings.Settings.new()),
+        .Err(why) => .Err(why),
+    }
+}
+
+fn read_item(
+    kind: doctored.style_model.EffectKind,
+    item: doctored.psd_descriptor.Item,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> doctored.psd_style_settings.Settings fails { doctored.refusal.Refused } {
+    let .Some(object) = item.as_object() else { fail refused(NOT_AN_EFFECT) }
+    read_effect(kind, object, mode, pattern)?
+}
+
+fn read_single(
+    d: doctored.psd_descriptor.Descriptor,
+    kind: doctored.style_model.EffectKind,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> Option<doctored.psd_style_settings.Settings> fails { doctored.refusal.Refused } {
+    let .Some(object) = d.object(doctored.psd_layer_effects_fx.class_key(kind))? else { return .None }
+    .Some(read_effect(kind, object, mode, pattern)?)
+}
+
+/// Pattern Overlay: one single key in both bodies (`psd_pattern_fill`),
+/// carried at every mode (a CMYK record converts its tile to ink at
+/// composite time, `cmyk_style::effect_inks`).
+fn read_overlay(d: doctored.psd_descriptor.Descriptor, pattern: doctored.psd_pattern_fill.PatternContext)
+    -> Option<doctored.psd_style_settings.Settings> fails { doctored.refusal.Refused }
+{
+    let .Some(object) = d.object(b"patternFill")? else { return .None }
+    .Some(doctored.psd_pattern_fill.read(object, pattern)?)
+}
+
+/// The effect objects of an effects descriptor `d` (an `lfx2`/`lmfx` body,
+/// or an `.asl` style's `Lefx`, `asl`) as style JSON values in
+/// the classes' order, then the single `patternFill`. Not `lenient` is
+/// strict (the PSD importer: the first refusal is the record's decline
+/// reason); `lenient` skips an effect whose read errs and
+/// pushes it to `dropped`.
+pub fn read_effect_list(
+    d: doctored.psd_descriptor.Descriptor,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+    lenient: bool,
+    mut dropped: Vec<Dropped>,
+) -> Vec<doctored.psd_style_settings.Value> fails { doctored.refusal.Refused } {
+    let list: Vec<doctored.psd_style_settings.Value> = []
+    for kind in doctored.psd_layer_effects_fx.classes() {
+        for effect in move read_kind(d, kind, mode, pattern, lenient, mut dropped)? { list.push(effect) }
+    }
+    let overlay = try read_overlay(d, pattern)
+    if overlay is .Ok(.None) { return list }
+    keep(held(overlay), "pattern_overlay", lenient, mut list, mut dropped)?
+    list
+}
+
+/// The factor "Scale Effects" applies, as its percentage, or `None` for 100 and a number that is none.
+pub fn scale_of(scale: Option<f64>) -> Option<f64> {
+    let .Some(held) = scale else { return .None }
+    if held.is_finite() && (held - 100.0).abs() > std.f64.EPSILON { .Some(held) } else { .None }
+}
+
+/// The three constructs of ONE layer record, as `psd_group_records` framed
+/// them: `effects` the FIRST `lfx2` body, `stacked` the FIRST `lmfx` body, and the two keys' bodies, verbatim. An empty body is one
+/// that is not there, which no construct tells from it.
+pub struct RecordStyle {
+    effects: [u8]
+    stacked: [u8]
+    fill: [u8]
+    knockout: [u8]
+    interior: [u8]
+    ranges: [u8]
+}
+
+/// The record's constructs told: whether there is anything to carry; the fill opacity, after whether there is one; the ranges, each its
+/// channel and its ramps; the knockout; the interior flag; and the effects (`effects_told`).
+fn decode(
+    record: RecordStyle,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
+    let told = doctored.psd_descriptor.Told.new()
+    // The stacked `lmfx` when it frames, else the `lfx2` (module doc).
+    let effects = framed(record.stacked)
+    if effects.is_none() { effects = framed(record.effects) }
+    let fill = decode_fill(record.fill)
+    let ranges = decode_ranges(record.ranges, mode == .Cmyk)
+    let knockout = decode_knockout(record.knockout)
+    let interior = decode_interior(record.interior)
+    let carries = effects.is_some() || fill.is_some() || !ranges.is_empty() || knockout != 0 || interior
+    told.flag(carries)
+    if !carries { return told }
+    told.flag(fill.is_some())
+    if fill is .Some(opacity) { told.number(opacity.to_f64()) }
+    told.words.push(ranges.len())
+    for range in ranges {
+        told.words.push(range.channel)
+        for v in range.ramps { told.words.push(v.to_u64()) }
+    }
+    told.words.push(knockout)
+    told.flag(interior)
+    effects_told(mut told, effects, mode, pattern)?
+    told
+}
+
+/// An effects descriptor told, freed: whether there is one, its effects, and its scale: none, one, or why it does not read, which
+/// waits until the effects have parsed.
+fn effects_told(
+    mut told: doctored.psd_descriptor.Told,
+    move effects: Option<doctored.psd_descriptor.Descriptor>,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) fails { doctored.refusal.Refused } {
+    told.flag(effects.is_some())
+    let .Some(d) = effects else { return }
+    if d.bool(b"masterFXSwitch")? == .Some(false) { fail refused(SWITCHED_OFF) }
+    let none: Vec<Dropped> = []
+    doctored.psd_style_settings.tell_value(mut told, .List(read_effect_list(d, mode, pattern, false, mut none)?))
+    match try d.unit(b"Scl ") {
+        .Ok(scale) => {
+            let factor = scale_of(scale)
+            told.words.push(if factor.is_some() { 1 } else { 0 })
+            if factor is .Some(held) { told.number(held) }
+        }
+        .Err(why) => {
+            told.words.push(2)
+            told.text(why.why)
+        }
+    }
+}
+
+/// A layer comp's recorded style (`psd_comp_records.chain`): its `Lefx`, if it has one, through the same codec as a record's own, told
+/// as `effects_told` tells one. A `Lefx` whose `masterFXSwitch` is off is no style (the
+/// comp writer's form for one).
+fn comp_style(
+    move effects: Option<doctored.psd_descriptor.Descriptor>,
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
+    let told = doctored.psd_descriptor.Told.new()
+    let off = false
+    if effects is .Some(d) { off = (try d.bool(b"masterFXSwitch")) is .Ok(.Some(false)) }
+    effects_told(mut told, if off { .None } else { effects }, mode, pattern)?
+    told
+}
+
+/// A recorded fill percent as a fill opacity, or `None` for the 100 % default.
+fn comp_fill(percent: f64) -> Option<f32> {
+    let fill = (percent / 100.0).to_f32()
+    if (fill - 1.0f32).abs() > std.f32.EPSILON { .Some(fill) } else { .None }
+}
+
+// -------------------------------------------------------------- encoding --
+
+/// Why an enabled effect of a kind and a size (a stroke's size, a satin's distance) cannot be written as Photoshop layer effects at
+/// all: the settings Photoshop's own dialog has no room for.
+fn bake_one(kind: doctored.style_model.EffectKind, size: f64) -> Option<str> {
+    if kind == .Stroke && size < 1.0 { return .Some(STROKE_MINIMUM.clone()) }
+    if kind == .Satin && !(size >= 1.0 && size <= 250.0) { return .Some(SATIN_RANGE.clone()) }
+    .None
+}
+
+/// Why this style cannot be written, from its effects alone. `None` means `effect_items`
+/// succeeds.
+fn bake_reason(effects: [doctored.psd_style_records.Effect]) -> Option<str> {
+    for effect in effects {
+        if !effect.enabled() { continue }
+        let reason: Option<str> = match effect {
+            .Stroke(stroke) => bake_one(.Stroke, stroke.size),
+            .Satin(satin) => bake_one(.Satin, satin.distance),
+            _ => .None,
+        }
+        if reason.is_some() { return reason }
+    }
+    .None
+}
+
+/// Whether some kind holds two or more instances, enabled or not.
+pub fn is_stacked(effects: [doctored.psd_style_records.Effect]) -> bool {
+    for i in 0..effects.len() {
+        for k in 0..i {
+            if effects[k].kind() == effects[i].kind() { return true }
+        }
+    }
+    false
+}
+
+/// The items a record's effects block frames: an unstacked style's `lfx2` items or
+/// a stacked style's `lmfx` ones, or the `bake_reason` that refuses the
+/// style. The `.asl` writer (`asl_write`) nests the same items as a preset's
+/// `Lefx`.
+pub fn effect_items(effects: [doctored.psd_style_records.Effect]) -> Vec<doctored.psd_descriptor.Entry>
+    fails { doctored.refusal.Refused }
+{
+    if bake_reason(effects) is .Some(reason) { fail refused(reason) }
+    if is_stacked(effects) { return stacked_items(effects) }
+    let items = header_items()
+    for effect in effects { items.push(doctored.psd_layer_effects_fx.write(effect)) }
+    items
+}
+
+/// The `Scl ` and `masterFXSwitch` items both bodies open with.
+fn header_items() -> Vec<doctored.psd_descriptor.Entry> {
+    [
+        doctored.psd_descriptor.entry(b"Scl ", .Unit(b"#Prc", 100.0)),
+        doctored.psd_descriptor.entry(b"masterFXSwitch", .Bool(true)),
+    ]
+}
+
+/// The kinds in the order Photoshop keys them in `lmfx` (module doc).
+fn lmfx_order() -> [doctored.style_model.EffectKind; 10] {
+    [
+        .DropShadow,
+        .InnerShadow,
+        .OuterGlow,
+        .ColorOverlay,
+        .GradientOverlay,
+        .PatternOverlay,
+        .Stroke,
+        .InnerGlow,
+        .BevelEmboss,
+        .Satin,
+    ]
+}
+
+/// A stacked style's `lmfx` items (module doc): the kinds in Photoshop's key
+/// order, each repeating kind a list of its instances top first.
+fn stacked_items(effects: [doctored.psd_style_records.Effect]) -> Vec<doctored.psd_descriptor.Entry> {
+    let items = header_items()
+    for kind in lmfx_order() {
+        let held: Vec<doctored.psd_descriptor.Entry> = []
+        for effect in effects {
+            if effect.kind() == kind { held.push(doctored.psd_layer_effects_fx.write(effect)) }
+        }
+        if held.is_empty() { continue }
+        let .Some(key) = multi_key(kind) else {
+            for each in move held { items.push(each) }
+            continue
+        }
+        let list: Vec<doctored.psd_descriptor.Item> = []
+        for each in move held { list.push(each.item) }
+        list.reverse()
+        items.push(doctored.psd_descriptor.entry(key, .List(list)))
+    }
+    let enabled: i32 = 0
+    for effect in effects {
+        if effect.enabled() { enabled += 1 }
+    }
+    items.push(doctored.psd_descriptor.entry(b"numModifyingFX", .Long(enabled)))
+    items
+}
+
+/// `u32 0` then the version-16 `null` descriptor of `items`, padded even.
+fn framed_body(move items: Vec<doctored.psd_descriptor.Entry>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_u32_be(0)
+    out.push_bytes(doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor { class: doctored.psd_descriptor.id(b"null"), items }))
+    // An additional layer block must have an even length; the reader ignores
+    // the descriptor's tail.
+    if out.len() % 2 != 0 { out.push(0) }
+    out
+}
+
+/// The slot of a channel in the mode's table, the first for one it has not.
+fn slot_of(channel: u32, cmyk: bool) -> u64 {
+    for index in 0..5 {
+        if channel_at(index, cmyk) == .Some(channel.to_u64()) { return index }
+    }
+    0
+}
+
+/// The record's 40-byte blending ranges: each range's two ramps in its
+/// channel's slot, and the unrestricted default everywhere else: those of an RGB
+/// or a CMYK file (its five pairs, also 40 bytes — take1's length,
+/// module doc).
+fn encode_ranges(channels: [u32], ramps: [[u8; 8]], cmyk: bool, mut out: [u8]) {
+    for i in 0..out.len() { out[i] = FULL_RAMP[i % 4] }
+    for r in 0..channels.len() {
+        let index = slot_of(channels[r], cmyk)
+        for i in 0..8 { out[8 * index + i] = ramps[r][i] }
+    }
+}
+
+/// The blend modes whose PIXEL records always carry `iOpa`, even at 255:
+/// Photoshop reads a Color Burn, Color Dodge or Difference record WITHOUT one
+/// as a pre-Fill "legacy" layer — its opacity reopens as Fill and its
+/// semi-transparent pixels fade toward the mode's neutral (#2 take1: op60
+/// written 153 / 255 read back 255 / 153; the same modes' Fill tiles, whose
+/// records carried `iOpa`, read back as written).
+fn is_legacy_fill(mode: doctored.blend.BlendMode) -> bool { mode is .ColorBurn | .ColorDodge | .Difference }
+
+/// The `infx` and `knko` blocks this style needs, each its key and body, in the order Photoshop
+/// writes them. Empty at the two defaults, because Photoshop writes no block
+/// for either one — which is what keeps a key-free document's bytes exactly
+/// what the previous writer produced.
+fn knockout_blocks(knockout: u8, interior: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if interior { out.push_bytes(b"infx\x01\0\0\0") }
+    if knockout != 0 {
+        out.push_bytes(b"knko")
+        out.push_bytes([knockout, 0, 0, 0])
+    }
+    out
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_layer_effects.rs`. 3 is a refusal; a trap answers 0.
+
+/// The constructs of one record. `mode` is the file's colour mode, `table` and `places` its patterns (`psd_patterns.find`), `reference` the
+/// record's `fxrp` body, and `corner` its rectangle's left and top.
+@export("drb_style_decode")
+pub fn export_decode(
+    effects: [u8],
+    stacked: [u8],
+    fill: [u8],
+    knockout: [u8],
+    interior: [u8],
+    ranges: [u8],
+    mode: u32,
+    table: [u8],
+    places: [u64],
+    reference: [u8],
+    corner: [i32],
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let point = doctored.psd_pattern_fill.reference_of(reference)
+    let pattern = doctored.psd_pattern_fill.context(table, places, point, corner[0], corner[1])
+    try {
+        decode(
+            record_style(effects, stacked, fill, knockout, interior, ranges),
+            doctored.psd_layer_effects_fx.ColourMode.from_code(mode),
+            pattern,
+        )?.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+fn record_style(
+    effects: [u8],
+    stacked: [u8],
+    fill: [u8],
+    knockout: [u8],
+    interior: [u8],
+    ranges: [u8],
+) -> RecordStyle from { effects, stacked, fill, knockout, interior, ranges } {
+    RecordStyle { effects, stacked, fill, knockout, interior, ranges }
+}
+
+/// A comp's style, its `Lefx` told after whether it has one, at a recorded fill: `opacity` is its fill opacity when `filled`.
+@export("drb_style_comp")
+pub fn export_comp(
+    bytes: [u8],
+    words: [u64],
+    fill_percent: f64,
+    mode: u32,
+    table: [u8],
+    places: [u64],
+    mut opacity: f32,
+    mut filled: bool,
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let fill = comp_fill(fill_percent)
+    filled = fill.is_some()
+    opacity = fill ?? 1.0
+    let at = doctored.psd_descriptor.start()
+    let effects: Option<doctored.psd_descriptor.Descriptor> = .None
+    if doctored.psd_descriptor.hear_flag(words, mut at) {
+        effects = .Some(doctored.psd_descriptor.hear_descriptor(bytes, words, mut at))
+    }
+    let pattern = doctored.psd_pattern_fill.context(table, places, .None, 0, 0)
+    try {
+        comp_style(effects, doctored.psd_layer_effects_fx.ColourMode.from_code(mode), pattern)?.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// Whether each of a style's enabled effects, by its kind and its size, can be written: a refusal says why the first that cannot is not.
+@export("drb_effects_bake")
+pub fn export_bake(kinds: [u32], sizes: [f32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    for i in 0..kinds.len() {
+        let kind = doctored.style_model.EffectKind.from_code(kinds[i])
+        if bake_one(kind, sizes[i].to_f64()) is .Some(reason) { return doctored.refusal.told(refusal, reason) }
+    }
+    1
+}
+
+/// The body of the effects block a record writes for a style, and whether it is an `lmfx`'s.
+@export("drb_effect_block")
+pub fn export_block(bytes: [u8], words: [u64], mut stacked: bool, context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let at = doctored.psd_descriptor.start()
+    let effects = doctored.psd_style_records.hear_effects(bytes, words, mut at)
+    stacked = is_stacked(effects)
+    try {
+        doctored.refusal.bytes_handed(context, framed_body(effect_items(effects)?))
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `effect_items` as items, for the layer comps' writer, whose records are Rust's until they are ported (`psd_comps`).
+@export("drb_effect_items")
+pub fn export_items(bytes: [u8], words: [u64], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let at = doctored.psd_descriptor.start()
+    let effects = doctored.psd_style_records.hear_effects(bytes, words, mut at)
+    try {
+        let told = doctored.psd_descriptor.Told.new()
+        told.entries(effect_items(effects)?)
+        told.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_blend_ranges")
+pub fn export_ranges(channels: [u32], ramps: [[u8; 8]], cmyk: bool, mut out: [u8]) -> i32 {
+    encode_ranges(channels, ramps, cmyk, mut out)
+    1
+}
+
+/// The `iOpa` body's byte for a fill opacity, and whether a record writes one: not at the 100 % default, which
+/// Photoshop writes no block for, unless it is a PIXEL record in a mode whose records always carry it (`mode`, −1 for any other record).
+/// A 255 body reopens as no style (`decode_fill`).
+@export("drb_fill_byte")
+pub fn export_fill_byte(fill_opacity: f32, mode: i32, mut byte: u8, mut written: bool) -> i32 {
+    byte = doctored.opacity_byte.code(fill_opacity)
+    written = byte != 255 || is_legacy_fill(doctored.blend.BlendMode.from_c(mode) ?? .Normal)
+    1
+}
+
+@export("drb_knockout_blocks")
+pub fn export_knockout_blocks(knockout: u8, interior: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, knockout_blocks(knockout, interior))
+}

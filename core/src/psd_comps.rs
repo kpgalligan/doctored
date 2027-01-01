@@ -556,5 +556,5 @@ pub(crate) fn effect_style_items(
     light: crate::style::GlobalLight,
     colours: crate::psd_layer_effects::FxColours<'_>,
 ) -> Option<Vec<(Vec<u8>, Item)>> {
-    crate::psd_layer_effects::effect_items(style, Some(light), colours).ok()
+    crate::psd_layer_effects::effect_items(style, light, colours).ok()
 }

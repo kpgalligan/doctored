@@ -1,0 +1,181 @@
+// Photoshop's fill layer records `PtFl`, `SoCo` and `GdFl` (`psd_gradient_fill`), read and written, with the record's rectangle, its
+// planes and its reference point, ported from `core/src/psd_fill_layer.rs`, whose module doc has the blocks, the forms and the colours.
+// The layer's description, its render and the document's own colours are Rust's.
+namespace doctored.psd_fill_layer
+
+/// A `PtFl` whose pattern is not in the file's table.
+const MISSING: str = "pattern fill names a pattern the file does not carry"
+
+/// An RGB file's `SoCo` whose `Clr ` is not an `RGBC`.
+const NOT_RGB: str = "colour is not an RGB colour"
+
+/// A CMYK file's `SoCo` whose `Clr ` is not a `CMYC`.
+const NOT_INK: str = "colour is not a CMYK colour"
+
+/// The block's Link with Layer key (module doc).
+const LINK: [u8; 4] = b"Algn"
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Which record a fill is, at its place in `core/src/psd_fill_layer.rs`.
+@derive(Copy, Eq)
+enum Kind {
+    /// `PtFl`
+    Pattern
+    /// `SoCo`
+    Solid
+    /// `GdFl`
+    Gradient
+}
+
+fn Kind.from_code(code: u32) -> Kind {
+    match code {
+        0 => .Pattern,
+        1 => .Solid,
+        _ => .Gradient,
+    }
+}
+
+/// A `PtFl`, `SoCo` or `GdFl` body told (module doc's Reading
+/// and Solid Color): a pattern's keys without an anchor, a solid's colour, or `psd_gradient_fill.decode`. The refusal is the decline
+/// reason, read after "whose" in the import report.
+fn decode(
+    kind: Kind,
+    body: [u8],
+    mode: doctored.psd_layer_effects_fx.ColourMode,
+    table: [u8],
+    places: [u64],
+) -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused } {
+    let told = doctored.psd_descriptor.Told.new()
+    let d = doctored.psd_descriptor.read(body)?
+    match kind {
+        .Solid => doctored.psd_style_settings.tell_colour(mut told, solid(d, mode)?),
+        .Gradient => doctored.psd_gradient_fill.decode(mut told, d, mode)?,
+        .Pattern => {
+            let pattern = doctored.psd_pattern_fill.context(table, places, .None, 0, 0)
+            let keys = doctored.psd_pattern_fill.read_fill(d, LINK, pattern, MISSING)?
+            let _ = keys.take("anchor")
+            doctored.psd_style_settings.tell(mut told, keys)
+        }
+    }
+    told
+}
+
+/// A `SoCo` descriptor's colour (module doc's Solid Color). A gray or a Lab file's fills are omitted by its open.
+fn solid(d: doctored.psd_descriptor.Descriptor, mode: doctored.psd_layer_effects_fx.ColourMode)
+    -> doctored.psd_style_settings.Colour fails { doctored.refusal.Refused }
+{
+    let why = if mode == .Cmyk { NOT_INK } else { NOT_RGB }
+    if mode is .Gray | .Lab { fail refused(why) }
+    let .Some(i) = d.find(b"Clr ") else { fail refused(why) }
+    let .Some(object) = d.items[i].item.as_object() else { fail refused(why) }
+    if mode == .Cmyk {
+        if !object.class.is(b"CMYC") { fail refused(why) }
+        return .Ink(doctored.refusal.given(doctored.psd_layer_effects_fx.cmyc_of(object), why)?)
+    }
+    if !object.class.is(b"RGBC") { fail refused(why) }
+    let values = doctored.refusal.given(doctored.psd_layer_effects_fx.rgbc_of(object), why)?
+    .Rgb([0, 0, 0], doctored.psd_layer_effects_fx.unit_numbers(values))
+}
+
+/// The fill record's body (module doc's Block and Solid Color),
+/// even-length: a pattern's `PtFl`, a solid's `SoCo` whose `Clr ` is the
+/// document's numbers, or a gradient's `GdFl`.
+fn encode(kind: Kind, bytes: [u8], words: [u64]) -> Vec<u8> {
+    let at = doctored.psd_descriptor.start()
+    let items: Vec<doctored.psd_descriptor.Entry> = match kind {
+        .Pattern => doctored.psd_pattern_fill.fill_items(doctored.psd_style_records.hear_fill(bytes, words, mut at), LINK),
+        .Solid => {
+            let paint = doctored.psd_style_records.hear_paint(words, mut at)
+            [doctored.psd_descriptor.entry(b"Clr ", doctored.psd_layer_effects_fx.colour_item(paint))]
+        }
+        .Gradient => doctored.psd_gradient_fill.items(doctored.psd_style_records.hear_gradient(words, mut at)),
+    }
+    let out = doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor { class: doctored.psd_descriptor.id(b"null"), items })
+    if out.len() % 2 != 0 { out.push(0) }
+    out
+}
+
+/// The rectangle (top, left, bottom, right) a written fill record's pixels
+/// cover (module doc's Photoshop's form): the mask's rectangle within the
+/// canvas when the mask is enabled, hides everything outside it (outside
+/// coverage 0) and meets the canvas; the whole canvas otherwise, since the
+/// fill then shows outside any smaller rectangle. `bounding` is whether there is a mask that is enabled and hides what is outside it.
+fn record_rect(width: u32, height: u32, mask: [i32], bounding: bool) -> [i32; 4] {
+    let bottom = std.num.min(height, std.i32.MAX.to_u32()).to_i32()
+    let right = std.num.min(width, std.i32.MAX.to_u32()).to_i32()
+    let whole: [i32; 4] = [0, 0, bottom, right]
+    if !bounding { return whole }
+    let rect = [
+        std.num.max(mask[0], 0),
+        std.num.max(mask[1], 0),
+        std.num.min(mask[2], bottom),
+        std.num.min(mask[3], right),
+    ]
+    if rect[0] < rect[2] && rect[1] < rect[3] { rect } else { whole }
+}
+
+/// Row `y` of a raster at `offset`, its samples' colours and then their alpha, into the planes of `rect`: channel `c` of each sample,
+/// of `n`, goes to `plane`, `rect`'s own row-major plane. A pixel outside it goes nowhere.
+fn plane_row<T: Copy>(row: [T], n: u64, c: u64, y: i64, offset: [i32], rect: [i32], mut plane: [T]) {
+    let width = std.num.max(rect[3].to_i64() - rect[1].to_i64(), 0)
+    let height = std.num.max(rect[2].to_i64() - rect[0].to_i64(), 0)
+    let down = y + offset[1].to_i64() - rect[0].to_i64()
+    if down < 0 || down >= height { return }
+    for i in 0..row.len() / n {
+        let across = i.to_i64() + offset[0].to_i64() - rect[1].to_i64()
+        if across < 0 || across >= width { continue }
+        plane[(down * width + across).to_u64()] = row[n * i + c]
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_fill_layer.rs`. 3 is a refusal; a trap answers 0.
+
+@export("drb_fill_record_read")
+pub fn export_read(
+    kind: u32,
+    body: [u8],
+    mode: u32,
+    table: [u8],
+    places: [u64],
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let colours = doctored.psd_layer_effects_fx.ColourMode.from_code(mode)
+    try {
+        decode(Kind.from_code(kind), body, colours, table, places)?.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_fill_record_write")
+pub fn export_write(kind: u32, bytes: [u8], words: [u64], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, encode(Kind.from_code(kind), bytes, words))
+}
+
+@export("drb_fill_record_rect")
+pub fn export_rect(width: u32, height: u32, mask: [i32], bounding: bool, mut out: [i32]) -> i32 {
+    let rect = record_rect(width, height, mask, bounding)
+    for i in 0..4 { out[i] = rect[i] }
+    1
+}
+
+@export("drb_fill_plane_row_u8")
+pub fn export_row_u8(row: [u8], n: u64, c: u64, y: i64, offset: [i32], rect: [i32], mut plane: [u8]) -> i32 {
+    plane_row(row, n, c, y, offset, rect, mut plane)
+    1
+}
+
+@export("drb_fill_plane_row_u16")
+pub fn export_row_u16(row: [u16], n: u64, c: u64, y: i64, offset: [i32], rect: [i32], mut plane: [u16]) -> i32 {
+    plane_row(row, n, c, y, offset, rect, mut plane)
+    1
+}
+
+@export("drb_fill_plane_row_f32")
+pub fn export_row_f32(row: [f32], n: u64, c: u64, y: i64, offset: [i32], rect: [i32], mut plane: [f32]) -> i32 {
+    plane_row(row, n, c, y, offset, rect, mut plane)
+    1
+}

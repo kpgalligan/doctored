@@ -9,10 +9,10 @@
 //!
 //! # The block
 //!
-//! `u32 16` then a descriptor (`psd_descriptor`) of class [`CLASS`] holding
+//! `u32 16` then a descriptor (`psd_descriptor`) of class `null` holding
 //! the pattern fill keys `psd_pattern_fill::fill_items` writes and
 //! `read_fill` reads: `Ptrn` {`Nm  `, `Idnt`}, `Angl`, `Scl `, the link key
-//! [`LINK`] (absent = linked) and `phase`; Photoshop writes only the keys
+//! `LINK` (absent = linked) and `phase`; Photoshop writes only the keys
 //! that differ from their defaults. The Pattern Fill take1 read `Algn` as
 //! the link and class `null` on every record. Its `fxrp` is the layer's
 //! reference point, the place a linked tile's origin follows (origin =
@@ -35,7 +35,7 @@
 //! Strict `style_pattern_fill::parse_fill`, re-written by
 //! `style_json_write::put_pattern_fill`, so the description holds exactly
 //! the keys the host's strict decoder requires. A pattern the file does not
-//! carry declines with [`MISSING`]. [`render`] is the layer's canvas raster
+//! carry declines with `MISSING`. [`render`] is the layer's canvas raster
 //! through `artwork_render::render` with one `pattern` component, whose
 //! `anchor` is −reference when linked — the host's own drawing. The record's
 //! own pixels are never decoded: bit 4 says they do not decide the
@@ -120,13 +120,18 @@
 //! the same authored sRGB colour and draws it with [`render_float`].
 //! Photoshop has shown no 32-bit `GdFl` or `PtFl` (nor a 32-bit pattern
 //! table), so both refuse by name at 32 bits, in both directions.
+//!
+//! The bodies, both ways, the record's rectangle, its planes and its `fxrp` are `blood/psd_fill_layer.blood`'s. What a document holds
+//! is here: a solid's colour in sRGB, a pattern parsed as every style's is, the descriptions and the renders.
 
 use serde_json::{Map, Value};
 
 use crate::authored_color::{srgb_linear, srgb_numbers, wide_out, LINEAR_LIMIT};
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::icc::IccProfile;
-use crate::psd_descriptor::Descriptor;
-use crate::psd_layer_effects_fx::{cmyc_of, colour_item, rgbc_of, FxColours};
+use crate::psd_descriptor::{listed, Hear, Told};
+use crate::psd_layer_effects_fx::{hear_colour, hear_settings, tell_paint, FileColour, FxColours};
 use crate::psd_patterns::PatternTable;
 use crate::style::PatternFill;
 
@@ -136,20 +141,11 @@ pub(crate) const KEY: [u8; 4] = *b"PtFl";
 /// The record's kind in the import report.
 pub(crate) const KIND: &str = "Pattern Fill";
 
-/// A `PtFl` whose pattern is not in the file's table.
-pub(crate) const MISSING: &str = "pattern fill names a pattern the file does not carry";
-
 /// The Solid Color Fill record's adjustment key (module doc's Solid Color).
 pub(crate) const SOLID_KEY: [u8; 4] = *b"SoCo";
 
 /// A `SoCo` record's kind in the import report.
 pub(crate) const SOLID_KIND: &str = "Solid Color Fill";
-
-/// An RGB file's `SoCo` whose `Clr ` is not an `RGBC`.
-pub(crate) const NOT_RGB: &str = "colour is not an RGB colour";
-
-/// A CMYK file's `SoCo` whose `Clr ` is not a `CMYC`.
-pub(crate) const NOT_INK: &str = "colour is not a CMYK colour";
 
 /// An RGB `SoCo` in a file whose profile cannot be rendered into
 /// ([`solid_refusal`]).
@@ -160,12 +156,6 @@ pub(crate) const NOT_RENDERABLE: &str = "colour cannot be rendered in the file's
 /// a few 1e-6 outside through the f32 matrix's round-off, and that must not
 /// mint a wide colour (a deliberate out-of-gamut colour is 1e-3 or more off).
 const GAMUT_EPSILON: f32 = 1e-5;
-
-/// The block's Link with Layer key (module doc).
-const LINK: [u8; 4] = *b"Algn";
-
-/// The block descriptor's class (module doc).
-const CLASS: &[u8] = b"null";
 
 /// The form a carried `PtFl` record arrived in (module doc's Photoshop's
 /// form); the import report names it.
@@ -274,6 +264,17 @@ pub(crate) fn solid_refusal(profile: Option<&IccProfile>) -> Option<String> {
         .map(|e| format!("{NOT_RENDERABLE} ({e})"))
 }
 
+/// A fill key's record (`psd_fill_layer.Kind`).
+fn kind_code(key: [u8; 4]) -> u32 {
+    if key == SOLID_KEY {
+        1
+    } else if key == crate::psd_gradient_fill::KEY {
+        2
+    } else {
+        0
+    }
+}
+
 /// A `PtFl`, `SoCo` or `GdFl` body (`key`) as a carried fill (module doc's Reading
 /// and Solid Color); `colours` is the file's colour crossing (an RGB file's
 /// out-of-document conversion, or CMYK). `Err` is the decline reason, read
@@ -284,19 +285,32 @@ pub(crate) fn decode(
     patterns: &PatternTable,
     colours: FxColours<'_>,
 ) -> Result<CarriedFill, String> {
-    let d = crate::psd_descriptor::read(body)?;
+    let lists = listed(|context, refusal| {
+        blood::fill_record_read(
+            kind_code(key),
+            body,
+            colours.mode(),
+            &patterns.names.bytes,
+            &patterns.names.words,
+            context,
+            refusal,
+        )
+    })?;
+    let mut hear = Hear::new(&lists);
+    let form = Form::PixelLess;
     if key == SOLID_KEY || key == crate::psd_gradient_fill::KEY {
         return Ok(CarriedFill {
             kind: if key == SOLID_KEY {
-                solid(&d, colours)?
+                solid(hear_colour(&mut hear), colours)
             } else {
-                FillKind::Gradient(crate::psd_gradient_fill::decode(&d, colours)?)
+                FillKind::Gradient(crate::psd_gradient_fill::hear(
+                    &mut hear, colours, patterns,
+                )?)
             },
-            form: Form::PixelLess,
+            form,
         });
     }
-    let mut keys = crate::psd_pattern_fill::read_fill(&d, &LINK, patterns, None, (0, 0), MISSING)?;
-    keys.remove("anchor");
+    let keys = hear_settings(&mut hear, colours, patterns);
     let parsed = crate::style_pattern_fill::parse_fill(
         &keys,
         "pattern_fill",
@@ -316,43 +330,27 @@ pub(crate) fn decode(
         .unwrap_or(true);
     Ok(CarriedFill {
         kind: FillKind::Pattern { fill, linked },
-        form: Form::PixelLess,
+        form,
     })
 }
 
-/// A `SoCo` descriptor's colour (module doc's Solid Color).
-fn solid(d: &Descriptor, colours: FxColours<'_>) -> Result<FillKind, String> {
-    let object = d.object(b"Clr ").ok().flatten();
-    match colours {
-        FxColours::Cmyk => {
-            let ink = object
-                .filter(|o| o.class == b"CMYC")
-                .and_then(cmyc_of)
-                .ok_or(NOT_INK)?;
-            Ok(FillKind::SolidInk { ink })
-        }
-        FxColours::Rgb(colors) | FxColours::Rgb16(colors) => {
-            let values = object
-                .filter(|o| o.class == b"RGBC")
-                .and_then(rgbc_of)
-                .ok_or(NOT_RGB)?;
-            let numbers = values.map(|v| (v / 255.0).clamp(0.0, 1.0) as f32);
-            let linear = wide_out(colors, numbers);
-            let color = srgb_numbers(linear).map(f64::from);
-            let inside = -GAMUT_EPSILON..=1.0 + GAMUT_EPSILON;
-            let wide = !linear.iter().all(|v| inside.contains(v));
-            Ok(FillKind::Solid {
-                color,
-                linear: wide.then_some(linear),
-            })
-        }
-        // A gray file's fills keep `FxColours::Rgb` (`GroupRecords::read`),
-        // and its open omits every fill (#1 phase 3a).
-        FxColours::Gray(_) => Err(NOT_RGB.to_string()),
-        // …and a Lab file's are omitted too (#1 Lab phase 3a).
-        FxColours::Lab => Err(NOT_RGB.to_string()),
-        // Write-only; the 32-bit open reads through `Rgb` (module doc's 32 bits).
-        FxColours::Float(_) => Err(NOT_RGB.to_string()),
+/// A `SoCo`'s colour (module doc's Solid Color).
+fn solid(read: FileColour, colours: FxColours<'_>) -> FillKind {
+    let numbers = match read {
+        FileColour::Ink(ink) => return FillKind::SolidInk { ink },
+        FileColour::Rgb(_, numbers) => numbers,
+        FileColour::Gray(_) | FileColour::Lab(_) => unreachable!("a solid is an RGBC or a CMYC"),
+    };
+    let (FxColours::Rgb(colors) | FxColours::Rgb16(colors)) = colours else {
+        unreachable!("an RGBC solid is an RGB file's")
+    };
+    let linear = wide_out(colors, numbers);
+    let color = srgb_numbers(linear).map(f64::from);
+    let inside = -GAMUT_EPSILON..=1.0 + GAMUT_EPSILON;
+    let wide = !linear.iter().all(|v| inside.contains(v));
+    FillKind::Solid {
+        color,
+        linear: wide.then_some(linear),
     }
 }
 
@@ -692,40 +690,33 @@ pub(crate) fn exported(description: &str, cmyk: bool) -> Option<Exported> {
 /// even-length: a pattern's `PtFl`, a solid's `SoCo` whose `Clr ` is the
 /// document's numbers (`colours`: an RGB document's into-document
 /// conversion, 8- or 16-bit, or CMYK ink), or a gradient's `GdFl`
-/// (`psd_gradient_fill::items`, its stops in the same numbers).
+/// (`psd_gradient_fill::tell`, its stops in the same numbers).
 pub(crate) fn encode(fill: &Exported, colours: FxColours<'_>) -> ([u8; 4], Vec<u8>) {
-    let (key, items) = match fill {
-        Exported::Pattern(fill) => (KEY, crate::psd_pattern_fill::fill_items(fill, &LINK)),
+    let mut told = Told::default();
+    let key = match fill {
+        Exported::Pattern(fill) => {
+            crate::psd_pattern_fill::tell_fill(&mut told, fill);
+            KEY
+        }
         Exported::Solid { color, linear } => {
             let linear = linear.unwrap_or_else(|| srgb_linear(color.map(|v| v as f32)));
-            (
-                SOLID_KEY,
-                vec![(
-                    b"Clr ".to_vec(),
-                    colour_item([0; 3], None, Some(linear), colours),
-                )],
-            )
+            tell_paint(&mut told, [0; 3], None, Some(linear), colours);
+            SOLID_KEY
         }
-        Exported::SolidInk(ink) => (
-            SOLID_KEY,
-            vec![(
-                b"Clr ".to_vec(),
-                colour_item([0; 3], Some(ink.map(|v| v as f32)), None, FxColours::Cmyk),
-            )],
-        ),
-        Exported::Gradient(carry) => (
-            crate::psd_gradient_fill::KEY,
-            crate::psd_gradient_fill::items(carry, colours),
-        ),
+        Exported::SolidInk(ink) => {
+            let ink = ink.map(|v| v as f32);
+            tell_paint(&mut told, [0; 3], Some(ink), None, FxColours::Cmyk);
+            SOLID_KEY
+        }
+        Exported::Gradient(carry) => {
+            crate::psd_gradient_fill::tell(&mut told, carry, colours);
+            crate::psd_gradient_fill::KEY
+        }
     };
-    let mut out = crate::psd_descriptor::write(&Descriptor {
-        class: CLASS.to_vec(),
-        items,
+    let body = Lists::bytes(|context| {
+        blood::fill_record_write(kind_code(key), &told.bytes, &told.words, context)
     });
-    if !out.len().is_multiple_of(2) {
-        out.push(0);
-    }
-    (key, out)
+    (key, body)
 }
 
 /// The rectangle (top, left, bottom, right) a written fill record's pixels
@@ -736,38 +727,54 @@ pub(crate) fn encode(fill: &Exported, colours: FxColours<'_>) -> ([u8; 4], Vec<u
 /// rectangle, outside coverage and enabled state. Not the Align with Layer
 /// box ([`align_frame`], the mask's coverage bounds): a different rule.
 pub(crate) fn record_rect(canvas: (u32, u32), mask: Option<([i32; 4], u8, bool)>) -> [i32; 4] {
-    let whole = [
-        0,
-        0,
-        i32::try_from(canvas.1).unwrap_or(i32::MAX),
-        i32::try_from(canvas.0).unwrap_or(i32::MAX),
-    ];
-    match mask {
-        Some(([top, left, bottom, right], 0, true)) => {
-            let rect = [
-                top.max(0),
-                left.max(0),
-                bottom.min(whole[2]),
-                right.min(whole[3]),
-            ];
-            if rect[0] < rect[2] && rect[1] < rect[3] {
-                rect
-            } else {
-                whole
+    let bounding = matches!(mask, Some((_, 0, true)));
+    let bounds = mask.map_or([0; 4], |(bounds, _, _)| bounds);
+    let mut out = [0; 4];
+    blood::fill_record_rect(canvas.0, canvas.1, &bounds, bounding, &mut out);
+    out
+}
+
+/// A sample [`planes`] cuts: its `psd_fill_layer.plane_row`, one channel of a row of a raster into that channel's plane.
+pub(crate) trait Plane: Copy {
+    fn put(
+        row: &[Self],
+        at: [usize; 2],
+        y: i64,
+        offset: [i32; 2],
+        rect: [i32; 4],
+        out: &mut [Self],
+    );
+}
+
+macro_rules! plane {
+    ($sample:ty, $export:ident) => {
+        impl Plane for $sample {
+            fn put(
+                row: &[Self],
+                [n, c]: [usize; 2],
+                y: i64,
+                offset: [i32; 2],
+                rect: [i32; 4],
+                out: &mut [Self],
+            ) {
+                blood::$export(row, n, c, y, &offset, &rect, out);
             }
         }
-        _ => whole,
-    }
+    };
 }
+
+plane!(u8, fill_plane_row_u8);
+plane!(u16, fill_plane_row_u16);
+plane!(f32, fill_plane_row_f32);
 
 /// The alpha plane then each colour plane in order (PSD's channel ids −1,
 /// 0, 1, …: alpha, R, G, B for RGBA samples; alpha, C, M, Y, K for CMYKA) of
 /// `rect` (top, left, bottom, right) cut from a `size` raster at `offset`
 /// whose row-major `samples` hold the colours then alpha; a pixel the raster
 /// does not cover is `clear`. One walk of the samples and no copy of the
-/// raster.
-pub(crate) fn planes<T: Copy, const N: usize>(
-    samples: impl Iterator<Item = [T; N]>,
+/// raster but a row's.
+pub(crate) fn planes<T: Plane, const N: usize>(
+    mut samples: impl Iterator<Item = [T; N]>,
     size: (u32, u32),
     offset: (i32, i32),
     rect: [i32; 4],
@@ -780,15 +787,13 @@ pub(crate) fn planes<T: Copy, const N: usize>(
     );
     let mut out: [Vec<T>; N] = std::array::from_fn(|_| vec![clear; w * h]);
     let width = size.0.max(1) as usize;
-    for (i, sample) in samples.enumerate().take(width * size.1 as usize) {
-        let x = (i % width) as i64 + i64::from(offset.0) - i64::from(left);
-        let y = (i / width) as i64 + i64::from(offset.1) - i64::from(top);
-        if x < 0 || y < 0 || x >= w as i64 || y >= h as i64 {
-            continue;
-        }
-        let at = y as usize * w + x as usize;
-        for (plane, value) in out.iter_mut().zip(sample.iter().cycle().skip(N - 1)) {
-            plane[at] = *value;
+    let mut row = Vec::with_capacity(width);
+    for y in 0..i64::from(size.1) {
+        row.clear();
+        row.extend(samples.by_ref().take(width));
+        for (k, plane) in out.iter_mut().enumerate() {
+            let at = [N, (N - 1 + k) % N];
+            T::put(row.as_flattened(), at, y, offset.into(), rect, plane);
         }
     }
     ([w as u32, h as u32], out)
@@ -797,8 +802,7 @@ pub(crate) fn planes<T: Copy, const N: usize>(
 /// The `fxrp` body of a written pattern fill record: the layer's reference,
 /// always (module doc's Writing).
 pub(crate) fn reference_block(reference: (i32, i32)) -> ([u8; 4], Vec<u8>) {
-    let mut body = Vec::with_capacity(16);
-    body.extend_from_slice(&f64::from(reference.0).to_be_bytes());
-    body.extend_from_slice(&f64::from(reference.1).to_be_bytes());
+    let mut body = vec![0; 16];
+    blood::reference_body(f64::from(reference.0), f64::from(reference.1), &mut body);
     (*b"fxrp", body)
 }

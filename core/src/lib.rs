@@ -676,7 +676,6 @@ mod psd_comp_limits;
 pub mod psd_comp_records;
 mod psd_comps;
 pub mod psd_container;
-mod psd_contour;
 mod psd_descriptor;
 mod psd_export;
 mod psd_export16;

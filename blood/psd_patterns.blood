@@ -1,0 +1,521 @@
+// The pattern table of a PSD, PSB, layered TIFF or style library, both ways, ported from `core/src/psd_patterns.rs`, whose module doc
+// has the block, what is read and what is written. Framing only; the `patternFill` object is `psd_pattern_fill`.
+//
+// The tiles are the document's, so they are Rust's memory: a walk tells each record's names and where its pixels lie, and a second
+// call reads those into the tile Rust made for them. Which patterns a document's styles hold is its walk too.
+namespace doctored.psd_patterns
+
+/// Why a record's tile is not read.
+const MODE: str = "pattern uses a colour mode Doctored does not read"
+const SIDE: str = "pattern is larger than 512 px on a side"
+const DEPTH: str = "pattern samples are not 8- or 16-bit"
+const COMPRESSION: str = "pattern uses a compression Doctored does not read"
+const INCOMPLETE: str = "pattern data is incomplete"
+
+/// The largest side of a tile (`pattern_tile.rs`).
+const MAX_TILE_SIDE: u64 = 512
+
+/// The most records a table is read to.
+const MAX_RECORDS: u64 = 4096
+
+/// Photoshop's internal 16-bit full scale, the range a 16-bit pattern
+/// array's samples are stored in (module doc's READ).
+const PHOTOSHOP_16_BIT_WHITE: u32 = 32768
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// ---------------------------------------------------------- a table's names --
+
+/// An entry of a table: its place, its own name, and why its tile was not read, empty when it was.
+pub struct Found {
+    pub place: u64
+    pub name: str
+    pub why: str
+}
+
+/// The entry whose id is `id`, else the first whose name is `name`. A table lies as its entries' ids, names and reasons, one after
+/// another in `table`, and the length of each in `places`.
+pub fn find(table: [u8], places: [u64], id: str, name: str) -> Option<Found> {
+    if !id.is_empty() {
+        let found = entry_with(table, places, 0, std.bytes.of_str(id))
+        if found.is_some() { return found }
+    }
+    entry_with(table, places, 1, std.bytes.of_str(name))
+}
+
+/// The first entry whose piece `part`, its id (0) or its name (1), is `wanted`.
+fn entry_with(table: [u8], places: [u64], part: u64, wanted: [u8]) -> Option<Found> {
+    let at: u64 = 0
+    for place in 0..places.len() / 3 {
+        let name = at + places[3 * place]
+        let why = name + places[3 * place + 1]
+        let end = why + places[3 * place + 2]
+        let same = if part == 0 {
+            doctored.tiff_layers.same(table[at..name], wanted)
+        } else {
+            doctored.tiff_layers.same(table[name..why], wanted)
+        }
+        if same {
+            return .Some(Found {
+                place,
+                name: std.text.from_utf8_lossy(table[name..why]),
+                why: std.text.from_utf8_lossy(table[why..end]),
+            })
+        }
+        at = end
+    }
+    .None
+}
+
+// --------------------------------------------------------------- reading --
+
+/// A record's head, and where the rest of it lies in the body: from after its id to its end.
+struct Record {
+    id: str
+    name: str
+    mode: u32
+    width: u64
+    height: u64
+    start: u64
+    end: u64
+}
+
+fn word(bytes: [u8], at: u64) -> u32 { doctored.tiff_directory.u32_of(true, bytes[at..at + 4]) }
+
+/// Where `count` bytes at `at` start, which goes on past them, or `None` when the bytes end before them. `at` is inside `bytes`, and
+/// a count is at most twice a u32, so the sum does not wrap.
+fn take(bytes: [u8], mut at: u64, count: u64) -> Option<u64> {
+    let start = at
+    if start + count > bytes.len() { return .None }
+    at = start + count
+    .Some(start)
+}
+
+fn take_word(bytes: [u8], mut at: u64) -> Option<u32> {
+    let .Some(start) = take(bytes, mut at, 4) else { return .None }
+    .Some(word(bytes, start))
+}
+
+fn take_half(bytes: [u8], mut at: u64) -> Option<u64> {
+    let .Some(start) = take(bytes, mut at, 2) else { return .None }
+    .Some(doctored.tiff_directory.u16_of(true, bytes[start..start + 2]).to_u64())
+}
+
+/// The record at `at` of a `Patt` (or `Pat2`/`Pat3`) body, which goes on to the next, or `None` at the end of the walk: a truncated
+/// record ends it with the entries read so far.
+fn next_record(body: [u8], mut at: u64) -> Option<Record> {
+    if at + 4 > body.len() { return .None }
+    let start = at + 4
+    let end = start + word(body, at).to_u64()
+    if end > body.len() { return .None }
+    let record = read_head(body[0..end], start)
+    at = (end + 3) / 4 * 4
+    record
+}
+
+/// A record's head at `start` of bytes that end where the record does: `None` only when it (through the id) is truncated.
+fn read_head(bytes: [u8], start: u64) -> Option<Record> {
+    let at = start
+    let .Some(_) = take_word(bytes, mut at) else { return .None }
+    let .Some(mode) = take_word(bytes, mut at) else { return .None }
+    let .Some(height) = take_half(bytes, mut at) else { return .None }
+    let .Some(width) = take_half(bytes, mut at) else { return .None }
+    let .Some(count) = take_word(bytes, mut at) else { return .None }
+    let .Some(units) = take(bytes, mut at, 2 * count.to_u64()) else { return .None }
+    let named = units
+    while named < at && (bytes[named] != 0 || bytes[named + 1] != 0) { named += 2 }
+    let .Some(counted) = take(bytes, mut at, 1) else { return .None }
+    let .Some(id) = take(bytes, mut at, bytes[counted].to_u64()) else { return .None }
+    .Some(Record {
+        id: std.text.from_utf8_lossy(bytes[id..at]),
+        name: doctored.icc.utf16_lossy(bytes[units..named]),
+        mode,
+        width,
+        height,
+        start: at,
+        end: bytes.len(),
+    })
+}
+
+/// The colour channels of a mode this reads, or why a record's tile is not read at all.
+fn colours_of(mode: u32, width: u64, height: u64) -> u64 fails { doctored.refusal.Refused } {
+    let colours: u64 = match mode {
+        3 => 3,
+        1 => 1,
+        _ => fail refused(MODE),
+    }
+    if width == 0 || height == 0 || width > MAX_TILE_SIDE || height > MAX_TILE_SIDE { fail refused(SIDE) }
+    colours
+}
+
+/// One array's plane: its 8-bit reading, and for a 16-bit array its 16-bit
+/// codes with whether some sample is not the stored image of an 8-bit code
+/// (module doc's READ).
+struct Plane {
+    bytes: Vec<u8>
+    codes: Vec<u16>
+    off_grid: bool
+}
+
+/// The record's planes, `colours` of them and the alpha's when it has one (module doc's READ). `bytes` starts after the id and ends
+/// where the record does.
+fn read_planes(bytes: [u8], colours: u64, width: u64, height: u64) -> Vec<Plane> fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    // The list's version, its length and its rectangle.
+    let _ = doctored.refusal.given(take(bytes, mut at, 4), INCOMPLETE)?
+    let _ = doctored.refusal.given(take(bytes, mut at, 4), INCOMPLETE)?
+    let _ = doctored.refusal.given(take(bytes, mut at, 16), INCOMPLETE)?
+    let channels = doctored.refusal.given(take_word(bytes, mut at), INCOMPLETE)?.to_u64()
+    let planes: Vec<Plane> = []
+    for _ in 0..std.num.min(channels, 64) + 2 {
+        if planes.len() > colours { break }
+        let .Some(written) = take_word(bytes, mut at) else { break }
+        if written == 0 { continue }
+        let length = doctored.refusal.given(take_word(bytes, mut at), INCOMPLETE)?.to_u64()
+        if length == 0 { continue }
+        let start = doctored.refusal.given(take(bytes, mut at, length), INCOMPLETE)?
+        planes.push(read_array(bytes[start..start + length], width, height)?)
+    }
+    if planes.len() < colours { fail refused(INCOMPLETE) }
+    for plane in planes {
+        if plane.bytes.len() != width * height { fail refused(INCOMPLETE) }
+    }
+    planes
+}
+
+/// The plane that holds channel `c` of R, G, B and A, or `None` for an alpha the record has not: a Gray record's one plane is its
+/// three colours'.
+fn plane_of(planes: [Plane], colours: u64, c: u64) -> Option<u64> {
+    if c < 3 { return .Some(if colours == 3 { c } else { 0 }) }
+    if planes.len() > colours { .Some(colours) } else { .None }
+}
+
+/// Whether a 16-bit record keeps its own codes, since the 8-bit raster cannot hold
+/// them (module doc's READ): some sample is not the stored image of an
+/// 8-bit code.
+fn holds_codes(planes: [Plane], colours: u64) -> bool {
+    for i in 0..std.num.min(planes.len(), colours + 1) {
+        if planes[i].off_grid { return true }
+    }
+    false
+}
+
+/// A 16-bit array sample `v` (0…32768) as a 16-bit code: round(min(v, 32768)
+/// · 65535 / 32768).
+fn code_of_stored(v: u16) -> u16 {
+    let held = std.num.min(v.to_u32(), PHOTOSHOP_16_BIT_WHITE)
+    ((held * 65535 + PHOTOSHOP_16_BIT_WHITE / 2) / PHOTOSHOP_16_BIT_WHITE).to_u16()
+}
+
+/// A 16-bit code as a 16-bit array sample: round(code · 32768 / 65535), the
+/// inverse of `code_of_stored` on every stored value it yields.
+fn stored_of_code(code: u16) -> u16 {
+    ((code.to_u32() * PHOTOSHOP_16_BIT_WHITE + 65535 / 2) / 65535).to_u16()
+}
+
+/// A 16-bit array sample as the 8-bit code it reads as: round(min(v,
+/// 32768) · 255 / 32768).
+fn byte_of_stored(v: u16) -> u8 {
+    let held = std.num.min(v.to_u32(), PHOTOSHOP_16_BIT_WHITE)
+    ((held * 255 + PHOTOSHOP_16_BIT_WHITE / 2) / PHOTOSHOP_16_BIT_WHITE).to_u8()
+}
+
+/// The stored 16-bit sample of 8-bit code `k`: round(k · 32768 / 255).
+fn stored_of_byte(k: u8) -> u16 { ((k.to_u32() * PHOTOSHOP_16_BIT_WHITE + 255 / 2) / 255).to_u16() }
+
+/// One array's plane (after its `length` word): depth, rectangle, pixel
+/// depth, compression, data.
+fn read_array(array: [u8], width: u64, height: u64) -> Plane fails { doctored.refusal.Refused } {
+    let at: u64 = 0
+    let depth = doctored.refusal.given(take_word(array, mut at), INCOMPLETE)?
+    let _ = doctored.refusal.given(take(array, mut at, 16), INCOMPLETE)?
+    let pixel_depth = doctored.refusal.given(take_half(array, mut at), INCOMPLETE)?
+    let compression = array[doctored.refusal.given(take(array, mut at, 1), INCOMPLETE)?]
+    let wide = depth == 16 && pixel_depth == 16
+    if !wide && !(depth == 8 && pixel_depth == 8) { fail refused(DEPTH) }
+    let bytes = read_samples(array[at..array.len()], width * (if wide { 2 } else { 1 }), height, compression)?
+    if !wide { return Plane { bytes, codes: [], off_grid: false } }
+    let plane = Plane { bytes: Vec.with_capacity(width * height), codes: Vec.with_capacity(width * height), off_grid: false }
+    for i in 0..width * height {
+        let v = (bytes[2 * i].to_u16() << 8) | bytes[2 * i + 1].to_u16()
+        let byte = byte_of_stored(v)
+        if stored_of_byte(byte).to_u32() != std.num.min(v.to_u32(), PHOTOSHOP_16_BIT_WHITE) { plane.off_grid = true }
+        plane.bytes.push(byte)
+        plane.codes.push(code_of_stored(v))
+    }
+    plane
+}
+
+/// An array's stored bytes, `height` rows of `row_bytes`:
+/// raw, or RLE rows.
+fn read_samples(data: [u8], row_bytes: u64, height: u64, compression: u8) -> Vec<u8>
+    fails { doctored.refusal.Refused }
+{
+    if compression == 0 {
+        if data.len() < row_bytes * height { fail refused(INCOMPLETE) }
+        return data[0..row_bytes * height].to_vec()
+    }
+    if compression != 1 { fail refused(COMPRESSION) }
+    // Photoshop may pad the array; the rows end where their counts say.
+    let used = height * 2
+    if data.len() < used { fail refused(INCOMPLETE) }
+    for row in 0..height { used += doctored.tiff_directory.u16_of(true, data[2 * row..2 * row + 2]).to_u64() }
+    if data.len() < used { fail refused(INCOMPLETE) }
+    let plane = data[0..used]
+    let next = doctored.psd_framing.rle_framed(plane, height, false)?
+    let out: Vec<u8> = Vec.filled(row_bytes * height, 0)
+    for row in 0..height {
+        let span = doctored.psd_framing.rle_row(plane, false, row, mut next)
+        doctored.psd_framing.validate_packbits(plane[span[0]..span[1]], row_bytes)?
+        doctored.psd_framing.unpack_packbits(plane[span[0]..span[1]], mut out[row * row_bytes..(row + 1) * row_bytes])
+    }
+    out
+}
+
+// --------------------------------------------------------- the pattern's id --
+
+/// FNV-1a over 128 bits: the custom pattern id's hash (stable across builds). A hash is its upper and its lower half.
+const FNV_START: [u64; 2] = [0x6c62272e07bb0142, 0x62b821756295c58d]
+
+/// The prime is 2^88 + 0x13B.
+const FNV_PRIME_LOW: u64 = 0x13B
+
+/// The hash after one more byte.
+@overflow(wrap)
+fn fnv_step(mut hash: [u64], byte: u8) {
+    let lo = hash[1] ^ byte.to_u64()
+    let low = (lo & 0xFFFF_FFFF) * FNV_PRIME_LOW
+    let high = (lo >> 32) * FNV_PRIME_LOW + (low >> 32)
+    hash[0] = hash[0] * FNV_PRIME_LOW + (high >> 32) + (lo << 24)
+    hash[1] = (high << 32) | (low & 0xFFFF_FFFF)
+}
+
+pub fn fnv_start() -> [u64; 2] { FNV_START }
+
+/// The hash after `bytes` more.
+pub fn fnv_put(mut hash: [u64], bytes: [u8]) {
+    for byte in bytes { fnv_step(mut hash, byte) }
+}
+
+/// A hash as Photoshop's lowercase 8-4-4-4-12 hex id text (a pattern's and
+/// a style library record's `Idnt`).
+pub fn uuid_text(hash: [u64]) -> str {
+    let digits: [u8; 16] = b"0123456789abcdef"
+    let out: Vec<u8> = Vec.with_capacity(36)
+    for i in 0u32..32 {
+        if i is 8 | 12 | 16 | 20 { out.push('-') }
+        let half = if i < 16 { hash[0] } else { hash[1] }
+        out.push(digits[(half >> (60 - 4 * (i % 16))) & 15])
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// --------------------------------------------------------------- writing --
+
+/// The head of one raw array of `plane` bytes (module doc), `depth` 8 or
+/// 16 bits a sample.
+fn push_array_head(mut out: Vec<u8>, plane: u64, depth: u16, width: u32, height: u32) {
+    out.push_u32_be(1)
+    out.push_u32_be((23 + plane).to_u32())
+    out.push_u32_be(depth.to_u32())
+    for v in [0u32, 0, height, width] { out.push_u32_be(v) }
+    out.push_u16_be(depth)
+    out.push(0)
+}
+
+/// One pattern's record after its `u32` length, padded to a multiple of 4: 16-bit arrays of `codes` for a tile with `rgb16`
+/// samples in a `Pat2` file (module doc's WRITE), else, `codes` being empty, its RGBA8
+/// raster at 8 bits. The alpha is written as the user mask only when some texel is not opaque.
+fn record(name: str, id: str, width: u32, height: u32, rgba: [u8], codes: [u16]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in [0u32, 1, 3] { out.push_u32_be(v) }
+    out.push_u16_be(height.to_u16())
+    out.push_u16_be(width.to_u16())
+    doctored.psd_descriptor.push_unicode(mut out, name)
+    out.push(id.len().to_u8())
+    out.push_bytes(std.bytes.of_str(id))
+    out.push_u32_be(3)
+    let counted = out.len()
+    for v in [0u32, 0, 0, height, width, 3] { out.push_u32_be(v) }
+    let deep = !codes.is_empty()
+    for c in 0..3 { push_array(mut out, c, width, height, rgba, codes, deep) }
+    if is_opaque(rgba, codes, deep) {
+        out.push_u32_be(0)
+    } else {
+        push_array(mut out, 3, width, height, rgba, codes, deep)
+    }
+    out.push_u32_be(0)
+    let list = out.len() - counted - 4
+    out.put_u32_be(counted, list.to_u32())
+    let length = out.len() - 4
+    out.put_u32_be(0, length.to_u32())
+    while out.len() % 4 != 0 { out.push(0) }
+    out
+}
+
+fn is_opaque(rgba: [u8], codes: [u16], deep: bool) -> bool {
+    if deep {
+        for i in 0..codes.len() / 4 {
+            if codes[4 * i + 3] != std.u16.MAX { return false }
+        }
+        return true
+    }
+    for i in 0..rgba.len() / 4 {
+        if rgba[4 * i + 3] != 255 { return false }
+    }
+    true
+}
+
+/// Channel `c` of R, G, B, A as an array, a 16-bit one's samples big-endian.
+fn push_array(mut out: Vec<u8>, c: u64, width: u32, height: u32, rgba: [u8], codes: [u16], deep: bool) {
+    if deep {
+        let texels = codes.len() / 4
+        push_array_head(mut out, 2 * texels, 16, width, height)
+        for i in 0..texels { out.push_u16_be(stored_of_code(codes[4 * i + c])) }
+        return
+    }
+    let texels = rgba.len() / 4
+    push_array_head(mut out, texels, 8, width, height)
+    for i in 0..texels { out.push(rgba[4 * i + c]) }
+}
+
+/// UTF-16 units of `name`.
+fn units(name: str) -> u64 {
+    let count: u64 = 0
+    for c in name.chars() { count += if c < 0x1_0000 { 1 } else { 2 } }
+    count
+}
+
+/// An upper bound on the bytes `record` makes of a pattern, `sample` bytes a sample, without encoding its tile: the export
+/// preflight's worst case adds it (`psd_export_preflight`). Each record is
+/// counted with its alpha array, which an opaque tile's record replaces by a
+/// 4-byte zero (27 + w·h bytes fewer), so the bound never under-counts; the
+/// rest mirrors `record` and `push_array` field for field.
+fn record_bytes(name: str, id_bytes: u64, width: u64, height: u64, sample: u64) -> u64 {
+    let plane = width * height * sample
+    // An array: version, length, depth, the rect, the `u16` depth and the
+    // compression byte (31 bytes), then the plane.
+    let array = 31 + plane
+    // The list: the rect, the channel count, four arrays, the trailing 0.
+    let list = 16 + 4 + 4 * array + 4
+    // Version, mode, the two `u16` sides, the name, the id, the list's
+    // version and length, then the list.
+    let held = 12 + 4 + 2 * (units(name) + 1) + 1 + id_bytes + 8 + list
+    // The record's `u32` length and its padding to a multiple of 4.
+    (4 + held + 3) / 4 * 4
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_patterns.rs`. A trap answers 0.
+
+/// The record at `at` of a body, which goes on to the next: its id, its name and why its tile is not read, as `find` has a table,
+/// and `facts` its width, its height, its colour channels and where its pixels start and end. 1 is a record, 4 the end of the walk, of
+/// which `read` are behind.
+@export("drb_pattern_next")
+pub fn export_next(body: [u8], read: u64, mut at: u64, mut facts: [u64], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    if read >= MAX_RECORDS { return 4 }
+    let .Some(record) = next_record(body, mut at) else { return 4 }
+    let why = ""
+    let colours: u64 = 0
+    match try colours_of(record.mode, record.width, record.height) {
+        .Ok(count) => { colours = count }
+        .Err(refused) => { why = refused.why.clone() }
+    }
+    facts[0] = record.width
+    facts[1] = record.height
+    facts[2] = colours
+    facts[3] = record.start
+    facts[4] = record.end
+    let told = doctored.psd_descriptor.Told.new()
+    told.text(record.id)
+    told.text(record.name)
+    told.text(why)
+    told.handed(context)
+}
+
+/// Reads a record's pixels (`bytes`, from after its id to its end) into `rgba`, and its own 16-bit codes into `codes` when it has any
+/// the bytes cannot hold, which `deep` says. 3 is a refusal.
+@export("drb_pattern_tile")
+pub fn export_tile(
+    bytes: [u8],
+    colours: u64,
+    width: u64,
+    height: u64,
+    mut rgba: [u8],
+    mut codes: [u16],
+    mut deep: bool,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let planes = read_planes(bytes, colours, width, height)?
+        deep = holds_codes(planes, colours)
+        for c in 0..4 {
+            let held = plane_of(planes, colours, c)
+            for i in 0..width * height {
+                let .Some(p) = held else {
+                    rgba[4 * i + c] = 255
+                    if deep { codes[4 * i + c] = std.u16.MAX }
+                    continue
+                }
+                let byte = planes[p].bytes[i]
+                rgba[4 * i + c] = byte
+                if deep { codes[4 * i + c] = if planes[p].codes.is_empty() { byte.to_u16() * 257 } else { planes[p].codes[i] } }
+            }
+        }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_pattern_record")
+pub fn export_record(
+    name: [u8],
+    id: [u8],
+    width: u32,
+    height: u32,
+    rgba: [u8],
+    codes: [u16],
+    context: u64,
+) -> i32 needs { doctored.source.Source } {
+    let made = record(std.text.from_utf8_lossy(name), std.text.from_utf8_lossy(id), width, height, rgba, codes)
+    doctored.refusal.bytes_handed(context, made)
+}
+
+@export("drb_pattern_record_bytes")
+pub fn export_record_bytes(name: [u8], id_bytes: u64, width: u32, height: u32, sample: u64, mut out: u64) -> i32 {
+    out = record_bytes(std.text.from_utf8_lossy(name), id_bytes, width.to_u64(), height.to_u64(), sample)
+    1
+}
+
+/// Puts `bytes` into a hash, which starts at `FNV_START` when `first`.
+@export("drb_fnv1a128")
+pub fn export_fnv1a128(first: bool, bytes: [u8], mut hash: [u64]) -> i32 {
+    if first {
+        hash[0] = FNV_START[0]
+        hash[1] = FNV_START[1]
+    }
+    fnv_put(mut hash, bytes)
+    1
+}
+
+@export("drb_uuid_text")
+pub fn export_uuid_text(hash: [u64], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, uuid_text(hash))
+}
+
+/// A tail block's twelve bytes before a body of `body_bytes` (`8BIM`, `key`, `u32` length), and how many zeros pad it to a multiple of 4:
+/// what follows the global layer mask in a PSD/PSB and the
+/// `Layr`/`Lr16` block in a layered TIFF.
+@export("drb_tail_head")
+pub fn export_tail_head(key: [u8], body_bytes: u64, mut head: [u8], mut padding: u64) -> i32 {
+    let out: Vec<u8> = []
+    out.push_bytes(b"8BIM")
+    out.push_bytes(key)
+    out.push_u32_be((body_bytes & 0xFFFF_FFFF).to_u32())
+    for i in 0..12 { head[i] = out[i] }
+    padding = (body_bytes + 3) / 4 * 4 - body_bytes
+    1
+}

@@ -241,3 +241,12 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Peak memory: as Rust's at 24 megapixels. A style library (`.asl`) crafted to be all items takes twice Rust's while its tree crosses,
     which 4.12 removes. No charge covers it: an `.asl` has a 64 MiB cap and no plan. A PSD's charge, 8 times its metadata, comes after its
     descriptors are read and was under the Rust tree's 8 to 12 times already.
+
+- 4.12, the PSD styles: `psd_layer_effects`, `_fx`, `psd_contour` (Rust's file gone), `psd_patterns`, `psd_pattern_fill`, `psd_gradient_fill`,
+  `psd_fill_layer`, `asl`, `asl_write`. The counts stay.
+  - Still Rust: the style, fill and library JSON with its parser (`style_json*`), a colour through a document's profile, the tiles, a
+    fill's description and render, and sentences of titles or floats. The Rust descriptor tree is left for 4.11 and 4.13.
+  - Tested: `core/tests/blood_{psd_styles,psd_fills,asl}.rs` in `suite_blood_4`: every effect, blend, contour, gradient, pattern and fill
+    in every colour mode, whole, odd, cut anywhere, every byte of small ones spoilt, 700,000 spoilings more; 49,000 styles, fills,
+    patterns and libraries written byte for byte and read back. Whole files: as 4.10's, over 246 fixtures. No difference is excused.
+  - Peak memory: a library crafted to be all items takes Rust's or less (515 MB of 40 MB, where 4.10 took 979).

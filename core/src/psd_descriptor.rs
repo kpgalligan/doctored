@@ -39,7 +39,8 @@
 //! `psd_layer_effects`/`psd_layer_effects_fx` — own the meaning of every class and key.
 //!
 //! The reader and the writer are `blood/psd_descriptor.blood`, whose tree of the same shape is what ported code reads. The one here
-//! is for the Rust that is not ported yet: a tree crosses either way flat, as [`Told`].
+//! is for the Rust that is not ported yet, the adjustments (`psd_adjustment`, `_extra`), the layer comps (`psd_comps`, `psd_comp_records`)
+//! and a shape's `vstk` (`psd_group_records`): a tree crosses either way flat, as [`Told`].
 
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
@@ -135,51 +136,6 @@ impl Descriptor {
             Some(_) => Err(Self::unexpected(key)),
         }
     }
-
-    /// A `UntF` value WITHOUT its unit tag: every caller knows which unit its
-    /// key carries, and Photoshop writes the same key with `#Prc`, `#Pxl` or
-    /// `#Ang` interchangeably across versions.
-    pub fn unit(&self, key: &[u8]) -> Result<Option<f64>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Unit(_, value)) => Ok(Some(*value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    /// An `enum` value's ENUM id (its type id is the key's own vocabulary).
-    pub fn enumeration(&self, key: &[u8]) -> Result<Option<&[u8]>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Enum(_, value)) => Ok(Some(value)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    pub fn list(&self, key: &[u8]) -> Result<Option<&[Item]>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::List(values)) => Ok(Some(values)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
-
-    /// An `obj ` reference's first `Enmr` value (a Blend If entry's `Chnl`,
-    /// `asl`); the unexpected-type reason for any other value, or a
-    /// reference without one.
-    pub fn enumerated_reference(&self, key: &[u8]) -> Result<Option<&[u8]>, String> {
-        match self.find(key) {
-            None => Ok(None),
-            Some(Item::Reference(items)) => items
-                .iter()
-                .find_map(|item| match item {
-                    RefItem::Enumerated { value, .. } => Some(Some(value.as_slice())),
-                    RefItem::Other => None,
-                })
-                .ok_or_else(|| Self::unexpected(key)),
-            Some(_) => Err(Self::unexpected(key)),
-        }
-    }
 }
 
 // ------------------------------------------------------- between languages --
@@ -211,7 +167,7 @@ impl Told {
         self.words.push(u64::from(value as u32));
     }
 
-    fn descriptor(&mut self, descriptor: &Descriptor) {
+    pub(crate) fn descriptor(&mut self, descriptor: &Descriptor) {
         self.piece(&descriptor.class);
         self.entries(&descriptor.items);
     }
@@ -331,9 +287,13 @@ impl<'a> Hear<'a> {
 
     pub(crate) fn descriptor(&mut self) -> Descriptor {
         let class = self.piece();
-        let count = self.word();
-        let items = (0..count).map(|_| (self.piece(), self.item())).collect();
+        let items = self.entries();
         Descriptor { class, items }
+    }
+
+    pub(crate) fn entries(&mut self) -> Vec<(Vec<u8>, Item)> {
+        let count = self.word();
+        (0..count).map(|_| (self.piece(), self.item())).collect()
     }
 
     fn item(&mut self) -> Item {

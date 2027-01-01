@@ -1,0 +1,685 @@
+// The per-effect half of the one `lfx2` codec, ported from `core/src/psd_layer_effects_fx.rs`, whose module doc has what each class
+// holds and how its colours cross: one reader and one writer for each of Photoshop's nine effect classes, the `Grdn` gradient, and
+// the colour they nest. The documents' own conversions of a colour are Rust's (`psd_style_settings.Colour`,
+// `psd_style_records.Paint`).
+namespace doctored.psd_layer_effects_fx
+
+/// The nine classes: the `lfx2` key (which is also the nested descriptor's
+/// class) in Photoshop's own key order.
+const CLASSES: [[u8; 4]; 9] = [b"DrSh", b"IrSh", b"OrGl", b"IrGl", b"ebbl", b"ChFX", b"SoFi", b"GrFl", b"FrFX"]
+
+/// The classes' kinds, in the same order.
+pub fn classes() -> [doctored.style_model.EffectKind; 9] {
+    [
+        .DropShadow,
+        .InnerShadow,
+        .OuterGlow,
+        .InnerGlow,
+        .BevelEmboss,
+        .Satin,
+        .ColorOverlay,
+        .GradientOverlay,
+        .Stroke,
+    ]
+}
+
+/// Whether `key` is one of the classes' keys.
+pub fn is_class(key: [u8]) -> bool { std.slice.any(CLASSES, { class => doctored.tiff_layers.same(class, key) }) }
+
+/// The key of a kind, which for a Pattern Overlay, no class of this table, is its one single key.
+pub fn class_key(kind: doctored.style_model.EffectKind) -> Vec<u8> {
+    let kinds = classes()
+    for i in 0..kinds.len() {
+        if kinds[i] == kind { return CLASSES[i].to_vec() }
+    }
+    b"patternFill".to_vec()
+}
+
+/// The style JSON `type` of a kind.
+pub fn type_name(kind: doctored.style_model.EffectKind) -> str {
+    match kind {
+        .DropShadow => "drop_shadow",
+        .InnerShadow => "inner_shadow",
+        .OuterGlow => "outer_glow",
+        .InnerGlow => "inner_glow",
+        .BevelEmboss => "bevel_emboss",
+        .Satin => "satin",
+        .ColorOverlay => "color_overlay",
+        .GradientOverlay => "gradient_overlay",
+        .Stroke => "stroke",
+        .PatternOverlay => "pattern_overlay",
+    }
+}
+
+// Each enum's ids, in the order of its choices (`style_model`), and the style JSON names they map to.
+const GLOW_SOURCE_IDS: [[u8]; 2] = [b"SrcE", b"SrcC"]
+const GLOW_SOURCE_NAMES: [str; 2] = ["edge", "center"]
+const BEVEL_STYLE_IDS: [[u8]; 4] = [b"OtrB", b"InrB", b"Embs", b"PlEb"]
+const BEVEL_STYLE_NAMES: [str; 4] = ["outer_bevel", "inner_bevel", "emboss", "pillow_emboss"]
+const BEVEL_DIRECTION_IDS: [[u8]; 2] = [b"In  ", b"Out "]
+const BEVEL_DIRECTION_NAMES: [str; 2] = ["up", "down"]
+/// The `bvlT` ids (#2): Smooth, Chisel Hard, Chisel Soft (the stringIDs
+/// `softMatte`, `preciseMatte`, `slopeLimitMatte`).
+const BEVEL_TECHNIQUE_IDS: [[u8]; 3] = [b"SfBL", b"PrBL", b"Slmt"]
+const BEVEL_TECHNIQUE_NAMES: [str; 3] = ["smooth", "chisel_hard", "chisel_soft"]
+/// The `GrdT` ids; Shape Burst (the Stroke's own) is the string id
+/// `shapeburst`, as `stroke_fill_take.py`'s Photoshop PSD writes it.
+const GRADIENT_STYLE_IDS: [[u8]; 6] = [b"Lnr ", b"Rdl ", b"Angl", b"Rflc", b"Dmnd", b"shapeburst"]
+const GRADIENT_STYLE_NAMES: [str; 6] = ["linear", "radial", "angle", "reflected", "diamond", "shape_burst"]
+const STROKE_POSITION_IDS: [[u8]; 3] = [b"OutF", b"InsF", b"CtrF"]
+const STROKE_POSITION_NAMES: [str; 3] = ["outside", "inside", "center"]
+/// The `FrFl` ids; a Pattern stroke's fill items are attached by
+/// `psd_layer_effects.read_kind` (`psd_pattern_fill`).
+const STROKE_FILL_IDS: [[u8]; 3] = [b"SClr", b"GrFl", b"Ptrn"]
+const STROKE_FILL_NAMES: [str; 3] = ["color", "gradient", "pattern"]
+
+const STROKE_EMBOSS: str = "bevel uses Stroke Emboss, which Doctored does not render"
+const NOT_CUSTOM: str = "gradient is not a custom colour gradient"
+const STOP_COUNT: str = "gradient does not have between 2 and 32 colour stops"
+const TRANSPARENCY: str = "gradient transparency stops do not match its colour stops"
+const COLOUR: str = "effect colour is not an RGB descriptor"
+const INK: str = "effect colour is not a CMYK descriptor"
+
+/// The file's colour mode, for the colours it may hold (module doc): `Rgb` is every mode but the other three.
+@derive(Copy, Eq)
+pub enum ColourMode {
+    Rgb
+    /// `CMYC` inks, or an `RGBC` as an sRGB colour with no ink.
+    Cmyk
+    /// A `Grsc` K percent, or an `RGBC` as an sRGB colour.
+    Gray
+    /// An `LbCl`, or an `RGBC` as an sRGB colour.
+    Lab
+}
+
+pub fn ColourMode.from_code(code: u32) -> ColourMode {
+    let modes: [ColourMode; 4] = [.Rgb, .Cmyk, .Gray, .Lab]
+    modes[code.to_u64()]
+}
+
+/// The four `CMYC` keys, in Photoshop's order.
+const INK_KEYS: [[u8; 4]; 4] = [b"Cyn ", b"Mgnt", b"Ylw ", b"Blck"]
+
+/// An `RGBC`'s three, and the three Photoshop 26 writes in their place (`rgbc_of`).
+const RGB_KEYS: [[u8; 4]; 3] = [b"Rd  ", b"Grn ", b"Bl  "]
+const RGB_UNIT_KEYS: [[u8]; 3] = [b"redFloat", b"greenFloat", b"blueFloat"]
+
+const LAB_KEYS: [[u8; 4]; 3] = [b"Lmnc", b"A   ", b"B   "]
+
+/// The `Lctn` scale Photoshop stores a gradient stop position on.
+const LOCATION: f64 = 4096.0
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+// --------------------------------------------------------------- reading --
+
+/// One `#Prc` key as a 0..1 fraction.
+pub fn fraction(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<f64> fails { doctored.refusal.Refused } {
+    let .Some(value) = d.unit(key)? else { return .None }
+    .Some(value / 100.0)
+}
+
+/// One `enum` key as its style JSON name; an id outside the table declines.
+fn named(d: doctored.psd_descriptor.Descriptor, key: [u8], ids: [[u8]], names: [str]) -> Option<str>
+    fails { doctored.refusal.Refused }
+{
+    let .Some(id) = d.enumeration(key)? else { return .None }
+    for i in 0..ids.len() {
+        if doctored.tiff_layers.same(ids[i], id) { return .Some(names[i].clone()) }
+    }
+    fail doctored.psd_blend_ids.unknown(key)
+}
+
+/// The double under `key`, or `None` when it is missing, of another type or not finite.
+fn finite(d: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<f64> {
+    let .Some(value) = d.plain_double(key) else { return .None }
+    if value.is_finite() { .Some(value) } else { .None }
+}
+
+/// One colour slot (module doc): an RGB document's
+/// `RGBC` in its own space; a CMYK document's `CMYC` as its ink
+/// (percent / 100), or an
+/// `RGBC` there as an sRGB colour with no ink; a gray file's `Grsc` and a Lab file's `LbCl`. An `RGBC` holds `Rd  `/`Grn `/
+/// `Bl  ` in 0..255 or, as Photoshop 26 writes some gradient stops,
+/// `redFloat`/`greenFloat`/`blueFloat` in 0..1 (a take read them on the
+/// default Gradient Overlay's white stop).
+fn colour(d: doctored.psd_descriptor.Descriptor, key: [u8], mode: ColourMode)
+    -> Option<doctored.psd_style_settings.Colour> fails { doctored.refusal.Refused }
+{
+    let .Some(i) = d.find(key) else { return .None }
+    let .Some(object) = d.items[i].item.as_object() else { fail refused(COLOUR) }
+    if mode == .Cmyk {
+        if object.class.is(b"CMYC") {
+            return .Some(.Ink(doctored.refusal.given(cmyc_of(object), INK)?))
+        }
+        if !object.class.is(b"RGBC") { fail refused(INK) }
+    }
+    if mode == .Gray && object.class.is(b"Grsc") {
+        return .Some(.Gray(doctored.refusal.given(finite(object, b"Gry "), COLOUR)?))
+    }
+    if mode == .Lab && object.class.is(b"LbCl") {
+        let lab: [f64; 3] = [0.0; 3]
+        for c in 0..3 { lab[c] = doctored.refusal.given(finite(object, LAB_KEYS[c]), COLOUR)? }
+        return .Some(.Lab(lab))
+    }
+    let values = doctored.refusal.given(rgbc_of(object), COLOUR)?
+    let rgb: [u8; 3] = [0; 3]
+    for c in 0..3 { rgb[c] = std.f64.clamp(values[c].round(), 0.0, 255.0).to_u8() }
+    .Some(.Rgb(rgb, unit_numbers(values)))
+}
+
+/// An `RGBC`'s components on 0…255 as numbers in 0…1, each one of f32's.
+pub fn unit_numbers(values: [f64; 3]) -> [f64; 3] {
+    let out: [f64; 3] = [0.0; 3]
+    for c in 0..3 { out[c] = std.f64.clamp(values[c] / 255.0, 0.0, 1.0).to_f32().to_f64() }
+    out
+}
+
+/// An `RGBC` object's three components on Photoshop's 0…255 scale, finite
+/// and unclamped: `Rd  `/`Grn `/`Bl  ` as they are or `redFloat`/
+/// `greenFloat`/`blueFloat` · 255 (`colour`'s doc); `None` when one is
+/// missing or not finite. The ONE `RGBC` reader (`colour`, and a `SoCo`
+/// fill layer's colour in `psd_fill_layer`).
+pub fn rgbc_of(object: doctored.psd_descriptor.Descriptor) -> Option<[f64; 3]> {
+    let out: [f64; 3] = [0.0; 3]
+    for c in 0..3 {
+        let value = object.plain_double(RGB_KEYS[c])
+        if value.is_none() {
+            let .Some(part) = object.plain_double(RGB_UNIT_KEYS[c]) else { return .None }
+            value = .Some(part * 255.0)
+        }
+        let .Some(held) = value else { return .None }
+        if !held.is_finite() { return .None }
+        out[c] = held
+    }
+    .Some(out)
+}
+
+/// A `CMYC` object's four inks as fractions (percent / 100, clamped into
+/// 0…1), in Photoshop's order; `None` when one is missing or not finite.
+/// The ONE `CMYC` reader (`colour`, and a `SoCo` fill layer's ink).
+pub fn cmyc_of(object: doctored.psd_descriptor.Descriptor) -> Option<[f64; 4]> {
+    let ink: [f64; 4] = [0.0; 4]
+    for c in 0..4 {
+        let .Some(value) = finite(object, INK_KEYS[c]) else { return .None }
+        ink[c] = std.f64.clamp(value / 100.0, 0.0, 1.0)
+    }
+    .Some(ink)
+}
+
+/// One colour slot into the effect object: the colour under `color_key`, from a `CMYC` the ink
+/// under `ink_key`, and a wide colour under `linear_key` (a gradient stop,
+/// empty, carries none).
+fn put_colour(
+    mut o: doctored.psd_style_settings.Settings,
+    keys: [str; 3],
+    move slot: Option<doctored.psd_style_settings.Colour>,
+) {
+    if move slot is .Some(colour) {
+        o.put(keys[0], .Slot { ink_key: keys[1].clone(), linear_key: keys[2].clone(), colour })
+    }
+}
+
+/// A `Grdn`'s stop as it is read: its place on `LOCATION`'s scale, its colour, its opacity, and its own `Mdpn` in either list.
+struct Stop {
+    location: i32
+    colour: doctored.psd_style_settings.Colour
+    midpoint: Option<i32>
+    opacity: f64
+    opacity_midpoint: Option<i32>
+}
+
+/// The `Grdn`'s stops in the file's order, each colour stop with the transparency stop beside it.
+fn stops_of(grdn: doctored.psd_descriptor.Descriptor, mode: ColourMode) -> Vec<Stop> fails { doctored.refusal.Refused } {
+    let .Some(list) = grdn.list(b"Clrs")? else { fail refused(STOP_COUNT) }
+    if list.len() < 2 || list.len() > 32 { fail refused(STOP_COUNT) }
+    let stops: Vec<Stop> = Vec.with_capacity(list.len())
+    for item in list {
+        let .Some(held) = item.as_object() else { fail refused(STOP_COUNT) }
+        let colour = doctored.refusal.given(colour(held, b"Clr ", mode)?, COLOUR)?
+        let location = held.long(b"Lctn")? ?? 0
+        stops.push(Stop { location, colour, midpoint: held.long(b"Mdpn")?, opacity: 1.0, opacity_midpoint: .None })
+    }
+    let .Some(transparency) = grdn.list(b"Trns")? else { fail refused(TRANSPARENCY) }
+    if transparency.len() != stops.len() { fail refused(TRANSPARENCY) }
+    for i in 0..stops.len() {
+        let .Some(held) = transparency[i].as_object() else { fail refused(TRANSPARENCY) }
+        if (held.long(b"Lctn")? ?? 0) != stops[i].location { fail refused(TRANSPARENCY) }
+        stops[i].opacity = fraction(held, b"Opct")? ?? 1.0
+        stops[i].opacity_midpoint = held.long(b"Mdpn")?
+    }
+    stops
+}
+
+/// A stop's own midpoint, added only when present and not 50.
+fn put_midpoint(mut stop: doctored.psd_style_settings.Settings, key: str, mdpn: Option<i32>) {
+    if mdpn is .Some(m) && m != 50 { stop.put(key, .Number(m.to_f64() / 100.0)) }
+}
+
+/// The `Grdn` stop list plus the effect's own gradient keys, as the style
+/// JSON's GradientFill object. With `wide_stops` (a `GdFl` fill layer,
+/// `psd_gradient_fill`) a stop's off-grid colour also adds its `linear`;
+/// every effect passes false.
+pub fn gradient(d: doctored.psd_descriptor.Descriptor, mode: ColourMode, wide_stops: bool)
+    -> Option<doctored.psd_style_settings.Settings> fails { doctored.refusal.Refused }
+{
+    let .Some(grdn) = d.object(b"Grad")? else { return .None }
+    if grdn.enumeration(b"GrdF")? is .Some(id) && !doctored.tiff_layers.same(id, b"CstS") { fail refused(NOT_CUSTOM) }
+    let stops = stops_of(grdn, mode)?
+    // Midpoints: Photoshop's segment `i` reads stop `i + 1`'s `Mdpn`
+    // (`gradient_field`'s module doc), so our stop `i` takes the NEXT
+    // stop's, colour and transparency alike, in POSITION order (a stable
+    // sort by location, each stop carrying its own `Mdpn`); stop 0's governs
+    // nothing. Added only when present and not 50, so a file at Photoshop's
+    // default imports the gradient it always did.
+    stops.sort_by { a, b => a.location.cmp(b.location) }
+    let out: Vec<doctored.psd_style_settings.Value> = Vec.with_capacity(stops.len())
+    for i in 0..stops.len() {
+        let stop = doctored.psd_style_settings.Settings.new()
+        stop.put("position", .Number(stops[i].location.to_f64() / LOCATION))
+        put_colour(mut stop, ["color", "ink", if wide_stops { "linear" } else { "" }], .Some(stops[i].colour))
+        stop.put("opacity", .Number(stops[i].opacity))
+        if i + 1 < stops.len() {
+            put_midpoint(mut stop, "midpoint", stops[i + 1].midpoint)
+            put_midpoint(mut stop, "opacity_midpoint", stops[i + 1].opacity_midpoint)
+        }
+        out.push(.Object(stop))
+    }
+    let fill = doctored.psd_style_settings.Settings.new()
+    fill.put("stops", .List(out))
+    // Smoothness: `Intr` over 4096 (100 %), added only when present
+    // and not 4096, so a file at Photoshop's default imports the gradient it
+    // always did.
+    if grdn.double(b"Intr")? is .Some(intr) && intr != LOCATION { fill.put("smoothness", .Number(intr / LOCATION)) }
+    fill.put_name("style", named(d, b"Type", GRADIENT_STYLE_IDS, GRADIENT_STYLE_NAMES)?)
+    fill.put_number("angle", d.unit(b"Angl")?)
+    fill.put_number("scale", fraction(d, b"Scl ")?)
+    fill.put_flag("reverse", d.bool(b"Rvrs")?)
+    fill.put_flag("align_with_layer", d.bool(b"Algn")?)
+    // Dither: only a true `Dthr` adds the key, which the style writes
+    // only when true.
+    if d.bool(b"Dthr")? == .Some(true) { fill.put("dither", .Flag(true)) }
+    .Some(fill)
+}
+
+/// A `#Prc` key as `name`, inserted only when above 0, so a file written with
+/// the fixed 0 (`Nose`, `ShdN`) imports the style it always did.
+fn put_above_zero(
+    mut o: doctored.psd_style_settings.Settings,
+    name: str,
+    d: doctored.psd_descriptor.Descriptor,
+    key: [u8],
+) fails { doctored.refusal.Refused } {
+    if fraction(d, key)? is .Some(held) && held > 0.0 { o.put(name, .Number(held)) }
+}
+
+/// One effect class as a style JSON effect object. The refusal is the decline
+/// reason, read after "whose" in the import report.
+pub fn read(kind: doctored.style_model.EffectKind, d: doctored.psd_descriptor.Descriptor, mode: ColourMode)
+    -> doctored.psd_style_settings.Settings fails { doctored.refusal.Refused }
+{
+    let o = doctored.psd_style_settings.Settings.new()
+    o.put("type", .Name(type_name(kind)))
+    o.put_flag("enabled", d.bool(b"enab")?)
+    if kind != .BevelEmboss {
+        o.put_blend("blend", doctored.psd_blend_ids.blend(d, b"Md  ")?)
+        o.put_number("opacity", fraction(d, b"Opct")?)
+    }
+    if kind != .GradientOverlay && kind != .BevelEmboss {
+        put_colour(mut o, ["color", "ink", "linear"], colour(d, b"Clr ", mode)?)
+    }
+    match kind {
+        .DropShadow | .InnerShadow => read_shadow(kind == .DropShadow, d, mut o)?,
+        .OuterGlow | .InnerGlow => read_glow(kind == .OuterGlow, d, mode, mut o)?,
+        .BevelEmboss => read_bevel(d, mode, mut o)?,
+        .Satin => {
+            o.put_number("angle", d.unit(b"lagl")?)
+            o.put_number("distance", d.unit(b"Dstn")?)
+            o.put_number("size", d.unit(b"blur")?)
+            o.put_flag("invert", d.bool(b"Invr")?)
+        }
+        .GradientOverlay => put_gradient(mut o, gradient(d, mode, false)?),
+        .Stroke => {
+            o.put_name("position", named(d, b"Styl", STROKE_POSITION_IDS, STROKE_POSITION_NAMES)?)
+            o.put_name("fill_type", named(d, b"PntT", STROKE_FILL_IDS, STROKE_FILL_NAMES)?)
+            o.put_number("size", d.unit(b"Sz  ")?)
+            put_gradient(mut o, gradient(d, mode, false)?)
+        }
+        // `SoFi` carries the common keys only.
+        _ => {}
+    }
+    doctored.psd_contour.read_keys(kind, d, mut o)?
+    o
+}
+
+fn put_gradient(mut o: doctored.psd_style_settings.Settings, move fill: Option<doctored.psd_style_settings.Settings>) {
+    if move fill is .Some(held) { o.put("gradient", .Object(held)) }
+}
+
+fn read_shadow(drop: bool, d: doctored.psd_descriptor.Descriptor, mut o: doctored.psd_style_settings.Settings)
+    fails { doctored.refusal.Refused }
+{
+    o.put_flag("use_global_light", d.bool(b"uglg")?)
+    o.put_number("angle", d.unit(b"lagl")?)
+    o.put_number("distance", d.unit(b"Dstn")?)
+    o.put_number(if drop { "spread" } else { "choke" }, fraction(d, b"Ckmt")?)
+    o.put_number("size", d.unit(b"blur")?)
+    put_above_zero(mut o, "noise", d, b"Nose")?
+    if drop { o.put_flag("layer_knocks_out", d.bool(b"layerConceals")?) }
+}
+
+fn read_glow(
+    outer: bool,
+    d: doctored.psd_descriptor.Descriptor,
+    mode: ColourMode,
+    mut o: doctored.psd_style_settings.Settings,
+) fails { doctored.refusal.Refused } {
+    // A `Grad` makes the glow a Gradient one: its stops only
+    // (`style_glow_gradient`); `Clr ` above is read in either mode.
+    if gradient(d, mode, false)? is .Some(fill) {
+        o.put("fill_type", .Name("gradient"))
+        let kept = doctored.psd_style_settings.Settings.new()
+        if fill.take("stops") is .Some(stops) { kept.put("stops", stops.clone()) }
+        o.put("gradient", .Object(kept))
+    }
+    put_above_zero(mut o, "jitter", d, b"ShdN")?
+    o.put_number(if outer { "spread" } else { "choke" }, fraction(d, b"Ckmt")?)
+    o.put_number("size", d.unit(b"blur")?)
+    put_above_zero(mut o, "noise", d, b"Nose")?
+    if !outer { o.put_name("source", named(d, b"glwS", GLOW_SOURCE_IDS, GLOW_SOURCE_NAMES)?) }
+}
+
+fn read_bevel(d: doctored.psd_descriptor.Descriptor, mode: ColourMode, mut o: doctored.psd_style_settings.Settings)
+    fails { doctored.refusal.Refused }
+{
+    o.put_blend("highlight_blend", doctored.psd_blend_ids.blend(d, b"hglM")?)
+    put_colour(mut o, ["highlight_color", "highlight_ink", "highlight_linear"], colour(d, b"hglC", mode)?)
+    o.put_number("highlight_opacity", fraction(d, b"hglO")?)
+    o.put_blend("shadow_blend", doctored.psd_blend_ids.blend(d, b"sdwM")?)
+    put_colour(mut o, ["shadow_color", "shadow_ink", "shadow_linear"], colour(d, b"sdwC", mode)?)
+    o.put_number("shadow_opacity", fraction(d, b"sdwO")?)
+    if d.enumeration(b"bvlS")? is .Some(id) && doctored.tiff_layers.same(id, b"strokeEmboss") { fail refused(STROKE_EMBOSS) }
+    o.put_name("style", named(d, b"bvlS", BEVEL_STYLE_IDS, BEVEL_STYLE_NAMES)?)
+    o.put_name("direction", named(d, b"bvlD", BEVEL_DIRECTION_IDS, BEVEL_DIRECTION_NAMES)?)
+    // Only a Chisel adds the key, so a Smooth record reads as before.
+    if named(d, b"bvlT", BEVEL_TECHNIQUE_IDS, BEVEL_TECHNIQUE_NAMES)? is .Some(technique) && technique != "smooth" {
+        o.put("technique", .Name(technique.clone()))
+    }
+    o.put_flag("use_global_light", d.bool(b"uglg")?)
+    o.put_number("angle", d.unit(b"lagl")?)
+    o.put_number("altitude", d.unit(b"Lald")?)
+    o.put_number("depth", fraction(d, b"srgR")?)
+    o.put_number("size", d.unit(b"blur")?)
+    o.put_number("soften", d.unit(b"Sftn")?)
+}
+
+// --------------------------------------------------------------- writing --
+
+fn entry(key: [u8], move item: doctored.psd_descriptor.Item) -> doctored.psd_descriptor.Entry {
+    doctored.psd_descriptor.entry(key, item)
+}
+
+fn enumeration(type_id: [u8], enum_id: [u8]) -> doctored.psd_descriptor.Item {
+    .Enum(doctored.psd_descriptor.id(type_id), doctored.psd_descriptor.id(enum_id))
+}
+
+pub fn percent(value: f64) -> doctored.psd_descriptor.Item { .Unit(b"#Prc", value * 100.0) }
+
+fn pixels(value: f64) -> doctored.psd_descriptor.Item { .Unit(b"#Pxl", value) }
+
+fn degrees(value: f64) -> doctored.psd_descriptor.Item { .Unit(b"#Ang", value) }
+
+/// A descriptor of class `class` holding one double under each key.
+fn doubles(class: [u8], keys: [[u8; 4]], values: [f64]) -> doctored.psd_descriptor.Item {
+    let items: Vec<doctored.psd_descriptor.Entry> = Vec.with_capacity(keys.len())
+    for i in 0..keys.len() { items.push(entry(keys[i], .Double(values[i]))) }
+    doctored.psd_descriptor.object(class, items)
+}
+
+/// One colour slot as its descriptor (module doc): an RGB document's `RGBC`
+/// in its own space — a wide colour as the document's numbers on the byte
+/// grid or fractional —; a CMYK document's `CMYC` of the
+/// slot's ink (its four-decimal percent), or the hex's `RGBC` verbatim where
+/// it has none; a gray file's `Grsc`; a Lab file's `LbCl` of the hex; a
+/// 32-bit float document's `RGBC` of its linear light × 255.
+pub fn colour_item(paint: doctored.psd_style_records.Paint) -> doctored.psd_descriptor.Item {
+    match paint {
+        .Codes(codes) => doubles(b"RGBC", RGB_KEYS, codes),
+        .Numbers(numbers) => rgbc_numbers(numbers),
+        .Ink(ink) => {
+            let percents: [f64; 4] = [0.0; 4]
+            for c in 0..4 { percents[c] = (ink[c] * 1e6).round() / 1e4 }
+            doubles(b"CMYC", INK_KEYS, percents)
+        }
+        .Lab(lab) => doubles(b"LbCl", LAB_KEYS, lab),
+        .Gray(k) => doctored.psd_descriptor.object(b"Grsc", [entry(b"Gry ", .Double(k))]),
+    }
+}
+
+/// Document numbers in 0…1 as an `RGBC` descriptor of `255 ·` each. A
+/// component within 1e-4 of a code is written AS that code: the byte grid's
+/// `k / 255` in f32 lands up to 2e-5 off `k` once widened and scaled, and an
+/// 8-bit file's colour is an integer.
+fn rgbc_numbers(numbers: [f64; 3]) -> doctored.psd_descriptor.Item {
+    let codes: [f64; 3] = [0.0; 3]
+    for c in 0..3 {
+        let v = numbers[c] * 255.0
+        codes[c] = if (v - v.round()).abs() <= 1e-4 { v.round() } else { v }
+    }
+    doubles(b"RGBC", RGB_KEYS, codes)
+}
+
+fn point_zero() -> doctored.psd_descriptor.Item {
+    doctored.psd_descriptor.object(b"Pnt ", [
+        entry(b"Hrzn", .Unit(b"#Prc", 0.0)),
+        entry(b"Vrtc", .Unit(b"#Prc", 0.0)),
+    ])
+}
+
+fn location(position: f64) -> i32 { (position * LOCATION).round().to_i32() }
+
+fn percent_of(m: f64) -> i32 { (m * 100.0).round().to_i32() }
+
+/// The `Grdn` descriptor: one `Clrt` colour stop and one `TrnS` transparency
+/// stop per style stop, at the same `Lctn`, each with its `Mdpn` (the
+/// PREVIOUS stop's `midpoint` and `opacity_midpoint` in whole percent, stop 0
+/// 50: Photoshop's segment `i` reads stop `i + 1`'s).
+fn grdn_item(fill: doctored.psd_style_records.Gradient) -> doctored.psd_descriptor.Item {
+    let colours: Vec<doctored.psd_descriptor.Item> = []
+    let transparency: Vec<doctored.psd_descriptor.Item> = []
+    // Photoshop stop `i + 1` carries our stop `i`'s midpoint (the reader's
+    // shift); stop 0 writes 50. `fill.stops` is in position order.
+    let midpoint: i32 = 50
+    let opacity_midpoint: i32 = 50
+    for stop in fill.stops {
+        colours.push(doctored.psd_descriptor.object(b"Clrt", [
+            entry(b"Clr ", colour_item(stop.paint)),
+            entry(b"Type", enumeration(b"Clry", b"UsrS")),
+            entry(b"Lctn", .Long(location(stop.position))),
+            entry(b"Mdpn", .Long(midpoint)),
+        ]))
+        transparency.push(doctored.psd_descriptor.object(b"TrnS", [
+            entry(b"Opct", percent(stop.opacity)),
+            entry(b"Lctn", .Long(location(stop.position))),
+            entry(b"Mdpn", .Long(opacity_midpoint)),
+        ]))
+        midpoint = percent_of(stop.midpoint)
+        opacity_midpoint = percent_of(stop.opacity_midpoint)
+    }
+    doctored.psd_descriptor.object(b"Grdn", [
+        entry(b"Nm  ", .Text("")),
+        entry(b"GrdF", enumeration(b"GrdF", b"CstS")),
+        entry(b"Intr", .Double(fill.smoothness * LOCATION)),
+        entry(b"Clrs", .List(colours)),
+        entry(b"Trns", .List(transparency)),
+    ])
+}
+
+/// A gradient fill's items: its `Grdn`, and the keys of its box.
+pub fn gradient_items(fill: doctored.psd_style_records.Gradient) -> Vec<doctored.psd_descriptor.Entry> {
+    [
+        entry(b"Grad", grdn_item(fill)),
+        entry(b"Angl", degrees(fill.angle)),
+        entry(b"Type", enumeration(b"GrdT", GRADIENT_STYLE_IDS[fill.style])),
+        entry(b"Rvrs", .Bool(fill.reverse)),
+        entry(b"Algn", .Bool(fill.align_with_layer)),
+        entry(b"Scl ", percent(fill.scale)),
+        entry(b"Dthr", .Bool(fill.dither)),
+        entry(b"Ofst", point_zero()),
+    ]
+}
+
+/// The head of every effect but the bevel and the stroke: the switch, the blend, the colour
+/// of an effect that has one, and the opacity.
+fn head(
+    enabled: bool,
+    mode: doctored.blend.BlendMode,
+    move colour: Option<doctored.psd_descriptor.Item>,
+    opacity: f64,
+) -> Vec<doctored.psd_descriptor.Entry> {
+    let items: Vec<doctored.psd_descriptor.Entry> = [entry(b"enab", .Bool(enabled)), entry(b"Md  ", doctored.psd_blend_ids.blend_item(mode))]
+    if move colour is .Some(held) { items.push(entry(b"Clr ", held)) }
+    items.push(entry(b"Opct", percent(opacity)))
+    items
+}
+
+fn tail(mut items: Vec<doctored.psd_descriptor.Entry>) {
+    items.push(entry(b"present", .Bool(true)))
+    items.push(entry(b"showInDialog", .Bool(true)))
+}
+
+fn join(mut items: Vec<doctored.psd_descriptor.Entry>, move more: Vec<doctored.psd_descriptor.Entry>) {
+    for held in move more { items.push(held) }
+}
+
+fn shadow_items(drop: bool, e: doctored.psd_style_records.Shadow) -> Vec<doctored.psd_descriptor.Entry> {
+    let items = head(e.enabled, e.mode, .Some(colour_item(e.paint)), e.opacity)
+    items.push(entry(b"uglg", .Bool(e.use_global_light)))
+    items.push(entry(b"lagl", degrees(e.angle)))
+    items.push(entry(b"Dstn", pixels(e.distance)))
+    items.push(entry(b"Ckmt", percent(e.spread)))
+    items.push(entry(b"blur", pixels(e.size)))
+    items.push(entry(b"Nose", percent(e.noise)))
+    items.push(entry(b"AntA", doctored.psd_contour.anti_alias_item(e.anti_aliased, e.contour)))
+    if drop { items.push(entry(b"layerConceals", .Bool(e.layer_knocks_out))) }
+    items.push(entry(b"TrnS", doctored.psd_contour.shpc_item(e.contour)))
+    items
+}
+
+fn glow_items(outer: bool, e: doctored.psd_style_records.Glow) -> Vec<doctored.psd_descriptor.Entry> {
+    // `Clr ` in every mode, so a Gradient glow keeps its colour.
+    let items = head(e.enabled, e.mode, .Some(colour_item(e.paint)), e.opacity)
+    items.push(entry(b"Ckmt", percent(e.choke)))
+    items.push(entry(b"blur", pixels(e.size)))
+    items.push(entry(b"Nose", percent(e.noise)))
+    items.push(entry(b"ShdN", percent(e.jitter)))
+    // A glow's `Grad` (`style_glow_gradient`) alone: its gradient has no box, angle or style.
+    if e.gradient is .Some(fill) { items.push(entry(b"Grad", grdn_item(fill))) }
+    items.push(entry(b"AntA", doctored.psd_contour.anti_alias_item(e.anti_aliased, e.contour)))
+    items.push(entry(b"GlwT", enumeration(b"BETE", b"SfBL")))
+    items.push(entry(b"Inpr", percent(e.range)))
+    if !outer { items.push(entry(b"glwS", enumeration(b"IGSr", GLOW_SOURCE_IDS[e.source]))) }
+    items.push(entry(b"TrnS", doctored.psd_contour.shpc_item(e.contour)))
+    items
+}
+
+fn bevel_items(e: doctored.psd_style_records.Bevel) -> Vec<doctored.psd_descriptor.Entry> {
+    let items: Vec<doctored.psd_descriptor.Entry> = [
+        entry(b"enab", .Bool(e.enabled)),
+        entry(b"hglM", doctored.psd_blend_ids.blend_item(e.highlight_mode)),
+        entry(b"hglC", colour_item(e.highlight)),
+        entry(b"hglO", percent(e.highlight_opacity)),
+        entry(b"sdwM", doctored.psd_blend_ids.blend_item(e.shadow_mode)),
+        entry(b"sdwC", colour_item(e.shadow)),
+        entry(b"sdwO", percent(e.shadow_opacity)),
+        entry(b"bvlS", enumeration(b"BESl", BEVEL_STYLE_IDS[e.style])),
+        entry(b"bvlD", enumeration(b"BESs", BEVEL_DIRECTION_IDS[e.direction])),
+        entry(b"uglg", .Bool(e.use_global_light)),
+        entry(b"lagl", degrees(e.angle)),
+        entry(b"Lald", degrees(e.altitude)),
+        entry(b"srgR", percent(e.depth)),
+        entry(b"blur", pixels(e.size)),
+        entry(b"Sftn", pixels(e.soften)),
+        entry(b"bvlT", enumeration(b"bvlT", BEVEL_TECHNIQUE_IDS[e.technique])),
+        entry(b"antialiasGloss", .Bool(e.gloss_anti_aliased)),
+        entry(b"useShape", .Bool(e.contour_enabled)),
+    ]
+    // The Contour sub-panel's own keys only when it is on.
+    if e.contour_enabled {
+        items.push(entry(b"AntA", doctored.psd_contour.anti_alias_item(e.contour_anti_aliased, e.contour)))
+        items.push(entry(b"Inpr", percent(e.contour_range)))
+    }
+    // The Texture sub-panel: its keys only when it is on, so
+    // every untextured bevel writes the bytes it did.
+    items.push(entry(b"useTexture", .Bool(e.texture.is_some())))
+    if e.texture is .Some(texture) { join(mut items, doctored.psd_pattern_fill.texture_items(texture)) }
+    items.push(entry(b"TrnS", doctored.psd_contour.shpc_item(e.gloss_contour)))
+    items.push(entry(b"MpgS", doctored.psd_contour.shpc_item(e.contour)))
+    items
+}
+
+fn satin_items(e: doctored.psd_style_records.Satin) -> Vec<doctored.psd_descriptor.Entry> {
+    let items = head(e.enabled, e.mode, .Some(colour_item(e.paint)), e.opacity)
+    items.push(entry(b"lagl", degrees(e.angle)))
+    items.push(entry(b"Dstn", pixels(e.distance)))
+    items.push(entry(b"blur", pixels(e.size)))
+    items.push(entry(b"Invr", .Bool(e.invert)))
+    items.push(entry(b"AntA", doctored.psd_contour.anti_alias_item(e.anti_aliased, e.contour)))
+    items.push(entry(b"MpgS", doctored.psd_contour.shpc_item(e.contour)))
+    items
+}
+
+fn overlay_items(e: doctored.psd_style_records.Overlay) -> Vec<doctored.psd_descriptor.Entry> {
+    match e.fill {
+        .Colour(paint) => head(e.enabled, e.mode, .Some(colour_item(paint)), e.opacity),
+        .Gradient(fill) => {
+            let items = head(e.enabled, e.mode, .None, e.opacity)
+            join(mut items, gradient_items(fill))
+            items
+        }
+        .Pattern(fill) => {
+            let items = head(e.enabled, e.mode, .None, e.opacity)
+            join(mut items, doctored.psd_pattern_fill.fill_items(fill, b"Algn"))
+            items
+        }
+    }
+}
+
+fn stroke_items(e: doctored.psd_style_records.Stroke) -> Vec<doctored.psd_descriptor.Entry> {
+    let fill: u64 = match e.fill {
+        .Colour(_) => 0,
+        .Gradient(_) => 1,
+        .Pattern(_) => 2,
+    }
+    let items: Vec<doctored.psd_descriptor.Entry> = [
+        entry(b"enab", .Bool(e.enabled)),
+        entry(b"Styl", enumeration(b"FStl", STROKE_POSITION_IDS[e.position])),
+        entry(b"PntT", enumeration(b"FrFl", STROKE_FILL_IDS[fill])),
+        entry(b"Md  ", doctored.psd_blend_ids.blend_item(e.mode)),
+        entry(b"Opct", percent(e.opacity)),
+        entry(b"Sz  ", pixels(e.size)),
+    ]
+    match e.fill {
+        .Colour(paint) => items.push(entry(b"Clr ", colour_item(paint))),
+        .Gradient(held) => join(mut items, gradient_items(held)),
+        .Pattern(held) => join(mut items, doctored.psd_pattern_fill.fill_items(held, b"Lnkd")),
+    }
+    items
+}
+
+/// One effect as its `lfx2` item: the class key and the `Objc` value.
+pub fn write(effect: doctored.psd_style_records.Effect) -> doctored.psd_descriptor.Entry {
+    let items = match effect {
+        .DropShadow(e) => shadow_items(true, e),
+        .InnerShadow(e) => shadow_items(false, e),
+        .OuterGlow(e) => glow_items(true, e),
+        .InnerGlow(e) => glow_items(false, e),
+        .BevelEmboss(e) => bevel_items(e),
+        .Satin(e) => satin_items(e),
+        .Overlay(e) => overlay_items(e),
+        .Stroke(e) => stroke_items(e),
+    }
+    tail(mut items)
+    let key = class_key(effect.kind())
+    entry(key, doctored.psd_descriptor.object(key, items))
+}

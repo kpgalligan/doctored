@@ -1,0 +1,171 @@
+// What a style reader of a PSD or a style library finds, for the layer-effects codec (`psd_layer_effects`), the fill layers
+// (`psd_fill_layer`) and the libraries (`asl`): an object of the style JSON's own keys, every number raw.
+//
+// The JSON, its parser and its writer are Rust's (`core/src/style_json.rs`, `style_json_write.rs`), which clamp, quantize and refuse as
+// they do for every other style, so an object crosses flat, as a `Told`, and `core/src/psd_layer_effects_fx.rs` makes the JSON of it.
+// What only Rust can finish crosses as what it is made of: a colour as the file's numbers, which the document's own profile converts, and
+// a pattern as its place in the file's table, whose tiles Rust holds.
+namespace doctored.psd_style_settings
+
+/// A colour as the file holds it.
+@derive(Copy)
+pub enum Colour {
+    /// An `RGBC`'s: its nearest bytes, and its numbers in 0…1.
+    Rgb([u8; 3], [f64; 3])
+    /// A `CMYC`'s inks in 0…1.
+    Ink([f64; 4])
+    /// A `Grsc`'s K percent.
+    Gray(f64)
+    /// An `LbCl`'s L*, a* and b*.
+    Lab([f64; 3])
+}
+
+pub enum Value {
+    Flag(bool)
+    Number(f64)
+    Whole(i64)
+    Name(str)
+    Blend(doctored.blend.BlendMode)
+    /// A contour preset by its place among `style_contour`'s ten.
+    Contour(u64)
+    /// A colour slot: its setting's own key is the colour's, `ink_key` its ink's, and `linear_key` its wide colour's, empty where
+    /// the slot carries none (an effect's gradient stop).
+    Slot { ink_key: str, linear_key: str, colour: Colour }
+    /// A pattern by its place in the file's table, and its name and id as the reference gives them.
+    Pattern { place: u64, name: str, id: str }
+    Object(Settings)
+    List(Vec<Value>)
+}
+
+pub struct Setting {
+    pub key: str
+    pub value: Value
+}
+
+/// An object's settings in the order they were read.
+pub struct Settings {
+    pub items: Vec<Setting>
+}
+
+pub fn Settings.new() -> Settings { Settings { items: [] } }
+
+pub fn Settings.put(mut s: Settings, key: str, move value: Value) {
+    s.items.push(Setting { key: key.clone(), value })
+}
+
+pub fn Settings.put_flag(mut s: Settings, key: str, value: Option<bool>) {
+    if value is .Some(held) { s.put(key, .Flag(held)) }
+}
+
+pub fn Settings.put_number(mut s: Settings, key: str, value: Option<f64>) {
+    if value is .Some(held) { s.put(key, .Number(held)) }
+}
+
+pub fn Settings.put_name(mut s: Settings, key: str, move value: Option<str>) {
+    if value is .Some(held) { s.put(key, .Name(held.clone())) }
+}
+
+pub fn Settings.put_blend(mut s: Settings, key: str, value: Option<doctored.blend.BlendMode>) {
+    if value is .Some(held) { s.put(key, .Blend(held)) }
+}
+
+/// Takes the setting under `key` out, or nothing when there is none.
+pub fn Settings.take(mut s: Settings, key: str) -> Option<Value> {
+    for i in 0..s.items.len() {
+        if s.items[i].key != key { continue }
+        let .Some(taken) = s.items.try_remove(i) else { return .None }
+        return .Some(taken.value)
+    }
+    .None
+}
+
+/// Puts every setting of `more` after these.
+pub fn Settings.extend(mut s: Settings, move more: Settings) {
+    for setting in move more.items { s.items.push(setting) }
+}
+
+// ------------------------------------------------------- between languages --
+// `core/src/psd_layer_effects_fx.rs` hears each in the same order.
+
+/// An object: its count, and each setting's key and value.
+pub fn tell(mut told: doctored.psd_descriptor.Told, s: Settings) {
+    told.words.push(s.items.len())
+    for setting in s.items {
+        told.text(setting.key)
+        tell_value(mut told, setting.value)
+    }
+}
+
+/// A value: its kind, and what it holds.
+pub fn tell_value(mut told: doctored.psd_descriptor.Told, value: Value) {
+    match value {
+        .Flag(held) => {
+            told.words.push(0)
+            told.flag(held)
+        }
+        .Number(held) => {
+            told.words.push(1)
+            told.number(held)
+        }
+        .Whole(held) => {
+            told.words.push(2)
+            told.words.push(held.to_u64())
+        }
+        .Name(held) => {
+            told.words.push(3)
+            told.text(held)
+        }
+        .Blend(held) => {
+            told.words.push(4)
+            told.words.push(doctored.psd_blend_ids.code(held))
+        }
+        .Contour(preset) => {
+            told.words.push(5)
+            told.words.push(preset)
+        }
+        .Slot { ink_key, linear_key, colour } => {
+            told.words.push(6)
+            told.text(ink_key)
+            told.text(linear_key)
+            tell_colour(mut told, colour)
+        }
+        .Pattern { place, name, id } => {
+            told.words.push(7)
+            told.words.push(place)
+            told.text(name)
+            told.text(id)
+        }
+        .Object(held) => {
+            told.words.push(8)
+            tell(mut told, held)
+        }
+        .List(values) => {
+            told.words.push(9)
+            told.words.push(values.len())
+            for each in values { tell_value(mut told, each) }
+        }
+    }
+}
+
+/// A colour: its model, and its numbers.
+pub fn tell_colour(mut told: doctored.psd_descriptor.Told, colour: Colour) {
+    match colour {
+        .Rgb(bytes, numbers) => {
+            told.words.push(0)
+            for byte in bytes { told.words.push(byte.to_u64()) }
+            for number in numbers { told.number(number) }
+        }
+        .Ink(inks) => {
+            told.words.push(1)
+            for ink in inks { told.number(ink) }
+        }
+        .Gray(k) => {
+            told.words.push(2)
+            told.number(k)
+        }
+        .Lab(lab) => {
+            told.words.push(3)
+            for number in lab { told.number(number) }
+        }
+    }
+}

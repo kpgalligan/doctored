@@ -73,7 +73,7 @@ fn read_comp(item: doctored.psd_descriptor.Item) -> FileComp fails { doctored.re
     let .Some(name) = comp.items[named].item.as_text() else { fail refused("layer comp has no name") }
     let comment = ""
     for entry in comp.items {
-        if !doctored.tiff_layers.same(entry.key, b"comment") { continue }
+        if !entry.key.is(b"comment") { continue }
         if entry.item is .Text(text) {
             comment = text.clone()
             break
@@ -98,7 +98,7 @@ pub fn write_comps(comps: [FileComp]) -> Vec<u8> {
     }
     doctored.psd_descriptor.write_with_string_ids(
         doctored.psd_descriptor.Descriptor {
-            class: b"CompList".to_vec(),
+            class: doctored.psd_descriptor.id(b"CompList"),
             items: [doctored.psd_descriptor.entry(b"list", .List(list))],
         },
         [b"list", b"Comp"],
@@ -156,7 +156,7 @@ fn holds_more(d: doctored.psd_descriptor.Descriptor, read: [[u8]]) -> bool {
     for entry in d.items {
         let known = false
         for key in read {
-            if doctored.tiff_layers.same(entry.key, key) { known = true }
+            if entry.key.is(key) { known = true }
         }
         if !known { return true }
     }
@@ -269,7 +269,7 @@ fn setting_item(move setting: Setting) -> doctored.psd_descriptor.Item {
 /// `origin` its `origFXRefPoint`, and the settings in order (module doc), each already an item.
 fn write_shmd(layer: i32, origin: (f64, f64), move settings: Vec<doctored.psd_descriptor.Item>) -> Vec<u8> {
     framed(doctored.psd_descriptor.write(doctored.psd_descriptor.Descriptor {
-        class: b"null".to_vec(),
+        class: doctored.psd_descriptor.id(b"null"),
         items: [
             doctored.psd_descriptor.entry(b"origFXRefPoint", point_item(origin)),
             doctored.psd_descriptor.entry(b"LyrI", .Long(layer)),

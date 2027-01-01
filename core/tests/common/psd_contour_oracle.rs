@@ -1,34 +1,9 @@
-//! The `ShpC` contour of Photoshop's layer effects (`style_contour`), both
-//! ways, and the contour-family keys around it
-//! (`AntA`, `Inpr`, `useShape`, `antialiasGloss`). `psd_layer_effects_fx`
-//! calls in here for every effect that has a contour; the mapping table is
-//! `psd_layer_effects`' module doc.
-//!
-//! `ShpC` = {`Nm ` TEXT, optional `Crv ` VlLs of `CrPt` {`Hrzn` doub,
-//! `Vrtc` doub, optional `Cnty` bool (false = a corner)}}.
-//!
-//! - **Writing.** Linear writes the exact item every earlier writer wrote
-//!   (`Nm ` "Linear" plus the two points), so every PSD golden stays
-//!   byte-identical; another preset writes Photoshop's own name form,
-//!   `$$$/Contours/Defaults/<key>=<title>`, with no curve (Photoshop 26.10.0
-//!   resolves a preset by its name, `contour_take.py`); a custom curve
-//!   writes `Nm ` "Custom" plus `Crv `, `Cnty` false on its corner points.
-//!   `AntA` is `anti_aliased || contour is Linear`, which keeps the `true`
-//!   every earlier writer wrote.
-//! - **Reading.** The name is matched after `$$$/Contours/Defaults/…=`, or
-//!   as plain text, against the ten preset titles (behind the prefix the
-//!   key before `=` matches too, for a localized title), so a preset's `Crv` is
-//!   ignored; any other name reads its `Crv` as a custom curve; a name with
-//!   no curve declines (`contour <name> has no curve`), as does a curve of
-//!   fewer than 2 or more than 16 points. `AntA` / `antialiasGloss` are
-//!   carried only when their contour is not Linear. Each read contour is a
-//!   style-JSON contour object; `LayerStyle::from_value` clamps, quantizes
-//!   and sorts it.
+//! `core/src/psd_contour.rs` as it was before Blood took it (`blood/psd_contour.blood`): the parity tests' oracle.
 
 use serde_json::{json, Map, Value};
 
-use crate::psd_descriptor::{Descriptor, Item};
-use crate::style::{Contour, ContourPreset};
+use crate::psd_descriptor_oracle::{Descriptor, Item};
+use doctored_core::style::{Contour, ContourPreset};
 
 /// Each preset's Photoshop name: the `$$$/Contours/Defaults/` key and the
 /// title after `=` (the take's readbacks).
@@ -51,6 +26,20 @@ const PSD_NAMES: [(ContourPreset, &str, &str); 10] = [
     ),
     (ContourPreset::RoundedSteps, "RoundedSteps", "Rounded Steps"),
     (ContourPreset::Sawtooth1, "Sawtooth1", "Sawtooth 1"),
+];
+
+/// `style_names::CONTOUR_PRESETS`' ids, in their order.
+const CONTOUR_PRESETS: [&str; 10] = [
+    "linear",
+    "cone",
+    "cone_inverted",
+    "gaussian",
+    "half_round",
+    "ring",
+    "ring_double",
+    "rolling_slope_descending",
+    "rounded_steps",
+    "sawtooth_1",
 ];
 
 const PREFIX: &str = "$$$/Contours/Defaults/";
@@ -85,7 +74,7 @@ fn shpc(name: String, curve: Option<Vec<Item>>) -> Item {
 }
 
 /// The `ShpC` item of `contour` (module doc, Writing).
-pub(crate) fn shpc_item(contour: &Contour) -> Item {
+pub fn shpc_item(contour: &Contour) -> Item {
     match contour {
         Contour::Preset(ContourPreset::Linear) => shpc(
             "Linear".into(),
@@ -113,7 +102,7 @@ pub(crate) fn shpc_item(contour: &Contour) -> Item {
 }
 
 /// `AntA` (or `antialiasGloss`) for `contour` (module doc, Writing).
-pub(crate) fn anti_alias_item(anti_aliased: bool, contour: &Contour) -> Item {
+pub fn anti_alias_item(anti_aliased: bool, contour: &Contour) -> Item {
     Item::Bool(anti_aliased || contour.is_linear())
 }
 
@@ -133,7 +122,7 @@ fn preset_named(name: &str) -> Option<ContourPreset> {
 
 /// The JSON id of a preset (`style_names::CONTOUR_PRESETS`).
 fn preset_id(preset: ContourPreset) -> &'static str {
-    crate::style_names::enum_name(&crate::style_names::CONTOUR_PRESETS, preset)
+    CONTOUR_PRESETS[preset as usize]
 }
 
 /// `d[key]` (a `ShpC`) as a style-JSON contour object (module doc,
@@ -177,7 +166,7 @@ fn read_shpc(d: &Descriptor, key: &[u8]) -> Result<Option<Value>, String> {
     let mut xs: Vec<f64> = points.iter().map(|(x, _)| x.clamp(0.0, 255.0)).collect();
     xs.sort_by(f64::total_cmp);
     xs.dedup();
-    if !(2..=crate::style::MAX_CONTOUR_POINTS).contains(&points.len()) || xs.len() < 2 {
+    if !(2..=doctored_core::style::MAX_CONTOUR_POINTS).contains(&points.len()) || xs.len() < 2 {
         return Err(format!(
             "contour {name} does not have between 2 and 16 points"
         ));
@@ -215,7 +204,7 @@ fn read_pair(
 
 /// One `#Prc` key as a 0..1 fraction into `o[key]`.
 fn read_range(d: &Descriptor, o: &mut Map<String, Value>, key: &str) -> Result<(), String> {
-    if let Some(range) = crate::psd_layer_effects_fx::fraction(d, b"Inpr")? {
+    if let Some(range) = crate::psd_layer_effects_fx_oracle::fraction(d, b"Inpr")? {
         o.insert(key.into(), json!(range));
     }
     Ok(())
@@ -223,7 +212,7 @@ fn read_range(d: &Descriptor, o: &mut Map<String, Value>, key: &str) -> Result<(
 
 /// The contour-family keys of one effect class into its style-JSON object
 /// (module doc, and `psd_layer_effects`' table). `Err` is the decline reason.
-pub(crate) fn read_keys(
+pub fn read_keys(
     class: &[u8; 4],
     d: &Descriptor,
     o: &mut Map<String, Value>,

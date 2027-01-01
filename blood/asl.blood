@@ -1,0 +1,412 @@
+// Photoshop style libraries (`.asl`), read: ported from `core/src/asl.rs`, whose module doc has the layout and what of a style is kept
+// or named. Framing only: every descriptor goes through `psd_descriptor`, every effect object through
+// `psd_layer_effects.read_effect_list`, and the pattern section through `psd_patterns`.
+//
+// A library is read a style at a time, so no more of it is held than one style's descriptors. The style JSON's parser and the presets'
+// canonical form are Rust's, which make a style of what is told here.
+namespace doctored.asl
+
+/// The largest file the reader accepts: the host refuses a bigger one
+/// before reading it (`dr_asl_decode`). 64 MiB holds a thousand styles each
+/// with a full-size custom pattern.
+pub const MAX_ASL_BYTES: u64 = 67_108_864
+
+/// The most styles one library may declare.
+pub const MAX_ASL_STYLES: u64 = 1000
+
+const NOT_ASL: str = "file is not a Photoshop style library (.asl)"
+
+/// The `Chnl` enum ids of a `Blnd` entry (module doc), at the places of the Blend If channels they
+/// map to, shared with `asl_write`.
+pub const BLND_CHANNELS: [[u8; 4]; 4] = [b"Gry ", b"Rd  ", b"Grn ", b"Bl  "]
+
+/// The channels' style JSON names.
+const CHANNEL_NAMES: [str; 4] = ["gray", "red", "green", "blue"]
+
+/// A `Blnd` entry's `this_layer` keys, then its `underlying` keys, each in
+/// ramp order `[black min, black max, white min, white max]` (module doc),
+/// shared with `asl_write`. The white pair is `SrcW` (`srcWhiteMin`) then
+/// `Srcm` (`srcWhiteMax`), and `DstW` then `Dstt`: Photoshop 26.10's own
+/// `.asl` (the `styles_asl_take.py` take, run
+/// rz-557-asl-20261017T030137Z-3a9be5b2) holds S9's ranges only under this
+/// order.
+pub const BLND_RAMPS: [[u8; 4]; 8] = [
+    b"SrcB",
+    b"Srcl",
+    b"SrcW",
+    b"Srcm",
+    b"DstB",
+    b"Dstl",
+    b"DstW",
+    b"Dstt",
+]
+
+const SHORT: str = "style library is shorter than its layout"
+const NO_NAME: str = "a style in the library has no readable name"
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// The refusal for a file of `len` bytes past `MAX_ASL_BYTES`.
+pub fn too_large(len: u64) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "style library is $len bytes, over the 64 MiB limit" }
+}
+
+/// Where `count` bytes at `at` start, which goes on past them. `at` is inside `bytes`, and a count is a u32's, so the sum does not
+/// wrap.
+fn take(bytes: [u8], mut at: u64, count: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = at
+    if start + count > bytes.len() { fail refused(SHORT) }
+    at = start + count
+    start
+}
+
+fn take_half(bytes: [u8], mut at: u64) -> u16 fails { doctored.refusal.Refused } {
+    let start = take(bytes, mut at, 2)?
+    doctored.tiff_directory.u16_of(true, bytes[start..start + 2])
+}
+
+fn take_word(bytes: [u8], mut at: u64) -> u64 fails { doctored.refusal.Refused } {
+    let start = take(bytes, mut at, 4)?
+    doctored.tiff_directory.u32_of(true, bytes[start..start + 4]).to_u64()
+}
+
+/// A library's head: where its pattern section starts and ends, how many styles follow it, and where the first lies.
+fn open(bytes: [u8]) -> [u64; 4] fails { doctored.refusal.Refused } {
+    if bytes.len() > MAX_ASL_BYTES { fail too_large(bytes.len()) }
+    let at: u64 = 0
+    if bytes.len() < 6 || take_half(bytes, mut at)? != 2 { fail refused(NOT_ASL) }
+    let signature = take(bytes, mut at, 4)?
+    if !doctored.tiff_layers.same(bytes[signature..at], b"8BSL") { fail refused(NOT_ASL) }
+    if take_half(bytes, mut at)? != 3 { fail refused(NOT_ASL) }
+    let section = take_word(bytes, mut at)?
+    let start = take(bytes, mut at, section)?
+    let end = at
+    let count = take_word(bytes, mut at)?
+    if count > MAX_ASL_STYLES {
+        fail doctored.refusal.Refused {
+            why: "style library declares $count styles, more than the $MAX_ASL_STYLES it may hold",
+        }
+    }
+    [start, end, count, at]
+}
+
+/// The style record at `at`, which goes on past its padding: where it starts and ends.
+fn next_record(bytes: [u8], mut at: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+    let length = take_word(bytes, mut at)?
+    let start = take(bytes, mut at, length)?
+    let end = at
+    // The last record's padding may be missing at the end of the file.
+    at = std.num.min((end + 3) / 4 * 4, bytes.len())
+    [start, end]
+}
+
+/// A style's identity descriptor: its name. `used` is the bytes it takes, after which the style's own starts.
+fn identity_name(record: [u8], mut used: u64) -> str fails { doctored.refusal.Refused } {
+    let identity = doctored.psd_descriptor.read_prefix(record, mut used) catch {
+        doctored.refusal.Refused { why } => fail doctored.refusal.Refused {
+            why: "a style's identity does not read: $why",
+        },
+    }
+    doctored.refusal.given(identity.text(b"Nm  "), NO_NAME)?
+}
+
+/// The `Lefx` keys a reader knows (module doc) that are no effect class's or list's.
+const OTHERS: [[u8]; 5] = [b"Scl ", b"masterFXSwitch", b"numModifyingFX", b"patternFill", b"null"]
+
+/// Whether a `Lefx` key is one a reader knows (module doc).
+fn is_known_effect_key(key: [u8]) -> bool {
+    doctored.psd_layer_effects_fx.is_class(key)
+        || std.slice.any(OTHERS, { other => doctored.tiff_layers.same(other, key) })
+        || std.slice.any(doctored.psd_layer_effects.MULTI_KEYS, { multi => doctored.tiff_layers.same(multi, key) })
+}
+
+/// Whether a `blendOptions` item holds Photoshop's default (module doc).
+fn is_default_blending(key: [u8], item: doctored.psd_descriptor.Item) -> bool {
+    match item {
+        .Bool(true) => doctored.tiff_layers.same(key, b"blendClipped")
+            || doctored.tiff_layers.same(key, b"transparencyShapesLayer"),
+        .Bool(false) => doctored.tiff_layers.same(key, b"layerMaskAsGlobalMask")
+            || doctored.tiff_layers.same(key, b"vectorMaskAsGlobalMask"),
+        .List(list) => doctored.tiff_layers.same(key, b"channelRestrictions") && list.len() == 3,
+        _ => false,
+    }
+}
+
+const NONE: [[u8]; 3] = [b"none", b"knockoutNone", b"None"]
+const SHALLOW: [[u8]; 2] = [b"shallow", b"knockoutShallow"]
+const DEEP: [[u8]; 2] = [b"deep", b"knockoutDeep"]
+
+/// The knockout a `knockout` enum id names.
+fn knockout_name(id: [u8]) -> Option<str> {
+    if std.slice.any(NONE, { known => doctored.tiff_layers.same(known, id) }) { return .Some("none") }
+    if std.slice.any(SHALLOW, { known => doctored.tiff_layers.same(known, id) }) { return .Some("shallow") }
+    if std.slice.any(DEEP, { known => doctored.tiff_layers.same(known, id) }) { return .Some("deep") }
+    .None
+}
+
+/// A style's layer mode and opacity, when it was saved with its blending options.
+@derive(Copy)
+struct Blending {
+    mode: Option<doctored.blend.BlendMode>
+    opacity: Option<f64>
+}
+
+/// What is left out of a style, each by the effect it names, or a whole sentence.
+fn drop_sentence(mut dropped: Vec<doctored.psd_layer_effects.Dropped>, move why: str) {
+    dropped.push(doctored.psd_layer_effects.Dropped { kind: "", why })
+}
+
+/// A `#Prc` key as a fraction clamped into 0…1, or `None` when it is of another type or not finite.
+fn unit_fraction(b: doctored.psd_descriptor.Descriptor, key: [u8]) -> Option<f64> {
+    let .Ok(.Some(value)) = try doctored.psd_layer_effects_fx.fraction(b, key) else { return .None }
+    if value.is_finite() { .Some(std.f64.clamp(value, 0.0, 1.0)) } else { .None }
+}
+
+/// The blending options: the style JSON keys they add to `root`, and the layer mode
+/// and opacity (module doc).
+fn blend_options(
+    b: doctored.psd_descriptor.Descriptor,
+    mut root: doctored.psd_style_settings.Settings,
+    mut dropped: Vec<doctored.psd_layer_effects.Dropped>,
+) -> Blending {
+    let blending = Blending { mode: .None, opacity: .None }
+    for held in b.items {
+        if !is_mapped(b, held, mut root, mut blending) {
+            drop_sentence(mut dropped, "Blending Options: ${doctored.refusal.signature(held.key.bytes())}")
+        }
+    }
+    blending
+}
+
+/// Maps one item of the blending options; false when nothing here holds it.
+fn is_mapped(
+    b: doctored.psd_descriptor.Descriptor,
+    held: doctored.psd_descriptor.Entry,
+    mut root: doctored.psd_style_settings.Settings,
+    mut blending: Blending,
+) -> bool {
+    let key = held.key.bytes()
+    if doctored.tiff_layers.same(key, b"Md  ") {
+        let .Ok(.Some(mode)) = try doctored.psd_blend_ids.blend(b, key) else { return false }
+        blending.mode = .Some(mode)
+        return true
+    }
+    if doctored.tiff_layers.same(key, b"Opct") {
+        let opacity = unit_fraction(b, key)
+        if opacity.is_none() { return false }
+        blending.opacity = opacity
+        return true
+    }
+    if doctored.tiff_layers.same(key, b"fillOpacity") {
+        let opacity = unit_fraction(b, key)
+        root.put_number("fill_opacity", opacity)
+        return opacity.is_some()
+    }
+    if doctored.tiff_layers.same(key, b"knockout") {
+        let .Ok(.Some(id)) = try b.enumeration(key) else { return false }
+        let .Some(name) = knockout_name(id) else { return false }
+        root.put("knockout", .Name(name))
+        return true
+    }
+    if doctored.tiff_layers.same(key, b"blendInterior") {
+        let .Ok(.Some(on)) = try b.bool(key) else { return false }
+        root.put("blend_interior_as_group", .Flag(on))
+        return true
+    }
+    if doctored.tiff_layers.same(key, b"Blnd") { return blend_if(b, mut root) }
+    is_default_blending(key, held.item)
+}
+
+/// A `Blnd` entry's ramps, or `None` when one of their numbers is missing, of another type or no byte.
+fn ramps_of(held: doctored.psd_descriptor.Descriptor) -> Option<[u8; 8]> {
+    let ramps: [u8; 8] = [0; 8]
+    for i in 0..8 {
+        let .Ok(.Some(v)) = try held.long(BLND_RAMPS[i]) else { return .None }
+        if v < 0 || v > 255 { return .None }
+        ramps[i] = v.to_u8()
+    }
+    .Some(ramps)
+}
+
+fn is_ordered(ramp: [u8]) -> bool { ramp[0] <= ramp[1] && ramp[1] <= ramp[2] && ramp[2] <= ramp[3] }
+
+/// The place among `BLND_CHANNELS` of the channel an entry names.
+fn channel_of(held: doctored.psd_descriptor.Descriptor) -> Option<u64> {
+    let .Some(id) = held.enumerated_reference(b"Chnl") else { return .None }
+    for i in 0..BLND_CHANNELS.len() {
+        if doctored.tiff_layers.same(BLND_CHANNELS[i], id) { return .Some(i) }
+    }
+    .None
+}
+
+/// `Blnd` as the style's `blend_if` (module doc); false when it does not map.
+fn blend_if(b: doctored.psd_descriptor.Descriptor, mut root: doctored.psd_style_settings.Settings) -> bool {
+    let .Ok(.Some(entries)) = try b.list(b"Blnd") else { return false }
+    let found: Vec<doctored.psd_layer_effects.Range> = []
+    for item in entries {
+        let .Some(held) = item.as_object() else { return false }
+        let .Some(ramps) = ramps_of(held) else { return false }
+        if doctored.tiff_layers.same(ramps, [0, 0, 255, 255, 0, 0, 255, 255]) { continue }
+        let .Some(channel) = channel_of(held) else { return false }
+        if !is_ordered(ramps[0..4]) || !is_ordered(ramps[4..8]) { return false }
+        found.push(doctored.psd_layer_effects.Range { channel, ramps })
+    }
+    if found.is_empty() { return true }
+    // The canonical form of `BlendIf::from_ranges` (`style_model.rs`): a channel named twice refuses the key, and the ranges are in
+    // the channels' order, the first of them the primary.
+    found.sort_by { a, b => a.channel.cmp(b.channel) }
+    for i in 1..found.len() {
+        if found[i - 1].channel == found[i].channel { return false }
+    }
+    let value = range_settings(found[0])
+    if found.len() > 1 {
+        let extra: Vec<doctored.psd_style_settings.Value> = []
+        for i in 1..found.len() { extra.push(.Object(range_settings(found[i]))) }
+        value.put("extra", .List(extra))
+    }
+    root.put("blend_if", .Object(value))
+    true
+}
+
+fn range_settings(r: doctored.psd_layer_effects.Range) -> doctored.psd_style_settings.Settings {
+    let o = doctored.psd_style_settings.Settings.new()
+    o.put("channel", .Name(CHANNEL_NAMES[r.channel].clone()))
+    let this_layer: Vec<doctored.psd_style_settings.Value> = []
+    let underlying: Vec<doctored.psd_style_settings.Value> = []
+    for i in 0..4 {
+        this_layer.push(.Whole(r.ramps[i].to_i64()))
+        underlying.push(.Whole(r.ramps[4 + i].to_i64()))
+    }
+    o.put("this_layer", .List(this_layer))
+    o.put("underlying", .List(underlying))
+    o
+}
+
+/// A `Styl` descriptor as a preset's style and blending (module doc), told: the blending, its mode and its opacity, after whether there
+/// is one; the style's settings; and the factor of its effects, after whether there is one.
+fn style_told(
+    mut told: doctored.psd_descriptor.Told,
+    styl: doctored.psd_descriptor.Descriptor,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+    mut dropped: Vec<doctored.psd_layer_effects.Dropped>,
+) {
+    let root = doctored.psd_style_settings.Settings.new()
+    let blending = Blending { mode: .None, opacity: .None }
+    match try styl.object(b"blendOptions") {
+        .Ok(.Some(b)) => { blending = blend_options(b, mut root, mut dropped) }
+        .Ok(.None) => {}
+        .Err(why) => drop_sentence(mut dropped, "Blending Options: ${why.why}"),
+    }
+    let scale: Option<f64> = .None
+    match try styl.object(b"Lefx") {
+        .Ok(.Some(lefx)) => { scale = effects_of(lefx, pattern, mut root, mut dropped) }
+        .Ok(.None) => {}
+        .Err(why) => drop_sentence(mut dropped, "Layer effects: ${why.why}"),
+    }
+    let blended = blending.mode.is_some() || blending.opacity.is_some()
+    told.flag(blended)
+    if blended {
+        told.words.push(doctored.psd_blend_ids.code(blending.mode ?? .Normal))
+        told.number(blending.opacity ?? 1.0)
+    }
+    doctored.psd_style_settings.tell(mut told, root)
+    told.flag(scale.is_some())
+    if scale is .Some(factor) { told.number(factor) }
+}
+
+/// A `Lefx`'s effects into `root`, and the factor to scale them by.
+fn effects_of(
+    lefx: doctored.psd_descriptor.Descriptor,
+    pattern: doctored.psd_pattern_fill.PatternContext,
+    mut root: doctored.psd_style_settings.Settings,
+    mut dropped: Vec<doctored.psd_layer_effects.Dropped>,
+) -> Option<f64> {
+    for held in lefx.items {
+        if !is_known_effect_key(held.key.bytes()) {
+            drop_sentence(mut dropped, "Layer effects: ${doctored.refusal.signature(held.key.bytes())}")
+        }
+    }
+    let unread: Vec<doctored.psd_layer_effects.Dropped> = []
+    // A lenient read refuses nothing.
+    let read = try doctored.psd_layer_effects.read_effect_list(lefx, .Rgb, pattern, true, mut unread)
+    let effects: Vec<doctored.psd_style_settings.Value> = if move read is .Ok(list) { list } else { [] }
+    let scale: Option<f64> = .None
+    if (try lefx.bool(b"masterFXSwitch")) is .Ok(.Some(false)) {
+        for effect in effects {
+            dropped.push(doctored.psd_layer_effects.Dropped { kind: type_of(effect), why: "layer effects are switched off" })
+        }
+    } else {
+        root.put("effects", .List(effects))
+        if (try lefx.unit(b"Scl ")) is .Ok(held) { scale = doctored.psd_layer_effects.scale_of(held) }
+    }
+    for each in move unread { dropped.push(each) }
+    let .Some(factor) = scale else { return .None }
+    if factor > 0.0 { .Some(factor) } else { .None }
+}
+
+/// The type of an effect that was read.
+fn type_of(effect: doctored.psd_style_settings.Value) -> str {
+    let .Object(held) = effect else { return "" }
+    for setting in held.items {
+        if setting.key == "type" && setting.value is .Name(name) { return name.clone() }
+    }
+    ""
+}
+
+/// One style record told: the identity descriptor's name; what was left out, each as an effect's type, or none, and a sentence; whether
+/// the style's own descriptor reads; and, when it does, `style_told`.
+fn style_record(record: [u8], pattern: doctored.psd_pattern_fill.PatternContext)
+    -> doctored.psd_descriptor.Told fails { doctored.refusal.Refused }
+{
+    let used: u64 = 0
+    let name = identity_name(record, mut used)?
+    let dropped: Vec<doctored.psd_layer_effects.Dropped> = []
+    let style = doctored.psd_descriptor.Told.new()
+    let told = doctored.psd_descriptor.Told.new()
+    let read = false
+    match try doctored.psd_descriptor.read_with_references(record[used..record.len()]) {
+        .Ok(styl) => {
+            read = true
+            style_told(mut style, styl, pattern, mut dropped)
+        }
+        .Err(why) => drop_sentence(mut dropped, "Style: ${why.why}"),
+    }
+    told.text(name)
+    told.words.push(dropped.len())
+    for each in dropped {
+        told.text(each.kind)
+        told.text(each.why)
+    }
+    told.flag(read)
+    told.append(style)
+    told
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/asl.rs`. 3 is a refusal; a trap answers 0.
+
+/// `head` is where the pattern section starts and ends, the styles' count, and where the first style is.
+@export("drb_asl_open")
+pub fn export_open(bytes: [u8], mut head: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let found = open(bytes)?
+        for i in 0..4 { head[i] = found[i] }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// The style at `at`, which goes on to the next, over the library's patterns (`psd_patterns.find` has how a table lies).
+@export("drb_asl_style")
+pub fn export_style(bytes: [u8], mut at: u64, table: [u8], places: [u64], context: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let record = next_record(bytes, mut at)?
+        let pattern = doctored.psd_pattern_fill.context(table, places, .None, 0, 0)
+        style_record(bytes[record[0]..record[1]], pattern)?.handed(context)
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
