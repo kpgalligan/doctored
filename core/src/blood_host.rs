@@ -700,7 +700,7 @@ extern "C" fn drb_host_native_take(context: u64, at: u64, length: u64, place: &m
 extern "C" fn drb_host_native_taken(context: u64, place: u64, out: *mut u8, len: usize) -> i32 {
     let (host, out) = unsafe { (hosted::<NativeReads>(context), lent_mut(out, len)) };
     host.call(|reads| {
-        out.copy_from_slice(reads.taken(place as usize));
+        out.copy_from_slice(&reads.taken(place as usize)[..out.len()]);
         Ok(())
     })
 }

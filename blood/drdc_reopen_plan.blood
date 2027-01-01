@@ -1,0 +1,115 @@
+// The 8-bit native reader's capacity plan: what the reader still holds when it returns and the open's whole peak, ported from
+// `core/src/drdc_reopen_plan.rs`, whose module doc has the formula, what each term stands for and the measurements. The walk over the
+// document's allocations is there.
+namespace doctored.drdc_reopen_plan
+
+/// The reader's unattributed footprint beside its buffers (decoder state,
+/// tables, allocator slack). The host's snapshot load requires at least this
+/// much decode scratch for an 8-bit archive (`drdc_reopen_plan::DECODE_OVERHEAD_BYTES`).
+const DECODE_OVERHEAD_BYTES: u64 = 64 * 1024 * 1024
+/// What a float master's decode holds past its samples, a pixel (`precision_native_plan::FLOAT_REOPEN_MARGIN_PER_PIXEL`).
+const FLOAT_REOPEN_MARGIN_PER_PIXEL: u64 = 9
+
+fn overflow() -> doctored.refusal.Refused { doctored.drdc_capacity.refused("native reopen plan overflow") }
+
+fn add(a: u64, b: u64) -> u64 fails { doctored.refusal.Refused } {
+    if b > std.u64.MAX - a { fail overflow() }
+    a + b
+}
+
+fn sub(a: u64, b: u64) -> u64 fails { doctored.refusal.Refused } {
+    if b > a { fail overflow() }
+    a - b
+}
+
+/// The reader's whole decode peak: what it `held` throughout (the module
+/// doc's H), the `serialized` records decoded, the largest `transient`
+/// buffer beside them and `DECODE_OVERHEAD_BYTES`. The one home of that sum.
+fn decode_figure(held: u64, serialized: u64, transient: u64) -> u64 fails { doctored.refusal.Refused } {
+    add(add(add(held, serialized)?, transient)?, DECODE_OVERHEAD_BYTES)?
+}
+
+/// The float reopen's margin over `pixels` of 32-bit float master:
+/// `FLOAT_REOPEN_MARGIN_PER_PIXEL`, the term measured for
+/// `float_native::decode_raster`'s shape, which a byte file's master
+/// decodes through too. 0 for a file without one.
+fn float_master_margin(pixels: u64) -> u64 { pixels.saturating_mul(FLOAT_REOPEN_MARGIN_PER_PIXEL) }
+
+/// T, the largest buffer the reader holds beside its end state (the module
+/// doc's stages): the RGBA8 band figure of each layer plane, `widths` wide, the gray one of
+/// the canvas when `channels` has its width, and per asset
+/// the 16-bit banded scratch or an 8-bit one's RGBA8 band figure (a float
+/// master's decode is the float margin's). The one home of that rule.
+fn decode_transient(widths: [u32], channels: [u32], assets: [doctored.native_sources_assets.Master]) -> u64
+    fails { doctored.refusal.Refused }
+{
+    let transient: u64 = 0
+    for width in widths { transient = std.num.max(transient, doctored.png_rows8_read.band_scratch(width, 4)) }
+    for width in channels { transient = std.num.max(transient, doctored.png_rows8_read.band_scratch(width, 1)) }
+    for asset in assets {
+        let stage = match asset.depth {
+            16 => doctored.precision_png.native_band_scratch(asset.width, asset.height)?,
+            8 => doctored.png_rows8_read.band_scratch(asset.width, 4),
+            _ => 0,
+        }
+        transient = std.num.max(transient, stage)
+    }
+    transient
+}
+
+/// A document by what its walk counts, in bytes. `total` is its whole inventory. `absent` is what of that the reader provably never
+/// creates, `written` each asset that is written, once, and `adopted` the layer planes that an asset's own tiles stand for.
+@derive(Copy)
+struct Counted {
+    total: u64
+    absent: view [u64]
+    written: view [u64]
+    adopted: view [u64]
+}
+
+/// The plan: every record the writer writes, decoded once each; what the reader still holds when it returns; and the open's whole
+/// peak. `bounds` are the save plan's encoded bound and the streamed part of it.
+fn reopen_plan(
+    counted: Counted,
+    widths: [u32],
+    channels: [u32],
+    assets: [doctored.native_sources_assets.Master],
+    bounds: [u64],
+) -> [u64; 3] fails { doctored.refusal.Refused } {
+    let serialized = counted.total
+    for bytes in counted.absent { serialized = sub(serialized, bytes)? }
+    // Each written asset once.
+    for bytes in counted.written { serialized = add(serialized, bytes)? }
+    let retained = serialized
+    for bytes in counted.adopted { retained = sub(retained, bytes)? }
+    let transient = decode_transient(widths, channels, assets)?
+    let float_pixels: u64 = 0
+    for a in assets {
+        if a.depth == 32 { float_pixels = float_pixels.saturating_add(a.width.to_u64() * a.height.to_u64()) }
+    }
+    let held = add(sub(bounds[0], bounds[1])?, doctored.drdc_save_plan.STREAM_WINDOW_BYTES)?
+    let decode = add(decode_figure(held, serialized, transient)?, float_master_margin(float_pixels))?
+    [serialized, retained, decode]
+}
+
+/// For `core/src/drdc_reopen_plan.rs`: `out` takes the plan's three figures. Answers 1, or 3 for a refusal; a trap answers 0.
+@export("drb_drdc_reopen_plan")
+pub fn export_reopen_plan(
+    total: u64,
+    absent: [u64],
+    written: [u64],
+    adopted: [u64],
+    widths: [u32],
+    channels: [u32],
+    assets: [doctored.native_sources_assets.Master],
+    bounds: [u64],
+    mut out: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let counted = Counted { total, absent, written, adopted }
+        let plan = reopen_plan(counted, widths, channels, assets, bounds)?
+        for i in 0..3 { out[i] = plan[i] }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}

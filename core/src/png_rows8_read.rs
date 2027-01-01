@@ -32,17 +32,15 @@ use crate::blood_host::{Hosted, Stored};
 use crate::cancel_io::Polled;
 use crate::job_control::JobContext;
 use crate::native_stream::Payload;
-use crate::precision_codec::NATIVE_FIXED;
-use crate::precision_png_rows::NATIVE_BAND_ROWS;
 use crate::tile_store::{Sample, TilePlane};
 
 /// The banded reader's transient for one plane `width` pixels wide with
-/// `channels` samples a pixel: `NATIVE_BAND_ROWS` PNG rows (`channels·w + 1`
-/// bytes each, the filter byte included) plus the fixed codec allowance, the
-/// 16-bit reader's figure at one byte a sample. Also png's own allocation
+/// `channels` samples a pixel (`blood/png_rows8_read.blood`). Also png's own allocation
 /// limit for the decode.
 pub(crate) fn band_scratch8(width: u32, channels: u8) -> u64 {
-    NATIVE_BAND_ROWS * (u64::from(channels) * u64::from(width) + 1) + NATIVE_FIXED
+    let mut out = 0;
+    blood::png_band_scratch(width, channels.into(), &mut out);
+    out
 }
 
 /// Whether `png` is in the writer's form for `channels` (4: RGBA, colour

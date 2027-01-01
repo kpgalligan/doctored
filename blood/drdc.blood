@@ -4,11 +4,11 @@
 namespace doctored.drdc
 
 /// The identity wrapper's word, which every file starts with.
-const IDENTITY: u32 = doctored.identity_native.BYTE_VERSION
+pub const IDENTITY: u32 = doctored.identity_native.BYTE_VERSION
 
 /// The conditional words in the order a file has them inside the identity wrapper, ahead of the body's own version. One is written
-/// only when the document needs it.
-const WORDS: [u32; 38] = [
+/// only when the document needs it; three are only read, as their tables are (`native_sources`).
+pub const WORDS: [u32; 41] = [
     116, // `subpath_ops_native`, no table.
     115, // `pattern_samples_native`, no table.
     114, // `clipping_path_native`, no table.
@@ -34,8 +34,11 @@ const WORDS: [u32; 38] = [
     89, // `style_instances`, no table.
     79, // `raw_locals_native`, no table.
     74, // `path_native`; its PATH table follows CSMP.
+    73, // `native_sources`, no table: a smart object had 32-bit float contents. Read only.
     72, // `float_native`, no table.
     71, // `look_native`, no table.
+    69, // `native_sources`; its SOSM table follows SOCT, whose word must follow. Read only.
+    65, // `native_sources`; its SOCT table follows CSMP. Read only.
     63, // `curves_native`, no table.
     61, // `levels_native`, no table.
     59, // `sampler_native`; its CSMP table follows RSPR.
@@ -49,36 +52,36 @@ const WORDS: [u32; 38] = [
     28, // `mask_outside_native`; its MOUT table follows the sources'.
 ]
 
-/// A layer's record but for its pixels and its texts. `flags` are `VISIBLE` and those after it; the last five fields are its
+/// A layer's record but for its pixels and its texts, as it is written and as it is read. `flags` are `VISIBLE` and those after it; the last five fields are its
 /// mask's, if it has one.
 @repr(C) @derive(Copy)
 pub struct LayerRecord {
-    offset: [i32; 2]
-    opacity: f32
-    blend: u32
-    flags: u32
-    locks: u32
-    link: u32
-    depth: u32
-    mask_size: [u32; 2]
-    mask_offset: [i32; 2]
-    density: f32
-    feather: f32
+    pub offset: [i32; 2]
+    pub opacity: f32
+    pub blend: u32
+    pub flags: u32
+    pub locks: u32
+    pub link: u32
+    pub depth: u32
+    pub mask_size: [u32; 2]
+    pub mask_offset: [i32; 2]
+    pub density: f32
+    pub feather: f32
 }
 
-const VISIBLE: u32 = 1
-const MASKED: u32 = 2
-const MASK_ENABLED: u32 = 4
-const CLIPPED: u32 = 8
-const GROUP: u32 = 16
-const OPEN: u32 = 32
-const MASK_LINKED: u32 = 64
+pub const VISIBLE: u32 = 1
+pub const MASKED: u32 = 2
+pub const MASK_ENABLED: u32 = 4
+pub const CLIPPED: u32 = 8
+pub const GROUP: u32 = 16
+pub const OPEN: u32 = 32
+pub const MASK_LINKED: u32 = 64
 const STYLED: u32 = 128
 
 /// The lock bits that mean anything (`doc_lock::LOCK_ALL`).
-const LOCK_ALL: u32 = 7
+pub const LOCK_ALL: u32 = 7
 
-fn LayerRecord.has(r: LayerRecord, flag: u32) -> bool { r.flags & flag != 0 }
+pub fn LayerRecord.has(r: LayerRecord, flag: u32) -> bool { r.flags & flag != 0 }
 
 /// The file up to its first layer: the magic, the words, those of `carried` in the file's order, the body's version and the
 /// version-4 document fields. `light` is the global light's angle and altitude.
@@ -117,6 +120,13 @@ fn layer_start(layer: LayerRecord, name: [u8]) -> doctored.native_stream.Fields 
     out.u32(layer.blend)
     out.flag(layer.has(VISIBLE))
     out
+}
+
+/// The dimensions a layer record's MASK must have: the layer's own pixel
+/// size for a raster entry, the CANVAS's for a group, which has no pixel
+/// buffer to be the size of (`doc_group`). Since version 10 a record states its mask's own, and this is asked of an older one.
+pub fn expected_mask_dims(group: bool, pixels: [u32; 2], canvas: [u32; 2]) -> [u32; 2] {
+    if group { canvas } else { pixels }
 }
 
 /// The version-2 fields after them, up to the mask's samples. The mask is stored raw: its length is always
@@ -204,18 +214,23 @@ fn channel_list(count: u64, canvas: [u32]) -> doctored.native_stream.Fields fail
     out
 }
 
+/// Refuses a channel's plane that is not the canvas's size.
+pub fn channel_plane(plane: [u32], canvas: [u32]) fails { doctored.refusal.Refused } {
+    if plane[0] != canvas[0] || plane[1] != canvas[1] {
+        fail doctored.drdc_capacity.refused(
+            "channel plane ${plane[0]}x${plane[1]} does not match the ${canvas[0]}x${canvas[1]} canvas",
+        )
+    }
+}
+
 /// A channel up to its plane, which is `plane` wide and high. `selected` says that its colour indicates the selected areas.
 fn channel_start(name: [u8], color: [u8], opacity: f32, selected: bool, plane: [u32], canvas: [u32])
     -> doctored.native_stream.Fields
     fails { doctored.refusal.Refused }
 {
-    if plane[0] != canvas[0] || plane[1] != canvas[1] {
-        // The model's invariant; a broken one would write a file the
-        // reader must reject, so refuse to write it at all.
-        fail doctored.drdc_capacity.refused(
-            "channel plane ${plane[0]}x${plane[1]} does not match the ${canvas[0]}x${canvas[1]} canvas",
-        )
-    }
+    // The model's invariant; a broken one would write a file the
+    // reader must reject, so refuse to write it at all.
+    channel_plane(plane, canvas)?
     let out = doctored.native_stream.Fields.new()
     put_name(mut out, name)
     out.raw(color)
@@ -235,7 +250,7 @@ fn tail(ppi: [f32]) -> doctored.native_stream.Fields {
 }
 
 /// The tail's blobs in their order.
-const PACKETS: [str; 4] = ["ICC profile", "EXIF packet", "XMP packet", "IPTC packet"]
+pub const PACKETS: [str; 4] = ["ICC profile", "EXIF packet", "XMP packet", "IPTC packet"]
 
 fn packet(which: u64, length: u64) -> doctored.native_stream.Fields fails { doctored.refusal.Refused } {
     let out = doctored.native_stream.Fields.new()

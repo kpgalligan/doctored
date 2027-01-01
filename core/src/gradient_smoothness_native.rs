@@ -11,8 +11,8 @@
 //! — in a byte file a word inside 45 (after 105, ahead of 102), in a typed
 //! file the word after the CMYK slot (after 105, ahead of 102), a CMYK file's
 //! too — and the claim is checked both ways before any pixel decodes: the word
-//! without such a gradient is [`INVALID_WORD`], such a gradient without the
-//! word is [`WORD_REFUSAL`]. No file before this word holds a `smoothness`
+//! without such a gradient is refused, such a gradient without the
+//! word is refused. No file before this word holds a `smoothness`
 //! key, so the second check refuses no prior file. A document with none
 //! writes nothing, so its bytes are the prior writer's. `DRDC_VERSION` stays
 //! 89.
@@ -24,12 +24,6 @@ use crate::style::{Effect, LayerStyle};
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 103;
-
-/// A Smoothness below 100 % in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native gradient smoothness requires DRDC 103";
-
-/// The word in a file holding no Smoothness below 100 %.
-pub(crate) const INVALID_WORD: &str = "invalid native gradient smoothness word";
 
 /// Whether `style` holds, on any effect enabled or not, a stroke gradient
 /// (whatever the stroke's fill type, since the gradient rides in the JSON

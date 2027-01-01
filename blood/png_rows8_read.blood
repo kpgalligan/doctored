@@ -9,6 +9,12 @@ const HEAD_BYTES: u64 = 8 + 8 + 13
 /// A chunk's length, type and CRC around its data.
 const CHUNK_FRAMING_BYTES: u64 = 12
 
+/// The banded reader's transient for one plane `width` pixels wide with
+/// `channels` samples a pixel: the 16-bit reader's rows (`channels·w + 1`
+/// bytes each, the filter byte included) plus the fixed codec allowance, at one byte a sample. Also png's own allocation
+/// limit for the decode.
+pub fn band_scratch(width: u32, channels: u64) -> u64 { doctored.precision_png.band_rows(channels * width.to_u64()) }
+
 /// Whether the PNG of `length` bytes that `read(offset, out)` reads is in the writer's form for `channels` (4: RGBA, colour
 /// type 6; 1: gray, colour type 0): the PNG signature, an IHDR of bit depth
 /// 8, that colour type, compression 0, filter 0 and interlace 0, and a chunk
@@ -67,6 +73,12 @@ fn writer_form(length: u64, channels: u8, job: doctored.job.JobContext, context:
 }
 
 /// For `core/src/png_rows8_read.rs`. Answers 1, or 2 when the host stopped it; a trap answers 0.
+@export("drb_png_band_scratch")
+pub fn export_band_scratch(width: u32, channels: u64, mut out: u64) -> i32 {
+    out = band_scratch(width, channels)
+    1
+}
+
 @export("drb_png_writer_form")
 pub fn export_writer_form(length: u64, channels: u8, mut out: bool, context: u64, job: u64) -> i32
     needs { doctored.job.Host, doctored.source.Source }

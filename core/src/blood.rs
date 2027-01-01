@@ -35,6 +35,7 @@ use crate::brush_texture::Texture;
 use crate::closed_form_matting;
 use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
+use crate::comps_native::Entry as CompEntry;
 use crate::depth_blur;
 use crate::display_encoding::DodgeBurnRecord;
 use crate::doc_transform::SourceMap;
@@ -42,7 +43,7 @@ use crate::drdc::LayerRecord;
 use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
 use crate::filter_kernels::{NeighborhoodRecord, RangeRecord};
 use crate::focus_stack::Radii;
-use crate::generated_native::Picture;
+use crate::generated_native::{EntryRecord as VariationEntry, Offered, Picture};
 use crate::gradient_field::FieldStop;
 use crate::graph_cut::Node;
 use crate::hdr_local_adaptation::{LogRange, Numbers};
@@ -111,7 +112,7 @@ use crate::tiff_view::Entry as IfdEntry;
 use crate::tile_pool::EntryRecord;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
-use crate::warp_native::EntrySize;
+use crate::warp_native::{EntrySize, FallbackRecord};
 
 /// The export finished.
 pub(crate) const DONE: i32 = 1;
@@ -2868,6 +2869,7 @@ exports! {
     fn png_adaptive_filter = drb_png_adaptive_filter(
         val bpp: usize, slice previous: u8, slice current: u8, edit output: u8, out kind: u8);
     fn png_head = drb_png_head(val width: u32, val height: u32, val channels: u8, edit out: u8);
+    fn png_band_scratch = drb_png_band_scratch(val width: u32, val channels: u64, out out: u64);
     fn png_writer_form = drb_png_writer_form(
         val length: u64, val channels: u8, out out: bool, val context: u64, val job: u64);
     fn png_around = drb_png_around(slice probe: u8, edit out: usize, out found: bool);
@@ -2956,6 +2958,57 @@ exports! {
         slice counts: PlanCounts, edit out: u64, val refusal: u64);
     fn byte_png_bound = drb_byte_png_bound(
         val width: u32, val height: u32, val channels: u32, out out: u64, val refusal: u64);
+    fn drdc_reopen_plan = drb_drdc_reopen_plan(
+        val total: u64, slice absent: u64, slice written: u64, slice adopted: u64, slice widths: u32,
+        slice channels: u32, slice assets: Master, slice bounds: u64, edit out: u64, val refusal: u64);
+    /// `doctored.drdc_read`: the same file as it is read, a record at a time, through a `native_stream::NativeReads`.
+    fn drdc_read_head = drb_drdc_read_head(
+        val context: u64, edit cursor: u64, val last: u32, edit header: u32, edit light: f32, val words: u64,
+        val refusal: u64);
+    fn drdc_read_layer_start = drb_drdc_read_layer_start(
+        val context: u64, edit cursor: u64, edit layer: LayerRecord, edit held: usize, val refusal: u64);
+    fn drdc_read_layer_rest = drb_drdc_read_layer_rest(
+        val context: u64, edit cursor: u64, val version: u32, slice canvas: u32, slice pixels: u32,
+        edit totals: u64, edit layer: LayerRecord, edit held: usize, val refusal: u64);
+    fn drdc_read_channel_list = drb_drdc_read_channel_list(
+        val context: u64, edit cursor: u64, slice canvas: u32, out count: u32, val refusal: u64);
+    fn drdc_read_channel = drb_drdc_read_channel(
+        val context: u64, edit cursor: u64, edit color: u8, out opacity: f32, out selected: bool,
+        edit held: usize, val refusal: u64);
+    fn drdc_channel_plane = drb_drdc_channel_plane(slice plane: u32, slice canvas: u32, val refusal: u64);
+    fn drdc_read_tail = drb_drdc_read_tail(
+        val context: u64, edit cursor: u64, edit ppi: f32, edit packets: usize, val refusal: u64);
+    fn drdc_read_guides = drb_drdc_read_guides(
+        val context: u64, edit cursor: u64, slice canvas: u32, edit origin: f64, val list: u64,
+        val refusal: u64);
+    fn drdc_mask_pixels = drb_drdc_mask_pixels(val masks: u64, slice parts: [u32; 2], val refusal: u64);
+    fn drdc_warp_capacity = drb_drdc_warp_capacity(
+        val originals: u64, slice totals: u64, slice canvas: u32, val planes: usize, slice masters: Master,
+        val refusal: u64);
+    /// `doctored.native_words`: what a conditional word claims, and what may follow the last table.
+    fn native_claim = drb_native_claim(val word: u32, val form: u32, val refusal: u64);
+    fn native_ended = drb_native_ended(slice words: u32, val word: u32, val remaining: usize, val refusal: u64);
+    /// What the reader and the editor both ask of a stack, a mask and a warp (`doctored.doc_group`, `doc_mask` and `warp`).
+    fn group_structure = drb_group_structure(slice entries: u32, out valid: bool);
+    fn mask_sigma = drb_mask_sigma(val feather: f32, out out: f32);
+    fn mask_padded = drb_mask_padded(
+        val feather: f32, val width: u32, val height: u32, edit out: u32, out found: bool);
+    fn mask_valid = drb_mask_valid(
+        val density: f32, val feather: f32, val outside: u32, val width: u32, val height: u32, out out: bool);
+    fn warp_validate = drb_warp_validate(slice lattice: u32, slice displacements: [f64; 2], val refusal: u64);
+    fn warp_validate_for = drb_warp_validate_for(
+        slice lattice: u32, slice displacements: [f64; 2], slice size: u32, val refusal: u64);
+    fn warp_identity = drb_warp_identity(slice displacements: [f64; 2], out out: bool);
+    fn warp_faults = drb_warp_faults(
+        slice lattice: u32, slice displacements: [f64; 2], slice size: u32, val faults: u64);
+    fn warp_node_range = drb_warp_node_range(
+        slice lattice: u32, edit trial: [f64; 2], slice sizes: [u32; 2], val node: usize,
+        val component: usize, edit out: f64, out found: bool);
+    fn warp_points = drb_warp_points(
+        slice lattice: u32, slice displacements: [f64; 2], slice at: i32, slice size: u32,
+        edit out: [f64; 2]);
+    fn warp_bounds = drb_warp_bounds(
+        slice lattice: u32, slice displacements: [f64; 2], edit at: i32, edit size: u32, val refusal: u64);
     fn guide_position = drb_guide_position(val position: f64, val extent: f64, out out: f64, out kept: bool);
     fn guide_clamp = drb_guide_clamp(val v: f64, val extent: f64, out out: f64);
     fn ruler_origin = drb_ruler_origin(val v: f64, val extent: f64, out out: f64);
@@ -3014,9 +3067,16 @@ exports! {
         val refusal: u64);
     fn raw_locals_claim = drb_raw_locals_claim(
         val resource_bytes: u64, val most_resources: usize, out claimed: bool);
-    /// The larger tables' sizes and framing as they are written, by module too.
+    /// The larger tables, by module too: their sizes and framing as they are written, and their reading.
     fn comps_size = drb_comps_size(val payload: u64, out out: u64);
     fn comps_encode = drb_comps_encode(val length: usize, val fields: u64, val refusal: u64);
+    fn comps_open = drb_comps_open(
+        val context: u64, edit cursor: u64, out schema: u32, out place: usize, val refusal: u64);
+    fn comps_form = drb_comps_form(
+        val schema: u32, val inner: u32, val identities: bool, val comps: usize, val refusal: u64);
+    fn comps_check = drb_comps_check(
+        slice name: u8, slice names: u8, slice ends: usize, val comment: usize, val captures: bool,
+        val schema: u32, val records: usize, slice entries: CompEntry, out highest: u64, val refusal: u64);
     fn variation_caps = drb_variation_caps(slice png_lengths: u64, val refusal: u64);
     fn variation_document = drb_variation_document(val total: u64, val refusal: u64);
     fn generated_size = drb_generated_size(val entries: usize, slice pictures: Picture, out out: u64);
@@ -3025,6 +3085,22 @@ exports! {
     fn generated_head = drb_generated_head(val entries: usize, val fields: u64);
     fn generated_entry = drb_generated_entry(
         slice words: u32, val ink: bool, val selected: usize, slice pictures: Picture, val fields: u64);
+    fn generated_open = drb_generated_open(
+        val context: u64, edit cursor: u64, val layers: usize, out count: u32, val refusal: u64);
+    fn generated_read_entry = drb_generated_read_entry(
+        val context: u64, edit cursor: u64, slice seen: u32, edit entry: VariationEntry, val refusal: u64);
+    fn generated_check_entry = drb_generated_check_entry(
+        slice entry: VariationEntry, slice offered: Offered, val ink: bool, val refusal: u64);
+    fn generated_read_tag = drb_generated_read_tag(
+        val context: u64, edit cursor: u64, edit size: u32, out place: usize, val refusal: u64);
+    fn generated_read_png = drb_generated_read_png(
+        val context: u64, edit cursor: u64, slice size: u32, out place: usize, val refusal: u64);
+    fn generated_check_pictures = drb_generated_check_pictures(
+        slice lengths: u64, out total: u64, val refusal: u64);
+    fn path_open = drb_path_open(val context: u64, edit cursor: u64, out place: usize, val refusal: u64);
+    fn path_planes = drb_path_planes(
+        val context: u64, edit cursor: u64, slice named: usize, val sample_bytes: usize, val list: u64,
+        val refusal: u64);
     fn path_sizes = drb_path_sizes(
         slice outline: Outline, slice planes: [u32; 2], val sample_bytes: u64, edit out: u64);
     fn path_head = drb_path_head(
@@ -3034,6 +3110,11 @@ exports! {
         slice size: u32, val sample_bytes: u64, val held: u64, val held_sample: u64, val fields: u64,
         val refusal: u64);
     fn path_plane_fits = drb_path_plane_fits(val width: u32, val height: u32, out fits: bool);
+    fn warp_open = drb_warp_open(
+        val context: u64, edit cursor: u64, val declared: usize, out count: u32, val refusal: u64);
+    fn warp_read_entry = drb_warp_read_entry(
+        val context: u64, edit cursor: u64, val least: usize, val sample_bytes: u64, val cap: u64,
+        slice fallbacks: FallbackRecord, out total: u64, val entry: u64, val refusal: u64);
     fn warp_capacity = drb_warp_capacity(
         slice entries: EntrySize, val sample_bytes: u64, edit out: u64, val refusal: u64);
     fn warp_head = drb_warp_head(val count: usize, val fields: u64);
@@ -3314,6 +3395,11 @@ pub mod probe_native;
 #[doc(hidden)]
 #[path = "blood_probe_drdc.rs"]
 pub mod probe_drdc;
+
+/// The same file's reader, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_drdc_read.rs"]
+pub mod probe_drdc_read;
 
 #[doc(hidden)]
 #[path = "blood_probe_metadata.rs"]

@@ -27,36 +27,26 @@
 //! inside `gen_fill::RESULT_SIDES`; each tag passes `doc_gen_fill::check_tag`;
 //! the caps (`gen_variations::check_caps`, and the document's 1 GiB); no
 //! index repeats; `ink` matches the document's model. A word with no table
-//! refuses as [`INVALID_TABLE`] and a table with no entry as
-//! [`INVALID_WORD`]; an entry's own fault answers "invalid native generative
+//! refuses as "invalid native generative variations table tag or schema" and a table with no entry as
+//! "invalid native generative variations word"; an entry's own fault answers "invalid native generative
 //! variations table: {reason}". The word has no "requires" sentence: a file
 //! stripped of 92 meets `GVAR` where the next table's tag should be and
 //! refuses there. An older build refuses 92 by its number.
 //!
-//! The table is laid out and sized, and its caps are checked, in Blood (`blood/generated_native.blood`) as it is written; the reader is
-//! here.
+//! The table is laid out, sized, read and checked in Blood (`blood/generated_native.blood`), which asks here for what a layer offers and
+//! for the check of a tag's JSON.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::artwork_document::MAX_DESCRIPTION;
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::doc_gen_fill::check_tag;
 use crate::drdc::Reader;
-use crate::gen_fill::{check_native, RESULT_SIDES};
-use crate::gen_variations::{
-    check_caps, check_document, png_size, GeneratedVariations, Variation, MAX_VARIATIONS,
-    MAX_VARIATION_PNG_BYTES,
-};
+use crate::gen_variations::{check_document, GeneratedVariations, Variation};
 use crate::native_stream::gather;
 
 /// The conditional `.rz` word at both depths, CMYK included (module doc).
 pub(crate) const WORD: u32 = 92;
-/// The word with no table where its table belongs.
-pub(crate) const INVALID_TABLE: &str = "invalid native generative variations table tag or schema";
-/// The word over a table holding no entry.
-pub(crate) const INVALID_WORD: &str = "invalid native generative variations word";
 
 /// One live entry the writer stores: its layer index and its table.
 pub(crate) type Entry = (usize, Arc<GeneratedVariations>);
@@ -147,12 +137,39 @@ fn invalid(reason: &str) -> String {
     format!("invalid native generative variations table: {reason}")
 }
 
-/// `inner` lies inside a `raster`-sized plane and is not empty.
-fn inside(inner: [u32; 4], raster: (u32, u32)) -> bool {
-    inner[2] > 0
-        && inner[3] > 0
-        && u64::from(inner[0]) + u64::from(inner[2]) <= u64::from(raster.0)
-        && u64::from(inner[1]) + u64::from(inner[3]) <= u64::from(raster.1)
+/// An entry up to its pictures (`Entry` in `blood/generated_native.blood`).
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct EntryRecord {
+    pub(crate) layer: u32,
+    pub(crate) raster: [u32; 2],
+    pub(crate) rect: [u32; 4],
+    pub(crate) crop: [u32; 4],
+    pub(crate) native: [u32; 2],
+    pub(crate) ink: u32,
+    pub(crate) selected: u32,
+    pub(crate) items: u32,
+}
+
+/// A [`Candidate`] as Blood takes it (`Candidate` there).
+#[repr(C)]
+pub(crate) struct Offered {
+    pub(crate) raster: [u32; 2],
+    pub(crate) mask: [u32; 2],
+    pub(crate) mask_at: [i32; 2],
+    pub(crate) held: u32,
+}
+
+impl Offered {
+    fn of(candidate: Candidate) -> Self {
+        let (mask, at) = candidate.mask.unwrap_or_default();
+        Self {
+            raster: candidate.raster.into(),
+            mask: mask.into(),
+            mask_at: at.into(),
+            held: u32::from(candidate.tagged) | u32::from(candidate.mask.is_some()) << 1,
+        }
+    }
 }
 
 /// Reads the table of a document of `layer_count` records whose model is
@@ -164,90 +181,56 @@ pub(crate) fn parse(
     ink: bool,
     candidate: impl Fn(usize) -> Option<Candidate>,
 ) -> Result<Vec<(usize, GeneratedVariations)>, String> {
-    if r.take(4)? != b"GVAR" || r.u32()? != 1 {
-        return Err(INVALID_TABLE.into());
-    }
-    let count = r.u32()? as usize;
-    if count == 0 {
-        return Err(INVALID_WORD.into());
-    }
-    if count > layer_count {
-        return Err(invalid("more entries than layers"));
-    }
-    let mut seen = HashSet::new();
-    let mut out = Vec::with_capacity(count);
+    let mut count = 0;
+    r.lend(|context, cursor, [], refusal| {
+        blood::generated_open(context, cursor, layer_count, &mut count, refusal)
+    })?;
+    let mut seen = Vec::with_capacity(count as usize);
+    let mut out = Vec::with_capacity(count as usize);
     let mut total = 0u64;
     for _ in 0..count {
-        let layer = r.u32()? as usize;
-        if !seen.insert(layer) {
-            return Err(invalid("a layer is listed twice"));
-        }
-        let mut word = || r.u32();
-        let raster = (word()?, word()?);
-        let rect = [word()?, word()?, word()?, word()?];
-        let crop = [word()?, word()?, word()?, word()?];
-        let native = (word()?, word()?);
-        let entry_ink = r.u8()? != 0;
-        let selected = r.u32()? as usize;
-        let items = r.u32()? as usize;
-        let offered = (layer < layer_count)
-            .then(|| candidate(layer))
-            .flatten()
-            .ok_or_else(|| invalid("an entry names no generated raster"))?;
-        if !offered.tagged || offered.raster != raster || offered.mask != Some((raster, (0, 0))) {
-            return Err(invalid("an entry names no generated raster"));
-        }
-        if entry_ink != ink {
-            return Err(invalid("an entry's colour model is not the document's"));
-        }
-        check_native(native).map_err(|e| invalid(&e))?;
-        if !inside(rect, raster) || !inside(crop, raster) {
-            return Err(invalid("an entry's frame lies outside its raster"));
-        }
-        if items == 0 || items > MAX_VARIATIONS || selected >= items {
-            return Err(invalid("an entry's count or selection is out of range"));
-        }
+        let mut entry = [EntryRecord::default()];
+        r.lend(|context, cursor, [], refusal| {
+            blood::generated_read_entry(context, cursor, &seen, &mut entry, refusal)
+        })?;
+        let layer = entry[0].layer as usize;
+        seen.push(entry[0].layer);
+        let offered = (layer < layer_count).then(|| candidate(layer)).flatten();
+        let offered: Vec<_> = offered.map(Offered::of).into_iter().collect();
+        refusable(|refusal| blood::generated_check_entry(&entry, &offered, ink, refusal))?;
+        let [entry] = entry;
+        let items = entry.items as usize;
         let mut variations = Vec::with_capacity(items);
         let mut lengths = Vec::with_capacity(items);
         for _ in 0..items {
-            let size = (r.u32()?, r.u32()?);
-            if !RESULT_SIDES.contains(&size.0) || !RESULT_SIDES.contains(&size.1) {
-                return Err(invalid("a variation's size is out of range"));
-            }
-            let tag_len = r.u32()? as usize;
-            if tag_len > MAX_DESCRIPTION {
-                return Err(invalid("a variation's tag is too long"));
-            }
-            let tag = std::str::from_utf8(r.take(tag_len)?)
-                .map_err(|_| invalid("a variation's tag is not UTF-8"))?;
+            let (mut size, mut place) = ([0; 2], 0);
+            let (takes, []) = r.lend(|context, cursor, [], refusal| {
+                blood::generated_read_tag(context, cursor, &mut size, &mut place, refusal)
+            })?;
+            // Blood has found it to be UTF-8.
+            let tag = std::str::from_utf8(takes[place]).unwrap_or_default();
             check_tag(tag).map_err(|e| invalid(&e))?;
-            let png_len = u64::from(r.u32()?);
-            if png_len > MAX_VARIATION_PNG_BYTES {
-                return Err(invalid("a generative variation is over 80 MiB"));
-            }
-            let png = r.take(png_len as usize)?;
-            if png_size(png) != Some(size) {
-                return Err(invalid("a variation's PNG does not match its size"));
-            }
-            lengths.push(png_len);
+            let (takes, []) = r.lend(|context, cursor, [], refusal| {
+                blood::generated_read_png(context, cursor, &size, &mut place, refusal)
+            })?;
+            let png = takes[place];
+            lengths.push(png.len() as u64);
             variations.push(Variation {
                 png: Arc::from(png),
-                size,
+                size: size.into(),
                 tag: Arc::from(tag),
             });
         }
-        check_caps(&lengths).map_err(|e| invalid(&e))?;
-        total = total.saturating_add(lengths.iter().sum::<u64>());
-        check_document(total).map_err(|e| invalid(&e))?;
+        refusable(|refusal| blood::generated_check_pictures(&lengths, &mut total, refusal))?;
         out.push((
             layer,
             GeneratedVariations {
-                raster,
-                rect,
-                crop,
-                native,
+                raster: entry.raster.into(),
+                rect: entry.rect,
+                crop: entry.crop,
+                native: entry.native.into(),
                 ink,
-                selected,
+                selected: entry.selected as usize,
                 items: Arc::new(variations),
             },
         ));

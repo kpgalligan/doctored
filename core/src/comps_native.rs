@@ -69,15 +69,13 @@
 //! `layer` key in a schema-2 payload and an `id` key in a schema-1 one all refuse, while an id NO
 //! record carries is STALE (0 = written stale, a dangling id = the layer is gone).
 //!
-//! What frames the payload and its cap are Blood's (`blood/comps_native.blood`) as it is written; the JSON, both ways, and the reader are
-//! here.
+//! What frames the payload, its cap and what a payload read may hold are Blood's (`blood/comps_native.blood`); the JSON, both ways, and
+//! the binding are here.
 
 use serde::{Deserialize, Serialize};
 
-use crate::doc_comps::{
-    CompAppearance, CompCaptures, LayerComp, LayerCompEntry, MAX_COMP_COMMENT_LEN,
-    MAX_COMP_NAME_LEN, MAX_LAYER_COMPS,
-};
+use crate::blood_host::refusable;
+use crate::doc_comps::{CompAppearance, CompCaptures, LayerComp, LayerCompEntry};
 use crate::drdc::Reader;
 use crate::job_control::JobContext;
 use crate::precision_native::append_fields;
@@ -209,6 +207,36 @@ pub(crate) fn encode(
     append_fields(out, layout, &[payload], bound, job)
 }
 
+/// An entry by what its JSON has (`Entry` in `blood/comps_native.blood`, which has the flags of `held`).
+#[repr(C)]
+pub(crate) struct Entry {
+    pub(crate) layer: usize,
+    pub(crate) id: u64,
+    pub(crate) name: usize,
+    pub(crate) opacity: f32,
+    pub(crate) held: u32,
+}
+
+impl Entry {
+    fn of(entry: &FileEntry) -> Self {
+        let held = [
+            entry.layer.is_some(),
+            entry.id.is_some(),
+            entry.opacity.is_some(),
+            entry.blend.is_some(),
+            entry.style.is_some(),
+        ];
+        let held = (held.iter().rev()).fold(0, |all, &on| all << 1 | u32::from(on));
+        Self {
+            layer: entry.layer.unwrap_or_default(),
+            id: entry.id.unwrap_or_default(),
+            name: entry.name.len(),
+            opacity: entry.opacity.unwrap_or_default(),
+            held,
+        }
+    }
+}
+
 /// How one parsed entry addresses its layer.
 pub(crate) enum CompBinding {
     /// Written stale — schema 1's `"layer": null`, schema 2's `"id": 0`.
@@ -239,123 +267,64 @@ pub(crate) fn parse(
     has_ids: bool,
     job: JobContext<'_>,
 ) -> Result<ParsedComps, String> {
-    if reader.take(4)? != b"LCMP" {
-        return Err("unsupported native layer comp schema".into());
-    }
-    let schema = reader.u32()?;
-    if schema != 1 && schema != SCHEMA {
-        return Err("unsupported native layer comp schema".into());
-    }
-    let length = u64::from(reader.u32()?);
-    if length == 0 || length > MAX_COMPS_JSON_LEN {
-        return Err("invalid native layer comp payload length".into());
-    }
-    let bytes = reader.take(length as usize)?;
+    let (mut schema, mut place) = (0, 0);
+    let (takes, []) = reader.lend(|context, cursor, [], refusal| {
+        crate::blood::comps_open(context, cursor, &mut schema, &mut place, refusal)
+    })?;
     job.check()?;
-    let text = std::str::from_utf8(bytes)
+    let text = std::str::from_utf8(takes[place])
         .map_err(|_| "invalid native layer comp payload encoding".to_string())?;
     let form: FileForm = serde_json::from_str(text)
         .map_err(|e| format!("invalid native layer comp payload: {e}"))?;
-    // The binary word and the JSON key are ONE statement about the file; a
-    // payload claiming the other number can never pick the looser rule.
-    if form.schema != schema {
-        return Err("unsupported native layer comp schema".into());
-    }
-    if schema == SCHEMA && !has_ids {
-        return Err("native layer comps by id require a layer identity table".into());
-    }
-    if form.comps.is_empty() || form.comps.len() > MAX_LAYER_COMPS {
-        return Err("invalid native layer comp count".into());
-    }
+    refusable(|refusal| {
+        crate::blood::comps_form(schema, form.schema, has_ids, form.comps.len(), refusal)
+    })?;
     let mut comps = Vec::with_capacity(form.comps.len());
     let mut bindings = Vec::with_capacity(form.comps.len());
-    let mut names: Vec<&str> = Vec::with_capacity(form.comps.len());
+    // The names so far, one after another, and where each ends.
+    let (mut names, mut ends) = (Vec::new(), Vec::new());
     let mut highest = 0u64;
     for comp in &form.comps {
         job.check()?;
-        if comp.name.trim().is_empty()
-            || comp.name.len() > MAX_COMP_NAME_LEN
-            || comp.comment.len() > MAX_COMP_COMMENT_LEN
-        {
-            return Err("invalid native layer comp name or comment".into());
-        }
-        if names.contains(&comp.name.as_str()) {
-            return Err("duplicate native layer comp name".into());
-        }
-        names.push(&comp.name);
-        if comp.captures.is_empty() {
-            return Err("invalid native layer comp capture set".into());
-        }
-        let mut seen_index: Vec<usize> = Vec::new();
-        let mut seen_id: Vec<u64> = Vec::new();
+        let rows: Vec<_> = comp.entries.iter().map(Entry::of).collect();
+        refusable(|refusal| {
+            crate::blood::comps_check(
+                comp.name.as_bytes(),
+                &names,
+                &ends,
+                comp.comment.len(),
+                !comp.captures.is_empty(),
+                schema,
+                records,
+                &rows,
+                &mut highest,
+                refusal,
+            )
+        })?;
+        drop(rows);
+        names.extend_from_slice(comp.name.as_bytes());
+        ends.push(names.len());
         let mut entries = Vec::with_capacity(comp.entries.len());
         let mut positions = Vec::with_capacity(comp.entries.len());
         for entry in &comp.entries {
-            // Each schema admits exactly one address key; the other refuses,
-            // so a payload cannot smuggle the rule it was not written under.
-            let binding = if schema == SCHEMA {
-                if entry.layer.is_some() {
-                    return Err("invalid native layer comp reference".into());
-                }
-                match entry.id.unwrap_or(0) {
-                    0 => CompBinding::Stale,
-                    id => {
-                        // Two rows addressing one record is a structural
-                        // claim, so it refuses; an id NO record carries is
-                        // simply stale.
-                        if seen_id.contains(&id) {
-                            return Err("invalid native layer comp reference".into());
-                        }
-                        seen_id.push(id);
-                        highest = highest.max(id);
-                        CompBinding::Id(id)
-                    }
-                }
-            } else {
-                if entry.id.is_some() {
-                    return Err("invalid native layer comp reference".into());
-                }
-                match entry.layer {
-                    None => CompBinding::Stale,
-                    Some(index) => {
-                        if index >= records || seen_index.contains(&index) {
-                            return Err("invalid native layer comp reference".into());
-                        }
-                        seen_index.push(index);
-                        CompBinding::Index(index)
-                    }
-                }
-            };
-            if entry.name.len() > crate::drdc::MAX_DRDC_NAME_LEN as usize {
-                return Err("invalid native layer comp entry name".into());
-            }
-            let appearance = match (entry.opacity, entry.blend) {
-                (Some(opacity), Some(blend)) => {
-                    if !opacity.is_finite() {
-                        return Err("invalid native layer comp opacity".into());
-                    }
-                    Some(CompAppearance {
-                        opacity,
-                        blend,
-                        style: entry.style.clone(),
-                    })
-                }
-                (None, None) => {
-                    if entry.style.is_some() {
-                        return Err("invalid native layer comp appearance".into());
-                    }
-                    None
-                }
-                _ => return Err("invalid native layer comp appearance".into()),
-            };
-            positions.push(binding);
+            // Blood has found the one address key its schema admits, or none.
+            positions.push(match (entry.layer, entry.id) {
+                (Some(index), _) => CompBinding::Index(index),
+                (None, Some(id)) if id != 0 => CompBinding::Id(id),
+                _ => CompBinding::Stale,
+            });
+            let recorded = entry.opacity.zip(entry.blend);
             entries.push(LayerCompEntry {
                 // Binding is `rebind`'s, once the reader's own layers exist.
                 layer_id: 0,
                 layer_name: entry.name.clone(),
                 visible: entry.visible,
                 offset: entry.offset.map(|[x, y]| (x, y)),
-                appearance,
+                appearance: recorded.map(|(opacity, blend)| CompAppearance {
+                    opacity,
+                    blend,
+                    style: entry.style.clone(),
+                }),
             });
         }
         comps.push(LayerComp {

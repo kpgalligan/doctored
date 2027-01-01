@@ -120,8 +120,56 @@ fn plane(size: [u32], sample_bytes: u64, held: u64, held_sample: u64) -> doctore
     out
 }
 
+// ------------------------------------------------------------- what is read --
+
+/// Reads the table up to its planes: its JSON.
+fn opened(mut reader: doctored.native_stream.Reader) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"PATH")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("invalid native path table tag or schema")
+    }
+    let length = reader.u32()?
+    if length == 0 || length > doctored.drdc_capacity.MAX_META_LEN {
+        fail doctored.drdc_capacity.refused("invalid native path table length")
+    }
+    reader.take(length.to_u64())?
+}
+
+/// A plane a table carries, its samples one take.
+@derive(Copy)
+struct Plane {
+    size: [u32; 2]
+    samples: doctored.native_stream.Held
+}
+
+/// Reads the planes at `sample_bytes` a sample. `named` are the planes the raster parts name, each of which exactly one may, and none
+/// may be left over.
+fn planes(mut reader: doctored.native_stream.Reader, named: [u64], sample_bytes: u64) -> Vec<Plane>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let wrong = "invalid native path table vector mask section"
+    let count = reader.u32()?.to_u64()
+    for i in 0..named.len() {
+        if named[i] >= count || std.slice.any(named[0..i], { n => n == named[i] }) {
+            fail doctored.drdc_capacity.refused(wrong)
+        }
+    }
+    if named.len() != count { fail doctored.drdc_capacity.refused(wrong) }
+    let planes: Vec<Plane> = Vec.with_capacity(count)
+    for _ in 0..count {
+        let size = [reader.u32()?, 0]
+        size[1] = reader.u32()?
+        if !doctored.drdc_capacity.is_plane(size[0], size[1]) { fail doctored.drdc_capacity.refused(wrong) }
+        planes.push(Plane { size, samples: reader.take(size[0].to_u64() * size[1].to_u64() * sample_bytes)? })
+    }
+    planes
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/path_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+// For `core/src/path_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
 
 /// `out` takes the bound and what is held beside the file. `outline` holds one record.
 @export("drb_path_sizes")
@@ -159,4 +207,40 @@ pub fn export_plane(size: [u32], sample_bytes: u64, held: u64, held_sample: u64,
 pub fn export_plane_fits(width: u32, height: u32, mut fits: bool) -> i32 {
     fits = doctored.drdc_capacity.is_plane(width, height)
     1
+}
+
+/// `place` is the JSON's.
+@export("drb_path_open")
+pub fn export_open(context: u64, mut cursor: [u64], mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let json = opened(mut reader)?
+        reader.left(mut cursor)
+        place = json.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `list` takes three counts a plane: its width, its height and its samples' place.
+@export("drb_path_planes")
+pub fn export_planes(context: u64, mut cursor: [u64], named: [u64], sample_bytes: u64, list: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = planes(mut reader, named, sample_bytes)?
+        reader.left(mut cursor)
+        let words: Vec<u64> = Vec.with_capacity(3 * made.len())
+        for p in made { for word in [p.size[0].to_u64(), p.size[1].to_u64(), p.samples.place] { words.push(word) } }
+        doctored.source.lists(list, [], words, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
 }

@@ -11,7 +11,7 @@
 //! in a typed file the word right after the CMYK slot, ahead of 113, a
 //! colour mode's file too. Checked both ways once the `PATH` table is read,
 //! before any pixel decodes: the word with no clipping entry is
-//! [`INVALID_WORD`], a clipping entry without the word is [`WORD_REFUSAL`].
+//! refused, a clipping entry without the word is refused.
 //! No entry written before this word holds the key, so the second check
 //! refuses no prior file. A document with no clipping path writes nothing
 //! here, so its bytes are the prior writer's. `DRDC_VERSION` stays 89.
@@ -21,24 +21,9 @@ use crate::doc_path::PathEntry;
 /// The conditional `.doctored` word at both depths (module doc).
 pub(crate) const WORD: u32 = 114;
 
-/// A clipping path in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native clipping path requires DRDC 114";
-
-/// The word in a file holding no clipping path.
-pub(crate) const INVALID_WORD: &str = "invalid native clipping path word";
-
 /// Whether some entry is the clipping path: the writer's predicate.
 pub(crate) fn carries(entries: &[PathEntry]) -> bool {
     entries.iter().any(|entry| entry.clipping.is_some())
-}
-
-/// The reader's two-way check of the word against the table's entries.
-pub(crate) fn check(word: bool, entries: &[PathEntry]) -> Result<(), String> {
-    match (word, carries(entries)) {
-        (true, false) => Err(INVALID_WORD.into()),
-        (false, true) => Err(WORD_REFUSAL.into()),
-        _ => Ok(()),
-    }
 }
 
 /// The word's size when the document writes it, else 0.

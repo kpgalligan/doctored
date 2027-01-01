@@ -349,39 +349,13 @@ pub(crate) fn parent(layers: &[Layer], idx: usize) -> Option<usize> {
 /// "at least one entry" is a separate invariant the removal ops enforce.
 ///
 /// This is a HARD RUNTIME CHECK, deliberately not a `debug_assert!`; the
-/// module doc says why, and [`validated`] is how every op applies it.
+/// module doc says why, and [`validated`] is how every op applies it. The scan is Blood's
+/// (`blood/doc_group.blood`).
 pub(crate) fn validate_structure(layers: &[Layer]) -> bool {
-    if layers.iter().any(|l| l.depth > MAX_GROUP_DEPTH) {
-        return false;
-    }
-    valid_level(layers, 0..layers.len(), 0)
-}
-
-/// One level of [`validate_structure`]'s scan. Recursion is bounded by
-/// `MAX_GROUP_DEPTH`, which the caller has already checked against every
-/// entry, so this cannot run away on a crafted file.
-fn valid_level(layers: &[Layer], range: Range<usize>, depth: u16) -> bool {
-    let end = range.end;
-    let mut start = range.start;
-    for i in range {
-        let entry_depth = layers[i].depth;
-        if entry_depth < depth {
-            return false; // an entry shallower than the level it sits in
-        }
-        if entry_depth == depth {
-            if start < i {
-                // A non-empty run belongs to this entry: only a group may
-                // close one, and the run must itself be a valid level.
-                if layers[i].kind != LayerKind::Group || !valid_level(layers, start..i, depth + 1) {
-                    return false;
-                }
-            }
-            start = i + 1;
-        }
-    }
-    // Anything left after the last entry AT this depth is a child with no
-    // enclosing group — the silent-data-loss shape the module doc names.
-    start == end
+    let entry = |l: &Layer| u32::from(l.depth) | u32::from(l.kind == LayerKind::Group) << 16;
+    let (entries, mut valid): (Vec<_>, _) = (layers.iter().map(entry).collect(), false);
+    crate::blood::group_structure(&entries, &mut valid);
+    valid
 }
 
 /// `doc` when its structure is well formed, `None` when it is not — the three

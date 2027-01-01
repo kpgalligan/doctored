@@ -64,8 +64,8 @@
 //! whole-plane arms (another writer's PNG, a version 2–9 mask over
 //! `MAX_PIXELS`) are never in a plan.
 //!
-//! [`decode_figure`] and [`decode_transient`] are the one home of the sum
-//! and of T.
+//! The sum and T have one home, Blood's `decode_figure` and `decode_transient` (`blood/drdc_reopen_plan.blood`), which has the
+//! whole formula; the walk over the document is here.
 //!
 //! Over-counts left in place: a WARP original the reader re-shares is counted
 //! per reference, a RAW payload shared across revisions per asset, and the
@@ -113,15 +113,13 @@
 //! This module is the byte reader's reopen plan, which counts each allocation the reader shares
 //! once and which the host's editing-state archive charges (`dr_doc_native_reopen_plan`; this
 //! module doc holds the formula and gate R′).
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::DrDocument;
 use crate::drdc_save_plan::NativeSavePlan;
 use crate::layer_raster::LayerRaster;
-use crate::native_sources::SourceTable;
-use crate::native_stream::NATIVE_STREAM_WINDOW_BYTES;
-use crate::png_rows8_read::band_scratch8;
+use crate::native_sources::{Master, SourceTable};
 use crate::resources::Inventory;
-
-const OVERFLOW: &str = "native reopen plan overflow";
 
 /// The reader's unattributed footprint beside its buffers (decoder state,
 /// tables, allocator slack). The host's snapshot load requires at least this
@@ -136,14 +134,6 @@ pub struct NativeReopenPlan {
     pub retained_bytes: u64,
     /// The open's whole peak, including `retained_bytes`.
     pub decode_bytes: u64,
-}
-
-fn add(a: u64, b: u64) -> Result<u64, String> {
-    a.checked_add(b).ok_or_else(|| OVERFLOW.to_string())
-}
-
-fn sub(a: u64, b: u64) -> Result<u64, String> {
-    a.checked_sub(b).ok_or_else(|| OVERFLOW.to_string())
 }
 
 /// Σ bytes × references of the allocations `record` reports.
@@ -162,52 +152,6 @@ fn raster(pixels: &LayerRaster) -> u64 {
 pub(crate) struct NativePlans {
     pub save: NativeSavePlan,
     pub reopen: NativeReopenPlan,
-}
-
-/// The reader's whole decode peak: what it `held` throughout (the module
-/// doc's H), the `serialized` records decoded, the largest `transient`
-/// buffer beside them and `DECODE_OVERHEAD_BYTES`. The one home of that sum.
-pub(crate) fn decode_figure(held: u64, serialized: u64, transient: u64) -> Result<u64, String> {
-    add(
-        add(add(held, serialized)?, transient)?,
-        DECODE_OVERHEAD_BYTES,
-    )
-}
-
-/// The float reopen's margin over `pixels` of 32-bit float master:
-/// `FLOAT_REOPEN_MARGIN_PER_PIXEL`, the term measured for
-/// `float_native::decode_raster`'s shape, which a byte file's master
-/// decodes through too. 0 for a file without one.
-pub(crate) fn float_master_margin(pixels: u64) -> u64 {
-    pixels.saturating_mul(crate::precision_native_plan::FLOAT_REOPEN_MARGIN_PER_PIXEL)
-}
-
-/// T, the largest buffer the reader holds beside its end state (the module
-/// doc's stages): the RGBA8 band figure of each layer plane, the gray one of
-/// the canvas when there are `channels`, and per asset `(dimensions, depth)`
-/// the 16-bit banded scratch or an 8-bit one's RGBA8 band figure (a float
-/// master's decode is the float margin's). The one home of that rule.
-pub(crate) fn decode_transient(
-    layers: &[(u32, u32)],
-    channels: Option<(u32, u32)>,
-    assets: &[((u32, u32), u8)],
-) -> Result<u64, String> {
-    let mut transient = 0u64;
-    for &(width, _) in layers {
-        transient = transient.max(band_scratch8(width, 4));
-    }
-    if let Some((width, _)) = channels {
-        transient = transient.max(band_scratch8(width, 1));
-    }
-    for &(dimensions, depth) in assets {
-        let stage = match depth {
-            16 => crate::precision_codec::native_png_band_scratch(dimensions)?,
-            8 => band_scratch8(dimensions.0, 4),
-            _ => 0,
-        };
-        transient = transient.max(stage);
-    }
-    Ok(transient)
 }
 
 impl DrDocument {
@@ -235,65 +179,61 @@ impl DrDocument {
     ) -> Result<NativeReopenPlan, String> {
         let mut document = Inventory::default();
         document.document(self);
-        let mut serialized = document.retained_referenced_bytes();
+        let mut absent = Vec::new();
         for layer in &self.layers {
             if let Some(source) = &layer.retained_source {
-                serialized = sub(serialized, raster(&source.rendered))?;
-                serialized = sub(
-                    serialized,
-                    referenced(|inventory| source.asset.record_resources(inventory)),
-                )?;
+                absent.push(raster(&source.rendered));
+                absent.push(referenced(|inventory| {
+                    source.asset.record_resources(inventory)
+                }));
             }
             if let Some(generated) = &layer.generated {
-                serialized = sub(serialized, raster(&generated.rendered))?;
+                absent.push(raster(&generated.rendered));
             }
         }
-        // Each written asset once.
-        for asset in &sources.assets {
-            serialized = add(
-                serialized,
-                referenced(|inventory| asset.record_resources(inventory)),
-            )?;
-        }
-
-        let mut retained = serialized;
+        let assets = sources.assets.iter();
+        let written: Vec<_> = assets
+            .map(|asset| referenced(|inventory| asset.record_resources(inventory)))
+            .collect();
+        let mut adopted = Vec::new();
         for binding in &sources.bindings {
             let pixels = &self.layers[binding.layer].pixels;
             if let Some(asset) = sources.assets[binding.asset].rgba8() {
                 if pixels.shares_samples(asset) {
-                    retained = sub(retained, raster(pixels))?;
+                    adopted.push(raster(pixels));
                 }
             }
         }
-
-        let layers: Vec<(u32, u32)> = self.layers.iter().map(|l| l.pixels.dimensions()).collect();
-        let assets: Vec<((u32, u32), u8)> = sources
-            .assets
-            .iter()
-            .map(|a| (a.dimensions(), a.depth() as u8))
+        let widths: Vec<_> = self.layers.iter().map(|l| l.pixels.width()).collect();
+        let channels: &[u32] = match self.channels.is_empty() {
+            true => &[],
+            false => &[self.width],
+        };
+        let assets = sources.assets.iter();
+        let assets: Vec<_> = assets
+            .map(|a| Master::new(a.dimensions(), a.depth()))
             .collect();
-        let transient = decode_transient(
-            &layers,
-            (!self.channels.is_empty()).then_some((self.width, self.height)),
-            &assets,
-        )?;
-        let float_pixels = sources
-            .assets
-            .iter()
-            .filter(|a| a.depth() == 32)
-            .map(|a| u64::from(a.dimensions().0) * u64::from(a.dimensions().1))
-            .fold(0u64, u64::saturating_add);
-        let held = add(
-            sub(save.encoded_bound, save.streamed_bound)?,
-            NATIVE_STREAM_WINDOW_BYTES,
-        )?;
+        let bounds = [save.encoded_bound, save.streamed_bound];
+        let mut plan = [0; 3];
+        refusable(|refusal| {
+            blood::drdc_reopen_plan(
+                document.retained_referenced_bytes(),
+                &absent,
+                &written,
+                &adopted,
+                &widths,
+                channels,
+                &assets,
+                &bounds,
+                &mut plan,
+                refusal,
+            )
+        })?;
+        let [serialized_bytes, retained_bytes, decode_bytes] = plan;
         Ok(NativeReopenPlan {
-            serialized_bytes: serialized,
-            retained_bytes: retained,
-            decode_bytes: add(
-                decode_figure(held, serialized, transient)?,
-                float_master_margin(float_pixels),
-            )?,
+            serialized_bytes,
+            retained_bytes,
+            decode_bytes,
         })
     }
 }

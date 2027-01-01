@@ -24,15 +24,15 @@ pub fn is_plane(width: u32, height: u32) -> bool {
     width != 0 && height != 0 && width.to_u64() * height.to_u64() <= doctored.precision_image.MAX_PIXELS
 }
 
-fn canvas_size(width: u32, height: u32) fails { doctored.refusal.Refused } {
+pub fn canvas_size(width: u32, height: u32) fails { doctored.refusal.Refused } {
     if !is_plane(width, height) { fail refused("invalid canvas size") }
 }
 
-fn layer_count(count: u64) fails { doctored.refusal.Refused } {
+pub fn layer_count(count: u64) fails { doctored.refusal.Refused } {
     if count == 0 || count > MAX_LAYERS { fail refused("invalid layer count $count (max $MAX_LAYERS)") }
 }
 
-fn layer_pixels(pixels: u64) fails { doctored.refusal.Refused } {
+pub fn layer_pixels(pixels: u64) fails { doctored.refusal.Refused } {
     if pixels > MAX_TOTAL_LAYER_PIXELS {
         fail refused(
             "total layer pixels exceed $MAX_TOTAL_LAYER_PIXELS; reduce image size or remove layers, or export a flattened copy",
@@ -40,11 +40,11 @@ fn layer_pixels(pixels: u64) fails { doctored.refusal.Refused } {
     }
 }
 
-fn mask_dimensions(width: u32, height: u32) fails { doctored.refusal.Refused } {
+pub fn mask_dimensions(width: u32, height: u32) fails { doctored.refusal.Refused } {
     if !is_plane(width, height) { fail refused("invalid independent mask dimensions") }
 }
 
-fn mask_pixels(pixels: u64) fails { doctored.refusal.Refused } {
+pub fn mask_pixels(pixels: u64) fails { doctored.refusal.Refused } {
     if pixels > MAX_TOTAL_MASK_PIXELS {
         fail refused("total mask pixels exceed $MAX_TOTAL_MASK_PIXELS; remove masks or reduce their dimensions")
     }
@@ -76,7 +76,7 @@ fn decoded_bytes(bytes: u64, decoder: u64) fails { doctored.refusal.Refused } {
 /// serialized fallback plane. The byte writer and reader both use this
 /// admission, against the byte format's `MAX_DECODED_BYTES`. `parts` are the
 /// originals', the fallbacks', their masks', the channels' and the retained sources' bytes.
-fn warp_decoded(parts: [u64]) fails { doctored.refusal.Refused } {
+pub fn warp_decoded(parts: [u64]) fails { doctored.refusal.Refused } {
     let total: u64 = 0
     for bytes in parts {
         if bytes > std.u64.MAX - total { fail refused("WARP decoded capacity overflow") }

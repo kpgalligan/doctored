@@ -3,8 +3,8 @@
 namespace doctored.gen_variations
 
 /// The caps of one layer's table, each picture's and all of them together, and of a document's tables.
-const MAX_VARIATIONS: u64 = 24
-const MAX_VARIATION_PNG_BYTES: u64 = 80 << 20
+pub const MAX_VARIATIONS: u64 = 24
+pub const MAX_VARIATION_PNG_BYTES: u64 = 80 << 20
 const MAX_LAYER_VARIATION_BYTES: u64 = 256 << 20
 const MAX_DOCUMENT_VARIATION_BYTES: u64 = 1 << 30
 
@@ -40,7 +40,7 @@ const IHDR: u32 = 0x4948_4452
 
 /// A PNG's IHDR size, read from its first 24 bytes without inflating
 /// anything; `None` for bytes that do not start as a PNG.
-fn png_size(png: [u8]) -> Option<[u32; 2]> {
+pub fn png_size(png: [u8]) -> Option<[u32; 2]> {
     if png.len() < 24 { return .None }
     for i in 0..8 { if png[i] != PNG_SIGNATURE[i] { return .None } }
     if word(png, 12) != IHDR || word(png, 8) != 13 { return .None }

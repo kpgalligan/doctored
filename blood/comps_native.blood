@@ -1,5 +1,5 @@
-// What frames a native file's layer comps, `LCMP`, ported from `core/src/comps_native.rs`, whose module doc is the format. The JSON in
-// it, both ways, and what an entry is bound to are there.
+// What frames a native file's layer comps, `LCMP`, and what a file's may be, ported from `core/src/comps_native.rs`, whose module doc
+// is the format. The JSON in it, both ways, and what an entry is bound to are there.
 namespace doctored.comps_native
 
 /// The schema every file this build writes carries.
@@ -28,8 +28,119 @@ fn encode(length: u64) -> doctored.native_stream.Fields fails { doctored.refusal
     out
 }
 
+// ------------------------------------------------------------- what is read --
+
+/// The most comps a document has, and the longest name and comment of one (`doc_comps`).
+const MAX_LAYER_COMPS: u64 = 64
+const MAX_COMP_NAME_LEN: u64 = 128
+const MAX_COMP_COMMENT_LEN: u64 = 1024
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+/// Reads the table up to its payload, and answers its schema, which is 1 or `SCHEMA`, and the payload.
+fn opened(mut reader: doctored.native_stream.Reader) -> (u32, doctored.native_stream.Held)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"LCMP")? { fail refused("unsupported native layer comp schema") }
+    let schema = reader.u32()?
+    if schema != 1 && schema != SCHEMA { fail refused("unsupported native layer comp schema") }
+    let length = reader.u32()?.to_u64()
+    if length == 0 || length > MAX_COMPS_JSON_LEN { fail refused("invalid native layer comp payload length") }
+    (schema, reader.take(length)?)
+}
+
+/// Checks the payload as a whole: `inner` is the schema its JSON states, and `identities` whether the FILE carries a layer identity
+/// table. A schema-2 payload without one is refused outright: every id in it would be
+/// meaningless, and binding by coincidence is exactly what must not happen.
+fn form(schema: u32, inner: u32, identities: bool, comps: u64) fails { doctored.refusal.Refused } {
+    // The binary word and the JSON key are ONE statement about the file; a
+    // payload claiming the other number can never pick the looser rule.
+    if inner != schema { fail refused("unsupported native layer comp schema") }
+    if schema == SCHEMA && !identities { fail refused("native layer comps by id require a layer identity table") }
+    if comps == 0 || comps > MAX_LAYER_COMPS { fail refused("invalid native layer comp count") }
+}
+
+/// An entry of a comp by what its JSON has. `held` is 1 when there is a layer's index, 2 more for an id, 4 for an opacity, 8 for a
+/// blend mode and 16 for a style.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    layer: u64
+    id: u64
+    /// The bytes of its name.
+    name: u64
+    opacity: f32
+    held: u32
+}
+
+const LAYER: u32 = 1
+const ID: u32 = 2
+const OPACITY: u32 = 4
+const BLEND: u32 = 8
+const STYLE: u32 = 16
+
+/// Whether `seen` has `at`. It looks through all of them, with no way out of the loop, so that they are compared several at a time: a
+/// payload at its cap has 350,000 entries, each of which asks this.
+fn is_listed(seen: [u64], at: u64) -> bool {
+    let found: u64 = 0
+    for s in seen { found |= if s == at { 1 } else { 0 } }
+    found != 0
+}
+
+/// Checks a comp's entries in a file of `records` layers, and raises `highest` to the greatest id they name.
+fn check_entries(schema: u32, records: u64, entries: [Entry], mut highest: u64) fails { doctored.refusal.Refused } {
+    let seen: Vec<u64> = []
+    for entry in entries {
+        // Each schema admits exactly one address key; the other refuses,
+        // so a payload cannot smuggle the rule it was not written under.
+        if entry.held & (if schema == SCHEMA { LAYER } else { ID }) != 0 {
+            fail refused("invalid native layer comp reference")
+        }
+        // An entry written stale has no address: schema 1's `"layer": null`, schema 2's `"id": 0`.
+        let address: Option<u64> = if schema == SCHEMA {
+            if entry.held & ID == 0 || entry.id == 0 { .None } else { .Some(entry.id) }
+        } else if entry.held & LAYER == 0 { .None } else { .Some(entry.layer) }
+        if address is .Some(at) {
+            // Two rows addressing one record is a structural
+            // claim, so it refuses; an id NO record carries is
+            // simply stale.
+            if (schema != SCHEMA && at >= records) || is_listed(seen, at) {
+                fail refused("invalid native layer comp reference")
+            }
+            seen.push(at)
+            if schema == SCHEMA { highest = std.num.max(highest, at) }
+        }
+        if entry.name > doctored.drdc_capacity.MAX_NAME_LEN { fail refused("invalid native layer comp entry name") }
+        let appearance = entry.held & (OPACITY | BLEND)
+        if appearance == OPACITY | BLEND {
+            if !entry.opacity.is_finite() { fail refused("invalid native layer comp opacity") }
+        } else if appearance != 0 || entry.held & STYLE != 0 {
+            fail refused("invalid native layer comp appearance")
+        }
+    }
+}
+
+/// Checks a comp: its name, which none of `names` may be (each ending where `ends` says), its `comment`'s bytes, and whether it
+/// captures anything.
+fn check_comp(name: [u8], names: [u8], ends: [u64], comment: u64, captures: bool)
+    fails { doctored.refusal.Refused }
+{
+    if name.len() > MAX_COMP_NAME_LEN
+        || comment > MAX_COMP_COMMENT_LEN
+        || doctored.refusal.trimmed(std.text.from_utf8_lossy(name)).is_empty()
+    {
+        fail refused("invalid native layer comp name or comment")
+    }
+    let from: u64 = 0
+    for end in ends {
+        if doctored.tiff_layers.same(names[from..end], name) { fail refused("duplicate native layer comp name") }
+        from = end
+    }
+    if !captures { fail refused("invalid native layer comp capture set") }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/comps_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+// For `core/src/comps_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
 
 @export("drb_comps_size")
 pub fn export_size(payload: u64, mut out: u64) -> i32 {
@@ -42,4 +153,50 @@ pub fn export_encode(length: u64, fields: u64, refusal: u64) -> i32 needs { doct
     try { encode(length)?.handed(fields) } catch {
         doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why)
     }
+}
+
+/// `place` is the payload's.
+@export("drb_comps_open")
+pub fn export_open(context: u64, mut cursor: [u64], mut schema: u32, mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (found, payload) = opened(mut reader)?
+        reader.left(mut cursor)
+        schema = found
+        place = payload.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_comps_form")
+pub fn export_form(schema: u32, inner: u32, identities: bool, comps: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try form(schema, inner, identities, comps), refusal)
+}
+
+/// One comp: `check_comp`, then `check_entries`.
+@export("drb_comps_check")
+pub fn export_check(
+    name: [u8],
+    names: [u8],
+    ends: [u64],
+    comment: u64,
+    captures: bool,
+    schema: u32,
+    records: u64,
+    entries: [Entry],
+    mut highest: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        check_comp(name, names, ends, comment, captures)?
+        check_entries(schema, records, entries, mut highest)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }

@@ -1,0 +1,99 @@
+// What a conditional word of a native file claims, and what may follow the table that ends one, for the readers of both depths: the
+// sentences of the `*_native` modules of `core/src/`, whose module docs have each word. Whether a file holds what a word claims (a
+// style, a description's JSON, a path) is decided there.
+namespace doctored.native_words
+
+/// A word, its refusal in a file that holds nothing it claims, and the refusal of a file that holds such a thing without it, which is
+/// empty for a word checked one way.
+const CLAIMS: [(u32, str, str); 27] = [
+    // `style_knockout`, `levels_native`, `curves_native` and `look_native`. A typed file's words for the second and third (62, 64)
+    // have sentences of their own.
+    (49, "invalid native knockout word", "native knockout styles require DRDC 49"),
+    (61, "invalid native levels word", "native per-channel levels require DRDC 61"),
+    (63, "invalid native curves word", "native curve maps require DRDC 63"),
+    (71, "invalid native look word", "Color Lookup abstract looks require DRDC 71"),
+    // `float_native`, typed and byte: the source table refused a float master without its word.
+    (67, "invalid native float master word", ""),
+    (72, "invalid native float master word", ""),
+    // `native_sources`: its table refused float contents without the word.
+    (73, CONTENTS_WORD_REFUSAL, ""),
+    // `raw_locals_native`.
+    (
+        79,
+        "invalid native RAW locals word",
+        "RAW sources with more than four local masks or over 512 MiB of resources require DRDC 79",
+    ),
+    // `style_instances` and `style_pattern`, then each word's own module (`drdc.WORDS` names it).
+    (89, "invalid native stacked effects word", "native stacked layer effects require DRDC 89"),
+    (90, "invalid native pattern overlay word", "native pattern overlays require DRDC 90"),
+    (93, "invalid native pattern overlay angle word", "native pattern overlay angles require DRDC 93"),
+    (94, "invalid native gradient options word", "native shape burst and dithered gradients require DRDC 94"),
+    (95, "invalid native pattern stroke word", "native pattern strokes require DRDC 95"),
+    (96, "invalid native contour word", "native layer style contours require DRDC 96"),
+    (97, "invalid native noise word", "native layer style noise requires DRDC 97"),
+    (98, "invalid native texture word", "native bevel texture requires DRDC 98"),
+    (99, "invalid native glow gradient word", "native gradient glow requires DRDC 99"),
+    (100, "invalid native wide colour word", "native wide style colour requires DRDC 100"),
+    (101, "invalid native multichannel blend if word", "native multichannel blend if requires DRDC 101"),
+    // A byte meta has always been opaque up to the meta cap, so a large one without the word reads as it always did; a typed file
+    // refused it by its size.
+    (102, "invalid native large artwork description word", ""),
+    (103, "invalid native gradient smoothness word", "native gradient smoothness requires DRDC 103"),
+    (104, "invalid native gradient midpoint word", "native gradient midpoints require DRDC 104"),
+    (105, "invalid native gradient fill alignment word", "native gradient fill alignment requires DRDC 105"),
+    (111, "invalid native gradient map method word", "native gradient map method requires DRDC 111"),
+    (114, "invalid native clipping path word", "native clipping path requires DRDC 114"),
+    (115, "invalid native pattern samples word", "native pattern samples require DRDC 115"),
+    (116, "invalid native subpath operations word", "native subpath operations require DRDC 116"),
+]
+
+/// The refusal of a contents or stack-mode word whose companion is missing.
+pub const CONTENTS_WORD_REFUSAL: str = "invalid native smart object contents word"
+
+/// Checks `word` against what the file holds, both directions: a claim that does not match the file is a broken RELATION, never
+/// something to repair. `form` is 1 when the file has the word, and 2 more when it holds what the word claims.
+fn claim(word: u32, form: u32) fails { doctored.refusal.Refused } {
+    for (claimed, invalid, missing) in CLAIMS {
+        if claimed != word { continue }
+        if form == 1 { fail doctored.drdc_capacity.refused(invalid) }
+        if form == 2 && !missing.is_empty() { fail doctored.drdc_capacity.refused(missing) }
+    }
+}
+
+/// The tables that close a byte file, each by its word, in the file's order, and the source tables by the first of their versions.
+const TAILS: [(u32, str); 6] = [
+    (28, "native mask outside has"),
+    (38, "native evaluation has"),
+    (41, "native layer labels have"),
+    (43, "native layer comps have"),
+    (doctored.native_sources.BYTE_SOURCE_VERSION, "embedded source document has"),
+    (doctored.identity_native.BYTE_VERSION, "native layer ids have"),
+]
+
+/// Refuses bytes after the table of `word`, when it is the last of a file with `words`: no later table's word is there. `remaining`
+/// are the bytes after it.
+fn ended(words: [u32], word: u32, remaining: u64) fails { doctored.refusal.Refused } {
+    if remaining == 0 { return }
+    let why: Option<str> = .None
+    for (table, what) in TAILS {
+        if table == word {
+            why = .Some("$what trailing bytes")
+        } else if why.is_some() && std.slice.any(words, { w => w == table }) {
+            return
+        }
+    }
+    if why is .Some(why) { fail doctored.drdc_capacity.refused(why) }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/drdc.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_native_claim")
+pub fn export_claim(word: u32, form: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try claim(word, form), refusal)
+}
+
+@export("drb_native_ended")
+pub fn export_ended(words: [u32], word: u32, remaining: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try ended(words, word, remaining), refusal)
+}

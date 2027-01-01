@@ -11,8 +11,8 @@
 //! both depths — in a byte file the FIRST word inside 45 (ahead of 95), in a
 //! typed file the word right after the CMYK slot (ahead of 95), a CMYK
 //! file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without such an effect is [`INVALID_WORD`], such an effect
-//! without the word is [`WORD_REFUSAL`]. A document with none writes
+//! the word without such an effect is refused, such an effect
+//! without the word is refused. A document with none writes
 //! nothing, so its bytes are the prior writer's. `DRDC_VERSION` stays 89.
 
 use crate::doc::{DrDocument, Layer};
@@ -23,12 +23,6 @@ use crate::style_contour_json::carries_contour;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 96;
-
-/// A contour in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native layer style contours require DRDC 96";
-
-/// The word in a file holding no contour.
-pub(crate) const INVALID_WORD: &str = "invalid native contour word";
 
 /// Whether `style` holds, enabled or not, an effect that writes a
 /// contour-family key (module doc).

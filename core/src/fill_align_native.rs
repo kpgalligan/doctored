@@ -11,8 +11,8 @@
 //! of 103; in a typed file the word right after the CMYK slot, ahead of 103,
 //! a CMYK file's too) and `gradient_options_native`'s word 94 in its claim,
 //! checked both ways before any pixel decodes: the word without such a
-//! description is [`INVALID_WORD`], such a description without the word is
-//! [`WORD_REFUSAL`]. Every description written before this word spells
+//! description is refused, such a description without the word is
+//! refused. Every description written before this word spells
 //! `align_with_layer` false (the host's one spelling, and the PSD import's),
 //! so the second check refuses no prior file. A layer STYLE's
 //! `align_with_layer` is a different, older key and claims nothing. A document
@@ -24,12 +24,6 @@ use crate::precision_document::PrecisionDocument;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 105;
-
-/// An aligned gradient fill in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native gradient fill alignment requires DRDC 105";
-
-/// The word in a file holding no aligned gradient fill.
-pub(crate) const INVALID_WORD: &str = "invalid native gradient fill alignment word";
 
 /// Whether `text` is a Gradient Fill layer's description (`"type":"fill"`,
 /// `"fill":"gradient"`) whose `gradient.align_with_layer` is `true`. Anything

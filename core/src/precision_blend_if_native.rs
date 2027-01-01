@@ -163,15 +163,11 @@ pub(crate) fn parse(
     }
     let schema2 = match reader.u32()? {
         1 => false,
-        2 if multichannel => true,
         // Worded as the schema refusal an older reader gives too, ending in
         // the word's own refusal.
-        2 => {
-            return Err(format!(
-                "unsupported native blend-if schema: {}",
-                crate::blend_if_channels_native::WORD_REFUSAL
-            ))
-        }
+        2 => crate::drdc::claim(crate::blend_if_channels_native::WORD, multichannel, true)
+            .map(|()| true)
+            .map_err(|why| format!("unsupported native blend-if schema: {why}"))?,
         _ => return Err("unsupported native blend-if schema".into()),
     };
     let count = reader.u32()? as usize;

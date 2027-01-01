@@ -58,7 +58,7 @@
 //! supported … high-depth DRDC document" sentence.
 //!
 //! What a list and its planes take, the framing around the JSON and the checks of a plane's size are Blood's
-//! (`blood/path_native.blood`) as the table is written; the JSON, both ways, the samples and the reader are here.
+//! (`blood/path_native.blood`), both ways; the JSON, both ways too, and the samples are here.
 
 use std::collections::HashSet;
 
@@ -67,7 +67,7 @@ use serde_json::{json, Map, Value};
 use crate::blood;
 use crate::doc_mask::MaskProperties;
 use crate::doc_path::{entries_from_value, entry_value, list_refusal, normalized, PathEntry};
-use crate::drdc::{Reader, MAX_DRDC_META_LEN};
+use crate::drdc::Reader;
 use crate::native_stream::{gather, laid, put_laid, put_words};
 use crate::path_geometry::PathShape;
 
@@ -403,30 +403,23 @@ fn mask_from_value(
     ))
 }
 
-/// Reads the table of a document of `layer_count` records, `sample_bytes` a
-/// coverage sample. Decodes no pixel and copies no plane: a raster part's
-/// plane borrows the file.
-pub(crate) fn parse<'a>(
-    r: &mut Reader<'a>,
-    layer_count: usize,
-    sample_bytes: usize,
-) -> Result<ParsedTable<'a>, String> {
-    if r.take(4)? != b"PATH" || r.u32()? != 1 {
-        return Err("invalid native path table tag or schema".into());
-    }
-    let length = r.u32()?;
-    if length == 0 || length > MAX_DRDC_META_LEN {
-        return Err("invalid native path table length".into());
-    }
-    let value: Value = serde_json::from_slice(r.take(length as usize)?)
-        .map_err(|e| format!("invalid native path table json: {e}"))?;
-    let invalid = |reason: String| format!("invalid native path table: {reason}");
+/// What a table's JSON says: the paths, with no id read from it, the vector masks, each with the plane its raster part names, and
+/// how many anchors the masks' shapes have.
+type Described<'a> = (Vec<PathEntry>, Vec<(TableMask<'a>, Option<usize>)>, usize);
+
+fn refused(reason: String) -> String {
+    format!("invalid native path table: {reason}")
+}
+
+pub(crate) fn from_json<'a>(text: &[u8], layer_count: usize) -> Result<Described<'a>, String> {
+    let value: Value =
+        serde_json::from_slice(text).map_err(|e| format!("invalid native path table json: {e}"))?;
     let mut list = entries_from_value(
         value
             .get("paths")
-            .ok_or_else(|| invalid("no paths array".into()))?,
+            .ok_or_else(|| refused("no paths array".into()))?,
     )
-    .map_err(invalid)?;
+    .map_err(refused)?;
     // An id is never read from a file, whatever the JSON holds.
     for entry in &mut list {
         entry.id = 0;
@@ -434,12 +427,12 @@ pub(crate) fn parse<'a>(
     let records = value
         .get("vector_masks")
         .and_then(Value::as_array)
-        .ok_or_else(|| invalid("no vector_masks array".into()))?;
+        .ok_or_else(|| refused("no vector_masks array".into()))?;
     let wrong = || INVALID_MASKS.to_string();
     if records.len() > layer_count {
         return Err(wrong());
     }
-    let mut masks: Vec<(TableMask<'a>, Option<usize>)> = Vec::with_capacity(records.len());
+    let mut masks = Vec::with_capacity(records.len());
     let mut layers = HashSet::new();
     let mut anchors = 0usize;
     for record in records {
@@ -450,35 +443,38 @@ pub(crate) fn parse<'a>(
         anchors = anchors.saturating_add(mask.shape.anchor_count());
         masks.push((mask, plane));
     }
+    Ok((list, masks, anchors))
+}
+
+/// Reads the table of a document of `layer_count` records, `sample_bytes` a
+/// coverage sample. Decodes no pixel and copies no plane: a raster part's
+/// plane borrows the file.
+pub(crate) fn parse<'a>(
+    r: &mut Reader<'a>,
+    layer_count: usize,
+    sample_bytes: usize,
+) -> Result<ParsedTable<'a>, String> {
+    let mut place = 0;
+    let (takes, []) = r.lend(|context, cursor, [], refusal| {
+        blood::path_open(context, cursor, &mut place, refusal)
+    })?;
+    let (list, masks, anchors) = from_json(takes[place], layer_count)?;
     // Each plane is named by exactly one raster part.
-    let count = r.u32()? as usize;
-    let mut named = HashSet::new();
-    for (_, plane) in &masks {
-        if let Some(index) = plane {
-            if *index >= count || !named.insert(*index) {
-                return Err(wrong());
-            }
-        }
-    }
-    if named.len() != count {
-        return Err(wrong());
-    }
-    let mut planes = Vec::with_capacity(count);
-    for _ in 0..count {
-        let dimensions = (r.u32()?, r.u32()?);
-        if !plane_fits(dimensions) {
-            return Err(wrong());
-        }
-        let bytes = dimensions.0 as usize * dimensions.1 as usize * sample_bytes;
-        planes.push((dimensions, r.take(bytes)?));
-    }
+    let named: Vec<_> = masks.iter().filter_map(|(_, plane)| *plane).collect();
+    let (takes, [planes]) = r.lend(|context, cursor, [planes], refusal| {
+        blood::path_planes(context, cursor, &named, sample_bytes, planes, refusal)
+    })?;
+    let planes = planes.counts.as_chunks::<3>().0.iter();
+    let planes: Vec<_> = planes
+        .map(|&[width, height, samples]| ((width as u32, height as u32), takes[samples]))
+        .collect();
     let masks = masks
         .into_iter()
         .map(|(mut mask, plane)| {
             if let (Some(raster), Some(index)) = (&mut mask.raster, plane) {
                 let (dimensions, bytes) = planes[index];
                 if !raster.properties().valid(dimensions) {
-                    return Err(wrong());
+                    return Err(INVALID_MASKS.to_string());
                 }
                 raster.plane = Some((dimensions, TablePlane::Raw(bytes)));
             }
@@ -486,10 +482,10 @@ pub(crate) fn parse<'a>(
         })
         .collect::<Result<Vec<_>, String>>()?;
     if list.is_empty() && masks.is_empty() {
-        return Err(invalid("the table is empty".into()));
+        return Err(refused("the table is empty".into()));
     }
     if let Some(reason) = list_refusal(&list, anchors) {
-        return Err(invalid(reason));
+        return Err(refused(reason));
     }
     Ok(ParsedTable {
         entries: normalized(list),

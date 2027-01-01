@@ -57,7 +57,6 @@ const SPOTS_ACCOUNTED: u16 = 1;
 
 /// A bounded input container, independently of its decoded sample size.
 pub const MAX_ENCODED_BYTES: u64 = 1024 * 1024 * 1024;
-pub(crate) const NATIVE_FIXED: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrecisionFormat {

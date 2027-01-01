@@ -1,0 +1,583 @@
+// The byte native file as it is read, ported from `core/src/drdc_read.rs`, where the doc comment on `parse_native` says which version
+// has what, what is repaired and what is refused. That goes from record to record, asks the PNG crate for each plane's size, makes the
+// layers and decodes the planes; the records themselves are read here, each export one of them, and the tables in the `*_native`
+// modules.
+namespace doctored.drdc_read
+
+/// Byte documents keep their established version-10 layout and evaluation.
+/// Version 11 is the separately tagged preserving u16 document type.
+const LEGACY_VERSION: u32 = 10
+
+/// What stands for a slot that is absent.
+const NONE: u64 = doctored.native_sources.NONE
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+/// A file up to its first layer.
+struct Head {
+    /// The words it has, the identity wrapper's with them.
+    words: Vec<u32>
+    version: u32
+    size: [u32; 2]
+    layers: u64
+    /// The global light's angle and altitude as stored, which a file before version 4 lacks.
+    light: [f32; 2]
+}
+
+/// Whether a file without the identity wrapper may have the word: the wrappers that came before it, each ahead of every prior
+/// version word. Any other bare word falls through to the body-version check and is refused by name, which is what every older
+/// build does with it too.
+fn stands_alone(word: u32) -> bool { word is 43 | 41 | 38 | 28 }
+
+fn is_in(word: u32, words: [u32]) -> bool { std.slice.any(words, { w => w == word }) }
+
+/// The chain of words, then the header. The identity wrapper is the OUTERMOST one and the only
+/// one that is always written: it sits before every prior version word,
+/// and its LIDS table closes the file. A file WITHOUT it is
+/// every file an earlier build wrote. `last` is the last version a body may be refused by its depth for, not its number
+/// (`drdc::DRDC_VERSION` there).
+fn head(mut reader: doctored.native_stream.Reader, last: u32) -> Head
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let magic = reader.take(4)?
+    if !doctored.native_magic.is_native(reader.bytes(magic)?) { fail refused("not a DRDC document") }
+    let words: Vec<u32> = []
+    let next = reader.u32()?
+    let wrapped = next == doctored.drdc.IDENTITY
+    if wrapped {
+        words.push(next)
+        next = reader.u32()?
+    }
+    for word in doctored.drdc.WORDS {
+        let here = next == word && (wrapped || stands_alone(word))
+        // The stack modes' word and the float contents' require the contents' one.
+        if word == 65 && !here && (is_in(69, words) || is_in(73, words)) {
+            fail refused(doctored.native_words.CONTENTS_WORD_REFUSAL)
+        }
+        if here {
+            words.push(word)
+            next = reader.u32()?
+        }
+    }
+    let version = next
+    if is_in(28, words) && !(version is 10 | 14 | 16 | 18 | 21 | 23) {
+        fail refused("invalid native mask outside byte body version")
+    }
+    if version == 0 || version > last { fail refused("unsupported DRDC version $version") }
+    if version > LEGACY_VERSION && !doctored.native_sources.of_byte_sources(version) {
+        fail refused(
+            "unsupported DRDC version $version in the RGBA8 reader; use the preserving high-depth document reader (no RGBA8 fallback)",
+        )
+    }
+    let size = [reader.u32()?, 0]
+    size[1] = reader.u32()?
+    doctored.drdc_capacity.canvas_size(size[0], size[1])?
+    let layers = reader.u32()?.to_u64()
+    doctored.drdc_capacity.layer_count(layers)?
+    let light: [f32; 2] = [0.0; 2]
+    if version >= 4 { for i in 0..2 { light[i] = reader.f32()? } }
+    Head { words, version, size, layers, light }
+}
+
+/// A name, cut to nothing and so refused past its cap; `whose` it is, a layer's or a channel's.
+fn name(mut reader: doctored.native_stream.Reader, whose: str) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let length = reader.u32()?.to_u64()
+    if length > doctored.drdc_capacity.MAX_NAME_LEN { fail refused("$whose name length $length out of range") }
+    reader.take(length)?
+}
+
+/// A PNG's span.
+fn png(mut reader: doctored.native_stream.Reader, whose: str) -> doctored.native_stream.Span
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let length = reader.u32()?.to_u64()
+    if length > doctored.drdc_capacity.MAX_PNG_LEN { fail refused("$whose PNG length $length out of range") }
+    reader.span(length)?
+}
+
+/// Reads a slot written by `drdc.put_opt_slot`; the cap error names the slot, and the cap is checked BEFORE a byte is taken.
+fn opt_slot(mut reader: doctored.native_stream.Reader, what: str, cap: u32) -> Option<doctored.native_stream.Held>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if reader.u8()? == 0 { return .None }
+    let length = reader.u32()?.to_u64()
+    doctored.drdc_capacity.slot_length(length, cap, what)?
+    .Some(reader.take(length)?)
+}
+
+/// A flag byte, any value but 0 set.
+fn flag(mut reader: doctored.native_stream.Reader, bit: u32) -> u32
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if reader.u8()? != 0 { bit } else { 0 }
+}
+
+/// A layer's record up to its pixels, and where those are. An unknown blend mode is Normal.
+fn layer_start(mut reader: doctored.native_stream.Reader, mut layer: doctored.drdc.LayerRecord)
+    -> (doctored.native_stream.Held, doctored.native_stream.Span)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let name = name(mut reader, "layer")?
+    for i in 0..2 { layer.offset[i] = reader.i32()? }
+    layer.opacity = doctored.opacity_byte.sane(reader.f32()?)
+    let blend = reader.u32()?
+    let known = blend <= std.i32.MAX.to_u32() && doctored.blend.BlendMode.from_c(blend.to_i32()).is_some()
+    layer.blend = if known { blend } else { 0 }
+    layer.flags = flag(mut reader, doctored.drdc.VISIBLE)?
+    (name, png(mut reader, "layer")?)
+}
+
+/// What the layers read so far add up to.
+@derive(Copy)
+struct Totals {
+    pixels: u64
+    mask_pixels: u64
+}
+
+/// What of a record the host takes up: its mask's span and its two texts.
+struct Rest {
+    mask: Option<doctored.native_stream.Span>
+    meta: Option<doctored.native_stream.Held>
+    style: Option<doctored.native_stream.Held>
+}
+
+/// Refuses a mask whose length is not its entry's pixels; `whose` are those.
+fn mask_length(length: u64, whose: str, expected: u64) fails { doctored.refusal.Refused } {
+    if length != expected { fail refused("layer mask length $length does not match the $whose $expected pixels") }
+}
+
+/// A layer's record after its pixels, whose size `pixels` is, in a file of `version` with this canvas.
+///
+/// The mask BYTES are passed over before the kind is known: a
+/// group's mask is canvas-sized and a raster layer's is layer-sized,
+/// and the kind byte that tells them apart comes later in the record.
+/// Both lengths are accepted there and the pairing is checked once the
+/// kind is known, which for every version-1 to -6 file (always Raster)
+/// can only defer a refusal that is then made identically.
+fn layer_rest(
+    mut reader: doctored.native_stream.Reader,
+    version: u32,
+    canvas: [u32; 2],
+    pixels: [u32; 2],
+    mut totals: Totals,
+    mut layer: doctored.drdc.LayerRecord,
+) -> Rest
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    // Two u32 multiply within 64 bits.
+    let layer_px = pixels[0].to_u64() * pixels[1].to_u64()
+    let canvas_px = canvas[0].to_u64() * canvas[1].to_u64()
+    totals.pixels = totals.pixels.saturating_add(layer_px)
+    doctored.drdc_capacity.layer_pixels(totals.pixels)?
+    let rest = Rest { mask: .None, meta: .None, style: .None }
+    let independent: Option<[u32; 2]> = .None
+    layer.flags |= doctored.drdc.MASK_ENABLED
+    // Version 1 layer records stop after the pixel PNG; version 2 records
+    // after the mask and meta fields; version 3 records after the clipped
+    // byte.
+    if version >= 2 {
+        let present = reader.u8()? != 0
+        if reader.u8()? == 0 { layer.flags &= ~doctored.drdc.MASK_ENABLED }
+        if present {
+            layer.flags |= doctored.drdc.MASKED
+            let length = reader.u32()?.to_u64()
+            if version >= 10 {
+                let dims = [reader.u32()?, 0]
+                dims[1] = reader.u32()?
+                doctored.drdc_capacity.mask_dimensions(dims[0], dims[1])?
+                if dims[0].to_u64() * dims[1].to_u64() != length {
+                    fail refused("layer mask length does not match independent dimensions")
+                }
+                independent = .Some(dims)
+            } else if length != canvas_px {
+                mask_length(length, "layer's", layer_px)?
+            }
+            totals.mask_pixels = totals.mask_pixels.saturating_add(length)
+            if version >= 10 { doctored.drdc_capacity.mask_pixels(totals.mask_pixels)? }
+            rest.mask = .Some(reader.span(length)?)
+        }
+        rest.meta = opt_slot(mut reader, "layer meta", doctored.drdc_capacity.MAX_META_LEN)?
+    }
+    if version >= 3 { layer.flags |= flag(mut reader, doctored.drdc.CLIPPED)? }
+    if version >= 4 { rest.style = opt_slot(mut reader, "layer style", doctored.drdc_capacity.MAX_META_LEN)? }
+    layer.flags |= structure(mut reader, version, mut layer)?
+    let group = layer.has(doctored.drdc.GROUP)
+    // Now the kind is known, so the mask can be given the size it
+    // requires — and a mask sized to the other one is refused, because the
+    // pairing must be RIGHT and not merely plausible.
+    layer.mask_size = independent ?? doctored.drdc.expected_mask_dims(group, pixels, canvas)
+    layer.mask_offset = layer.offset
+    layer.density = 1.0
+    layer.feather = 0.0
+    layer.flags |= doctored.drdc.MASK_LINKED
+    if rest.mask is .Some(mask) {
+        if version >= 10 { mask_properties(mut reader, mut layer)? }
+        let expected = layer.mask_size[0].to_u64() * layer.mask_size[1].to_u64()
+        mask_length(mask.len, if group { "canvas's" } else { "layer's" }, expected)?
+    }
+    rest
+}
+
+/// Version 7 fields, and what they say of the entry as flags. Versions 1-6 have no structure, no locks and no
+/// links: every record is a top-level raster layer, which is exactly
+/// what those files hold.
+fn structure(mut reader: doctored.native_stream.Reader, version: u32, mut layer: doctored.drdc.LayerRecord) -> u32
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    layer.locks = 0
+    layer.link = 0
+    layer.depth = 0
+    if version < 7 { return doctored.drdc.OPEN }
+    layer.locks = reader.u32()? & doctored.drdc.LOCK_ALL
+    layer.link = reader.u32()?
+    layer.depth = reader.u16()?.to_u32()
+    let most = doctored.doc_group.MAX_GROUP_DEPTH
+    if layer.depth > most { fail refused("layer nesting deeper than $most levels (${layer.depth})") }
+    let kind = reader.u8()?
+    if kind > 1 { fail refused("unsupported layer kind $kind") }
+    let group = if kind == 1 { doctored.drdc.GROUP } else { 0 }
+    group | flag(mut reader, doctored.drdc.OPEN)?
+}
+
+/// A version-10 mask's own place and numbers.
+fn mask_properties(mut reader: doctored.native_stream.Reader, mut layer: doctored.drdc.LayerRecord)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    for i in 0..2 { layer.mask_offset[i] = reader.i32()? }
+    let linked = reader.u8()?
+    if linked > 1 { fail refused("invalid mask link flag") }
+    if linked == 0 { layer.flags &= ~doctored.drdc.MASK_LINKED }
+    layer.density = reader.f32()?
+    layer.feather = reader.f32()?
+    let held = doctored.doc_mask.Properties { density: layer.density, feather: layer.feather, outside: 0 }
+    if !doctored.doc_mask.valid(held, layer.mask_size[0], layer.mask_size[1]) {
+        fail refused("invalid mask properties or feather extent")
+    }
+}
+
+/// A channel's record up to its plane.
+@derive(Copy)
+struct Channel {
+    name: doctored.native_stream.Held
+    color: [u8; 3]
+    opacity: f32
+    /// Its colour indicates the selected areas.
+    selected: bool
+    png: doctored.native_stream.Span
+}
+
+fn channel(mut reader: doctored.native_stream.Reader) -> Channel
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let name = name(mut reader, "channel")?
+    let color: [u8; 3] = [0; 3]
+    for i in 0..3 { color[i] = reader.u8()? }
+    let opacity = doctored.opacity_byte.sane(reader.f32()?)
+    let selected = reader.u8()? != 0
+    Channel { name, color, opacity, selected, png: png(mut reader, "channel")? }
+}
+
+/// Version 6: the document tail, its resolution and its four blobs. Sanitized rather than refused, like the
+/// global light; the blobs are capped before a byte is taken and are
+/// otherwise passed through untouched.
+fn tail(mut reader: doctored.native_stream.Reader, mut ppi: [f32]) -> Vec<Option<doctored.native_stream.Held>>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    for i in 0..2 { ppi[i] = reader.f32()? }
+    for i in 0..2 { ppi[i] = doctored.metadata.sane_ppi(ppi[i]) }
+    let packets: Vec<Option<doctored.native_stream.Held>> = []
+    for what in doctored.drdc.PACKETS {
+        packets.push(opt_slot(mut reader, what, doctored.drdc_capacity.MAX_PACKET_LEN)?)
+    }
+    packets
+}
+
+/// The guides a file holds, and how many it states: 0 for a line of constant y and 1 for one of constant x, and where each is.
+struct Guides {
+    stated: u64
+    orientations: Vec<u8>
+    positions: Vec<f64>
+}
+
+/// Version 8: the ruler origin and the guide list, closing the file.
+/// Values are REPAIRED (a non-finite origin component becomes 0.0, a
+/// non-finite position drops that guide, an out-of-canvas position or
+/// origin is clamped to the nearest edge, everything is quantized) while
+/// the two structural claims — the orientation byte and the count — are
+/// REFUSED, which is this reader's standing split.
+fn guides(mut reader: doctored.native_stream.Reader, canvas: [u32], mut origin: [f64]) -> Guides
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    for i in 0..2 { origin[i] = reader.f64()? }
+    for i in 0..2 { origin[i] = doctored.doc_guide.sane_origin(origin[i], canvas[i].to_f64()) }
+    let count = reader.u32()?.to_u64()
+    if count > doctored.doc_guide.MAX_GUIDES { fail refused("invalid guide count $count") }
+    let out = Guides { stated: count, orientations: Vec.with_capacity(count), positions: Vec.with_capacity(count) }
+    for _ in 0..count {
+        let orientation = reader.u8()?
+        if orientation > 1 { fail refused("unsupported guide orientation $orientation") }
+        let extent = canvas[if orientation == 0 { 1 } else { 0 }].to_f64()
+        if doctored.doc_guide.sane_position(reader.f64()?, extent) is .Some(position) {
+            out.orientations.push(orientation)
+            out.positions.push(position)
+        }
+    }
+    out
+}
+
+/// A vector mask's raster part is one more mask plane of its layer: the masks' pixels with those of the parts a PATH table carries.
+fn mask_pixels(masks: u64, parts: [[u32; 2]]) fails { doctored.refusal.Refused } {
+    let total = masks
+    for size in parts { total = total.saturating_add(size[0].to_u64() * size[1].to_u64()) }
+    doctored.drdc_capacity.mask_pixels(total)?
+}
+
+/// What a WARP table's originals, `originals` bytes of them, leave room for. `pixels` and `masks` are the layers' and their masks'
+/// pixels, and `planes` how many channels the canvas has.
+fn warp_capacity(
+    originals: u64,
+    totals: Totals,
+    canvas: [u32],
+    planes: u64,
+    masters: [doctored.native_sources_assets.Master],
+) fails { doctored.refusal.Refused } {
+    let sources: u64 = 0
+    for m in masters {
+        // A master's pixels and depth have passed its table's checks.
+        sources = sources.saturating_add(m.width.to_u64() * m.height.to_u64() * (m.depth / 8).to_u64() * 4)
+    }
+    doctored.drdc_capacity.warp_decoded([
+        originals,
+        totals.pixels.saturating_mul(4),
+        totals.mask_pixels,
+        // The channels have passed their count's check on this canvas.
+        canvas[0].to_u64() * canvas[1].to_u64() * planes,
+        sources,
+    ])?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/drdc_read.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `context` and
+// `cursor` are `native_stream.resumed`'s. `layer` holds one record, `totals` the layers' pixels and their masks', and a slot's place is
+// `NONE` for one that is absent.
+
+fn placed(held: Option<doctored.native_stream.Held>) -> u64 {
+    match held {
+        .Some(h) => h.place,
+        .None => NONE,
+    }
+}
+
+/// `header` takes the version, the canvas's width and height and the count of layers; `words` the words there are as counts.
+@export("drb_drdc_read_head")
+pub fn export_head(
+    context: u64,
+    mut cursor: [u64],
+    last: u32,
+    mut header: [u32],
+    mut light: [f32],
+    words: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = head(mut reader, last)?
+        reader.left(mut cursor)
+        header[0] = made.version
+        for i in 0..2 {
+            header[1 + i] = made.size[i]
+            light[i] = made.light[i]
+        }
+        header[3] = made.layers.to_u32()
+        let held: Vec<u64> = Vec.with_capacity(made.words.len())
+        for word in made.words { held.push(word.to_u64()) }
+        doctored.source.lists(words, [], held, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `held` takes the name's place, and where the PNG is and its length.
+@export("drb_drdc_read_layer_start")
+pub fn export_layer_start(
+    context: u64,
+    mut cursor: [u64],
+    mut layer: [doctored.drdc.LayerRecord],
+    mut held: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let (name, png) = layer_start(mut reader, mut layer[0])?
+        reader.left(mut cursor)
+        held[0] = name.place
+        held[1] = png.at
+        held[2] = png.len
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `held` takes where the mask is and its length, `NONE` both without one, and the places of the meta and the style.
+@export("drb_drdc_read_layer_rest")
+pub fn export_layer_rest(
+    context: u64,
+    mut cursor: [u64],
+    version: u32,
+    canvas: [u32],
+    pixels: [u32],
+    mut totals: [u64],
+    mut layer: [doctored.drdc.LayerRecord],
+    mut held: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    let sums = Totals { pixels: totals[0], mask_pixels: totals[1] }
+    try {
+        let rest = layer_rest(
+            mut reader,
+            version,
+            [canvas[0], canvas[1]],
+            [pixels[0], pixels[1]],
+            mut sums,
+            mut layer[0],
+        )?
+        reader.left(mut cursor)
+        totals[0] = sums.pixels
+        totals[1] = sums.mask_pixels
+        held[0] = match rest.mask { .Some(m) => m.at, .None => NONE }
+        held[1] = match rest.mask { .Some(m) => m.len, .None => NONE }
+        held[2] = placed(rest.meta)
+        held[3] = placed(rest.style)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// The count of the channels.
+@export("drb_drdc_read_channel_list")
+pub fn export_channel_list(context: u64, mut cursor: [u64], canvas: [u32], mut count: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let found = reader.u32()?
+        reader.left(mut cursor)
+        doctored.drdc_capacity.channel_count(found.to_u64(), canvas[0], canvas[1])?
+        count = found
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `held` takes the name's place, and where the PNG is and its length.
+@export("drb_drdc_read_channel")
+pub fn export_channel(
+    context: u64,
+    mut cursor: [u64],
+    mut color: [u8],
+    mut opacity: f32,
+    mut selected: bool,
+    mut held: [u64],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = channel(mut reader)?
+        reader.left(mut cursor)
+        for i in 0..3 { color[i] = made.color[i] }
+        opacity = made.opacity
+        selected = made.selected
+        held[0] = made.name.place
+        held[1] = made.png.at
+        held[2] = made.png.len
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_drdc_channel_plane")
+pub fn export_channel_plane(plane: [u32], canvas: [u32], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try doctored.drdc.channel_plane(plane, canvas), refusal)
+}
+
+/// `packets` takes the places of the four blobs.
+@export("drb_drdc_read_tail")
+pub fn export_tail(context: u64, mut cursor: [u64], mut ppi: [f32], mut packets: [u64], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = tail(mut reader, mut ppi)?
+        reader.left(mut cursor)
+        for i in 0..4 { packets[i] = placed(made[i]) }
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `list` takes the guides' orientations as bytes and their positions as numbers, and as its one count how many the file states.
+@export("drb_drdc_read_guides")
+pub fn export_guides(
+    context: u64,
+    mut cursor: [u64],
+    canvas: [u32],
+    mut origin: [f64],
+    list: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = guides(mut reader, canvas, mut origin)?
+        reader.left(mut cursor)
+        doctored.source.lists(list, made.orientations, [made.stated], made.positions, [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_drdc_mask_pixels")
+pub fn export_mask_pixels(masks: u64, parts: [[u32; 2]], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try mask_pixels(masks, parts), refusal)
+}
+
+@export("drb_drdc_warp_capacity")
+pub fn export_warp_capacity(
+    originals: u64,
+    totals: [u64],
+    canvas: [u32],
+    planes: u64,
+    masters: [doctored.native_sources_assets.Master],
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let sums = Totals { pixels: totals[0], mask_pixels: totals[1] }
+    doctored.refusal.checked(try warp_capacity(originals, sums, canvas, planes, masters), refusal)
+}

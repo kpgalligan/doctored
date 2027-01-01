@@ -295,15 +295,23 @@ pub fn native_encode_scratch(width: u32, height: u32) -> u64 fails { doctored.re
     8 * width.to_u64() + NATIVE_FIXED
 }
 
-/// What is held beside a native PNG of these dimensions: `out` is for one decoded whole, for one decoded by rows into tiles, which
-/// is `NATIVE_BAND_ROWS` rows with their filter bytes, and for one written.
+/// The same of one decoded by rows into tiles: `NATIVE_BAND_ROWS` rows with their filter bytes.
+pub fn native_band_scratch(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_image.pixel_count(width, height)?
+    band_rows(8 * width.to_u64())
+}
+
+/// `NATIVE_BAND_ROWS` rows of `row` bytes each but for their filter byte, beside a codec's fixed allowance.
+pub fn band_rows(row: u64) -> u64 { NATIVE_BAND_ROWS * (row + 1) + NATIVE_FIXED }
+
+/// What is held beside a native PNG of these dimensions: `out` is for one decoded whole, for one decoded by rows into tiles,
+/// and for one written.
 @export("drb_native_png_scratch")
 pub fn export_scratch(width: u32, height: u32, mut out: [u64], refusal: u64) -> i32 needs { doctored.source.Source } {
     try {
         let count = doctored.precision_image.pixel_count(width, height)?
-        let row = 8 * width.to_u64()
         out[0] = count * NATIVE_DECODE_BYTES_PER_PIXEL + NATIVE_FIXED
-        out[1] = NATIVE_BAND_ROWS * (row + 1) + NATIVE_FIXED
+        out[1] = native_band_scratch(width, height)?
         out[2] = native_encode_scratch(width, height)?
         1
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }

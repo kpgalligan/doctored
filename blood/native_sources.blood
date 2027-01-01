@@ -142,6 +142,11 @@ pub struct Claims {
     pub float_raw_masters: bool
 }
 
+/// Whether a byte file of this version has a source table.
+pub fn of_byte_sources(version: u32) -> bool {
+    version is BYTE_SOURCE_VERSION | BYTE_LINK_VERSION | BYTE_RAW_VERSION | BYTE_RESOURCE_VERSION | BYTE_FILTER_VERSION
+}
+
 /// Borrow every pixel/profile/dependency payload before allocating its state.
 pub fn parse(
     mut reader: doctored.native_stream.Reader,

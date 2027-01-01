@@ -16,7 +16,7 @@
 //! The claim is checked differently at the two depths. A TYPED file's `ADSC`
 //! entries are capped at 64 KiB without the word (the entry keeps the reader's
 //! size sentence) and at the meta cap with it, and the word without a large
-//! entry is [`INVALID_WORD`]. A BYTE file's layer meta has always been opaque
+//! entry is refused. A BYTE file's layer meta has always been opaque
 //! up to the meta cap, so only the word without a large description is
 //! refused.
 
@@ -26,9 +26,6 @@ use crate::precision_document::PrecisionDocument;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 102;
-
-/// The word in a file holding no description over 64 KiB.
-pub(crate) const INVALID_WORD: &str = "invalid native large artwork description word";
 
 /// Whether `text` needs the word: longer than the word-less slot.
 pub(crate) fn is_large(text: &str) -> bool {

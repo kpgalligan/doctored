@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::blood;
-use crate::blood_host::refusable;
+use crate::doc_guide::MAX_GUIDES;
 use crate::native_sources::decoder_cap;
 
 /// Settles a check of `blood/drdc_capacity.blood`.

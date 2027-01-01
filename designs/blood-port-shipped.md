@@ -223,6 +223,17 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
     and read (4,037 writes, 454,000 stopped ones) is the same as the commit before's; so is a 45-megapixel save's memory. 63 drives of the
     Release app pass, but for checks the all-Rust app fails: 11F (F36, F46), Duotone (the Bitmap sentence), 12F-1b (e3, e7), Stroke (rgb8 S1).
 
+- 4.8, the native file's reader: `drdc_read` (the words, each record), `drdc_reopen_plan`, the readers of `LCMP`, `GVAR`, `PATH`, `WARP`; what
+  they ask: a word's two-way check (`native_words`, both depths'), `warp`'s rules and bounds, a mask's numbers, a stack's structure. The
+  counts stay.
+  - Still Rust: what a word with no table claims (a `LayerStyle`, `serde_json`'s tree), the JSON, binding comps, PNG, layers; `warp`'s
+    inverse, a pixel at a time.
+  - Tested: `core/tests/blood_drdc_{read,readers}.rs`. Beside the commit before, over 165 files with every version and word: cut at EVERY
+    length (1.8 million cuts), all but two shrunk once open at each too. Sampled: 336,000 chains of words, 994,000 random spoilings; in the
+    159 up to 15 KB each byte made 6 values, in the 152 up to 6 KB the u32 at each byte 28. 12.4 million cases: the same documents, plans,
+    sentences and reads, no trap. Peak memory as Rust's. What nine suites write and read is the same too, and 60 of 64 drives pass;
+    Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does. No difference is excused.
+
 - 4.9, the `psd` crate: `psd_layer_records` replaces it, and it is a dev-dependency now, the oracle. Of its 4,000 lines the core used one
   call, over `GroupRecords::metadata_psd`'s view: the header's depth and mode, and the layers' and groups' names, flags, blends and nesting.
   Its composite, pixels, flattening and image resources were never asked for, so they are not ported.

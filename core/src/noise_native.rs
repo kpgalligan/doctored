@@ -9,8 +9,8 @@
 //! depths — in a byte file the FIRST word inside 45 (ahead of 96), in a
 //! typed file the word right after the CMYK slot (ahead of 96), a CMYK
 //! file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without such an effect is [`INVALID_WORD`], such an effect
-//! without the word is [`WORD_REFUSAL`]. A document with none writes
+//! the word without such an effect is refused, such an effect
+//! without the word is refused. A document with none writes
 //! nothing, so its bytes are the prior writer's. `DRDC_VERSION` stays 89.
 
 use crate::doc::{DrDocument, Layer};
@@ -20,12 +20,6 @@ use crate::style::{Effect, LayerStyle};
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 97;
-
-/// Noise in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native layer style noise requires DRDC 97";
-
-/// The word in a file holding no noise.
-pub(crate) const INVALID_WORD: &str = "invalid native noise word";
 
 /// Whether `effect` writes the `noise` key: one of the four kinds with noise
 /// above 0, enabled or not.

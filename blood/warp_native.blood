@@ -1,5 +1,5 @@
-// The conditional table of a native file's warp fields and their originals as it is written, `WARP`, ported from
-// `core/src/warp_native.rs`. What a layer's binding holds, the originals' samples and the table's reader are there.
+// The conditional table of a native file's warp fields and their originals, `WARP`, ported from `core/src/warp_native.rs`. What a
+// layer's binding holds and the originals' samples are there.
 namespace doctored.warp_native
 
 /// The version word, the tag, the schema and the count.
@@ -78,8 +78,189 @@ fn plane(offset: [i32], size: [u32], bytes: u64) -> doctored.native_stream.Field
     out
 }
 
+// ------------------------------------------------------------- what is read --
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+/// The count of a table's entries, in a file of `declared` records.
+fn opened(mut reader: doctored.native_stream.Reader, declared: u64) -> u32
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"WARP")? || reader.u32()? != 1 { fail refused("invalid WARP table tag or schema") }
+    let count = reader.u32()?
+    if count == 0 || count.to_u64() > declared { fail refused("invalid WARP entry count") }
+    count
+}
+
+/// What a layer shows without its warp: where its pixels are, if it is a raster, and its mask, if it has one. `held` is `KNOWN` for
+/// a layer there is, with those of the flags after it that are so.
+@repr(C) @derive(Copy)
+pub struct Fallback {
+    pixels_at: [i32; 2]
+    pixels: [u32; 2]
+    mask_at: [i32; 2]
+    mask: [u32; 2]
+    held: u32
+    outside: u32
+}
+
+const KNOWN: u32 = 1
+const PIXELS: u32 = 2
+const MASKED: u32 = 4
+const MASK_LINKED: u32 = 8
+
+fn Fallback.has(f: Fallback, flag: u32) -> bool { f.held & flag != 0 }
+
+/// An original's place on the canvas, and its samples, one take.
+@derive(Copy)
+struct Original {
+    rect: doctored.warp.Rect
+    samples: doctored.native_stream.Held
+}
+
+/// Reads an original at `bytes` a pixel. `cap` is the reading format's decoded cap.
+fn read_plane(mut reader: doctored.native_stream.Reader, bytes: u64, cap: u64) -> Option<Original>
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let present = reader.u8()?
+    if present == 0 { return .None }
+    if present != 1 { fail refused("invalid warp plane presence flag") }
+    let at: [i32; 2] = [0; 2]
+    for i in 0..2 { at[i] = reader.i32()? }
+    let size: [u32; 2] = [0; 2]
+    for i in 0..2 { size[i] = reader.u32()? }
+    let length = reader.u64()?
+    // Two u32 multiply within 64 bits.
+    let n = size[0].to_u64() * size[1].to_u64()
+    if n > std.u64.MAX / bytes { fail refused("warp original length overflow") }
+    let expected = n * bytes
+    let most = std.i32.MAX.to_i64()
+    if !doctored.drdc_capacity.is_plane(size[0], size[1])
+        || expected != length
+        || expected > cap
+        || at[0].to_i64() + size[0].to_i64() > most
+        || at[1].to_i64() + size[1].to_i64() > most
+    {
+        fail refused("invalid warp original plane extent or length")
+    }
+    .Some(Original { rect: doctored.warp.Rect { at, size }, samples: reader.take(length)? })
+}
+
+/// An entry of the table.
+struct Entry {
+    layer: u64
+    /// It is its mask's field, not its pixels'.
+    of_mask: bool
+    bicubic: bool
+    linked_mask: bool
+    outside: u8
+    lattice: [u32; 2]
+    displacements: Vec<[f64; 2]>
+    pixels: Option<Original>
+    mask: Option<Original>
+}
+
+/// A byte that is 0 or 1, or `why`.
+fn either(mut reader: doctored.native_stream.Reader, why: str) -> bool
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let code = reader.u8()?
+    if code > 1 { fail refused(why) }
+    code == 1
+}
+
+/// Reads one entry of a file of `declared` records, whose layers show `fallbacks`; `least` is the least index it may have.
+/// `cap` bounds one plane and the running sum `total` of the originals' bytes, at `sample_bytes` a sample.
+fn read_entry(
+    mut reader: doctored.native_stream.Reader,
+    least: u64,
+    sample_bytes: u64,
+    cap: u64,
+    fallbacks: [Fallback],
+    mut total: u64,
+) -> Entry
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let layer = reader.u32()?.to_u64()
+    if layer >= fallbacks.len() || layer < least { fail refused("WARP indices must be unique and sorted") }
+    let of_mask = either(mut reader, "invalid WARP target")?
+    let bicubic = either(mut reader, "invalid WARP filter")?
+    let linked_mask = either(mut reader, "invalid WARP link flag")?
+    let outside = reader.u8()?
+    if outside != 0 && outside != 255 { fail refused("invalid WARP outside coverage") }
+    let lattice: [u32; 2] = [0; 2]
+    for i in 0..2 { lattice[i] = reader.u32()? }
+    if !doctored.warp.is_side(lattice[0]) || !doctored.warp.is_side(lattice[1]) {
+        fail refused("invalid WARP lattice dimensions")
+    }
+    let nodes = (lattice[0] * lattice[1]).to_u64()
+    let displacements: Vec<[f64; 2]> = Vec.with_capacity(nodes)
+    for _ in 0..nodes {
+        let d: [f64; 2] = [0.0; 2]
+        for i in 0..2 { d[i] = reader.f64()? }
+        displacements.push(d)
+    }
+    doctored.warp.validate(lattice, displacements)?
+    if doctored.warp.identity(displacements) { fail refused("WARP table cannot store an identity field") }
+    let pixels = read_plane(mut reader, 4 * sample_bytes, cap)?
+    let mask = read_plane(mut reader, sample_bytes, cap)?
+    if pixels.is_some() == of_mask || mask.is_some() != (of_mask || linked_mask) || (of_mask && linked_mask) {
+        fail refused("WARP original-plane presence contradicts target")
+    }
+    let fallback = fallbacks[layer]
+    if !fallback.has(KNOWN) { fail refused("WARP layer index has no fallback") }
+    if !of_mask {
+        if fallback.has(MASKED) {
+            if fallback.has(MASK_LINKED) != linked_mask || fallback.outside != outside.to_u32() {
+                fail refused("WARP fallback mask properties differ")
+            }
+        } else if linked_mask {
+            fail refused("WARP linked fallback mask missing")
+        }
+    }
+    // The presence check has just found the target's.
+    let source = doctored.refusal.given(
+        if of_mask { mask } else { pixels },
+        if of_mask { "WARP original mask missing" } else { "WARP original pixels missing" },
+    )?
+    let expected = doctored.warp.bounds(lattice, displacements, source.rect)?
+    if !fallback.has(if of_mask { MASKED } else { PIXELS }) {
+        fail refused(if of_mask { "WARP mask fallback missing" } else { "WARP pixels require a raster fallback" })
+    }
+    let actual = if of_mask {
+        doctored.warp.Rect { at: fallback.mask_at, size: fallback.mask }
+    } else {
+        doctored.warp.Rect { at: fallback.pixels_at, size: fallback.pixels }
+    }
+    if !is_same(actual, expected) { fail refused("WARP fallback extent differs from field bounds") }
+    if mask is .Some(m) {
+        // A layer without a mask was refused above, whichever plane is the target.
+        if fallback.outside != outside.to_u32() || (!of_mask && fallback.has(MASK_LINKED) != linked_mask) {
+            fail refused("WARP fallback mask properties differ")
+        }
+        let expected = doctored.warp.bounds(lattice, displacements, m.rect)?
+        if !is_same(doctored.warp.Rect { at: fallback.mask_at, size: fallback.mask }, expected) {
+            fail refused("WARP linked mask extent differs from field bounds")
+        }
+    }
+    for plane in [pixels, mask] {
+        // A plane and the sum so far are each within the cap.
+        if plane is .Some(p) { total += p.samples.len }
+    }
+    if total > cap { fail refused("WARP originals exceed native capacity") }
+    Entry { layer, of_mask, bicubic, linked_mask, outside, lattice, displacements, pixels, mask }
+}
+
+fn is_same(a: doctored.warp.Rect, b: doctored.warp.Rect) -> bool {
+    a.at[0] == b.at[0] && a.at[1] == b.at[1] && a.size[0] == b.size[0] && a.size[1] == b.size[1]
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/warp_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+// For `core/src/warp_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
 
 /// `out` takes `capacity`'s two numbers.
 @export("drb_warp_capacity")
@@ -112,3 +293,68 @@ pub fn export_field(
 pub fn export_plane(offset: [i32], size: [u32], bytes: u64, fields: u64) -> i32 needs { doctored.source.Source } {
     plane(offset, size, bytes).handed(fields)
 }
+
+@export("drb_warp_open")
+pub fn export_open(context: u64, mut cursor: [u64], declared: u64, mut count: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        count = opened(mut reader, declared)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// Reads the next entry. `least` is the least index it may have. `entry` takes six counts: its layer, its form
+/// (`export_field`'s), what its mask covers outside itself, its columns, its rows, and which originals it has as `EntrySize.held` says;
+/// then five an original, those of one that is absent 0: where it is, as two i32, its size and its samples' place. Its points are the
+/// displacements.
+@export("drb_warp_read_entry")
+pub fn export_read_entry(
+    context: u64,
+    mut cursor: [u64],
+    least: u64,
+    sample_bytes: u64,
+    cap: u64,
+    fallbacks: [Fallback],
+    mut total: u64,
+    entry: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = read_entry(mut reader, least, sample_bytes, cap, fallbacks, mut total)?
+        reader.left(mut cursor)
+        let form = bit(made.of_mask, 1) | bit(made.bicubic, 2) | bit(made.linked_mask, 4)
+        let held = bit(made.pixels.is_some(), 1) | bit(made.mask.is_some(), 2)
+        let words: Vec<u64> = [
+            made.layer,
+            form,
+            made.outside.to_u64(),
+            made.lattice[0].to_u64(),
+            made.lattice[1].to_u64(),
+            held,
+        ]
+        for plane in [made.pixels, made.mask] {
+            match plane {
+                .Some(p) => {
+                    for v in p.rect.at { words.push(v.to_u32().to_u64()) }
+                    for v in p.rect.size { words.push(v.to_u64()) }
+                    words.push(p.samples.place)
+                }
+                .None => { for _ in 0..5 { words.push(0) } }
+            }
+        }
+        doctored.source.lists(entry, [], words, [], made.displacements)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+fn bit(on: bool, value: u64) -> u64 { if on { value } else { 0 } }

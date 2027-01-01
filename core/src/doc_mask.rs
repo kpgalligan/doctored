@@ -33,15 +33,14 @@ use std::sync::{Arc, Mutex};
 use image::imageops::FilterType;
 use image::{GrayImage, Luma, RgbaImage};
 
+use crate::blood;
 use crate::cache_registry::{retain, CacheClass, Ticket};
-use crate::doc::{saturating_i32, DrDocument, Geometry, GrayRaster, Layer, LayerKind, MAX_PIXELS};
+use crate::doc::{saturating_i32, DrDocument, Geometry, GrayRaster, Layer, LayerKind};
 use crate::doc_lock::EditKind;
 use crate::doc_transform::{transform_gray, Affine};
 use crate::gray_raster::GrayRasterKey;
 use crate::job_control::JobContext;
-use crate::style_render::{blur_plane_with_job, blur_reach};
-
-pub const MAX_MASK_FEATHER: f32 = 1000.0;
+use crate::style_render::blur_plane_with_job;
 
 /// Shared density arithmetic in the caller's scalar range. Byte callers round
 /// only after this operation; typed effective coverage remains normalized f32.
@@ -139,28 +138,25 @@ impl MaskProperties {
             && *outside_coverage == other.outside_coverage
     }
 
-    pub(crate) fn valid(&self, dimensions: (u32, u32)) -> bool {
-        matches!(self.outside_coverage, 0 | 255)
-            && self.density.is_finite()
-            && (0.0..=1.0).contains(&self.density)
-            && self.feather.is_finite()
-            && (0.0..=MAX_MASK_FEATHER).contains(&self.feather)
-            && self.padded_dimensions(dimensions).is_some()
+    /// Whether a mask of `dimensions` may have these (`blood/doc_mask.blood`).
+    pub(crate) fn valid(&self, (w, h): (u32, u32)) -> bool {
+        let mut valid = false;
+        let outside = self.outside_coverage.into();
+        blood::mask_valid(self.density, self.feather, outside, w, h, &mut valid);
+        valid
     }
 
     pub(crate) fn sigma(&self) -> f32 {
-        if self.feather == 0.0 {
-            0.0
-        } else {
-            0.3 * (self.feather - 1.0) + 0.8
-        }
+        let mut sigma = 0.0;
+        blood::mask_sigma(self.feather, &mut sigma);
+        sigma
     }
 
+    /// A mask's width and height with the pad its feather needs on each side, and the pad.
     pub(crate) fn padded_dimensions(&self, (w, h): (u32, u32)) -> Option<(u32, u32, u32)> {
-        let pad = blur_reach(self.sigma());
-        let pw = w.checked_add(pad.checked_mul(2)?)?;
-        let ph = h.checked_add(pad.checked_mul(2)?)?;
-        (w > 0 && h > 0 && u64::from(pw) * u64::from(ph) <= MAX_PIXELS).then_some((pw, ph, pad))
+        let (mut padded, mut found) = ([0; 3], false);
+        blood::mask_padded(self.feather, w, h, &mut padded, &mut found);
+        found.then_some(padded.into())
     }
 
     pub(crate) fn scratch_bytes(&self, dims: (u32, u32)) -> u64 {
