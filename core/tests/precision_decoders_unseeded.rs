@@ -30,6 +30,9 @@
 //! uniform plane is dense); the other tests pass there. The view cache is
 //! process-wide, so every test holds `serial()`.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};

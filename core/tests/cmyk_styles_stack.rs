@@ -260,9 +260,13 @@ fn assert_ink(got: [f64; 4], want: [f64; 4], what: &str) {
 #[test]
 fn a_layers_paste_keeps_the_style_and_converts_its_inks_across_profiles() {
     let clip = scene(false);
-    let same = paste(paper(&press_profile("Press Test")), clip);
+    let papers = [
+        paper(&press_profile("Press Test")),
+        paper(&press_profile_b("B")),
+    ];
+    let same = paste(papers[0], clip);
     assert_eq!(style_of(same, "Shape"), style_of(clip, "Shape"));
-    let other = paste(paper(&press_profile_b("B")), clip);
+    let other = paste(papers[1], clip);
     let style = style_of(other, "Shape");
     assert_ink(
         ink_of(&style, 0),
@@ -273,7 +277,7 @@ fn a_layers_paste_keeps_the_style_and_converts_its_inks_across_profiles() {
         style["effects"][0]["ink"],
         style_of(clip, "Shape")["effects"][0]["ink"]
     );
-    for doc in [clip, same, other] {
+    for doc in [clip, same, other, papers[0], papers[1]] {
         free(doc);
     }
 }
@@ -318,8 +322,9 @@ fn to_cmyk(doc: *const PrecisionDocument, icc: &[u8]) -> *mut PrecisionDocument 
 
 #[test]
 fn both_mode_conversions_carry_the_style_and_the_light() {
+    let dark = scene(true);
     let lit = must(
-        scene(true),
+        dark,
         json!({"op":"global_light","angle":45.0,"altitude":60.0}),
     );
     let cmyk_style = style_of(lit, "Shape");
@@ -349,7 +354,7 @@ fn both_mode_conversions_carry_the_style_and_the_light() {
         "toward CMYK the hex rides as it is"
     );
     assert_eq!(style_of(back, "Knock")["knockout"], json!("deep"));
-    for doc in [lit, rgb, back] {
+    for doc in [dark, lit, rgb, back] {
         free(doc);
     }
 }

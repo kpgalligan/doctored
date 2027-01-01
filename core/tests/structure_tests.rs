@@ -564,7 +564,7 @@ fn stamp_visible_refuses_a_stack_with_nothing_visible() {
     // One visible leaf is enough — stamping a single layer is a copy of it.
     let hidden_group = set_visible(doc, group_idx, false);
     assert!(
-        !unsafe { dr_doc_stamp_visible(hidden_group, 0, cname.as_ptr()) }.is_null(),
+        answered(unsafe { dr_doc_stamp_visible(hidden_group, 0, cname.as_ptr()) }),
         "the Background still contributes"
     );
     let none = set_visible(hidden_group, 0, false);

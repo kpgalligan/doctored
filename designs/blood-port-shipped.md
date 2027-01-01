@@ -157,3 +157,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Peak memory: as before, but that a JPEG decoder's 29 KB are on the heap, not the stack.
   - Found, in the all-Rust core as well and left: an 8-bit PNG stored uncompressed has a wrong IDAT length when its filtered rows come to a
     multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document does not reopen.
+- 5-1, counted blocks (`block.rs`, `block.blood`) and nurseries; `tile_store`'s operations over them, one body for the six sample types.
+  The pool's memo and the view cache know a tile and a plane by weak blocks. 24 bytes a plane, 8 a tile; no caller changed.
+  - Still Rust: counts and memory, and what lends samples in place (`row_segments`, `sample_at`, `tile`).
+  - Tested: `blood_tile_store.rs` (the old store, every edge, rect and cancel), `blood_blocks.rs`, `block_faults.rs` (each trap, refusal and
+    cancel), also under Thread- and AddressSanitizer; no binary ends with a block. Nine suites and 97,000 whole files and buffers against
+    the original Rust: figures, plans and checks the same.
+  - Peak memory of 24 MP 8- and 16-bit and 100 MP Indexed open, edit, undo, save: within 0.1 %.
+  - Slower: a call is 0.03 µs more, minting an index of 384 tiles 5 µs. Comparing is 3 to 20 times as fast (`memcmp`).

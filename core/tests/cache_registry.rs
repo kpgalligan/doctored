@@ -11,6 +11,9 @@
 //! `precision_scrub`) are a class here too: their bytes, their eviction and
 //! their share of the bound.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[path = "common/resource_report.rs"]
 mod resource_report;
 

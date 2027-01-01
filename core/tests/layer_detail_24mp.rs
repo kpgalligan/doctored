@@ -7,6 +7,9 @@
 //! Each plan's scratch is at least ⌈1.25 × the largest measured footprint E⌉
 //! of its form in `precision_layer_detail`'s module doc (`# Admission`): one
 //! case per process, three runs, `MallocLargeCache=0`, a baseline twin.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 

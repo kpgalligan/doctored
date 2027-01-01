@@ -1,0 +1,655 @@
+// The operations of a tile plane, ported from `core/src/tile_store.rs`, whose module doc has the geometry, the sharing latch, the
+// checkpoints and the accounting. A tile holds samples of one size and nothing here looks inside one: equality is of bits and
+// everything else is a move, so each operation is one body for all six sample types, and every slice of samples is bytes.
+//
+// A new plane is a block of this call's nursery from the start and its tiles are given to it one by one, so a trap, a cancel or
+// a refusal at any point leaves nothing behind (`block.blood`). What only reads in place, `row_segments`, `sample_at` and the
+// tiles themselves, is Rust's, over the same blocks.
+namespace doctored.tile_store
+
+/// Tile edge in pixels (`TILE_EDGE`).
+const EDGE: u32 = 256
+
+const LIMIT: str = "tile plane dimensions exceed the supported pixel limit"
+const MISMATCH: str = "tile plane sample count does not match dimensions"
+const MEMORY: str = "could not allocate tile storage"
+const OUTSIDE: str = "tile rect leaves the plane"
+
+/// The status of an operation that changes nothing, or finds nothing to answer.
+const NOTHING: i32 = 4
+
+/// Pointer-deduplicated totals (`TileAccounting`).
+@repr(C) @derive(Copy)
+pub struct Accounting {
+    pub unique_tiles: u64
+    pub referenced_tiles: u64
+    pub unique_bytes: u64
+    pub referenced_bytes: u64
+    pub index_bytes: u64
+}
+
+/// A tile's place: its column and row of pixels, its width and height.
+@derive(Copy)
+struct Clip { x: u64, y: u64, w: u64, h: u64 }
+
+fn across(pixels: u32) -> u32 { pixels / EDGE + (if pixels % EDGE == 0 { 0 } else { 1 }) }
+
+fn clipped(width: u32, height: u32, tx: u32, ty: u32) -> Clip {
+    let (x, y) = (tx * EDGE, ty * EDGE)
+    Clip {
+        x: x.to_u64(),
+        y: y.to_u64(),
+        w: std.num.min(width - x, EDGE).to_u64(),
+        h: std.num.min(height - y, EDGE).to_u64(),
+    }
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+fn sample_count(width: u32, height: u32) -> u64 fails { doctored.refusal.Refused } {
+    let count = width.to_u64() * height.to_u64()
+    if width == 0 || height == 0 || count > doctored.precision_image.MAX_PIXELS { fail refused(LIMIT) }
+    count
+}
+
+/// A plane of this shape with none of its tiles yet.
+fn new_plane(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32) -> doctored.block.NewPlane
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    nursery.plane(width, height, size, across(width) * across(height)) catch {
+        doctored.block.NoMemory { .. } => fail refused(MEMORY),
+    }
+}
+
+fn new_tile(nursery: doctored.block.Nursery, at: Clip, size: u32) -> doctored.block.NewTile
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    nursery.tile(at.w.to_u32(), at.h.to_u32(), size) catch {
+        doctored.block.NoMemory { .. } => fail refused(MEMORY),
+    }
+}
+
+/// Copies the window `at` of a row-major source with `stride`.
+fn tile_from(nursery: doctored.block.Nursery, source: [u8], stride: u64, at: Clip, size: u32) -> doctored.block.Tile
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    let tile = new_tile(nursery, at, size)?
+    let s = size.to_u64()
+    for row in 0..at.h {
+        let from = ((at.y + row) * stride + at.x) * s
+        tile.write(row * at.w * s, source[from..from + at.w * s])
+    }
+    tile.done()
+}
+
+/// Whether the tile at `at` holds the bits of its window of a row-major source.
+fn is_window(tile: doctored.block.Tile, source: [u8], stride: u64, at: Clip, size: u32) -> bool
+    needs { doctored.block.Blocks }
+{
+    let s = size.to_u64()
+    for row in 0..at.h {
+        let from = ((at.y + row) * stride + at.x) * s
+        if !tile.matches(row * at.w * s, source[from..from + at.w * s]) { return false }
+    }
+    true
+}
+
+/// A plane holding `value` everywhere. Every full interior tile shares one
+/// allocation, as do the right-edge column, the bottom-edge row and the
+/// corner: at most 4 tile allocations.
+fn filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8]) -> doctored.block.Plane
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    let _ = sample_count(width, height)?
+    let size = value.len().to_u32()
+    let plane = new_plane(nursery, width, height, size)?
+    let (columns, rows) = (across(width), across(height))
+    // One tile a shape, by whether it is cut at the right and at the bottom.
+    let shapes: [Option<doctored.block.Tile>; 4] = [.None, .None, .None, .None]
+    for ty in 0..rows {
+        for tx in 0..columns {
+            let at = clipped(width, height, tx, ty)
+            let shape = (if at.w == 256 { 0 } else { 1 }) + (if at.h == 256 { 0 } else { 2 })
+            let tile = match shapes[shape] {
+                .Some(tile) => tile,
+                .None => {
+                    let made = new_tile(nursery, at, size)?
+                    made.fill(value)
+                    shapes[shape] = .Some(made.done())
+                    made.done()
+                },
+            }
+            plane.give((ty * columns + tx).to_u64(), tile)
+        }
+    }
+    plane.done()
+}
+
+/// A bitwise-uniform adopted plane as one filled plane, or none: no samples, a sample that is not the first, or `filled` refusing.
+fn uniform_from(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, samples: [u8]) -> Option<doctored.block.Plane>
+    needs { doctored.block.Blocks }
+{
+    let s = size.to_u64()
+    if samples.is_empty() || !doctored.block.is_uniform(samples, s) { return .None }
+    match try filled(nursery, width, height, samples[0..s]) {
+        .Ok(plane) => .Some(plane),
+        .Err(_) => .None,
+    }
+}
+
+/// A plane over ready tiles in index order. Refuses a tile count other than `columns · rows` and a tile
+/// whose shape is not its clipped rect's.
+fn from_tiles(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, tiles: [doctored.block.Tile]) -> doctored.block.Plane
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    let _ = sample_count(width, height)?
+    let (columns, rows) = (across(width), across(height))
+    if tiles.len() != (columns * rows).to_u64() { fail refused(MISMATCH) }
+    for index in 0..columns * rows {
+        let at = clipped(width, height, index % columns, index / columns)
+        let tile = tiles[index.to_u64()]
+        if tile.width().to_u64() != at.w || tile.height().to_u64() != at.h || tile.bytes() != at.w * at.h * size.to_u64() {
+            fail refused(MISMATCH)
+        }
+    }
+    let plane = new_plane(nursery, width, height, size)?
+    for index in 0..tiles.len() { plane.give(index, tiles[index]) }
+    plane.done()
+}
+
+fn from_contiguous(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    samples: [u8],
+    job: doctored.job.JobContext,
+) -> doctored.block.Plane
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if samples.len() != sample_count(width, height)? * size.to_u64() { fail refused(MISMATCH) }
+    let plane = new_plane(nursery, width, height, size)?
+    let (columns, rows) = (across(width), across(height))
+    for ty in 0..rows {
+        for tx in 0..columns {
+            job.check()?
+            let tile = tile_from(nursery, samples, width.to_u64(), clipped(width, height, tx, ty), size)?
+            plane.give((ty * columns + tx).to_u64(), tile)
+        }
+    }
+    plane.done()
+}
+
+/// Builds the plane one 256-row tile band at a time: `fill_row(y, mut row)` writes row `y` into the caller's `row`, `width`
+/// samples long. One checkpoint a band. With `share`, a finished tile whose samples are all its first is the first such tile of
+/// its shape and value, and its own memory is given back as its band finishes.
+fn from_rows(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    share: bool,
+    mut row: [u8],
+    job: doctored.job.JobContext,
+    rows_of: u64,
+) -> doctored.block.Plane
+    needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let _ = sample_count(width, height)?
+    let s = size.to_u64()
+    assert row.len() == width.to_u64() * s
+    let plane = new_plane(nursery, width, height, size)?
+    let uniform: Vec<doctored.block.Tile> = []
+    let (columns, rows) = (across(width), across(height))
+    for ty in 0..rows {
+        job.check()?
+        let band: Vec<doctored.block.NewTile> = Vec.with_capacity(columns.to_u64())
+        for tx in 0..columns { band.push(new_tile(nursery, clipped(width, height, tx, ty), size)?) }
+        let first = clipped(width, height, 0, ty)
+        for r in 0..first.h {
+            doctored.source.tile_row(rows_of, (first.y + r).to_u32(), mut row)?
+            for tx in 0..columns {
+                let at = clipped(width, height, tx, ty)
+                band[tx.to_u64()].write(r * at.w * s, row[at.x * s..(at.x + at.w) * s])
+            }
+        }
+        for tx in 0..columns {
+            let made = band[tx.to_u64()]
+            let tile = made.done()
+            if share && tile.is_uniform() {
+                if twin_of(uniform, tile) is .Some(twin) {
+                    nursery.discard(made)
+                    tile = twin
+                } else {
+                    uniform.push(tile)
+                }
+            }
+            plane.give((ty * columns + tx).to_u64(), tile)
+        }
+    }
+    plane.done()
+}
+
+/// The uniform tile of `found` with `tile`'s shape and value.
+fn twin_of(found: [doctored.block.Tile], tile: doctored.block.Tile) -> Option<doctored.block.Tile> needs { doctored.block.Blocks } {
+    let value: [u8; 16] = [0; 16]
+    let s = tile.size().to_u64()
+    tile.read(0, mut value[0..s])
+    for twin in found {
+        if twin.width() == tile.width() && twin.height() == tile.height() && twin.matches(0, value[0..s]) {
+            return .Some(twin)
+        }
+    }
+    .None
+}
+
+/// The one sample every tile holds when the plane is bitwise uniform, written to `value`; whether it is.
+fn uniform_sample(plane: doctored.block.Plane, mut value: [u8]) -> bool needs { doctored.block.Blocks } {
+    plane.tile(0).read(0, mut value)
+    let previous: Option<doctored.block.Tile> = .None
+    for index in 0..plane.tiles().to_u64() {
+        let tile = plane.tile(index)
+        // A tile shared with the one just checked holds the same samples
+        // (`filled`, a shared output): skipping it answers the same.
+        if previous is .Some(checked) { if checked.is(tile) { continue } }
+        if !tile.matches(0, value) || !tile.is_uniform() { return false }
+        previous = .Some(tile)
+    }
+    true
+}
+
+/// The exact row-major plane, into `out`, which is as long.
+fn to_contiguous(plane: doctored.block.Plane, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let (width, height) = (plane.width(), plane.height())
+    let (s, stride) = (plane.size().to_u64(), width.to_u64())
+    let columns = across(width)
+    for ty in 0..across(height) {
+        for tx in 0..columns {
+            job.check()?
+            let tile = plane.tile((ty * columns + tx).to_u64())
+            let at = clipped(width, height, tx, ty)
+            for r in 0..at.h {
+                let to = ((at.y + r) * stride + at.x) * s
+                tile.read(r * at.w * s, mut out[to..to + at.w * s])
+            }
+        }
+    }
+}
+
+/// The part of a rect that lies in the tile at `at`: where its first sample is in the tile and in the rect's own rows, and
+/// its width and height.
+@derive(Copy)
+struct Met { tile: u64, rect: u64, w: u64, h: u64 }
+
+fn met(at: Clip, x: u64, y: u64, w: u64, h: u64) -> Met {
+    let (ax, bx) = (std.num.max(x, at.x), std.num.min(x + w, at.x + at.w))
+    let (ay, by) = (std.num.max(y, at.y), std.num.min(y + h, at.y + at.h))
+    Met { tile: (ay - at.y) * at.w + ax - at.x, rect: (ay - y) * w + ax - x, w: bx - ax, h: by - ay }
+}
+
+/// The samples of a rect inside the plane, into `out`, which is as long: a checkpoint for each tile it meets, on the rect's
+/// first row of the tile's band.
+fn read_rect(plane: doctored.block.Plane, x: u32, y: u32, w: u32, h: u32, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let (width, height) = (plane.width(), plane.height())
+    let s = plane.size().to_u64()
+    let columns = across(width)
+    for ty in y / EDGE..(y + h - 1) / EDGE + 1 {
+        for tx in x / EDGE..(x + w - 1) / EDGE + 1 {
+            job.check()?
+            let tile = plane.tile((ty * columns + tx).to_u64())
+            let at = clipped(width, height, tx, ty)
+            let part = met(at, x.to_u64(), y.to_u64(), w.to_u64(), h.to_u64())
+            for r in 0..part.h {
+                let to = (part.rect + r * w.to_u64()) * s
+                tile.read((part.tile + r * at.w) * s, mut out[to..to + part.w * s])
+            }
+        }
+    }
+}
+
+/// `next`, or on the first change a plane of its own that shares every tile of `plane`.
+fn edited(nursery: doctored.block.Nursery, plane: doctored.block.Plane, next: Option<doctored.block.NewPlane>) -> doctored.block.NewPlane
+    needs { doctored.block.Blocks } fails { doctored.refusal.Refused }
+{
+    if next is .Some(made) { return made }
+    let made = new_plane(nursery, plane.width(), plane.height(), plane.size())?
+    for index in 0..plane.tiles().to_u64() { made.give(index, plane.tile(index)) }
+    made
+}
+
+fn finished(next: Option<doctored.block.NewPlane>) -> Option<doctored.block.Plane> {
+    match next {
+        .Some(made) => .Some(made.done()),
+        .None => .None,
+    }
+}
+
+/// The plane with the rect overwritten by `samples` (row-major, stride `w`); none when no tile changed a bit.
+fn with_rect(
+    nursery: doctored.block.Nursery,
+    plane: doctored.block.Plane,
+    rect: (u32, u32, u32, u32),
+    samples: [u8],
+    job: doctored.job.JobContext,
+) -> Option<doctored.block.Plane>
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let (x, y, w, h) = rect
+    let (width, height, size) = (plane.width(), plane.height(), plane.size())
+    let s = size.to_u64()
+    // Two u32 and a sample's size: under 2^64 only while the rect is a plane's, so the count is compared in samples.
+    if samples.len() % s != 0 || samples.len() / s != w.to_u64() * h.to_u64() { fail refused(MISMATCH) }
+    if w == 0 || h == 0 { return .None }
+    if x.to_u64() + w.to_u64() > width.to_u64() || y.to_u64() + h.to_u64() > height.to_u64() { fail refused(OUTSIDE) }
+    let next: Option<doctored.block.NewPlane> = .None
+    let columns = across(width)
+    for ty in y / EDGE..(y + h - 1) / EDGE + 1 {
+        for tx in x / EDGE..(x + w - 1) / EDGE + 1 {
+            job.check()?
+            let index = (ty * columns + tx).to_u64()
+            let old = plane.tile(index)
+            let at = clipped(width, height, tx, ty)
+            let part = met(at, x.to_u64(), y.to_u64(), w.to_u64(), h.to_u64())
+            let changed = for r in 0..part.h {
+                let from = (part.rect + r * w.to_u64()) * s
+                if !old.matches((part.tile + r * at.w) * s, samples[from..from + part.w * s]) { break true }
+            } else { false }
+            if !changed { continue }
+            let tile = new_tile(nursery, at, size)?
+            tile.take_after(old)
+            for r in 0..part.h {
+                let from = (part.rect + r * w.to_u64()) * s
+                tile.write((part.tile + r * at.w) * s, samples[from..from + part.w * s])
+            }
+            let made = edited(nursery, plane, next)?
+            made.give(index, tile.done())
+            next = .Some(made)
+        }
+    }
+    finished(next)
+}
+
+/// The plane rebuilt from a whole row-major plane of its dimensions, sharing every tile whose bits are the same; none when
+/// all are.
+fn rebuilt_from(nursery: doctored.block.Nursery, plane: doctored.block.Plane, samples: [u8], job: doctored.job.JobContext)
+    -> Option<doctored.block.Plane>
+    needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let (width, height, size) = (plane.width(), plane.height(), plane.size())
+    let stride = width.to_u64()
+    if samples.len() != stride * height.to_u64() * size.to_u64() { fail refused(MISMATCH) }
+    let next: Option<doctored.block.NewPlane> = .None
+    let columns = across(width)
+    for ty in 0..across(height) {
+        for tx in 0..columns {
+            job.check()?
+            let index = (ty * columns + tx).to_u64()
+            let at = clipped(width, height, tx, ty)
+            if is_window(plane.tile(index), samples, stride, at, size) { continue }
+            let tile = tile_from(nursery, samples, stride, at, size)?
+            let made = edited(nursery, plane, next)?
+            made.give(index, tile)
+            next = .Some(made)
+        }
+    }
+    finished(next)
+}
+
+fn same_shape(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { doctored.block.Blocks } {
+    a.width() == b.width() && a.height() == b.height()
+}
+
+/// Tiles that are one block at the same index; 0 when dimensions differ.
+fn shared_tile_count(a: doctored.block.Plane, b: doctored.block.Plane) -> u64 needs { doctored.block.Blocks } {
+    if !same_shape(a, b) { return 0 }
+    let (p, q) = (a.index(), b.index())
+    let count: u64 = 0
+    for index in 0..a.tiles().to_u64() {
+        if p.tile(index).is(q.tile(index)) { count += 1 }
+    }
+    count
+}
+
+/// The box `(x, y, w, h)` of the tiles of `a` that are not `b`'s own; none when all are shared, the whole of `a` when the
+/// dimensions differ.
+fn unshared_rect(a: doctored.block.Plane, b: doctored.block.Plane) -> Option<[u32; 4]> needs { doctored.block.Blocks } {
+    let (width, height) = (a.width(), a.height())
+    if !same_shape(a, b) { return .Some([0, 0, width, height]) }
+    let columns = across(width)
+    let (p, q) = (a.index(), b.index())
+    let (x0, y0, x1, y1) = (std.u64.MAX, std.u64.MAX, 0u64, 0u64)
+    for ty in 0..across(height) {
+        for tx in 0..columns {
+            let index = (ty * columns + tx).to_u64()
+            if p.tile(index).is(q.tile(index)) { continue }
+            let at = clipped(width, height, tx, ty)
+            x0 = std.num.min(x0, at.x)
+            y0 = std.num.min(y0, at.y)
+            x1 = std.num.max(x1, at.x + at.w)
+            y1 = std.num.max(y1, at.y + at.h)
+        }
+    }
+    if x1 == 0 { return .None }
+    .Some([x0.to_u32(), y0.to_u32(), (x1 - x0).to_u32(), (y1 - y0).to_u32()])
+}
+
+/// Bitwise sample equality: one tile, or the same bits, at every index; false when dimensions differ.
+fn same_bits(a: doctored.block.Plane, b: doctored.block.Plane) -> bool needs { doctored.block.Blocks } {
+    if !same_shape(a, b) { return false }
+    let (left, right) = (a.index(), b.index())
+    for index in 0..a.tiles().to_u64() {
+        let (p, q) = (left.tile(index), right.tile(index))
+        if !p.is(q) && !p.same_bits(q) { return false }
+    }
+    true
+}
+
+/// Bitwise equality with the row-major plane `samples`; false when it is not as long.
+fn equals_contiguous(plane: doctored.block.Plane, samples: [u8]) -> bool needs { doctored.block.Blocks } {
+    let (width, height, size) = (plane.width(), plane.height(), plane.size())
+    let stride = width.to_u64()
+    if samples.len() != stride * height.to_u64() * size.to_u64() { return false }
+    let columns = across(width)
+    for index in 0..plane.tiles() {
+        let at = clipped(width, height, index % columns, index / columns)
+        if !is_window(plane.tile(index.to_u64()), samples, stride, at, size) { return false }
+    }
+    true
+}
+
+/// Tiles and indices unique by their blocks. Equal contents in two blocks count twice.
+fn accounting(planes: [doctored.block.Plane]) -> Accounting needs { doctored.block.Blocks } {
+    let out = Accounting { unique_tiles: 0, referenced_tiles: 0, unique_bytes: 0, referenced_bytes: 0, index_bytes: 0 }
+    let met: Set<u64> = Set.new()
+    for plane in planes {
+        if met.insert(plane.address()) { out.index_bytes += plane.tiles().to_u64() * 8 }
+        for index in 0..plane.tiles().to_u64() {
+            let tile = plane.tile(index)
+            out.referenced_tiles += 1
+            out.referenced_bytes += tile.bytes()
+            if met.insert(tile.address()) {
+                out.unique_tiles += 1
+                out.unique_bytes += tile.bytes()
+            }
+        }
+    }
+    out
+}
+
+// ---- Exports --------------------------------------------------------------
+
+/// 1 and the new plane's address, or `NOTHING`.
+fn answer(made: Option<doctored.block.Plane>, mut out: u64) -> i32 {
+    let .Some(plane) = made else { return NOTHING }
+    out = plane.address()
+    1
+}
+
+@export("drb_tile_store_filled")
+pub fn export_filled(nursery: doctored.block.Nursery, width: u32, height: u32, value: [u8], mut out: u64, refusal: u64) -> i32
+    needs { doctored.block.Blocks, doctored.source.Source }
+{
+    try { answer(.Some(filled(nursery, width, height, value)?), mut out) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_tile_store_uniform_from")
+pub fn export_uniform_from(nursery: doctored.block.Nursery, width: u32, height: u32, size: u32, samples: [u8], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    answer(uniform_from(nursery, width, height, size, samples), mut out)
+}
+
+@export("drb_tile_store_from_tiles")
+pub fn export_from_tiles(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    tiles: [doctored.block.Tile],
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.source.Source } {
+    try { answer(.Some(from_tiles(nursery, width, height, size, tiles)?), mut out) } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_tile_store_from_contiguous")
+pub fn export_from_contiguous(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    samples: [u8],
+    host: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source } {
+    let job = doctored.job.JobContext { host }
+    try { answer(.Some(from_contiguous(nursery, width, height, size, samples, job)?), mut out) } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+/// `rows` is the `TileRows` the plane is filled from, and keeps what a row refused with, which is a cancel here.
+@export("drb_tile_store_from_rows")
+pub fn export_from_rows(
+    nursery: doctored.block.Nursery,
+    width: u32,
+    height: u32,
+    size: u32,
+    share: bool,
+    mut row: [u8],
+    host: u64,
+    rows: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source } {
+    let job = doctored.job.JobContext { host }
+    try { answer(.Some(from_rows(nursery, width, height, size, share, mut row, job, rows)?), mut out) } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_tile_store_uniform_sample")
+pub fn export_uniform_sample(plane: doctored.block.Plane, mut value: [u8]) -> i32 needs { doctored.block.Blocks } {
+    if uniform_sample(plane, mut value) { 1 } else { NOTHING }
+}
+
+@export("drb_tile_store_to_contiguous")
+pub fn export_to_contiguous(plane: doctored.block.Plane, mut out: [u8], host: u64) -> i32
+    needs { doctored.block.Blocks, doctored.job.Host }
+{
+    try { to_contiguous(plane, mut out, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_tile_store_read_rect")
+pub fn export_read_rect(plane: doctored.block.Plane, x: u32, y: u32, w: u32, h: u32, mut out: [u8], host: u64) -> i32
+    needs { doctored.block.Blocks, doctored.job.Host }
+{
+    try { read_rect(plane, x, y, w, h, mut out, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_tile_store_with_rect")
+pub fn export_with_rect(
+    nursery: doctored.block.Nursery,
+    plane: doctored.block.Plane,
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+    samples: [u8],
+    host: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source } {
+    let job = doctored.job.JobContext { host }
+    try { answer(with_rect(nursery, plane, (x, y, w, h), samples, job)?, mut out) } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_tile_store_rebuilt_from")
+pub fn export_rebuilt_from(
+    nursery: doctored.block.Nursery,
+    plane: doctored.block.Plane,
+    samples: [u8],
+    host: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, doctored.source.Source } {
+    let job = doctored.job.JobContext { host }
+    try { answer(rebuilt_from(nursery, plane, samples, job)?, mut out) } catch {
+        doctored.job.Cancelled { .. } => 2,
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+    }
+}
+
+@export("drb_tile_store_shared_tile_count")
+pub fn export_shared_tile_count(a: doctored.block.Plane, b: doctored.block.Plane, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = shared_tile_count(a, b)
+    1
+}
+
+@export("drb_tile_store_unshared_rect")
+pub fn export_unshared_rect(a: doctored.block.Plane, b: doctored.block.Plane, mut out: [u32]) -> i32
+    needs { doctored.block.Blocks }
+{
+    let .Some(box) = unshared_rect(a, b) else { return NOTHING }
+    for i in 0..4 { out[i] = box[i] }
+    1
+}
+
+@export("drb_tile_store_same_bits")
+pub fn export_same_bits(a: doctored.block.Plane, b: doctored.block.Plane, mut out: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = same_bits(a, b)
+    1
+}
+
+@export("drb_tile_store_equals_contiguous")
+pub fn export_equals_contiguous(plane: doctored.block.Plane, samples: [u8], mut out: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = equals_contiguous(plane, samples)
+    1
+}
+
+@export("drb_tile_store_accounting")
+pub fn export_accounting(planes: [doctored.block.Plane], mut out: Accounting) -> i32 needs { doctored.block.Blocks } {
+    out = accounting(planes)
+    1
+}

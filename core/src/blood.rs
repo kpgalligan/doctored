@@ -138,6 +138,7 @@ use crate::tiff_layers_write::FileRecord as LayeredTiffRecord;
 use crate::tiff_spot_samples::LayoutRecord as SpotLayoutRecord;
 use crate::tiff_view::Entry as IfdEntry;
 use crate::tile_pool::EntryRecord;
+use crate::tile_store::TileAccounting;
 use crate::tiled_soft_matting;
 use crate::trimap_strokes::Segment;
 use crate::warp_native::{EntrySize, FallbackRecord};
@@ -3922,6 +3923,36 @@ exports! {
     fn bitmap_clear_pad_bits = drb_bitmap_clear_pad_bits(edit packed: u8, val width: u32);
     fn bitmap_flip_polarity = drb_bitmap_flip_polarity(edit packed: u8, val width: u32);
     fn bitmap_bmp_end = drb_bitmap_bmp_end(val length: usize, slice head: BmpHead);
+    // `blood/tile_store.blood`, for `tile_store`: blocks and nurseries as numbers (`block`), samples as bytes. `NOTHING`
+    // is an edit that changes nothing.
+    fn tile_store_filled = drb_tile_store_filled(
+        val nursery: u64, val width: u32, val height: u32, slice value: u8, out out: u64, val refusal: u64);
+    fn tile_store_uniform_from = drb_tile_store_uniform_from(
+        val nursery: u64, val width: u32, val height: u32, val size: u32, slice samples: u8, out out: u64);
+    fn tile_store_from_tiles = drb_tile_store_from_tiles(
+        val nursery: u64, val width: u32, val height: u32, val size: u32, slice tiles: u64, out out: u64,
+        val refusal: u64);
+    fn tile_store_from_contiguous = drb_tile_store_from_contiguous(
+        val nursery: u64, val width: u32, val height: u32, val size: u32, slice samples: u8, val host: u64,
+        out out: u64, val refusal: u64);
+    fn tile_store_from_rows = drb_tile_store_from_rows(
+        val nursery: u64, val width: u32, val height: u32, val size: u32, val share: bool, edit row: u8,
+        val host: u64, val rows: u64, out out: u64, val refusal: u64);
+    fn tile_store_uniform_sample = drb_tile_store_uniform_sample(val plane: u64, edit value: u8);
+    fn tile_store_to_contiguous = drb_tile_store_to_contiguous(val plane: u64, edit out: u8, val host: u64);
+    fn tile_store_read_rect = drb_tile_store_read_rect(
+        val plane: u64, val x: u32, val y: u32, val w: u32, val h: u32, edit out: u8, val host: u64);
+    fn tile_store_with_rect = drb_tile_store_with_rect(
+        val nursery: u64, val plane: u64, val x: u32, val y: u32, val w: u32, val h: u32, slice samples: u8,
+        val host: u64, out out: u64, val refusal: u64);
+    fn tile_store_rebuilt_from = drb_tile_store_rebuilt_from(
+        val nursery: u64, val plane: u64, slice samples: u8, val host: u64, out out: u64, val refusal: u64);
+    fn tile_store_shared_tile_count = drb_tile_store_shared_tile_count(val a: u64, val b: u64, out out: usize);
+    fn tile_store_unshared_rect = drb_tile_store_unshared_rect(val a: u64, val b: u64, edit out: u32);
+    fn tile_store_same_bits = drb_tile_store_same_bits(val a: u64, val b: u64, out out: bool);
+    fn tile_store_equals_contiguous = drb_tile_store_equals_contiguous(val plane: u64, slice samples: u8, out out: bool);
+    fn tile_store_accounting = drb_tile_store_accounting(slice planes: u64, out out: TileAccounting);
+
     fn bitmap_bmp_rows = drb_bitmap_bmp_rows(
         slice bytes: u8, slice head: BmpHead, val line: usize, edit out: u8);
     fn bitmap_bmp_layout = drb_bitmap_bmp_layout(

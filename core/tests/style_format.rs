@@ -237,7 +237,7 @@ fn the_global_light_is_stored_to_four_decimals_and_an_echo_is_refused() {
         "a value within the quantum is no change either"
     );
     assert!(
-        !unsafe { dr_doc_set_global_light(doc, 33.3334, 12.3457) }.is_null(),
+        answered(unsafe { dr_doc_set_global_light(doc, 33.3334, 12.3457) }),
         "a whole quantum away is a change"
     );
     unsafe { dr_doc_free(doc) };

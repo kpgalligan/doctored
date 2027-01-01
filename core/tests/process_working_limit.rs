@@ -3,6 +3,9 @@
 //! registry's bound (the limit / 8) that follows it. Exactly one test,
 //! because the limit is process-global and tests in one binary run in
 //! parallel.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[path = "common/resource_report.rs"]
 mod resource_report;
 

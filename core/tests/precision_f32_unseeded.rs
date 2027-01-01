@@ -23,6 +23,9 @@
 //! tests pass there. The view cache is process-wide, so every test holds
 //! `serial()`.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};

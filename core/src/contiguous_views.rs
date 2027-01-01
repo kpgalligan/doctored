@@ -43,8 +43,8 @@
 //! byte and typed alike.
 //!
 //! the ONE process-wide bounded cache of disposable whole-plane contiguous views (13B-2b's cache,
-//! moved out of `layer_raster` and generalized in 13B-3b-1): `PlaneKey::{Rgba8, Rgba16}` (a `Weak`
-//! of the tile plane's index — never an identity token; the variant is part of the key),
+//! moved out of `layer_raster` and generalized in 13B-3b-1): `PlaneKey::{Rgba8, Rgba16}` (a weak
+//! handle of the tile plane's index — never an identity token; the variant is part of the key),
 //! `View::{Rgba8(Arc<RgbaImage>), Rgba16(Arc<Vec<[u16;4]>>)}` (bytes capacity-based; the f32
 //! variants removed in 13B-3e-4c-2a, when no f32 constructor seeds), `CONTIGUOUS_CACHE_BYTES` (256
 //! MiB) / `CONTIGUOUS_CACHE_ENTRIES` (256) shared by both depths, LRU, one live entry per plane;
@@ -56,12 +56,12 @@
 //! rule still applies to any view an authoritative owner also holds). Byte callers go through
 //! `layer_raster`'s `seed` / `view` wrappers, typed ones through `precision_image`.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use image::RgbaImage;
 
+use crate::block::WeakBlock;
 use crate::resources::Inventory;
-use crate::tile_store::Tile;
 
 /// Bytes of disposable contiguous views retained process-wide (see the
 /// module doc for why 256 MiB: a miss costs tens of milliseconds, and no
@@ -75,8 +75,8 @@ pub const CONTIGUOUS_CACHE_ENTRIES: usize = 256;
 /// plane's sample type.
 #[derive(Clone)]
 pub(crate) enum PlaneKey {
-    Rgba8(Weak<[Arc<Tile<[u8; 4]>>]>),
-    Rgba16(Weak<[Arc<Tile<[u16; 4]>>]>),
+    Rgba8(WeakBlock),
+    Rgba16(WeakBlock),
 }
 
 impl PlaneKey {
@@ -84,24 +84,23 @@ impl PlaneKey {
     /// records as `tile_structure`.
     fn addr(&self) -> usize {
         match self {
-            Self::Rgba8(w) => w.as_ptr().cast::<()>() as usize,
-            Self::Rgba16(w) => w.as_ptr().cast::<()>() as usize,
+            Self::Rgba8(w) | Self::Rgba16(w) => w.address(),
         }
     }
 
     /// The plane is still alive.
     fn alive(&self) -> bool {
         match self {
-            Self::Rgba8(w) => w.strong_count() > 0,
-            Self::Rgba16(w) => w.strong_count() > 0,
+            Self::Rgba8(w) | Self::Rgba16(w) => w.alive(),
         }
     }
 
     /// The same plane: the same variant and the same index allocation.
     fn same(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Rgba8(a), Self::Rgba8(b)) => Weak::ptr_eq(a, b),
-            (Self::Rgba16(a), Self::Rgba16(b)) => Weak::ptr_eq(a, b),
+            (Self::Rgba8(a), Self::Rgba8(b)) | (Self::Rgba16(a), Self::Rgba16(b)) => {
+                a.address() == b.address()
+            }
             _ => false,
         }
     }

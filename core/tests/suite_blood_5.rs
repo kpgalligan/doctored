@@ -2,6 +2,9 @@
 //! replaced (`blood_drdc_read*`), as one binary, since it cuts and spoils thousands of files on disk.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[allow(dead_code)]
 #[path = "common/doc_perspective_oracle.rs"]
 mod doc_perspective_oracle;

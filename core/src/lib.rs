@@ -51,6 +51,8 @@ mod blend_fill;
 mod blend_float;
 mod blend_if_channels_native;
 #[doc(hidden)]
+pub mod block;
+#[doc(hidden)]
 pub mod blood;
 mod blood_host;
 mod brush_colour;

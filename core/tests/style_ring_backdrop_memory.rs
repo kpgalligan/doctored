@@ -12,6 +12,9 @@
 //! - (c) A measurement, printed and not asserted: the alpha-128 render's
 //!   peak beside its opaque twin's (no ring), at 16 bits and at 8 bits
 //!   through `flattened()`.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

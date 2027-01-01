@@ -29,6 +29,19 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   two exports, so its adapter drops the first's buffers before it makes the second's (`sampling_presence`;
   `core/tests/guided_pass_memory.rs`). Pixels are `[[f32; 4]]` and the like (`pixels.blood`, with the
   owned `Image`); a struct both sides hold is `@repr(C)` here and `#[repr(C)]` there.
+- **Blocks.** What a document keeps lives in counted blocks (`block.blood`, `core/src/block.rs`), and no kernel owns one.
+  - `block.blood` is the one file that reaches memory by its address; `check_layers.py` refuses `std.Unsafe`, `std.ffi` and the system's
+    copies in any other. A new kind of block, or a new way to read one, goes there, and its type keeps its number `priv`: an export takes the
+    type itself (`plane: doctored.block.Plane`), so no number becomes a handle.
+  - An export that makes blocks takes the call's `Nursery` first. What it makes is the nursery's, so nothing is freed by hand, on any path. It
+    answers the new block's `address()`, which the adapter turns into a handle with `Nursery::take` before the nursery goes.
+  - Make the outer block first and `give` it each child as it is done; then no list of handles is kept in Blood. A handle is never stored
+    anywhere else, and none outlives the call.
+  - Only a `NewTile` or a `NewPlane`, made by this call, can be written. What a caller holds is read-only.
+  - Never turn a slice Blood owns into an address: its buffer is freed after its last use. The copies take the slice.
+  - What the Rust dropped part-way through a call, the kernel gives back with `discard` at the same point.
+  - A test of a new operation puts it in `block_faults.rs`'s list: a trap at each step, each block and allocation refused, a cancel at each
+    checkpoint. Every test binary fails if a block is left at its end, so a test frees what it is handed.
 - **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run
   from an index, or for scattered samples `([u64], mut …)`, a pixel's worth at once; never one sample.
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The

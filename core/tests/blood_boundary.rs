@@ -5,6 +5,9 @@
 //! A canary for an OPEN fault asserts the fault: when a Blood upgrade fixes it the test fails,
 //! and the workaround it names can go.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[path = "common/brush_overlay_oracle.rs"]
 mod brush_overlay_oracle;
 

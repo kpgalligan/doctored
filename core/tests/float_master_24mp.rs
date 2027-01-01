@@ -20,6 +20,9 @@
 //! `native_save_plan8_45mp`), and the narrowing to 16 bits of a float document holding the
 //! master stay at or above the floors in `float_native`'s module doc,
 //! `# Measurement record (phase 3a)`.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 

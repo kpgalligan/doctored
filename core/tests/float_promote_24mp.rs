@@ -18,6 +18,9 @@
 //! One large document at a time: every `#[test]` holds `ONE_AT_A_TIME`, and
 //! the binary is its own because it sets the process working limit.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;

@@ -149,7 +149,7 @@ impl<S: Sample> Plane<S> {
     /// `TilePlane::record_resources` records it) or the Vec's buffer.
     pub(super) fn key(&self) -> usize {
         match self {
-            Self::Tiled(plane) => plane.weak_index().as_ptr().cast::<()>() as usize,
+            Self::Tiled(plane) => plane.address(),
             Self::Contiguous(p) => p.as_ptr() as usize,
         }
     }

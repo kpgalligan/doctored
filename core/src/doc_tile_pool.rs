@@ -19,9 +19,9 @@
 //! skeleton never names a payload that is not durable.
 //!
 //! **The identity memo.** Per handle and sample type, a tile's address maps
-//! to `(Weak<Tile>, key)`, so a tile already keyed is not hashed again. An
-//! entry answers only while its tile is alive: the `Weak` pins the tile's
-//! allocation (its header, not its samples, which are a separate box), so
+//! to `(WeakBlock, key)`, so a tile already keyed is not hashed again. An
+//! entry answers only while its tile is alive: the weak handle pins the
+//! block's head (not its samples, which are an allocation apart), so
 //! the address cannot be reused while the entry exists. Dead entries are
 //! pruned at the start of each write. A memo hit still asks the pool for the
 //! key, and appends the tile again when a collection removed it.
@@ -37,8 +37,9 @@
 //! memo are, so the handle is a `Mutex` and every call takes it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Mutex, MutexGuard};
 
+use crate::block::WeakBlock;
 use crate::cancel_io::settle;
 use crate::cmyk_image::CmykImage;
 use crate::doc::DrDocument;
@@ -67,61 +68,62 @@ pub const TILE_POOL_WINDOW_BYTES: u64 = 8 * 1024 * 1024;
 /// A blob shorter than this stays literal (module doc).
 const BLOB_MIN_BYTES: u64 = 64 * 1024;
 
-type Memo<S> = HashMap<usize, (Weak<Tile<S>>, Key)>;
+/// By a tile's address, for the tiles of one sample type.
+type Memo = HashMap<usize, (WeakBlock, Key)>;
 
 #[derive(Default)]
 struct Memos {
-    gray8: Memo<u8>,
-    gray16: Memo<u16>,
-    rgba8: Memo<[u8; 4]>,
-    rgba16: Memo<[u16; 4]>,
-    rgba32: Memo<[f32; 4]>,
-    cmyk: Memo<[u16; 5]>,
+    gray8: Memo,
+    gray16: Memo,
+    rgba8: Memo,
+    rgba16: Memo,
+    rgba32: Memo,
+    cmyk: Memo,
 }
 
 impl Memos {
     fn prune(&mut self) {
-        self.gray8.retain(|_, (tile, _)| tile.strong_count() > 0);
-        self.gray16.retain(|_, (tile, _)| tile.strong_count() > 0);
-        self.rgba8.retain(|_, (tile, _)| tile.strong_count() > 0);
-        self.rgba16.retain(|_, (tile, _)| tile.strong_count() > 0);
-        self.rgba32.retain(|_, (tile, _)| tile.strong_count() > 0);
-        self.cmyk.retain(|_, (tile, _)| tile.strong_count() > 0);
+        self.gray8.retain(|_, (tile, _)| tile.alive());
+        self.gray16.retain(|_, (tile, _)| tile.alive());
+        self.rgba8.retain(|_, (tile, _)| tile.alive());
+        self.rgba16.retain(|_, (tile, _)| tile.alive());
+        self.rgba32.retain(|_, (tile, _)| tile.alive());
+        self.cmyk.retain(|_, (tile, _)| tile.alive());
     }
 }
 
 /// A raster sample type with a memo of its own.
 trait Memoized: PoolSample {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self>;
+    fn memo(memos: &mut Memos) -> &mut Memo;
 }
 
 impl Memoized for u8 {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.gray8
     }
 }
 impl Memoized for u16 {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.gray16
     }
 }
 impl Memoized for [u8; 4] {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.rgba8
     }
 }
 impl Memoized for [u16; 4] {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.rgba16
     }
 }
 impl Memoized for [f32; 4] {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.rgba32
     }
 }
 impl Memoized for [u16; 5] {
-    fn memo(memos: &mut Memos) -> &mut Memo<Self> {
+    fn memo(memos: &mut Memos) -> &mut Memo {
         &mut memos.cmyk
     }
 }
@@ -406,10 +408,9 @@ impl<'a> SkeletonSink<'a> {
             for tx in 0..plane.columns() {
                 self.job.check()?;
                 let tile = plane.tile(tx, ty).ok_or("tile pool write lost a tile")?;
-                let address = Arc::as_ptr(tile) as usize;
+                let address = tile.address();
                 let known = S::memo(&mut self.state.memos)
                     .get(&address)
-                    .filter(|(weak, _)| Weak::as_ptr(weak) == Arc::as_ptr(tile))
                     .map(|(_, key)| *key);
                 let key = match known {
                     Some(key) => {
@@ -435,7 +436,7 @@ impl<'a> SkeletonSink<'a> {
                         self.state
                             .pool
                             .append(&key, S::TAG, &self.scratch, S::ELEMENT)?;
-                        S::memo(&mut self.state.memos).insert(address, (Arc::downgrade(tile), key));
+                        S::memo(&mut self.state.memos).insert(address, (tile.downgrade(), key));
                         key
                     }
                 };
@@ -564,7 +565,7 @@ fn plane<S: PoolSample>(
         job.check()?;
         let (_, _, w, h) = tile_size(dimensions, index);
         let bytes = fetch_tile::<S>(pool, key, (w, h))?;
-        tiles.push(Arc::new(Tile::new(w, h, S::from_le(&bytes))));
+        tiles.push(Tile::new(w, h, S::from_le(&bytes)));
     }
     TilePlane::from_tiles(dimensions.0, dimensions.1, tiles)
 }

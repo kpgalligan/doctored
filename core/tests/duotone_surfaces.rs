@@ -203,7 +203,8 @@ fn a_duotone_document_refuses_assign_convert_and_more_bits_and_keeps_inks_to_8()
             assert_eq!(plan["refusal"], sentence, "{depth} bits: {request}");
             assert_eq!(out, Err(sentence.to_string()), "{depth} bits: {request}");
             // The same request on the plain Gray source still runs.
-            let (plan, _) = profile_edit(gray, &request);
+            let (plan, out) = profile_edit(gray, &request);
+            out.into_iter().flatten().for_each(free);
             if request["depth"] != 32 {
                 assert_eq!(plan["refusal"], Value::Null, "Gray: {request}");
             }

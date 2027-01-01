@@ -626,11 +626,12 @@ fn every_remaining_refusal_names_its_phase() {
         json!({"op":"move_selected"}),
         json!({"op":"stamp_selected"}),
     ] {
-        if let Err(e) = edit(gray, &request) {
-            assert!(
+        match edit(gray, &request) {
+            Ok(edited) => free(edited),
+            Err(e) => assert!(
                 !e.contains("unavailable in a Grayscale document"),
                 "{request}: {e}"
-            );
+            ),
         }
     }
     assert_eq!(

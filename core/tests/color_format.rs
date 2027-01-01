@@ -555,7 +555,7 @@ fn rotating_the_document_swaps_the_two_resolutions() {
     let doc = apply(doc, |d| unsafe {
         dr_doc_set_resolution(d, 300.0, 150.0, ptr::null_mut())
     });
-    let doc = unsafe { &*doc }.clone();
+    let doc = *unsafe { Box::from_raw(doc) };
 
     let turned = doc.rotate90().unwrap();
     assert_eq!(turned.resolution, Resolution { x: 150.0, y: 300.0 });

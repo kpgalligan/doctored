@@ -116,6 +116,9 @@ pub type Inks<'a> = dyn Fn(u32, &mut [[u16; 5]]) + 'a;
 /// Row `r` of a plate's crop, straight and unit.
 pub(crate) type PlateRows<'a> = dyn Fn(u32, &mut [[f32; 4]]) -> Result<(), String> + 'a;
 
+/// Row `y` of a tile plane, as its samples' bytes.
+pub(crate) type TileRows<'a> = dyn Fn(u32, &mut [u8]) -> Result<(), String> + 'a;
+
 /// Takes a component: its canvas pixels in discovery order and its inclusive bounds.
 pub(crate) type Components<'a> = dyn Fn(&[u32], [u32; 4]) + 'a;
 
@@ -532,6 +535,12 @@ extern "C" fn drb_host_frame_row(
         read(frame as usize, y, out);
         Ok(())
     })
+}
+
+#[no_mangle]
+extern "C" fn drb_host_tile_row(context: u64, y: u32, row: *mut u8, len: usize) -> i32 {
+    let (host, row) = unsafe { (hosted::<TileRows>(context), lent_mut(row, len)) };
+    host.call(|fill| fill(y, row))
 }
 
 #[no_mangle]
