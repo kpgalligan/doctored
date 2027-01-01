@@ -45,7 +45,7 @@
 //!   Magenta, Yellow or Black (`style_blend_if::source_weight_ink`).
 //!
 //! A carried style is observed with the RGB import's sentence
-//! ([`cmyk_report_lines`], `psd_record_notes::word`); type and
+//! (`psd_record_notes::word`); type and
 //! smart-object records import as their pixels with their marker sentences,
 //! and a shape layer (a fill under a carried `vmsk`) as its fill layer under
 //! its vector mask. The open ends as every typed open does
@@ -61,46 +61,24 @@
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::cmyk_adjust_layer::CmykAdjustmentState;
 use crate::cmyk_document::{CmykDepth, CmykPolicy};
 use crate::cmyk_image::CmykImage;
 use crate::job_control::JobContext;
 use crate::metadata::Metadata;
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
-use crate::precision_image::{admit, pixel_count};
+use crate::precision_image::admit;
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
-use crate::psd_import16::{emit_typed_tree, layered_counts, typed_blend};
+use crate::psd_import16::{emit_typed_tree, typed_blend};
+use crate::psd_import_rules::{OpenRefusal, Storage};
 use crate::psd_layer_effects::StyleBody;
-use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
-use crate::psd_layer_records::Psd;
-use crate::psd_record_notes::{word, Note, Record, ReportLines};
-
-/// The canvas term of the layered open's plan: the host's display
-/// preparation of the opened document (its view render and display bytes,
-/// `cmyk_io::OPEN_BYTES_PER_PIXEL`'s ≈ 27 B/px) beside the stack scratch the
-/// first render builds. Declared before measuring;
-/// `scripts/cmyk-admission/measure.py`'s `open-psd-layers-16` holds the plan
-/// to ⌈1.25 × its measured peak⌉, and a miss raises this term.
-pub(crate) const LAYERED_OPEN_BYTES_PER_PIXEL: u64 = 27;
-
-/// The saved-composite choice of a CMYK file, as the report notes it.
-pub(crate) const STORED_COMPOSITE_NOTE: &str = "Opens the saved composite as one CMYK layer with its own ink numbers and embedded CMYK profile; editable layers are not imported.";
-
-/// The CMYK import's general limits, stated once (the RGB report's
-/// `GENERAL_LIMITATIONS` twin).
-pub(crate) const CMYK_GENERAL_LIMITATIONS: &[&str] = &[
-    "A CMYK file opens as a CMYK document with its own ink numbers, declared depth and embedded CMYK profile (an untagged file takes the working CMYK profile), whichever choice is made.",
-    "Raster layers keep their ink and transparency, rectangle and signed offset; groups keep Normal or Pass Through, their own blend mode, opacity, visibility, mask and open state; every record keeps its name, opacity, visibility, all 27 CMYK blend modes, clipping, ordinary 20-byte mask, colour label, locks and Fill (fill opacity) where it can hold one. Groups deeper than 10 levels are dissolved.",
-    "Levels, Curves (point curves), Hue/Saturation, Brightness/Contrast, Color Balance, Selective Color, Channel Mixer, Photo Filter, Invert, Posterize, Threshold and Gradient Map adjustment layers are carried as Doctored CMYK adjustment layers; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted, reported per record. A drawn (mapped) curve is omitted. The stored composite keeps their appearance.",
-    "Layer effects (their colours in ink), knockout and Blend interior effects as group are carried as a Doctored layer style on rasters, adjustment layers and every group (a styled Pass Through group composites isolated). Blend If ranges (Gray, Cyan, Magenta, Yellow and Black, one range per restricted channel) carry on rasters, adjustment layers and every group. Type and smart-object layers import as their pixels only; a shape layer imports as its fill layer under its vector mask, unless its fill does not decode or it has an enabled stroke.",
-    "Saved alpha and spot channels, colour samplers, guides and the ruler origin are not imported; a saved composite's merged transparency is not read. The file's layer comps (image resource 1065 and each layer's cmls settings) are kept with their names, comments and per-layer visibility and written back on export, and a vector mask (vmsk) with no raster mask beside it arrives as the layer's vector mask.",
-];
 
 /// The layered open's plan, `(retained, scratch)`, before a single plane is
 /// allocated: retained = 10 B a raster pixel (CMYKA16) and 2 B a mask
 /// pixel; scratch = the shared decode forecast at five planes
-/// (`peak_forecast`) and [`LAYERED_OPEN_BYTES_PER_PIXEL`] a canvas pixel,
+/// (`peak_forecast`) and `LAYERED_OPEN_BYTES_PER_PIXEL` a canvas pixel (`psd_import_plans`),
 /// plus, when a record carries a fill, one fill's render at a time: its
 /// assembled canvas samples (10 B a pixel) and the largest pattern fill's
 /// ink level (`pattern_tile::ink_scratch_bytes`).
@@ -109,37 +87,22 @@ pub(crate) fn layered_plan(
     records: &GroupRecords<'_>,
     source_bytes: usize,
 ) -> Result<(u64, u64), String> {
-    let (pixels, masks, largest, encoded) = layered_counts(container, records)?;
-    let canvas_pixels = pixel_count(container.width, container.height)? as u64;
-    let retained = pixels
-        .saturating_mul(crate::cmyk_image::CMYK_BYTES_PER_PIXEL)
-        .saturating_add(masks.pixels.saturating_mul(2))
-        .saturating_add(container.spot_retained_bytes(2));
-    let scratch = peak_forecast(PeakInputs {
-        source_bytes: source_bytes as u64,
-        metadata_bytes: records.metadata_byte_count() as u64,
-        pixels: pixels.saturating_add(records.groups.len() as u64),
-        mask_pixels: masks.pixels,
-        largest,
-        encoded,
-        canvas_pixels,
-        sample_bytes: container.sample_bytes(),
-        planes: 5,
-    })
-    .saturating_add(canvas_pixels.saturating_mul(LAYERED_OPEN_BYTES_PER_PIXEL))
-    .saturating_add(fill_scratch(records, canvas_pixels));
-    Ok((retained, scratch))
+    crate::psd_import_rules::layered_plan(
+        container,
+        records,
+        source_bytes,
+        Storage::Cmyka16,
+        container.spot_retained_bytes(2),
+        fill_level(records),
+    )
 }
 
-/// The fill term of [`layered_plan`]: 0 when no record carries a fill; else
-/// the canvas's assembled CMYKA16 samples and the largest pattern fill's ink
-/// level (a solid has none), since the fills render one at a time.
-fn fill_scratch(records: &GroupRecords<'_>, canvas_pixels: u64) -> u64 {
-    let mut fills = records.fills.iter().flatten().peekable();
-    if fills.peek().is_none() {
-        return 0;
-    }
+/// The largest pattern fill's ink
+/// level (a solid has none), since the fills render one at a time, and whether any record carries a fill.
+fn fill_level(records: &GroupRecords<'_>) -> (u64, bool) {
+    let fills = records.fills.iter().flatten();
     let level = fills
+        .clone()
         .filter_map(|fill| match &fill.kind {
             crate::psd_fill_layer::FillKind::Pattern { fill, .. } => {
                 crate::artwork_render::pattern_fill(&serde_json::Value::Object(fill.clone())).ok()
@@ -156,7 +119,7 @@ fn fill_scratch(records: &GroupRecords<'_>, canvas_pixels: u64) -> u64 {
         })
         .max()
         .unwrap_or(0);
-    canvas_pixels.saturating_mul(10).saturating_add(level)
+    (level, fills.count() > 0)
 }
 
 /// A built record with its carried style attached (module doc), its inked
@@ -184,23 +147,23 @@ pub(crate) fn open_cmyk_layers(
     other: u64,
     job: JobContext<'_>,
 ) -> Result<PrecisionDocument, String> {
-    let container = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+    let container = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     container
         .cmyk_layered_admission()
-        .map_err(|e| format!("PSD {path}: {e}"))?;
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     let depth = if container.depth == 16 {
         CmykDepth::Sixteen
     } else {
         CmykDepth::Eight
     };
-    let (policy, sentence) =
-        crate::cmyk_io::psd_policy(&container, depth).map_err(|e| format!("PSD {path}: {e}"))?;
+    let (policy, sentence) = crate::cmyk_io::psd_policy(&container, depth)
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     let resolution = container
         .resolution()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_default();
     let (psd, records) = crate::psd_import::parse(bytes, &container)
-        .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
+        .map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
     if records.retains_nothing() {
         // Nothing would be retained, so the layered choice IS the saved
         // composite, as in the RGB opens (a TIFF has none and refuses).
@@ -334,11 +297,9 @@ pub(crate) fn open_cmyk_layers(
             .with_locks(group.features.locks()))
         },
     )
-    .map_err(|reason| {
-        format!("PSD {path}: {reason}; explicitly choose the stored composite if available")
-    })?;
+    .map_err(|reason| OpenRefusal::Composite.of(path, &reason))?;
     if roots.is_empty() {
-        return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+        return Err(OpenRefusal::NoPixels.of(path, ""));
     }
     let mut document = PrecisionDocument::build_cmyk(
         container.width,
@@ -354,7 +315,7 @@ pub(crate) fn open_cmyk_layers(
     // effects keep `use_global_light` (the RGB opens' rule).
     if let Some(light) = container
         .global_light()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
     {
         document.global_light = light;
     }
@@ -380,41 +341,6 @@ pub(crate) fn open_cmyk_layers(
     Ok(document)
 }
 
-/// The record walk's CMYK lines (`psd_import::report`): every raster's,
-/// carried adjustment record's and folder's style, worded by
-/// `psd_record_notes::word`; every record kind keeps its style (a carried
-/// adjustment record and a Pass Through group included).
-pub(crate) fn cmyk_report_lines(
-    psd: &Psd,
-    records: &GroupRecords<'_>,
-    _container: &Container<'_>,
-    lines: &mut ReportLines,
-) {
-    for index in 0..psd.layers().len() {
-        // An omitted record is not imported at all.
-        if records.omitted(index) {
-            continue;
-        }
-        word(
-            Record::Layer(index),
-            &[Note::Style(&records.layer_styles[index])],
-            lines,
-        );
-    }
-    for (index, styles) in records
-        .group_styles
-        .iter()
-        .enumerate()
-        .take(records.groups.len())
-    {
-        word(
-            Record::Group(index as u32 + 1),
-            &[Note::Style(styles)],
-            lines,
-        );
-    }
-}
-
 /// Whether a CMYK file's saved composite declares merged alpha and holds a
 /// sample below full in it. Only a negative layer count declares it
 /// (`Container::merged_alpha`): a positive-count file's fifth plane is a
@@ -433,58 +359,7 @@ pub(crate) fn merged_alpha_translucent(container: &Container<'_>) -> Result<bool
         return Err("PSD composite plane length mismatch".into());
     }
     let alpha = &planes[4 * pixels * bytes..];
-    Ok(if bytes == 2 {
-        alpha
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .any(|s| u16::from_be_bytes([s[0], s[1]]) < u16::MAX)
-    } else {
-        alpha.iter().any(|&a| a < u8::MAX)
-    })
-}
-
-/// The file-level CMYK lines (`psd_import::report`): the CMYK open's own
-/// observation, the untagged profile sentence, the merged transparency and
-/// the saved channels the file carries, and its colour samplers. The merged
-/// transparency is named only when the saved composite opens (a TIFF has
-/// none here) and its merged alpha holds a sample below full
-/// (`translucent_composite`, [`merged_alpha_translucent`]): an opaque one
-/// leaves the composite as stored with nothing unread.
-pub(crate) fn cmyk_file_lines(
-    container: &Container<'_>,
-    policy: Option<&(CmykPolicy, Option<String>)>,
-    translucent_composite: bool,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
-) {
-    observations.push("This file opens as a CMYK document, keeping its own ink and embedded CMYK profile, with either choice.".into());
-    if let Some((_, Some(sentence))) = policy {
-        observations.push(sentence.clone());
-    }
-    if translucent_composite {
-        observations.push(crate::cmyk_io::MERGED_ALPHA.into());
-    }
-    let spots = container.report_spot_records();
-    let extra = spots.alpha;
-    if extra > 0 {
-        losses.push(format!("{extra} additional saved channels (spot or alpha) detected in the header; the CMYK composite does not retain them."));
-    }
-    losses.extend(spots.losses.iter().cloned());
-    observations.extend(spots.observation());
-    if let Ok(samplers) = container.color_samplers() {
-        let n = samplers.kept.len();
-        if n > 0 {
-            losses.push(format!(
-                "{n} colour samplers are not imported into a CMYK document."
-            ));
-        }
-        // The decode's own refusals ("… not imported.") stay true here.
-        losses.extend(
-            samplers
-                .losses
-                .into_iter()
-                .filter(|line| line.ends_with("not imported.")),
-        );
-    }
+    let mut below = false;
+    blood::import_plane_below_full(alpha, bytes, &mut below);
+    Ok(below)
 }

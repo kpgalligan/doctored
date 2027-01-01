@@ -57,6 +57,8 @@
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
+use crate::blood_host::Lists;
 use crate::float_document::{admitted_blend, refused_operator, sanitize, ToneMap};
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
@@ -66,13 +68,15 @@ use crate::precision_image::{admit, PrecisionImage};
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
 use crate::psd_import16::{
-    adjustment_layer, emit_typed_tree, group_layer, layered_counts, style_plane, typed_blend,
-    typed_style_refusal, with_carried_style,
+    adjustment_layer, emit_typed_tree, group_layer, record_plane, typed_blend, with_carried_style,
+};
+use crate::psd_import_rules::{
+    composite_plan, dropped, layered_plan, ImportKind, OpenRefusal, Storage,
 };
 use crate::psd_layer_effects::StyleBody;
-use crate::psd_layer_pixels::{peak_forecast, plane_bytes, LayerPixels, PeakInputs};
+use crate::psd_layer_pixels::{plane_bytes, LayerPixels};
 use crate::psd_layer_records::{Psd, PsdLayer};
-use crate::psd_record_notes::{label, word, Note, Record, ReportLines};
+use crate::psd_record_notes::{label, Record};
 
 /// Why this profile cannot be a float document's, or `None` (an untagged
 /// file is sRGB): the `float_io` rule — an RGB matrix/TRC model whose curves
@@ -94,11 +98,6 @@ pub(crate) fn decode32(raw: &LayerPixels<'_>) -> Result<Vec<[f32; 4]>, String> {
         if channel.kind < -1 {
             continue;
         }
-        let component = if channel.kind == -1 {
-            3
-        } else {
-            channel.kind as usize
-        };
         let plane = plane_bytes(
             channel.bytes,
             width as usize * 4,
@@ -106,9 +105,7 @@ pub(crate) fn decode32(raw: &LayerPixels<'_>) -> Result<Vec<[f32; 4]>, String> {
             4,
             raw.large,
         )?;
-        for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<4>().0) {
-            pixel[component] = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
-        }
+        blood::import_place32(&plane, channel.kind, false, &mut out);
     }
     Ok(out)
 }
@@ -138,34 +135,7 @@ pub(crate) fn composite32(container: &Container<'_>) -> Result<Vec<[f32; 4]>, St
         return Err("PSD composite plane length mismatch".into());
     }
     let mut image = vec![[0.0f32, 0.0, 0.0, 1.0]; pixels];
-    for (plane_index, plane) in planes.chunks_exact(pixels * 4).enumerate() {
-        // Gray: plane 0 is every colour component, plane 1 the alpha.
-        let components = match (base, plane_index) {
-            (1, 0) => 0..3,
-            (1, _) => 3..4,
-            (_, c) => c..c + 1,
-        };
-        for (pixel, sample) in image.iter_mut().zip(plane.as_chunks::<4>().0) {
-            let value = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
-            pixel[components.clone()].fill(value);
-        }
-    }
-    if alpha {
-        for pixel in &mut image {
-            let a = pixel[3];
-            if a == 1.0 {
-                continue;
-            }
-            if a <= 0.0 || a.is_nan() {
-                pixel[..3].fill(0.0);
-                continue;
-            }
-            let a = f64::from(a);
-            for color in &mut pixel[..3] {
-                *color = ((f64::from(*color) - (1.0 - a)) / a) as f32;
-            }
-        }
-    }
+    blood::import_composite32(&planes, &container.head(), &mut image);
     Ok(image)
 }
 
@@ -177,34 +147,11 @@ pub(crate) fn layered_refusal(psd: &Psd, records: &GroupRecords<'_>) -> Option<S
         let fill = records
             .fill(index)
             .filter(|fill| !matches!(fill.kind, crate::psd_fill_layer::FillKind::Solid { .. }))?;
-        Some(format!(
-            "{} is a Photoshop {} fill layer, which Doctored does not read at 32 bits; open the stored composite.",
-            label(psd, Record::Layer(index)),
-            fill.kind_name().trim_end_matches(" Fill")
-        ))
+        let label = label(psd, Record::Layer(index));
+        Some(Lists::text(|context| {
+            blood::import_float_fill(label.as_bytes(), fill.kind_name().as_bytes(), context)
+        }))
     })
-}
-
-/// The admission plan of a 32-bit stored-composite open, `(retained,
-/// scratch)`: one canvas of 16 B a pixel and the shared decode forecast for
-/// a canvas plane set at 4 bytes a sample and four planes (module doc's
-/// measurement). A Gray file decodes at most two of those four planes.
-pub(crate) fn composite_plan32(container: &Container<'_>, source_bytes: u64) -> (u64, u64) {
-    let canvas_pixels = u64::from(container.width) * u64::from(container.height);
-    (
-        canvas_pixels.saturating_mul(16),
-        peak_forecast(PeakInputs {
-            source_bytes,
-            metadata_bytes: 0,
-            pixels: canvas_pixels,
-            mask_pixels: 0,
-            largest: canvas_pixels,
-            encoded: 0,
-            canvas_pixels,
-            sample_bytes: 4,
-            planes: 4,
-        }),
-    )
 }
 
 /// The admission plan of a 32-bit layered open, `(retained, scratch)`: 16 B
@@ -216,36 +163,20 @@ pub(crate) fn composite_plan32(container: &Container<'_>, source_bytes: u64) -> 
 pub(crate) fn layered_plan32(
     container: &Container<'_>,
     records: &GroupRecords<'_>,
-    source_bytes: u64,
+    source_bytes: usize,
     profile: Option<&IccProfile>,
 ) -> Result<(u64, u64), String> {
-    let (pixels, masks, largest, encoded) = layered_counts(container, records)?;
-    let canvas_pixels = u64::from(container.width) * u64::from(container.height);
-    let retained = pixels
-        .saturating_mul(16)
-        .saturating_add(masks.pixels.saturating_mul(2));
-    let scratch = peak_forecast(PeakInputs {
-        source_bytes,
-        metadata_bytes: records.metadata_byte_count() as u64,
-        pixels: pixels.saturating_add(records.groups.len() as u64),
-        mask_pixels: masks.pixels,
-        largest,
-        encoded,
-        canvas_pixels,
-        sample_bytes: 4,
-        planes: 4,
-    })
-    .saturating_add(records.fill_scratch_bytes(profile));
-    Ok((retained, scratch))
+    let fills = (records.fill_scratch_bytes(profile), false);
+    layered_plan(container, records, source_bytes, Storage::Rgba32, 0, fills)
 }
 
 /// The float twin of `typed_style_refusal`: the typed model's answer, then
 /// the float mode's own (`float_document::style_refusal`).
-fn style_refusal(body: &StyleBody, plane: (u32, u32)) -> Option<String> {
+pub(crate) fn style_refusal(body: &StyleBody, plane: (u32, u32)) -> Option<String> {
     let StyleBody::Carried(carried) = body else {
         return None;
     };
-    typed_style_refusal(&carried.style, plane)
+    crate::psd_import16::typed_style_refusal(&carried.style, plane)
         .or_else(|| crate::float_document::style_refusal(&carried.style))
 }
 
@@ -261,21 +192,10 @@ fn kept_style<'a>(body: &'a StyleBody, plane: (u32, u32), absent: &'a StyleBody)
 
 /// The blend a raster or adjustment record imports with: its typed key when
 /// the float mode admits it, else Normal.
-fn float_blend(layer: &PsdLayer) -> (BlendMode, BlendMode) {
-    let blend = crate::psd::map_psd_blend(layer.blend_mode());
-    let kept = typed_blend(blend, false)
+fn float_blend(layer: &PsdLayer) -> BlendMode {
+    typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
         .filter(|mode| admitted_blend(*mode))
-        .unwrap_or(BlendMode::Normal);
-    (blend, kept)
-}
-
-/// The record's plane for a style's admission (`psd_import16::typed_losses`).
-fn record_plane(records: &GroupRecords<'_>, index: usize, canvas: (u32, u32)) -> (u32, u32) {
-    if records.carried(index).is_some() || records.fill(index).is_some() {
-        canvas
-    } else {
-        style_plane(Some(&records.layers[index]), canvas)
-    }
+        .unwrap_or(BlendMode::Normal)
 }
 
 /// Why a carried adjustment record's float form is refused, or `None`: the
@@ -295,81 +215,6 @@ pub(crate) fn adjustment_refusal(
     match built {
         Ok(built) => refused_operator(&built),
         Err(reason) => Some(reason),
-    }
-}
-
-/// The lines a 32-bit import adds to the shared report (module doc's float
-/// rules), in record order then group order: each built record's style,
-/// carried or (when the float rules refuse it) discarded, and a blend key
-/// they do not admit. A record the open does not build ([`builds`]) has no
-/// line here: the walk words an omitted record, and a carried adjustment the
-/// float rules refuse (`psd_import::report`).
-pub(crate) fn float_report_lines(
-    psd: &Psd,
-    records: &GroupRecords<'_>,
-    profile: &Arc<IccProfile>,
-    canvas: (u32, u32),
-    lines: &mut ReportLines,
-) {
-    const DOCUMENT: &str = "a 32-bit float document";
-    let file = profile;
-    let profile = &document_profile(Arc::clone(file));
-    let style = |body: &StyleBody, record: Record, plane: (u32, u32), lines: &mut ReportLines| {
-        match style_refusal(body, plane) {
-            Some(reason) => word(
-                record,
-                &[Note::StyleRefused {
-                    document: DOCUMENT,
-                    reason: &reason,
-                }],
-                lines,
-            ),
-            None => word(record, &[Note::Style(body)], lines),
-        }
-    };
-    for (index, layer) in psd.layers().iter().enumerate() {
-        if !builds(psd, records, index, profile) {
-            continue;
-        }
-        let record = Record::Layer(index);
-        style(
-            &records.layer_styles[index],
-            record,
-            record_plane(records, index, canvas),
-            lines,
-        );
-        let (blend, kept) = float_blend(layer);
-        if kept != blend {
-            lines.loss(
-                record,
-                format!(
-                    "has the blend key {blend:?}, which {DOCUMENT} cannot represent; it is imported as Normal."
-                ),
-            );
-        }
-    }
-    for (index, group) in records.groups.iter().enumerate() {
-        let record = Record::Group(index as u32 + 1);
-        style(&records.group_styles[index], record, canvas, lines);
-        let typed = typed_blend(group.blend, true);
-        if !typed.is_some_and(|mode| mode == BlendMode::PassThrough || admitted_blend(mode)) {
-            lines.loss(
-                record,
-                format!(
-                    "has the blend key {:?}, which {DOCUMENT} cannot represent; it is imported as Normal.",
-                    group.blend
-                ),
-            );
-        }
-    }
-    lines.file_observation(
-        "This file opens as a 32-bit float document, including through Import Layers.".into(),
-    );
-    if !Arc::ptr_eq(file, profile) {
-        let (file, builtin) = (file.name(), profile.name());
-        lines.file_observation(format!(
-            "The embedded profile “{file}” is the linear (gamma 1.0) twin of {builtin} that a 32-bit PSD carries; the document takes {builtin}, and its float samples are unchanged."
-        ));
     }
 }
 
@@ -402,6 +247,7 @@ impl Repairs {
         self.clamped += clamped;
     }
 
+    /// Made here, and not in Blood: a document counts the room its warnings take (`retained_bytes`), which is `format!`'s.
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.non_finite > 0 {
@@ -428,29 +274,26 @@ pub(crate) fn open32(
     let _run = control.map(DrJobControl::begin).transpose()?;
     let job = control.map_or(JobContext::NONE, JobContext::new);
     if !matches!(mode, 0 | 1) {
-        return Err("unknown PSD import mode; use 0 (layers) or 1 (stored composite)".into());
+        return Err(OpenRefusal::Mode.of(path, ""));
     }
-    let container = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+    let container = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     if let Some(reason) = container.support_refusal() {
-        return Err(format!("PSD {path}: {reason}"));
+        return Err(OpenRefusal::Reason.of(path, &reason));
     }
     if container.depth != 32 {
-        return Err(format!(
-            "PSD {path}: this is an {}-bit file, not a 32-bit one",
-            container.depth
-        ));
+        return Err(OpenRefusal::NotFloat.of(path, &container.depth.to_string()));
     }
     // ONE profile handle for the document and every plane it will hold.
     let profile = container
         .profile()
-        .map_err(|e| format!("PSD {path}: {e}"))?;
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     if let Some(reason) = profile_refusal(profile.as_deref()) {
-        return Err(format!("PSD {path}: {reason}"));
+        return Err(OpenRefusal::Reason.of(path, &reason));
     }
     let profile = document_profile(profile.unwrap_or_else(IccProfile::srgb));
     let resolution = container
         .resolution()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_default();
     let (cw, ch) = (container.width, container.height);
     let light = container.global_light()?.unwrap_or_default();
@@ -468,9 +311,9 @@ pub(crate) fn open32(
 
     let composite = |job: JobContext<'_>| -> Result<PrecisionDocument, String> {
         job.check()?;
-        let (retained, scratch) = composite_plan32(&container, bytes.len() as u64);
+        let (retained, scratch) = composite_plan(cw, ch, bytes.len(), true);
         admit(retained, scratch, other, limit)?;
-        let mut pixels = composite32(&container).map_err(|e| format!("PSD {path}: {e}"))?;
+        let mut pixels = composite32(&container).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         let mut repairs = Repairs::default();
         repairs.take(&mut pixels);
         let image =
@@ -495,12 +338,11 @@ pub(crate) fn open32(
     }
 
     let (psd, records) = crate::psd_import::parse(bytes, &container)
-        .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
+        .map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
     if let Some(reason) = layered_refusal(&psd, &records) {
-        return Err(format!("PSD {path}: {reason}"));
+        return Err(OpenRefusal::Reason.of(path, &reason));
     }
-    let (retained, scratch) =
-        layered_plan32(&container, &records, bytes.len() as u64, Some(&*profile))?;
+    let (retained, scratch) = layered_plan32(&container, &records, bytes.len(), Some(&*profile))?;
     admit(retained, scratch, other, limit)?;
     if records.retains_nothing() {
         let document = composite(job)?;
@@ -531,7 +373,7 @@ pub(crate) fn open32(
                 record_plane(&records, index, canvas),
                 &absent,
             );
-            let (_, blend) = float_blend(layer);
+            let blend = float_blend(layer);
             let built = if let Some(carried) = records.carried(index) {
                 adjustment_layer(
                     layer,
@@ -636,11 +478,9 @@ pub(crate) fn open32(
             }
         },
     )
-    .map_err(|reason| {
-        format!("PSD {path}: {reason}; explicitly choose the stored composite if available")
-    })?;
+    .map_err(|reason| OpenRefusal::Composite.of(path, &reason))?;
     if roots.is_empty() {
-        return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+        return Err(OpenRefusal::NoPixels.of(path, ""));
     }
     let document = PrecisionDocument::from_parts_float(
         cw,
@@ -674,10 +514,9 @@ pub(crate) fn open32(
 /// refused ([`adjustment_refusal`]). The open's emit and its Background mark
 /// ask this one question.
 fn builds(psd: &Psd, records: &GroupRecords<'_>, index: usize, profile: &Arc<IccProfile>) -> bool {
-    !records.omitted(index)
-        && records.carried(index).is_none_or(|carried| {
-            psd.layers()
-                .get(index)
-                .is_some_and(|layer| adjustment_refusal(layer, carried, profile).is_none())
-        })
+    !dropped(records, index, ImportKind::Float, |carried| {
+        psd.layers()
+            .get(index)
+            .is_none_or(|layer| adjustment_refusal(layer, carried, profile).is_some())
+    })
 }

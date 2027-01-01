@@ -39,7 +39,7 @@
 //!   Photoshop's blending ranges hold the composite Gray in slot 0 and the
 //!   file's one channel in slot 1, which the RGB slot table reads as Red; the
 //!   take measured Photoshop keeping a Grayscale document's Blend If in slot
-//!   1 with slot 0 the default ([`copied`]): a Red range with no Gray range
+//!   1 with slot 0 the default (`psd_import_rules::copied`): a Red range with no Gray range
 //!   IS the Gray range, a Red range EQUAL to the Gray range is a copy and is
 //!   dropped, and any other range off Gray refuses the style by name.
 //!
@@ -52,7 +52,7 @@
 //! samplers. At 32 bits a profile that is the linear twin of a built-in
 //! (`icc_builtin::gray_linear_twin_source`, the profile our 32-bit export
 //! embeds) is relabelled to that built-in, and the report discloses it
-//! ([`gray_file_lines`]); any other Gray profile is kept verbatim. A file
+//! ([`relabelled`]); any other Gray profile is kept verbatim. A file
 //! that imports no record ([`imports_nothing`]: every record omitted, a fill
 //! or a refused adjustment, and no folder), and mode 1, open
 //! its saved composite (`Container::composite16`, or the byte composite ×257
@@ -70,13 +70,14 @@
 //! opens here too: `Container::duotone_gray` is the Gray file it stores, and
 //! its inks (`duotone_files::container_inks`, carrying the file block) go on
 //! the policy as the document is finished, so it opens as a Duotone document.
-//! Its report's first limitation is [`DUOTONE_FIRST_LIMITATION`], and every
-//! Gray sentence that names the document or its layer is reworded by
-//! [`duotone_worded`].
+//! Its report has a first limitation of its own, and every
+//! Gray sentence that names the document or its layer is reworded
+//! (`psd_import_rules::duotone_worded`).
 
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::gray_document::{blend_refusal, GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::icc::IccProfile;
@@ -87,39 +88,13 @@ use crate::precision_image::{admit, PrecisionImage};
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
 use crate::psd_import16::{
-    adjustment_layer, budget, composite_plan, emit_typed_tree, group_layer, raster_layer,
-    style_plane, typed_blend, typed_style_refusal,
+    adjustment_layer, budget, emit_typed_tree, group_layer, raster_layer, record_plane,
+    typed_blend, typed_style_refusal,
 };
+use crate::psd_import_rules::{composite_plan, copied, ImportKind, OpenRefusal};
 use crate::psd_layer_effects::{Carried, StyleBody};
 use crate::psd_layer_records::{Psd, PsdLayer};
-use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
-use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
-
-/// The saved-composite choice of a gray file, as the report notes it.
-pub(crate) const STORED_COMPOSITE_NOTE: &str = "Opens the saved composite as one Grayscale layer with its own gray values and embedded Gray profile, including reconstruction from white when it has merged transparency; editable layers are not imported.";
-
-/// The gray import's general limits, stated once (the RGB report's
-/// `GENERAL_LIMITATIONS` twin).
-pub(crate) const GRAY_GENERAL_LIMITATIONS: &[&str] = &[
-    "A Grayscale file opens as a Grayscale document with its own gray values, declared depth (8, 16 or 32 bits) and embedded Gray profile (an untagged file takes the working Gray), whichever choice is made.",
-    "Raster layers keep their gray and transparency, rectangle and signed offset; groups keep Normal or Pass Through, their own blend mode, opacity, visibility, mask and open state; every record keeps its name, opacity, visibility, clipping, ordinary 20-byte mask, colour label, locks and Fill (fill opacity) where it can hold one, and a blend mode from the 21 Photoshop offers in Grayscale (any other opens as Normal). Groups deeper than 10 levels are dissolved.",
-    "Levels, Curves, Brightness/Contrast, Exposure, Invert, Posterize, Threshold and Gradient Map adjustment layers are carried as Doctored adjustment layers on the gray values; every other adjustment layer, and every fill layer, carries no pixels and is omitted, reported per record. The stored composite keeps their appearance.",
-    "Layer effects (their colours as gray), knockout and Blend interior effects as group are carried as a Doctored layer style on rasters, adjustment layers and every group, and Blend If ranges on Gray; a style a Grayscale document cannot hold (an effect mode outside the Grayscale list, a range on another channel) is discarded, reported per record. Type, shape and smart-object layers import as their pixels only.",
-    "Saved alpha and spot channels, guides and the ruler origin are not imported; colour samplers and the global light are. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility, and a vector mask (vmsk) with no raster mask beside it, on any layer but a shape layer, as the layer's vector mask.",
-];
-
-/// A Duotone file's first general limitation, in place of
-/// [`GRAY_GENERAL_LIMITATIONS`]' first (`psd_import::report`); the rest are
-/// Gray's, through [`duotone_worded`].
-pub(crate) const DUOTONE_FIRST_LIMITATION: &str = "A Duotone file opens as a Duotone document whichever choice is made: its inks (their type, names, colours, curves and overprint colours) are kept, and its gray channel keeps its own gray values, declared depth (8 or 16 bits) and embedded Gray profile (an untagged file takes the working Gray).";
-
-/// `text` as a Duotone file's report says it: the document and its layer
-/// named by their own mode, nothing else changed. The host's twin for errors
-/// and refusals is `DuotoneDocument.reworded`.
-pub(crate) fn duotone_worded(text: &str) -> String {
-    text.replace("Grayscale document", "Duotone document")
-        .replace("Grayscale layer", "Duotone layer")
-}
+use crate::style::BlendIfChannel;
 
 /// The gray depth of a container's declared depth.
 fn depth_of(container: &Container<'_>) -> GrayDepth {
@@ -160,40 +135,6 @@ pub(crate) fn gray_policy(
     }
 }
 
-/// `style` after Blend If's Gray-channel rule (module doc): slot 1 (read as
-/// Red) is the Gray range when slot 0 holds none, and a copy of it is
-/// dropped.
-fn copied(style: &LayerStyle) -> LayerStyle {
-    let Some(blend_if) = style.blend_if else {
-        return style.clone();
-    };
-    let gray = blend_if
-        .ranges()
-        .find(|range| range.channel == BlendIfChannel::Gray && !range.is_identity());
-    let kept: Vec<_> = blend_if
-        .ranges()
-        .filter(|range| !range.is_identity())
-        .filter_map(|range| match (range.channel, gray) {
-            (BlendIfChannel::Red, None) => Some(crate::style::BlendIfRange {
-                channel: BlendIfChannel::Gray,
-                ..range
-            }),
-            (BlendIfChannel::Red, Some(gray))
-                if gray.this_layer == range.this_layer && gray.underlying == range.underlying =>
-            {
-                None
-            }
-            _ => Some(range),
-        })
-        .collect();
-    let mut out = style.clone();
-    out.blend_if = match kept.split_first() {
-        Some((first, rest)) => BlendIf::from_ranges(*first, rest).ok(),
-        None => None,
-    };
-    out
-}
-
 /// Why a Gray document cannot carry this record's style, or `None`: the
 /// 16-bit model's rule (`typed_style_refusal`), an effect mode outside the
 /// Grayscale list (`gray_style::style_refusal`; at 32 bits, `float`, also
@@ -203,7 +144,7 @@ pub(crate) fn style_refusal(body: &StyleBody, plane: (u32, u32), float: bool) ->
     let StyleBody::Carried(carried) = body else {
         return None;
     };
-    let style = copied(&carried.style);
+    let style = copied(&carried.style, false);
     typed_style_refusal(&style, plane)
         .or_else(|| crate::gray_style::style_refusal(&style, float))
         .or_else(|| {
@@ -217,21 +158,30 @@ pub(crate) fn style_refusal(body: &StyleBody, plane: (u32, u32), float: bool) ->
 /// The body a gray record is built with: none when [`style_refusal`]
 /// refuses, else the carried style after the copy rule.
 pub(crate) fn gray_body(body: &StyleBody, plane: (u32, u32), float: bool) -> StyleBody {
+    kept_body(body, plane, float).unwrap_or(StyleBody::Absent)
+}
+
+/// [`gray_body`], or why the record has none.
+pub(crate) fn kept_body(
+    body: &StyleBody,
+    plane: (u32, u32),
+    float: bool,
+) -> Result<StyleBody, String> {
     let StyleBody::Carried(carried) = body else {
-        return StyleBody::Absent;
+        return Ok(StyleBody::Absent);
     };
-    if style_refusal(body, plane, float).is_some() {
-        return StyleBody::Absent;
+    if let Some(reason) = style_refusal(body, plane, float) {
+        return Err(reason);
     }
-    let style = copied(&carried.style);
-    StyleBody::Carried(Carried {
+    let style = copied(&carried.style, false);
+    Ok(StyleBody::Carried(Carried {
         ranges: carried.ranges && style.blend_if.is_some(),
         style,
         effects: carried.effects.clone(),
         fill: carried.fill,
         knockout: carried.knockout,
         interior: carried.interior,
-    })
+    }))
 }
 
 /// A gray file's adjustment meta with its Gray channel record carried
@@ -313,13 +263,11 @@ pub(crate) fn dropped(
     index: usize,
     float: Option<&Arc<IccProfile>>,
 ) -> bool {
-    records.omitted(index)
-        || records.fill(index).is_some()
-        || records.carried(index).is_some_and(|carried| {
-            psd.layers()
-                .get(index)
-                .is_none_or(|layer| adjustment_refusal(layer, carried, float).is_some())
-        })
+    crate::psd_import_rules::dropped(records, index, ImportKind::Gray, |carried| {
+        psd.layers()
+            .get(index)
+            .is_none_or(|layer| adjustment_refusal(layer, carried, float).is_some())
+    })
 }
 
 /// The gray twin of `GroupRecords::retains_nothing`: no folder and every
@@ -348,153 +296,18 @@ pub(crate) fn gray_blend(
     layer.with_blend_mode(BlendMode::Normal)
 }
 
-/// The plane a record's style is checked against: a carried adjustment and
-/// a fill are canvas-sized, a raster its rectangle.
-pub(crate) fn record_plane(
-    records: &GroupRecords<'_>,
-    index: usize,
-    canvas: (u32, u32),
-) -> (u32, u32) {
-    if records.carried(index).is_some() || records.fill(index).is_some() {
-        canvas
-    } else {
-        style_plane(Some(&records.layers[index]), canvas)
-    }
-}
-
-/// The record walk's gray lines (`psd_import::report`): each record's style
-/// carried (the style the open keeps, worded by `psd_record_notes::word`)
-/// or, when [`style_refusal`] refuses, that refusal as a loss; and each blend
-/// key the Gray document does not offer (`float`, the twin, at 32 bits).
-pub(crate) fn gray_report_lines(
-    psd: &Psd,
-    records: &GroupRecords<'_>,
-    c: &Container<'_>,
-    float: Option<&Arc<IccProfile>>,
-    lines: &mut ReportLines,
-) {
-    let canvas = (c.width, c.height);
-    let thirty_two = float.is_some();
-    let document = if thirty_two {
-        "a 32-bit Grayscale document"
-    } else {
-        "a Grayscale document"
-    };
-    let mut style = |body: &StyleBody, record: Record, plane: (u32, u32)| match style_refusal(
-        body, plane, thirty_two,
-    ) {
-        Some(reason) => word(
-            record,
-            &[Note::StyleRefused {
-                document,
-                reason: &reason,
-            }],
-            lines,
-        ),
-        None => word(
-            record,
-            &[Note::Style(&gray_body(body, plane, thirty_two))],
-            lines,
-        ),
-    };
-    for index in 0..psd.layers().len() {
-        if dropped(psd, records, index, float) {
-            continue;
-        }
-        style(
-            &records.layer_styles[index],
-            Record::Layer(index),
-            record_plane(records, index, canvas),
-        );
-    }
-    for (index, styles) in records
-        .group_styles
-        .iter()
-        .enumerate()
-        .take(records.groups.len())
-    {
-        style(styles, Record::Group(index as u32 + 1), canvas);
-    }
-    for (index, layer) in psd.layers().iter().enumerate() {
-        if dropped(psd, records, index, float) {
-            continue;
-        }
-        let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
-            .unwrap_or(BlendMode::Normal);
-        if blend_refusal(blend, thirty_two).is_some() {
-            lines.loss(
-                Record::Layer(index),
-                format!(
-                    "has the blend key {blend:?}, which {document} does not offer; it is imported as Normal."
-                ),
-            );
-        }
-    }
-    for (index, group) in records.groups.iter().enumerate() {
-        let blend = typed_blend(group.blend, true).unwrap_or(BlendMode::Normal);
-        if blend_refusal(blend, thirty_two).is_some() {
-            lines.loss(
-                Record::Group(index as u32 + 1),
-                format!(
-                    "has the blend key {blend:?}, which {document} does not offer; it is imported as Normal."
-                ),
-            );
-        }
-    }
-}
-
-/// The file-level gray lines (`psd_import::report`): the gray open's own
-/// observation (at 32 bits, for a linear twin [`gray_policy`] relabels, the
-/// relabel in its place; none for a Duotone file, `duotone`, whose report
-/// says what it opens as itself), an untagged file's working-Gray
-/// observation (the report takes no working Gray, so it names none), the
-/// merged transparency when the saved composite opens and its merged alpha
-/// holds a sample below full (`translucent_composite`), the saved channels
-/// and the colour samplers.
-pub(crate) fn gray_file_lines(
+/// The names of a 32-bit gray file's embedded profile and of the built-in whose linear twin it is, when [`gray_policy`] relabels it to
+/// that one: what the report discloses.
+pub(crate) fn relabelled(
     c: &Container<'_>,
     policy: Option<&(GrayPolicy, Option<String>)>,
-    duotone: bool,
-    translucent_composite: bool,
-    losses: &mut Vec<String>,
-    observations: &mut Vec<String>,
-) {
-    let embedded = c.profile_bytes().ok().flatten();
-    let relabelled = match (policy, embedded) {
-        (Some((policy, None)), Some(bytes)) if c.depth == 32 && bytes != policy.bytes() => {
-            crate::icc::IccBytes::new(bytes).map(|view| (view.name(), policy.name().to_string()))
-        }
-        _ => None,
-    };
-    match relabelled {
-        Some((file, builtin)) => {
-            if !duotone {
-                observations.push("This file opens as a Grayscale document, keeping its own gray values and declared depth, with either choice.".into());
-            }
-            observations.push(format!(
-                "The embedded profile \u{201c}{file}\u{201d} is the linear (gamma 1.0) twin of {builtin} that a 32-bit PSD carries; the document takes {builtin}, and its float samples are unchanged."
-            ));
-        }
-        None if duotone => {}
-        None => observations.push("This file opens as a Grayscale document, keeping its own gray values, declared depth and embedded Gray profile, with either choice.".into()),
+) -> Option<(String, String)> {
+    let bytes = c.profile_bytes().ok().flatten()?;
+    let (policy, untagged) = policy?;
+    if untagged.is_some() || c.depth != 32 || bytes == policy.bytes() {
+        return None;
     }
-    if let Some((_, Some(_))) = policy {
-        observations.push("The file has no usable embedded Gray profile; the working Gray (Color Settings) is assigned as it is opened.".into());
-    }
-    if translucent_composite {
-        observations.push(MERGED_TRANSPARENCY.into());
-    }
-    let spots = c.report_spot_records();
-    let extra = spots.alpha;
-    if extra > 0 {
-        losses.push(format!("{extra} additional saved channels detected in the header; neither import choice retains them as editable channels."));
-    }
-    losses.extend(spots.losses.iter().cloned());
-    observations.extend(spots.observation());
-    if let Ok(samplers) = c.color_samplers() {
-        losses.extend(samplers.losses);
-        observations.extend(samplers.observations);
-    }
+    crate::icc::IccBytes::new(bytes).map(|view| (view.name(), policy.name().to_string()))
 }
 
 impl PrecisionDocument {
@@ -515,29 +328,26 @@ impl PrecisionDocument {
         let _run = control.map(DrJobControl::begin).transpose()?;
         let job = control.map_or(JobContext::NONE, JobContext::new);
         if !matches!(mode, 0 | 1) {
-            return Err("unknown PSD import mode; use 0 (layers) or 1 (stored composite)".into());
+            return Err(OpenRefusal::Mode.of(path, ""));
         }
         let working = GrayWorkingSpace::from_name(working)
-            .ok_or_else(|| format!("\"{working}\" is not a Gray working space"))?;
-        let read = Container::read(bytes).map_err(|e| format!("PSD {path}: {e}"))?;
+            .ok_or_else(|| OpenRefusal::Working.of(path, working))?;
+        let read = Container::read(bytes).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         // A Duotone file (#1 Duotone phase 1b) is the Gray file it stores
         // plus its inks (`duotone_files`), which `finish` puts on the policy.
         let inks = (read.color == 8)
             .then(|| crate::duotone_files::container_inks(&read))
             .transpose()
-            .map_err(|e| format!("PSD {path}: {e}"))?;
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         let container = read.duotone_gray().unwrap_or(read);
         if container.color != 1 {
-            return Err(format!(
-                "PSD {path}: a {} file is not Grayscale",
-                container.color_name()
-            ));
+            return Err(OpenRefusal::NotGray.of(path, &container.color_name()));
         }
         if let Some(reason) = container.support_refusal() {
-            return Err(format!("PSD {path}: {reason}"));
+            return Err(OpenRefusal::Reason.of(path, &reason));
         }
         let (policy, sentence) =
-            gray_policy(&container, working).map_err(|e| format!("PSD {path}: {e}"))?;
+            gray_policy(&container, working).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         if container.depth == 32 {
             return crate::psd_import_gray32::open_gray32(
                 bytes,
@@ -555,15 +365,15 @@ impl PrecisionDocument {
         let twin = policy.twin().clone();
         let resolution = container
             .resolution()
-            .map_err(|e| format!("PSD {path}: {e}"))?
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?
             .unwrap_or_default();
         let light = container
             .global_light()
-            .map_err(|e| format!("PSD {path}: {e}"))?
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?
             .unwrap_or_default();
         let color_samplers = container
             .color_samplers()
-            .map_err(|e| format!("PSD {path}: {e}"))?
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?
             .kept;
         let (cw, ch) = (container.width, container.height);
         let warnings: Vec<String> = sentence.into_iter().collect();
@@ -585,27 +395,27 @@ impl PrecisionDocument {
             };
             let document = document
                 .with_gray(Arc::new(policy))
-                .map_err(|e| format!("PSD {path}: {e}"))?;
+                .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
             let document = layered(document)?.with_psd_spots(&container, limit, other)?;
             job.report(1.0, 5)?;
             Ok(document)
         };
         let composite = || -> Result<PrecisionDocument, String> {
             job.check()?;
-            let (retained, scratch) = composite_plan(cw, ch, bytes.len());
+            let (retained, scratch) = composite_plan(cw, ch, bytes.len(), false);
             let retained = retained.saturating_add(container.spot_retained_bytes(2));
             admit(retained, scratch, other, limit)?;
             let pixels = if container.depth == 16 {
                 container.composite16()
             } else {
                 container.composite().map(|image| {
-                    image
-                        .pixels()
-                        .map(|p| p.0.map(|v| u16::from(v) * 257))
-                        .collect()
+                    let codes = image.as_flat_samples().samples.as_chunks().0;
+                    let mut pixels = vec![[0; 4]; codes.len()];
+                    blood::import_widened(codes, &mut pixels);
+                    pixels
                 })
             }
-            .map_err(|e| format!("PSD {path}: {e}"))?;
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
             job.check()?;
             let image = PrecisionImage::from_rgba16_decoded(cw, ch, pixels, twin.clone(), None)?;
             PrecisionDocument::from_image(image, Metadata::default(), resolution)
@@ -614,7 +424,7 @@ impl PrecisionDocument {
             return finish(composite()?, &Ok);
         }
         let (psd, records) = crate::psd_import::parse_with(bytes, &container, Some(&policy))
-            .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
+            .map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
         let (retained, scratch) = budget(&container, &records, bytes.len(), &twin)?;
         admit(retained, scratch, other, limit)?;
         if imports_nothing(&psd, &records, None) {
@@ -688,15 +498,13 @@ impl PrecisionDocument {
                 gray_blend(built, false)
             },
         )
-        .map_err(|reason| {
-            format!("PSD {path}: {reason}; explicitly choose the stored composite if available")
-        })?;
+        .map_err(|reason| OpenRefusal::Composite.of(path, &reason))?;
         if roots.is_empty() {
-            return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+            return Err(OpenRefusal::NoPixels.of(path, ""));
         }
         let mut roots = roots;
         crate::gray_style::grey_records(&mut roots, &twin, &policy)
-            .map_err(|e| format!("PSD {path}: {e}"))?;
+            .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         finish(
             PrecisionDocument::from_parts(
                 cw,

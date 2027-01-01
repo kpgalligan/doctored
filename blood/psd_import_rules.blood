@@ -1,0 +1,222 @@
+// What a layered import of each mode keeps, drops and changes of a PSD's records, ported from `core/src/psd_group_records.rs`
+// (`omitted`, `canvas_raster`), `core/src/psd_import.rs`, `core/src/psd_import16.rs` and `core/src/psd_import_{float,gray,lab}.rs`, whose
+// module docs have each mode's rules. Whether an adjustment's layer builds, and whether a document holds a style, are the host's to answer:
+// both are a document's own questions.
+namespace doctored.psd_import_rules
+
+/// Which document a file opens as.
+@derive(Copy, Eq)
+pub enum Kind {
+    /// An 8-bit RGB one, and whatever no open takes.
+    Byte
+    /// A 16-bit RGB one.
+    Deep
+    /// A 32-bit RGB one.
+    Float
+    Cmyk
+    /// A Grayscale one at 8, 16 or 32 bits, and a Duotone one, which is read as the Gray file it stores.
+    Gray
+    Lab
+}
+
+pub fn Kind.from_code(code: u32) -> Kind {
+    match code {
+        1 => .Deep,
+        2 => .Float,
+        3 => .Cmyk,
+        4 => .Gray,
+        5 => .Lab,
+        _ => .Byte,
+    }
+}
+
+/// An RGB file
+/// at 32 bits opens as a float document, and one at 16 as a typed one; any other file at those depths is refused by
+/// `psd_container.support` and must not report a precision it cannot open as.
+pub fn kind_of(h: doctored.psd_container.Head) -> Kind {
+    match h.color {
+        // A CMYK file (#1 phase 3) takes its own admission and profile policy.
+        4 => .Cmyk,
+        // A Grayscale file at 8, 16 or 32 bits (#1 phases 3a and 3c) opens as
+        // a Gray document.
+        1 if h.depth is 8 | 16 | 32 => .Gray,
+        // A Lab file at 8 or 16 bits (#1 Lab phase 3a) opens as a Lab document.
+        9 if h.depth is 8 | 16 => .Lab,
+        3 if h.depth == 32 => .Float,
+        3 if h.depth == 16 => .Deep,
+        _ => .Byte,
+    }
+}
+
+// --------------------------------------------------------------- a record --
+// What the walk found a record to be, as bits.
+
+/// It is pixel-less.
+pub const EMPTY: u32 = 1
+/// It has an adjustment or fill key.
+pub const KEY: u32 = 2
+/// It is pixel-less and its adjustment body decoded.
+pub const CARRIED: u32 = 4
+/// Its fill decoded.
+pub const FILL: u32 = 8
+/// Its carried adjustment is one the document cannot hold.
+pub const REFUSED: u32 = 16
+
+/// THE one predicate for "this record is dropped by Import Layers": a
+/// pixel-less record carrying an adjustment or fill key whose body is not
+/// carried. Photoshop's adjustment and fill layers are exactly that.
+pub fn is_omitted(facts: u32) -> bool { facts & (EMPTY | KEY | CARRIED | FILL) == EMPTY | KEY }
+
+/// THE one predicate for "this retained record imports as a canvas-sized
+/// raster at the origin", which admission charges as the canvas, never
+/// as its rectangle: a pixel-less record that is not omitted (an empty
+/// transparent raster, or a carried adjustment), and a carried fill layer
+/// whatever its rectangle (`psd_fill_layer`; Photoshop's own form has
+/// the mask's).
+fn is_canvas_raster(facts: u32) -> bool { !is_omitted(facts) && facts & (EMPTY | FILL) != 0 }
+
+/// True when the open of this kind does not import the record: the byte walk
+/// omits it, the document cannot hold its adjustment, or it is a fill a Gray or Lab document does not carry. The open's emit, the
+/// report's style loop and its blend loop ask this one question.
+pub fn is_dropped(facts: u32, kind: Kind) -> bool {
+    let unheld = facts & CARRIED != 0 && facts & REFUSED != 0
+    is_omitted(facts) || match kind {
+        .Gray | .Lab => facts & FILL != 0 || unheld,
+        .Float => unheld,
+        .Byte | .Deep | .Cmyk => false,
+    }
+}
+
+// -------------------------------------------------------- its blend mode --
+
+/// The typed equivalent of one PSD blend key, or `None` when the native typed
+/// model has no representation for it: it has every mode (`precision_layer_blend::COLOR_MODES`), and
+/// Pass Through only on a folder.
+pub fn typed_blend(mode: doctored.blend.BlendMode, group: bool) -> Option<doctored.blend.BlendMode> {
+    if mode == .PassThrough && !group { .None } else { .Some(mode) }
+}
+
+/// What the report says of a record's blend key that its document does not offer, which is imported as Normal. `document` is how a
+/// sentence names the document, `depth` the file's, which a Grayscale one's list turns on.
+pub fn blend_loss(
+    mode: doctored.blend.BlendMode,
+    group: bool,
+    kind: Kind,
+    depth: u32,
+    document: str,
+) -> Option<str> {
+    let typed = typed_blend(mode, group)
+    let held = typed ?? .Normal
+    match kind {
+        .Byte | .Cmyk => .None,
+        .Deep | .Float => {
+            let admitted = typed.is_some() && (kind == .Deep || held == .PassThrough || doctored.blend_offered.float(held))
+            if admitted { return .None }
+            .Some("has the blend key ${doctored.psd_export_words.mode_name(mode)}, which $document cannot represent; it is imported as Normal.")
+        }
+        .Gray => {
+            if gray_offers(held, depth == 32) { return .None }
+            .Some("has the blend key ${doctored.psd_export_words.mode_name(held)}, which $document does not offer; it is imported as Normal.")
+        }
+        .Lab => {
+            let .Some(reason) = doctored.blend_offered.lab_refusal(held) else { return .None }
+            .Some("has the blend key ${doctored.psd_export_words.mode_name(held)} ($reason); it is imported as Normal.")
+        }
+    }
+}
+
+/// `gray_document::blend_refusal`'s question: at 32 bits only a mode the float document admits.
+fn gray_offers(mode: doctored.blend.BlendMode, deep: bool) -> bool {
+    mode == .PassThrough || (doctored.blend_offered.gray(mode) && (!deep || doctored.blend_offered.float(mode)))
+}
+
+// ------------------------------------------------------------ its Blend If --
+
+/// A range `copied` drops.
+const DROPPED: u32 = std.u32.MAX
+
+fn equal(a: doctored.style_blend_if.BlendIfRange, b: doctored.style_blend_if.BlendIfRange) -> bool {
+    a.this_layer == b.this_layer && a.underlying == b.underlying
+}
+
+/// The first range of `channel` that restricts something.
+fn restricting(
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    channel: doctored.style_model.BlendIfChannel,
+) -> Option<doctored.style_blend_if.BlendIfRange> {
+    for range in ranges {
+        if range.channel_read() == channel && !range.is_identity() { return .Some(range) }
+    }
+    .None
+}
+
+/// Blend If's copy rule (the module docs of `psd_import_gray` and `psd_import_lab`), as the channel each range is kept on, or
+/// `DROPPED`. An identity range is dropped. A Grayscale file's slot 1 (read as Red) is the Gray range when slot 0 holds none, and a copy
+/// of it is dropped; a Lab file's Gray range equal to the Lightness (Red) range is a copy and is dropped.
+fn copied(ranges: [doctored.style_blend_if.BlendIfRange], lab: bool, mut out: [u32]) {
+    let of: doctored.style_model.BlendIfChannel = if lab { .Red } else { .Gray }
+    let master = restricting(ranges, of)
+    for i in 0..ranges.len() {
+        let range = ranges[i]
+        out[i] = range.channel
+        if range.is_identity() {
+            out[i] = DROPPED
+            continue
+        }
+        let copies: doctored.style_model.BlendIfChannel = if lab { .Gray } else { .Red }
+        if range.channel_read() != copies { continue }
+        match master {
+            .Some(held) => if equal(held, range) { out[i] = DROPPED },
+            // A Grayscale file's own range.
+            .None => if !lab { out[i] = 0 },
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. A trap answers 0.
+
+/// `head` is one. `out` is a `Kind`'s code.
+@export("drb_import_kind")
+pub fn export_kind(head: [doctored.psd_container.Head], mut out: u32) -> i32 {
+    out = match kind_of(head[0]) {
+        .Byte => 0,
+        .Deep => 1,
+        .Float => 2,
+        .Cmyk => 3,
+        .Gray => 4,
+        .Lab => 5,
+    }
+    1
+}
+
+/// `out` has 1 for an omitted record, 2 for a canvas raster and 4 for one the open of this kind drops.
+@export("drb_import_fate")
+pub fn export_fate(facts: u32, kind: u32, mut out: u32) -> i32 {
+    out = (if is_omitted(facts) { 1 } else { 0 }) | (if is_canvas_raster(facts) { 2 } else { 0 })
+        | (if is_dropped(facts, Kind.from_code(kind)) { 4 } else { 0 })
+    1
+}
+
+/// A PSD key's mode by the number `psd_layer_records` gives it, as its `DrBlendMode` value.
+@export("drb_import_blend")
+pub fn export_blend(number: i32, mut out: i32) -> i32 {
+    let mode = if number < 0 { doctored.blend.BlendMode.Normal } else { doctored.psd_blend_ids.map_psd_blend(number.to_u64()) }
+    out = doctored.psd_blend_ids.code(mode).to_i32()
+    1
+}
+
+/// `group` is 1 for a folder's.
+@export("drb_import_typed_blend")
+pub fn export_typed_blend(mode: i32, group: u32, mut found: bool) -> i32 {
+    let .Some(asked) = doctored.blend.BlendMode.from_c(mode) else { return 0 }
+    found = typed_blend(asked, group != 0).is_some()
+    1
+}
+
+/// `out` is as long as `ranges`.
+@export("drb_import_blend_if")
+pub fn export_blend_if(ranges: [doctored.style_blend_if.BlendIfRange], lab: bool, mut out: [u32]) -> i32 {
+    copied(ranges, lab, mut out)
+    1
+}

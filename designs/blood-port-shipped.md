@@ -241,3 +241,12 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     as the commit before. 32 drives; four fail where the all-Rust app does (PSD exchange, gradient fill, 11F's F36, Duotone).
     No difference is excused.
   - Peak memory: as Rust's in every mode; with one name of 90 MB, less.
+
+- 4.15, PSD reading: `psd`'s tree and blend keys; of `psd_import` and its modes' files which records an open keeps, the blend and Blend If rules,
+  the plans, the 32-bit and Lab planes and composites, every sentence; `float_document::sanitize`, the documents' blend lists.
+  - Still Rust: each layer's build, whether a document holds a style or an adjustment, `gray_meta`, profiles, renders, the order of the
+    admissions, the report's JSON, `fingerprint`, the 32-bit repair warnings (`retained_bytes` counts a text's room).
+  - Tested: `core/tests/blood_psd_import{,_report}.rs` in `suite_blood_8`. Whole files, as the commit before: 23,000 generated in every mode and
+    depth, 246 fixtures, 25,000 spoilings. No difference is excused. 28 drives pass; four fail
+    where the all-Rust app does (PSD exchange, gradient fill, Duotone, 11F's F36 and F46).
+  - Peak memory: as Rust's in every mode and at the caps; a Duotone's report less.

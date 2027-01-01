@@ -388,10 +388,10 @@ fn side_refusal(h: Head) -> doctored.refusal.Refused {
 }
 
 /// The color planes of an RGB or gray file.
-fn Head.base(h: Head) -> u64 { if h.color == 3 { 3 } else { 1 } }
+pub fn Head.base(h: Head) -> u64 { if h.color == 3 { 3 } else { 1 } }
 
 /// Whether an RGB or gray composite has a merged alpha past them.
-fn Head.alpha(h: Head) -> bool { h.merged_alpha != 0 && h.channels.to_u64() > h.base() }
+pub fn Head.alpha(h: Head) -> bool { h.merged_alpha != 0 && h.channels.to_u64() > h.base() }
 
 pub fn color_name(color: u32) -> str {
     match color {
@@ -422,6 +422,23 @@ pub fn cmyk_admission(h: Head, composite: bool) fails { doctored.refusal.Refused
     if h.channels < 4 { fail refused("CMYK PSD has too few ink channels") }
 }
 
+/// The colour planes of a Lab file.
+pub const LAB_PLANES: u64 = 3
+
+/// The LAYERED and stored-composite admission of a Lab file (`psd_import_lab`): the container's
+/// side limit, colour mode 9, 8 or 16 bits and the three colour channels.
+/// A layered Lab TIFF is admitted (its records are the layers); only its
+/// stored composite is the ordinary TIFF open's.
+pub fn lab_admission(h: Head) fails { doctored.refusal.Refused } {
+    let side = h.container().max_side()
+    if h.width > side || h.height > side { fail side_refusal(h) }
+    if h.color != 9 { fail refused("a ${color_name(h.color)} file is not Lab Color") }
+    if !(h.depth is 8 | 16) {
+        fail refused("${h.depth}-bit Lab file cannot be opened: a Lab Color document is 8 or 16 bits per channel")
+    }
+    if h.channels.to_u64() < LAB_PLANES { fail refused("Lab file has too few colour channels") }
+}
+
 // ---------------------------------------------------------- the resources --
 
 /// Resource 1005's print resolution, both axes.
@@ -449,7 +466,7 @@ fn light(body: [u8]) -> Option<f32> {
 /// own — only the resource walk's, which every other resource
 /// read shares. Photoshop also writes the OBSOLETE resource 1038; a file
 /// carrying it WITHOUT 1073 gets one observation, and it is never read.
-fn color_samplers(resources: [u8], width: u32, height: u32) -> doctored.psd_samplers.SamplerImport
+pub fn color_samplers(resources: [u8], width: u32, height: u32) -> doctored.psd_samplers.SamplerImport
     fails { doctored.refusal.Refused }
 {
     if resource_in(resources, 1073)? is .Some(body) {
@@ -661,6 +678,11 @@ pub fn export_support(head: [Head], refusal: u64) -> i32 needs { doctored.source
 @export("drb_container_cmyk_admission")
 pub fn export_cmyk_admission(head: [Head], composite: bool, refusal: u64) -> i32 needs { doctored.source.Source } {
     doctored.refusal.checked(try cmyk_admission(head[0], composite), refusal)
+}
+
+@export("drb_container_lab_admission")
+pub fn export_lab_admission(head: [Head], refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try lab_admission(head[0]), refusal)
 }
 
 @export("drb_container_color_name")

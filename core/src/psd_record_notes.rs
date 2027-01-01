@@ -1,10 +1,6 @@
 //! The PSD import report's per-record sentences, worded and named in ONE
-//! place for every importer: `psd_import::report`'s record walk and the
-//! per-depth and per-mode lines beside it (`psd_import16::typed_losses`,
-//! `psd_import_float::float_report_lines`, `psd_import_gray::gray_report_lines`,
-//! `psd_import_lab::lab_report_lines`, `psd_import_cmyk::cmyk_report_lines`).
-//! A caller hands in one record's notes together ([`word`]), in the order the
-//! report lists them, and every line goes into one [`ReportLines`].
+//! place for every importer. `psd_import_report` tells Blood each record's notes ([`tell`]), and every line of the record walk, and of the
+//! per-depth and per-mode lines beside it, goes into one [`ReportLines`].
 //!
 //! A record is named as the Layers panel shows it ([`label`]): a layer by its
 //! name in quotes, a folder as The group and its name, and a number, counted
@@ -23,17 +19,16 @@
 //! only as the file's origin and as the appearance a mapped construct can
 //! differ from.
 //!
-//! [`MERGED_TRANSPARENCY`] is the RGB, Gray and Lab reports' saved-composite
-//! note, worded here once; each report adds it only when the decoded merged
-//! alpha holds a sample below full.
-//!
-//! Each sentence, a label's number and each line's bullet are `blood/psd_record_notes.blood`'s. The bullets are put together here, where the
+//! Each sentence, a label's number and each line's bullet are `blood/psd_record_notes.blood`'s, and which notes a record has
+//! `blood/psd_import_report.blood`'s. The bullets are put together here, where the
 //! names are, so that no second copy of them is held, and the record codes are `serde_json`'s.
+
+use std::cell::RefCell;
 
 use serde_json::{json, Map, Value};
 
 use crate::blood;
-use crate::blood_host::Lists;
+use crate::blood_host::{Hosted, Lists, TakeLists};
 use crate::psd_adjustment::{AdjustmentBody, Carried};
 use crate::psd_descriptor::Told;
 use crate::psd_fill_layer::{kind_of, CarriedFill, FillKind};
@@ -41,10 +36,6 @@ use crate::psd_group_records::GroupRecords;
 use crate::psd_layer_effects::{channel_list, effect_title, knockout_clause, StyleBody};
 use crate::psd_layer_records::Psd;
 use crate::psd_raster_masks::MaskRecord;
-
-/// The saved-composite note of an RGB, Gray or Lab file whose merged alpha
-/// holds a sample below full.
-pub(crate) const MERGED_TRANSPARENCY: &str = "Saved-composite transparency is decoded from a preview stored against white; faint transparent colors may have less detail than editable layers.";
 
 /// The record a sentence is about: a layer record by its walk index
 /// (`psd.layers()`, top-first, from 0), or a folder by its id (from 1,
@@ -57,10 +48,19 @@ pub(crate) enum Record {
 
 impl Record {
     /// Its number among the lines' (`psd_record_notes.bullets`), which is not 0: that is a file's own sentence.
-    fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             Record::Layer(index) => 2 * index as u64 + 2,
             Record::Group(id) => 2 * u64::from(id) + 1,
+        }
+    }
+
+    /// The record of such a number.
+    fn numbered(number: u64) -> Option<Self> {
+        match number {
+            FILE => None,
+            layer if layer % 2 == 0 => Some(Record::Layer((layer / 2 - 1) as usize)),
+            group => Some(Record::Group((group / 2) as u32)),
         }
     }
 
@@ -69,12 +69,15 @@ impl Record {
     }
 }
 
-/// One line of a report list: a file's own sentence, or a record's predicate
-/// (the words after its name).
-enum Line {
-    File(String),
-    Record(Record, String),
+/// One line of a report list: a file's own sentence, its `record` [`FILE`], or a record's predicate
+/// (the words after its name) with the record's number.
+struct Line {
+    record: u64,
+    text: String,
 }
+
+/// The number of a file's own sentence (`psd_record_notes.FILE`).
+const FILE: u64 = 0;
 
 /// The report's two lists as the importers fill them, before
 /// [`ReportLines::finish`] names each record and joins its predicates. A
@@ -87,24 +90,34 @@ pub(crate) struct ReportLines {
 }
 
 impl ReportLines {
-    /// A loss about `record`.
-    pub(crate) fn loss(&mut self, record: Record, predicate: String) {
-        self.losses.push(Line::Record(record, predicate));
-    }
-
-    /// An observation about `record`.
-    pub(crate) fn observation(&mut self, record: Record, predicate: String) {
-        self.observations.push(Line::Record(record, predicate));
+    /// Takes what `kernel` says to its two contexts, losses and observations: a line at a time, with its record's number as its one
+    /// count. A list of them in Blood would be held beside this one.
+    pub(crate) fn hear(&mut self, kernel: impl FnOnce(u64, u64) -> i32) {
+        let lists = [&mut self.losses, &mut self.observations].map(RefCell::new);
+        let takes = lists.each_ref().map(|list| {
+            move |given: Lists| {
+                list.borrow_mut().push(Line {
+                    record: given.counts.first().map_or(FILE, |&record| record as u64),
+                    text: String::from_utf8(given.bytes).unwrap_or_default(),
+                });
+            }
+        });
+        let hosts = takes.each_ref().map(|take| Hosted::<TakeLists>::new(take));
+        let answer = kernel(hosts[0].context(), hosts[1].context());
+        for host in hosts {
+            // Taking a line refuses nothing; a panic of it goes on here.
+            let _ = host.settle(answer);
+        }
     }
 
     /// A loss about the file, one bullet of its own.
-    pub(crate) fn file_loss(&mut self, sentence: String) {
-        self.losses.push(Line::File(sentence));
+    pub(crate) fn file_loss(&mut self, text: String) {
+        self.losses.push(Line { record: FILE, text });
     }
 
     /// An observation about the file, one bullet of its own.
-    pub(crate) fn file_observation(&mut self, sentence: String) {
-        self.observations.push(Line::File(sentence));
+    pub(crate) fn file_observation(&mut self, text: String) {
+        self.observations.push(Line { record: FILE, text });
     }
 
     /// The report's `(losses, observations)`: each record's predicates in one
@@ -113,6 +126,18 @@ impl ReportLines {
     pub(crate) fn finish(self, psd: &Psd) -> (Vec<String>, Vec<String>) {
         let labels = Labels::new(psd);
         (labels.join(self.losses), labels.join(self.observations))
+    }
+
+    /// Every line with its record's number, for the tests.
+    pub(crate) fn numbered(self) -> [Vec<(u64, String)>; 2] {
+        let lines = |lines: Vec<Line>| lines.into_iter().map(|l| (l.record, l.text)).collect();
+        [lines(self.losses), lines(self.observations)]
+    }
+
+    /// The lists of a file's own sentences alone.
+    pub(crate) fn sentences(self) -> (Vec<String>, Vec<String>) {
+        let texts = |lines: Vec<Line>| lines.into_iter().map(|line| line.text).collect();
+        (texts(self.losses), texts(self.observations))
     }
 }
 
@@ -148,25 +173,19 @@ impl Labels {
     }
 
     fn join(&self, lines: Vec<Line>) -> Vec<String> {
-        let number = |line: &Line| match line {
-            Line::File(_) => 0,
-            Line::Record(record, _) => record.number(),
-        };
-        let records: Vec<u64> = lines.iter().map(number).collect();
+        let records: Vec<u64> = lines.iter().map(|line| line.record).collect();
         let mut places = vec![0; lines.len()];
         blood::record_bullets(&records, &mut places);
         let mut out: Vec<String> = Vec::with_capacity(lines.len());
-        for (line, place) in lines.into_iter().zip(places) {
-            match line {
-                Line::File(sentence) => out.push(sentence),
-                Line::Record(_, predicate) if place < out.len() => {
+        for (Line { record, text }, place) in lines.into_iter().zip(places) {
+            match Record::numbered(record) {
+                None => out.push(text),
+                Some(_) if place < out.len() => {
                     let bullet = &mut out[place];
                     bullet.push_str(" It ");
-                    bullet.push_str(&predicate);
+                    bullet.push_str(&text);
                 }
-                Line::Record(record, predicate) => {
-                    out.push(format!("{} {predicate}", self.get(record)));
-                }
+                Some(record) => out.push(format!("{} {text}", self.get(record))),
             }
         }
         out
@@ -239,29 +258,30 @@ pub(crate) enum Note<'a> {
     Mask(MaskRecord<'a>),
 }
 
-/// Words ONE record's notes, in order, into the report's two lists.
+/// Words ONE record's notes, in order, into the report's two lists: what the tests ask of each note. The report's own walk is Blood's.
 pub(crate) fn word(record: Record, notes: &[Note<'_>], lines: &mut ReportLines) {
-    let (mut losses, mut observations) = (Vec::new(), Vec::new());
     for note in notes {
-        let Some(told) = told(record, note) else {
-            continue;
-        };
-        Lists::each_text(&mut losses, |losses| {
-            Lists::each_text(&mut observations, |observations| {
-                blood::record_note(&told.bytes, &told.words, losses, observations)
-            })
-        });
-    }
-    for predicate in losses {
-        lines.loss(record, predicate);
-    }
-    for predicate in observations {
-        lines.observation(record, predicate);
+        let mut told = Told::default();
+        if tell(&mut told, record.is_group(), note) {
+            let number = record.number();
+            lines.hear(|losses, observations| {
+                blood::record_note(&told.bytes, &told.words, number, losses, observations)
+            });
+        }
     }
 }
 
-/// A note of `record`'s as `psd_record_notes.hear_note` hears it, or `None` for one with nothing to say.
-fn told(record: Record, note: &Note<'_>) -> Option<Told> {
+/// Tells a note as `psd_record_notes.hear_note` hears it, after what was told before, or answers false for one with nothing to say.
+/// `group` is whether its record is a folder.
+pub(crate) fn tell(told: &mut Told, group: bool, note: &Note<'_>) -> bool {
+    let Some(more) = telling(group, note) else {
+        return false;
+    };
+    told.append(more);
+    true
+}
+
+fn telling(group: bool, note: &Note<'_>) -> Option<Told> {
     let mut told = Told::default();
     let texts = |which: u64, texts: &[&str]| {
         let mut told = Told::default();
@@ -336,12 +356,12 @@ fn told(record: Record, note: &Note<'_>) -> Option<Told> {
         Note::Mask(MaskRecord::FromPath) => texts(10, &[]),
         Note::Mask(MaskRecord::Dropped(reason)) => {
             let mut told = texts(11, &[reason]);
-            told.flag(record.is_group());
+            told.flag(group);
             told
         }
         Note::Mask(MaskRecord::Ordinary(mask)) => {
             told.words.push(12);
-            told.flag(record.is_group());
+            told.flag(group);
             told.flag(mask.rendered());
             told.flag(mask.position_relative());
             told

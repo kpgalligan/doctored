@@ -75,6 +75,18 @@ impl ReportLines {
         self.observations.push(Line::File(sentence));
     }
 
+    /// Every line with its record's number: none's for the file's own, an even one for a layer, an odd one for a folder.
+    pub fn numbered(self) -> [Vec<(u64, String)>; 2] {
+        [self.losses, self.observations].map(|lines| {
+            let numbered = |line| match line {
+                Line::File(sentence) => (0, sentence),
+                Line::Record(Record::Layer(index), text) => (2 * index as u64 + 2, text),
+                Line::Record(Record::Group(id), text) => (2 * u64::from(id) + 1, text),
+            };
+            lines.into_iter().map(numbered).collect()
+        })
+    }
+
     /// The names are the layers', top-first, and the folders', by id from 1.
     pub fn finish(self, layers: &[&str], groups: &[&str]) -> (Vec<String>, Vec<String>) {
         let labels = Labels::new(layers, groups);

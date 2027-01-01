@@ -83,7 +83,7 @@ what goes on around a third-party call.
 ## Phase 4
 
 The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.14 have shipped.
+files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.15 have shipped.
 
 ## What Phases 4 to 7 inherit
 
@@ -97,6 +97,8 @@ them:
   with a mode, a positioned read, an append, the barrier flush and a rename before they can move.
 - **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each
   one's blocks, flags and rectangle, and the facts its preflight is told (`psd_export_preflight::Entries`).
+- **Phase 5, a layered import's build** (`psd`, `psd_import*`): each layer from its record (an open asks `psd_import_rules`), what the report is
+  told of it (`psd_import_report::Importer`), and whether its document holds a `LayerStyle` or an adjustment.
 - **Phase 5, a style contribution's landing on the canvas** (`style_inside_layer`), one pixel at a time over the band's stored
   backdrop, and Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
 - **Phase 5, who owns a document's memory:** a trap keeps what the call owned (below).

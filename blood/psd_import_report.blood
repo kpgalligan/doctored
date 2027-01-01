@@ -1,0 +1,521 @@
+// What the import report says of a file's records and of the file, in order, ported from `core/src/psd_import.rs`, whose module doc has the
+// report's rules, and from the report lines of `core/src/psd_import16.rs` and `core/src/psd_import_{float,gray,lab,cmyk}.rs`. One record's
+// sentences are `psd_record_notes`', and its bullets are put together in the host, where the names are.
+//
+// The host tells the walk as a `RecordFacts` a layer and a folder, in the walk's order, and what their notes say as `hear_note` hears it, one
+// after another in one buffer. What a style, a fill or a mask is, and why a document cannot hold one, are in those notes.
+namespace doctored.psd_import_report
+
+/// Where in what the host told a note begins, its `word` `NOWHERE` for none.
+@repr(C) @derive(Copy)
+pub struct At {
+    word: u64
+    byte: u64
+}
+
+const NOWHERE: u64 = std.u64.MAX
+
+// What a record is beside `psd_import_rules`' facts, as bits of `facts`.
+
+/// Its adjustment or fill body was declined.
+const DECLINED: u32 = 32
+/// The declined body is a fill's, and a Pattern Fill's.
+const FILL_KEY: u32 = 64
+const PATTERN_KEY: u32 = 128
+/// The document cannot hold its style, whose note is the reason.
+const STYLE_REFUSED: u32 = 256
+/// A folder with a nonstandard scene subtype.
+const SCENE: u32 = 512
+
+/// A layer record or a folder, as the walk read it.
+@repr(C)
+pub struct RecordFacts {
+    /// A layer's top, left, exclusive bottom and exclusive right.
+    pub bounds: [i32; 4]
+    pub features: doctored.psd_feature_markers.FeatureMarkers
+    /// Two texts: what kind its adjustment or its declined fill is, and why that is declined or the document cannot hold it.
+    pub adjustment: At
+    pub fill: At
+    /// Its style as the document keeps it, or, with `STYLE_REFUSED`, the text of why it does not.
+    pub style: At
+    pub mask: At
+    pub facts: u32
+    /// A layer's PSD key by the number `psd_layer_records` gives it, and a folder's as its `DrBlendMode` value.
+    pub blend: i32
+}
+
+fn RecordFacts.has(r: RecordFacts, fact: u32) -> bool { r.facts & fact != 0 }
+
+/// A file and what its walk found.
+struct Walk {
+    kind: doctored.psd_import_rules.Kind
+    head: doctored.psd_container.Head
+    layers: view [RecordFacts]
+    groups: view [RecordFacts]
+    bytes: view [u8]
+    words: view [u64]
+}
+
+fn walk_of(
+    head: doctored.psd_container.Head,
+    layers: [RecordFacts],
+    groups: [RecordFacts],
+    bytes: [u8],
+    words: [u64],
+) -> Walk from { layers, groups, bytes, words } {
+    Walk { kind: doctored.psd_import_rules.kind_of(head), head, layers, groups, bytes, words }
+}
+
+/// How a sentence names the document a record's adjustment or fill cannot be in.
+fn Walk.document(w: Walk) -> str {
+    match w.kind {
+        .Gray => "a Grayscale document",
+        .Lab => "a Lab Color document",
+        _ => "a 32-bit float document",
+    }
+}
+
+/// The same of its style and its blend mode.
+fn Walk.style_document(w: Walk) -> str {
+    match w.kind {
+        .Deep => "a 16-bit document",
+        .Gray if w.head.depth == 32 => "a 32-bit Grayscale document",
+        _ => w.document(),
+    }
+}
+
+fn Walk.note(w: Walk, at: At) -> Option<doctored.psd_record_notes.Note> {
+    if at.word == NOWHERE { return .None }
+    let place = doctored.psd_descriptor.place(at.word, at.byte)
+    .Some(doctored.psd_record_notes.hear_note(w.bytes, w.words, mut place))
+}
+
+/// So many texts told at `at`.
+fn Walk.texts(w: Walk, at: At, count: u64) -> Vec<str> {
+    let place = doctored.psd_descriptor.place(at.word, at.byte)
+    let out: Vec<str> = []
+    for _ in 0..count { out.push(doctored.psd_descriptor.hear_text(w.bytes, w.words, mut place)) }
+    out
+}
+
+/// A layer's number among the lines', and a folder's (`core/src/psd_record_notes.rs`, `Record::number`).
+fn layer_number(index: u64) -> u64 { 2 * index + 2 }
+
+fn group_number(id: u64) -> u64 { 2 * id + 1 }
+
+// ------------------------------------------------------------- the records --
+
+fn Walk.say(w: Walk, at: At, lines: doctored.psd_record_notes.Lines) needs { doctored.source.Source } {
+    if w.note(at) is .Some(note) { doctored.psd_record_notes.word(note, lines) }
+}
+
+/// The 8-bit RGB report words each record's style with the record; a 16- or
+/// 32-bit RGB file's styles are worded by its typed lines
+/// (`typed_lines`, `float_lines`, which know which the typed
+/// document refuses), and a CMYK, gray or Lab file's by its own lines
+/// (`mode_lines`).
+fn Walk.is_styled(w: Walk) -> bool { w.head.color == 3 && w.head.depth == 8 }
+
+/// What a carried record keeps beside its own note.
+fn Walk.say_kept(w: Walk, r: RecordFacts, lines: doctored.psd_record_notes.Lines) needs { doctored.source.Source } {
+    if w.is_styled() { w.say(r.style, lines) }
+    w.say(r.mask, lines)
+}
+
+fn Walk.say_layer(w: Walk, r: RecordFacts, lines: doctored.psd_record_notes.Lines) needs { doctored.source.Source } {
+    if r.has(doctored.psd_import_rules.CARRIED) {
+        let texts = w.texts(r.adjustment, 2)
+        // An adjustment the document's table refuses is omitted by its
+        // open: a gray file's the Gray table refuses (#1 phase 3a), a
+        // Lab file's the Lab table refuses (#1 Lab phase 3a) and a
+        // 32-bit file's the float rules refuse.
+        if r.has(doctored.psd_import_rules.REFUSED) {
+            doctored.psd_record_notes.word(
+                .AdjustmentRefused { kind: texts[0].clone(), document: w.document(), reason: texts[1].clone() },
+                lines,
+            )
+            return
+        }
+        // Carried at the origin as a canvas-sized adjustment layer,
+        // so the outside-canvas observation cannot apply to it. Its
+        // effects, Fill and Blend If ride along as the adjustment
+        // layer's style, reported as a raster's are.
+        doctored.psd_record_notes.word(.Adjustment { kind: texts[0].clone() }, lines)
+        w.say_kept(r, lines)
+        return
+    }
+    if r.has(doctored.psd_import_rules.FILL) {
+        // A gray file's fill layers are omitted (#1 phase 3a), and so
+        // are a Lab file's (#1 Lab phase 3a).
+        if w.kind is .Gray | .Lab {
+            if w.note(r.fill) is .Some(.Fill(fill)) {
+                doctored.psd_record_notes.word(.FillRefused { kind: fill.kind.clone(), document: w.document() }, lines)
+            }
+            return
+        }
+        // Carried at the origin as a canvas-sized pattern, solid color
+        // or gradient fill layer (`psd_fill_layer`), as
+        // an adjustment is, in whichever form the record took.
+        w.say(r.fill, lines)
+        w.say_kept(r, lines)
+        return
+    }
+    if doctored.psd_import_rules.is_omitted(r.facts) {
+        // The record is dropped whole, so its mask and its rectangle
+        // have nothing left to disclose.
+        doctored.psd_record_notes.word(w.omitted_note(r), lines)
+        return
+    }
+    w.say_kept(r, lines)
+    if r.has(doctored.psd_import_rules.EMPTY) {
+        // Created at the origin, so the outside-canvas observation
+        // below cannot apply to it either.
+        lines.observation("has no pixels; layered import creates it as an empty canvas-sized layer.")
+        return
+    }
+    let b = r.bounds
+    if b[1] < 0 || b[0] < 0 || b[3].to_i64() > w.head.width.to_i64() || b[2].to_i64() > w.head.height.to_i64() {
+        lines.observation("extends outside the canvas; layered import retains its complete raster rectangle and signed offset.")
+    }
+}
+
+fn Walk.omitted_note(w: Walk, r: RecordFacts) -> doctored.psd_record_notes.Note {
+    if !r.has(DECLINED) { return .UnknownRecord }
+    let texts = w.texts(r.adjustment, 2)
+    let kind = texts[0].clone()
+    let reason = texts[1].clone()
+    if r.has(FILL_KEY) { .FillDeclined { kind, pattern: r.has(PATTERN_KEY), reason } } else { .AdjustmentDeclined { kind, reason } }
+}
+
+/// True when a layered import would retain no record at all — every record
+/// is dropped and there is no folder — so the layered choice opens the stored composite. A 32-bit RGB file asks it of its omitted
+/// records alone, as its open does.
+fn Walk.imports_nothing(w: Walk) -> bool {
+    let kind: doctored.psd_import_rules.Kind = if w.kind == .Float { .Byte } else { w.kind }
+    w.groups.is_empty() && std.slice.all(w.layers, { r => doctored.psd_import_rules.is_dropped(r.facts, kind) })
+}
+
+// ------------------------------------------------------ what a mode adds --
+
+/// A kept record's style as its document has it, or why it has none.
+fn Walk.say_style(w: Walk, r: RecordFacts, lines: doctored.psd_record_notes.Lines) needs { doctored.source.Source } {
+    if !r.has(STYLE_REFUSED) {
+        w.say(r.style, lines)
+        return
+    }
+    let texts = w.texts(r.style, 1)
+    doctored.psd_record_notes.word(.StyleRefused { document: w.style_document(), reason: texts[0].clone() }, lines)
+}
+
+/// The mode of a record's key: a folder's own, or a layer's by its number.
+fn mode_of(r: RecordFacts, group: bool) -> doctored.blend.BlendMode {
+    if group { return doctored.blend.BlendMode.from_c(r.blend) ?? .Normal }
+    doctored.psd_blend_ids.map_psd_blend(r.blend.to_u64())
+}
+
+fn Walk.say_blend(w: Walk, r: RecordFacts, group: bool, lines: doctored.psd_record_notes.Lines)
+    needs { doctored.source.Source }
+{
+    let mode = mode_of(r, group)
+    let document = w.style_document()
+    if doctored.psd_import_rules.blend_loss(mode, group, w.kind, w.head.depth, document) is .Some(loss) { lines.loss(loss) }
+}
+
+/// The lines a 16-bit RGB, gray, Lab or CMYK layered import adds to the report: each kept
+/// record's layer style, carried or (when the document cannot hold it)
+/// discarded, and then each unrepresentable blend key. Clipping is retained on
+/// rasters and folders at both depths. A record the open drops has
+/// no style, clipping or blend key left to lose.
+fn Walk.mode_lines(w: Walk, losses: u64, observations: u64) needs { doctored.source.Source } {
+    w.each_kept(.Styles, losses, observations)
+    w.each_kept(.Blends, losses, observations)
+}
+
+/// What a pass over the records a document keeps says of each.
+@derive(Copy, Eq)
+enum Says {
+    Styles
+    Blends
+    Both
+}
+
+/// Each record the open keeps, the layers and then the groups, of which either kind carries a style (a Pass Through one composited
+/// isolated).
+fn Walk.each_kept(w: Walk, says: Says, losses: u64, observations: u64) needs { doctored.source.Source } {
+    for i in 0..w.layers.len {
+        let lines = doctored.psd_record_notes.Lines { losses, observations, record: layer_number(i) }
+        if doctored.psd_import_rules.is_dropped(w.layers[i].facts, w.kind) { continue }
+        if says != .Blends { w.say_style(w.layers[i], lines) }
+        if says != .Styles { w.say_blend(w.layers[i], false, lines) }
+    }
+    for i in 0..w.groups.len {
+        let lines = doctored.psd_record_notes.Lines { losses, observations, record: group_number(i + 1) }
+        if says != .Blends { w.say_style(w.groups[i], lines) }
+        if says != .Styles { w.say_blend(w.groups[i], true, lines) }
+    }
+}
+
+/// The lines a 32-bit RGB import adds (`psd_import_float`'s module doc has its
+/// rules), in record order then group order: each built record's style,
+/// carried or (when the float rules refuse it) discarded, and a blend key
+/// they do not admit. A record the open does not build has no
+/// line here: the walk words an omitted record, and a carried adjustment the
+/// float rules refuse.
+fn Walk.float_lines(w: Walk, losses: u64, observations: u64) needs { doctored.source.Source } {
+    w.each_kept(.Both, losses, observations)
+}
+
+/// The metadata markers of one record, after everything else its
+/// bullet says.
+fn say_markers(r: RecordFacts, lines: doctored.psd_record_notes.Lines) needs { doctored.source.Source } {
+    for predicate in r.features.losses_said() { lines.loss(predicate.clone()) }
+    for predicate in r.features.observations_said() { lines.observation(predicate.clone()) }
+}
+
+/// Every line of the walk and the importers' lines, up to the layer comps'. `relabelled` is a 32-bit RGB file's profile and the built-in it
+/// is the linear twin of, when the open takes that one.
+fn Walk.say_all(w: Walk, relabelled: Option<(str, str)>, losses: u64, observations: u64) needs { doctored.source.Source } {
+    let file = doctored.psd_record_notes.Lines { losses, observations, record: doctored.psd_record_notes.FILE }
+    for i in 0..w.layers.len {
+        w.say_layer(w.layers[i], doctored.psd_record_notes.Lines { losses, observations, record: layer_number(i) })
+    }
+    if !w.groups.is_empty() {
+        file.observation("${w.groups.len} layer groups detected. Folder opacity, visibility, open/closed state and recognized blend keys are retained within the supported nesting limit; unsupported group options can still change appearance.")
+        for i in 0..w.groups.len {
+            let lines = doctored.psd_record_notes.Lines { losses, observations, record: group_number(i + 1) }
+            w.say_kept(w.groups[i], lines)
+            if w.groups[i].has(SCENE) { lines.loss("has a nonstandard scene subtype; layered import retains only the ordinary folder.") }
+        }
+    }
+    if w.imports_nothing() && !w.layers.is_empty() {
+        file.observation("Every layer record is an adjustment or fill layer with no pixels; Import Layers opens the stored composite as a single layer.")
+    }
+    match w.kind {
+        .Byte => {}
+        .Cmyk | .Gray | .Lab => w.mode_lines(losses, observations),
+        .Deep => {
+            w.mode_lines(losses, observations)
+            file.observation("This file opens as a 16-bit document, including through Import Layers.")
+        }
+        .Float => {
+            w.float_lines(losses, observations)
+            file.observation("This file opens as a 32-bit float document, including through Import Layers.")
+            if relabelled is .Some((embedded, builtin)) { file.observation(twin(embedded, builtin)) }
+        }
+    }
+    // Every layer's markers, then every group's.
+    for i in 0..w.layers.len {
+        say_markers(w.layers[i], doctored.psd_record_notes.Lines { losses, observations, record: layer_number(i) })
+    }
+    for i in 0..w.groups.len {
+        say_markers(w.groups[i], doctored.psd_record_notes.Lines { losses, observations, record: group_number(i + 1) })
+    }
+}
+
+/// A 32-bit file's embedded profile, which is a built-in's linear twin.
+fn twin(embedded: str, builtin: str) -> str {
+    "The embedded profile “$embedded” is the linear (gamma 1.0) twin of $builtin that a 32-bit PSD carries; the document takes $builtin, and its float samples are unchanged."
+}
+
+/// The lines after the layer comps': the dividers' metadata, and the folders past the nesting limit.
+///
+/// Every group is visited (in id order, so the report is stable): the
+/// "deeper than 10" loss once, then one loss per dissolved folder that
+/// holds locks, which `psd_import_tree.emit` adds to each layer it held.
+fn say_last(
+    dividers: doctored.psd_feature_markers.FeatureMarkers,
+    folders: [doctored.psd_import_tree.Folder],
+    losses: u64,
+    observations: u64,
+) needs { doctored.source.Source } {
+    let file = doctored.psd_record_notes.Lines { losses, observations, record: doctored.psd_record_notes.FILE }
+    for predicate in dividers.losses_said() { file.loss("PSD bounding-divider metadata $predicate") }
+    for predicate in dividers.observations_said() { file.observation("PSD bounding-divider metadata $predicate") }
+    let dissolved_any = false
+    for folder in folders {
+        if !doctored.psd_import_tree.is_dissolved(folders, folder) { continue }
+        if !dissolved_any {
+            dissolved_any = true
+            file.loss("Groups deeper than 10 levels are present; those extra folder rows are dissolved.")
+        }
+        if folder.locks == 0 { continue }
+        let lines = doctored.psd_record_notes.Lines { losses, observations, record: group_number(folder.id.to_u64()) }
+        lines.loss("is locked and lies beyond the 10-level nesting limit; its folder row is dissolved and its locks are added to each layer it held.")
+    }
+}
+
+// --------------------------------------------------------------- the file --
+// What the report says of the file, after its records. What `spots` of it stand between the two functions are the host's: the sentences of
+// the saved channels (`psd_spot`, `tiff_spot`).
+
+/// Only a saved composite that opens, with a merged alpha sample below
+/// full: an opaque merged alpha (Doctored's own writer declares one on
+/// every export) leaves nothing faint to lose.
+const TRANSLUCENT: u32 = 1
+/// The file is a Duotone one, whose report says what it opens as itself.
+const DUOTONE: u32 = 2
+/// An untagged gray file, whose working Gray the report does not know and so does not name.
+const UNTAGGED: u32 = 4
+/// A file whose profile the report names: a 32-bit gray file's linear twin and the built-in the open takes, or a Lab file's, which is unused.
+const NAMED: u32 = 8
+/// An RGB file with no profile.
+const PLAIN: u32 = 16
+
+/// The open's own
+/// observation, what it does with the profile, the
+/// merged transparency when the saved composite opens and its merged alpha
+/// holds a sample below full, and the saved channels that are not kept, `extra` of them but in a Lab file, whose header says. `first` and
+/// `second` are the profile's name and the built-in's, or
+/// a CMYK file's two sentences: of an untagged file, empty for a tagged one, and of its merged alpha.
+fn file_lines(
+    head: doctored.psd_container.Head,
+    flags: u32,
+    extra: u64,
+    first: str,
+    second: str,
+    lines: doctored.psd_record_notes.Lines,
+) needs { doctored.source.Source } {
+    let kind = doctored.psd_import_rules.kind_of(head)
+    match kind {
+        .Cmyk => {
+            lines.observation("This file opens as a CMYK document, keeping its own ink and embedded CMYK profile, with either choice.")
+            if !first.is_empty() { lines.observation(first.clone()) }
+        }
+        .Gray => gray_profile_lines(flags, first, second, lines),
+        .Lab => {
+            lines.observation("This file opens as a Lab Color document, keeping its own L*a*b* values and declared depth, with either choice.")
+            if flags & NAMED != 0 { lines.observation(doctored.psd_import_words.unused_profile(first)) }
+        }
+        .Byte | .Deep | .Float => {}
+    }
+    if flags & TRANSLUCENT != 0 {
+        lines.observation(if kind == .Cmyk { second.clone() } else { doctored.psd_import_words.MERGED_TRANSPARENCY.clone() })
+    }
+    let unkept = if kind == .Lab { lab_extra(head) } else { extra }
+    if unkept == 0 { return }
+    if kind == .Cmyk {
+        lines.loss("$unkept additional saved channels (spot or alpha) detected in the header; the CMYK composite does not retain them.")
+    } else if kind is .Gray | .Lab || head.color is 1 | 3 {
+        lines.loss("$unkept additional saved channels detected in the header; neither import choice retains them as editable channels.")
+    }
+}
+
+/// The saved channels of a Lab file past its colour planes and its merged alpha.
+fn lab_extra(head: doctored.psd_container.Head) -> u64 {
+    head.channels.to_u64().saturating_sub(doctored.psd_container.LAB_PLANES + head.merged_alpha.to_u64())
+}
+
+/// The gray open's own
+/// observation (at 32 bits, for a linear twin `psd_import_gray::gray_policy` relabels, the
+/// relabel in its place; none for a Duotone file), and an untagged file's working-Gray
+/// observation (the report takes no working Gray, so it names none).
+fn gray_profile_lines(flags: u32, embedded: str, builtin: str, lines: doctored.psd_record_notes.Lines)
+    needs { doctored.source.Source }
+{
+    let duotone = flags & DUOTONE != 0
+    if flags & NAMED != 0 {
+        if !duotone { lines.observation("This file opens as a Grayscale document, keeping its own gray values and declared depth, with either choice.") }
+        lines.observation(twin(embedded, builtin))
+    } else if !duotone {
+        lines.observation("This file opens as a Grayscale document, keeping its own gray values, declared depth and embedded Gray profile, with either choice.")
+    }
+    if flags & UNTAGGED != 0 {
+        lines.observation("The file has no usable embedded Gray profile; the working Gray (Color Settings) is assigned as it is opened.")
+    }
+}
+
+/// What comes after the saved channels' sentences: an RGB file without a profile, and the colour samplers of image resource 1073, which both
+/// import choices carry, so
+/// their sentences are the file's, not one choice's. A CMYK open does not keep them.
+fn last_file_lines(head: doctored.psd_container.Head, flags: u32, resources: [u8], lines: doctored.psd_record_notes.Lines)
+    needs { doctored.source.Source }
+{
+    if flags & PLAIN != 0 {
+        lines.observation("No embedded ICC profile was found; imported RGB values are explicitly assumed to be sRGB.")
+    }
+    let samplers = try { doctored.psd_container.color_samplers(resources, head.width, head.height)? } catch {
+        doctored.refusal.Refused { .. } => return,
+    }
+    if doctored.psd_import_rules.kind_of(head) != .Cmyk {
+        for loss in samplers.losses { lines.loss(loss.clone()) }
+        for observation in samplers.observations { lines.observation(observation.clone()) }
+        return
+    }
+    let n = samplers.kept.len()
+    if n > 0 { lines.loss("$n colour samplers are not imported into a CMYK document.") }
+    // The decode's own refusals ("… not imported.") stay true here.
+    for loss in samplers.losses {
+        if loss.ends_with("not imported.") { lines.loss(loss.clone()) }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/psd_import.rs`. A `head` and the `dividers` are one. Each of `losses` and `observations` takes a line at a time, with its
+// record's number as its one count. A trap answers 0.
+
+/// `names` are the bytes of a relabelled profile's name and then the built-in's, which begins at `split`; both are empty for a profile the
+/// open keeps.
+@export("drb_import_record_lines")
+pub fn export_record_lines(
+    head: [doctored.psd_container.Head],
+    layers: [RecordFacts],
+    groups: [RecordFacts],
+    bytes: [u8],
+    words: [u64],
+    names: [u8],
+    split: u64,
+    losses: u64,
+    observations: u64,
+) -> i32 needs { doctored.source.Source } {
+    let relabelled: Option<(str, str)> = .None
+    if !names.is_empty() {
+        relabelled = .Some((std.text.from_utf8_lossy(names[0..split]), std.text.from_utf8_lossy(names[split..names.len()])))
+    }
+    walk_of(head[0], layers, groups, bytes, words).say_all(relabelled, losses, observations)
+    1
+}
+
+/// `folders` are in their ids' order.
+@export("drb_import_last_lines")
+pub fn export_last_lines(
+    dividers: [doctored.psd_feature_markers.FeatureMarkers],
+    folders: [doctored.psd_import_tree.Folder],
+    losses: u64,
+    observations: u64,
+) -> i32 needs { doctored.source.Source } {
+    say_last(dividers[0], folders, losses, observations)
+    1
+}
+
+/// `texts` are `file_lines`' two, one after the other, the second from `split`.
+@export("drb_import_file_lines")
+pub fn export_file_lines(
+    head: [doctored.psd_container.Head],
+    flags: u32,
+    extra: u64,
+    texts: [u8],
+    split: u64,
+    losses: u64,
+    observations: u64,
+) -> i32 needs { doctored.source.Source } {
+    let first = std.text.from_utf8_lossy(texts[0..split])
+    let second = std.text.from_utf8_lossy(texts[split..texts.len()])
+    file_lines(head[0], flags, extra, first, second, doctored.psd_record_notes.Lines {
+        losses, observations, record: doctored.psd_record_notes.FILE,
+    })
+    1
+}
+
+@export("drb_import_last_file_lines")
+pub fn export_last_file_lines(
+    head: [doctored.psd_container.Head],
+    flags: u32,
+    resources: [u8],
+    losses: u64,
+    observations: u64,
+) -> i32 needs { doctored.source.Source } {
+    last_file_lines(head[0], flags, resources, doctored.psd_record_notes.Lines {
+        losses, observations, record: doctored.psd_record_notes.FILE,
+    })
+    1
+}

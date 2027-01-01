@@ -386,7 +386,7 @@ fn mode_names(
 }
 
 /// Rust's `{:?}` of a mode.
-fn mode_name(mode: doctored.blend.BlendMode) -> str {
+pub fn mode_name(mode: doctored.blend.BlendMode) -> str {
     match mode {
         .Normal => "Normal",
         .Multiply => "Multiply",

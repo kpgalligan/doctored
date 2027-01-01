@@ -113,8 +113,8 @@ pub(crate) fn first_gray_blocker_with(
             return Some(reason);
         }
         let mode = layer.blend_mode;
-        let refused_mode = mode != BlendMode::PassThrough
-            && !crate::gray_document::GRAY_BLEND_MODES.contains(&mode);
+        let refused_mode =
+            mode != BlendMode::PassThrough && !crate::gray_document::offers_blend(mode);
         let effect_mode = layer.style.as_deref().and_then(|s| {
             s.effects.iter().find_map(|effect| {
                 crate::float_document::effect_blend_modes(effect)

@@ -697,6 +697,8 @@ mod psd_import_float;
 mod psd_import_gray;
 mod psd_import_gray32;
 mod psd_import_lab;
+mod psd_import_report;
+mod psd_import_rules;
 mod psd_layer_effects;
 mod psd_layer_effects_fx;
 mod psd_layer_pixels;

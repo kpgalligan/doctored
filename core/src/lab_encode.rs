@@ -73,16 +73,12 @@
 //!
 //! A flat picture (a PSD's composite planes, a layered TIFF's strip) carries
 //! no alpha: Photoshop's own Lab files hold three planes. Its colour is
-//! matted over Lab white ([`LAB_WHITE`]) by [`matte_white`], linearly in the
+//! matted over Lab white (`LAB_WHITE`) by [`matte_white`], linearly in the
 //! codes, the inverse of `psd_import_lab::lab_composite`'s unmatte.
 //!
 //! The arithmetic is Blood's (`blood/lab_encode.blood`).
 
 use crate::blood;
-
-/// Lab white in the document's codes: L\* 100, a\* = b\* = 0. The one home
-/// of the matte both ways (`psd_import_lab`'s unmatte, [`matte_white`]).
-pub(crate) const LAB_WHITE: [u16; 3] = [65535, 32896, 32896];
 
 /// How a Lab file stores its samples (module doc's reading).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +102,7 @@ pub(crate) fn psd_sample(bits: u16, channel: usize, code: u16) -> u16 {
     out
 }
 
-/// `code` of `channel` over [`LAB_WHITE`] at `alpha`, linearly in the codes
+/// `code` of `channel` over `LAB_WHITE` at `alpha`, linearly in the codes
 /// and rounded to the nearest code: (code·α + white·(65535 − α)) / 65535,
 /// the flat picture's matte (module doc), which `psd_import_lab`'s unmatte
 /// inverts.

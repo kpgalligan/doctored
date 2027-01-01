@@ -30,12 +30,13 @@
 //! document is `from_parts_float` with `ToneMap::Clip`, then `with_gray`.
 //!
 //! Admission is the 32-bit RGB open's measured plans
-//! (`psd_import_float::composite_plan32` / `layered_plan32`), which charge
+//! (`psd_import_rules::composite_plan`, `psd_import_float::layered_plan32`), which charge
 //! four decoded planes where a gray record decodes at most two.
 
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::float_document::ToneMap;
 use crate::gray_document::GrayPolicy;
 use crate::job_control::JobContext;
@@ -44,12 +45,11 @@ use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, PrecisionImage};
 use crate::psd_container::Container;
 use crate::psd_import16::{
-    adjustment_layer, emit_typed_tree, group_layer, typed_blend, with_carried_style,
+    adjustment_layer, emit_typed_tree, group_layer, record_plane, typed_blend, with_carried_style,
 };
-use crate::psd_import_float::{composite32, composite_plan32, layered_plan32, Repairs};
-use crate::psd_import_gray::{
-    dropped, gray_blend, gray_body, gray_carried, imports_nothing, record_plane,
-};
+use crate::psd_import_float::{composite32, layered_plan32, Repairs};
+use crate::psd_import_gray::{dropped, gray_blend, gray_body, gray_carried, imports_nothing};
+use crate::psd_import_rules::{composite_plan, OpenRefusal};
 use crate::psd_layer_pixels::{plane_bytes, LayerPixels};
 
 /// One gray raster record's straight samples as RGBA32 with R = G = B:
@@ -69,14 +69,7 @@ pub(crate) fn decode_gray32(raw: &LayerPixels<'_>) -> Result<Vec<[f32; 4]>, Stri
             4,
             raw.large,
         )?;
-        for (pixel, sample) in out.iter_mut().zip(plane.as_chunks::<4>().0) {
-            let value = f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]);
-            if channel.kind == 0 {
-                pixel[..3].fill(value);
-            } else {
-                pixel[3] = value;
-            }
-        }
+        blood::import_place32(&plane, channel.kind, true, &mut out);
     }
     Ok(out)
 }
@@ -100,15 +93,15 @@ pub(crate) fn open_gray32(
     let twin = policy.twin().clone();
     let resolution = container
         .resolution()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_default();
     let light = container
         .global_light()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .unwrap_or_default();
     let color_samplers = container
         .color_samplers()
-        .map_err(|e| format!("PSD {path}: {e}"))?
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?
         .kept;
     let (cw, ch) = (container.width, container.height);
     // `layered` installs a layered open's mark, vector masks and comps on
@@ -128,16 +121,16 @@ pub(crate) fn open_gray32(
                 .set_entries(crate::psd_paths::file_paths(container).0);
             let document = document
                 .with_gray(Arc::new(policy.clone()))
-                .map_err(|e| format!("PSD {path}: {e}"))?;
+                .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
             let document = layered(document)?;
             job.report(1.0, 5)?;
             Ok::<_, String>(document)
         };
     let composite = || -> Result<PrecisionDocument, String> {
         job.check()?;
-        let (retained, scratch) = composite_plan32(container, bytes.len() as u64);
+        let (retained, scratch) = composite_plan(cw, ch, bytes.len(), true);
         admit(retained, scratch, other, limit)?;
-        let mut pixels = composite32(container).map_err(|e| format!("PSD {path}: {e}"))?;
+        let mut pixels = composite32(container).map_err(|e| OpenRefusal::Reason.of(path, &e))?;
         let mut repairs = Repairs::default();
         repairs.take(&mut pixels);
         let image =
@@ -160,8 +153,8 @@ pub(crate) fn open_gray32(
     }
 
     let (psd, records) = crate::psd_import::parse_with(bytes, container, Some(policy))
-        .map_err(|e| format!("PSD {path}: {e}; inspect the saved-composite option"))?;
-    let (retained, scratch) = layered_plan32(container, &records, bytes.len() as u64, None)?;
+        .map_err(|e| OpenRefusal::Inspect.of(path, &e))?;
+    let (retained, scratch) = layered_plan32(container, &records, bytes.len(), None)?;
     admit(retained, scratch, other, limit)?;
     let float = Some(&twin);
     if imports_nothing(&psd, &records, float) {
@@ -261,15 +254,13 @@ pub(crate) fn open_gray32(
             gray_blend(built, true)
         },
     )
-    .map_err(|reason| {
-        format!("PSD {path}: {reason}; explicitly choose the stored composite if available")
-    })?;
+    .map_err(|reason| OpenRefusal::Composite.of(path, &reason))?;
     if roots.is_empty() {
-        return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+        return Err(OpenRefusal::NoPixels.of(path, ""));
     }
     let mut roots = roots;
     crate::gray_style::grey_records(&mut roots, &twin, policy)
-        .map_err(|e| format!("PSD {path}: {e}"))?;
+        .map_err(|e| OpenRefusal::Reason.of(path, &e))?;
     let document = PrecisionDocument::from_parts_float(
         cw,
         ch,

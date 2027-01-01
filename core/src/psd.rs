@@ -10,35 +10,32 @@
 //! canvas raster with its fill description (`psd_fill_layer`), any other
 //! pixel-less record becomes an empty canvas-sized transparent raster with an observation, and
 //! text/shape/smart/retained-source records keep their pixels plus their marker loss.
+//!
+//! The order and the nesting of the entries are `blood/psd_import_tree.blood`'s, the blend keys `blood/psd_blend_ids.blood`'s.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use image::RgbaImage;
 
 use crate::blend::BlendMode;
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
-use crate::doc_group::{validate_structure, MAX_GROUP_DEPTH};
+use crate::doc_group::validate_structure;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::metadata::{Metadata, Resolution};
+use crate::psd_group_records::GroupRecords;
+use crate::psd_import_rules::OpenRefusal;
 use crate::psd_layer_effects::StyleBody;
-use crate::psd_layer_records::{ColorMode, Psd, PsdDepth};
+use crate::psd_layer_records::{Psd, PsdLayer};
 use crate::style::GlobalLight;
 
 /// The byte document holds 8-bit RGB and grayscale alone, so the layered
-/// import rejects anything else up front.
+/// import rejects anything else up front. It asks the metadata view (`GroupRecords::metadata_psd`), which is always 8-bit RGB.
 pub(crate) fn check_supported(psd: &Psd, path: &str) -> Result<(), String> {
-    if psd.depth() != PsdDepth::Eight
-        || !matches!(psd.color_mode(), ColorMode::Rgb | ColorMode::Grayscale)
-    {
-        return Err(format!(
-            "PSD {path}: unsupported {:?} color at depth {:?}; only 8-bit RGB and grayscale PSDs are supported",
-            psd.color_mode(),
-            psd.depth()
-        ));
-    }
-    Ok(())
+    let (mode, depth) = (psd.color_mode() as u32, psd.depth() as u32);
+    refusable(|refusal| blood::import_unsupported(path.as_bytes(), mode, depth, refusal)).map(drop)
 }
 
 /// PSD -> DrDocument layer blend mapping, also shared by the admitted folder
@@ -50,35 +47,9 @@ pub(crate) fn check_supported(psd: &Psd, path: &str) -> Result<(), String> {
 /// 19 HardMix, 20 Difference, 21 Exclusion, 22 Subtract, 23 Divide, 24 Hue,
 /// 25 Saturation, 26 Color, 27 Luminosity.
 pub(crate) fn map_psd_blend(mode: i32) -> BlendMode {
-    match mode {
-        2 => BlendMode::Dissolve,
-        3 => BlendMode::Darken,
-        4 => BlendMode::Multiply,
-        5 => BlendMode::ColorBurn,
-        6 => BlendMode::LinearBurn,
-        7 => BlendMode::DarkerColor,
-        8 => BlendMode::Lighten,
-        9 => BlendMode::Screen,
-        10 => BlendMode::ColorDodge,
-        11 => BlendMode::Addition, // LinearDodge
-        12 => BlendMode::LighterColor,
-        13 => BlendMode::Overlay,
-        14 => BlendMode::SoftLight,
-        15 => BlendMode::HardLight,
-        16 => BlendMode::VividLight,
-        17 => BlendMode::LinearLight,
-        18 => BlendMode::PinLight,
-        19 => BlendMode::HardMix,
-        20 => BlendMode::Difference,
-        21 => BlendMode::Exclusion,
-        22 => BlendMode::Subtract,
-        23 => BlendMode::Divide,
-        24 => BlendMode::Hue,
-        25 => BlendMode::Saturation,
-        26 => BlendMode::Color,
-        27 => BlendMode::Luminosity,
-        _ => BlendMode::Normal,
-    }
+    let mut code = 0;
+    blood::import_blend(mode, &mut code);
+    BlendMode::from_c(code).unwrap_or(BlendMode::Normal)
 }
 
 /// Layered PSD import. One document layer per PSD raster layer; if the file
@@ -112,7 +83,7 @@ pub(crate) fn map_psd_blend(mode: i32) -> BlendMode {
 /// The reader receives a metadata-only view for names/properties/tree; exact
 /// raw channel framing feeds the separate bounded layer codec seam.
 ///
-/// A PSD nested deeper than [`MAX_GROUP_DEPTH`] has its over-deep GROUPS
+/// A PSD nested deeper than `MAX_GROUP_DEPTH` has its over-deep GROUPS
 /// dissolved: their layers arrive at the tenth level as siblings, keeping
 /// their pixels, names and properties, and only the extra folder rows are
 /// dropped, as explicitly disclosed in the report. A dissolved folder's locks
@@ -133,14 +104,13 @@ pub(crate) fn open_psd(
 /// walk with the job's own error.
 pub(crate) fn import_layers(
     psd: &Psd,
-    records: &crate::psd_group_records::GroupRecords<'_>,
+    records: &GroupRecords<'_>,
     container: &crate::psd_container::Container<'_>,
     path: &str,
     job: JobContext<'_>,
 ) -> Result<DrDocument, String> {
     check_supported(psd, path)?;
     let (cw, ch) = (container.width, container.height);
-    let tree = PsdTree::build(psd);
     // The record's carried `lfx2`/`iOpa`/blending ranges as ONE layer style,
     // a carried adjustment record's included (its effects take the
     // mask's shape and the adjustment applies after its Below effects,
@@ -161,14 +131,10 @@ pub(crate) fn import_layers(
     let mut layers = Vec::with_capacity(psd.layers().len() + psd.groups().len());
     let mut sources = Vec::with_capacity(layers.capacity());
     let mut failure = None;
-    let group_locks = |id: u32| records.groups[id as usize - 1].features.locks();
-    tree.emit(None, 0, 0, &group_locks, &mut |node, depth, dissolved| {
-        if failure.is_some() {
-            return;
-        }
+    for (node, depth, dissolved) in steps(psd, records) {
         if let Err(cancelled) = job.check() {
             failure = Some(cancelled);
-            return;
+            break;
         }
         match node {
             Node::Group(id) => layers.push(Layer {
@@ -213,7 +179,7 @@ pub(crate) fn import_layers(
                 // interpretable state: it is omitted here, with its mask, and
                 // reported per record by `psd_import::report`.
                 if records.omitted(i) {
-                    return;
+                    continue;
                 }
                 // A carried adjustment body becomes a canvas-sized adjustment
                 // layer: its meta is what the compositor evaluates, and its
@@ -226,7 +192,7 @@ pub(crate) fn import_layers(
                     Ok(described) => described,
                     Err(reason) => {
                         failure = Some(reason);
-                        return;
+                        break;
                     }
                 };
                 let meta = records
@@ -271,7 +237,7 @@ pub(crate) fn import_layers(
                         Ok(pixels) => (pixels, (0, 0)),
                         Err(reason) => {
                             failure = Some(reason);
-                            return;
+                            break;
                         }
                     }
                 } else if raw.is_empty() {
@@ -281,7 +247,7 @@ pub(crate) fn import_layers(
                         Ok(pixels) => (pixels, (raw.bounds[1], raw.bounds[0])),
                         Err(reason) => {
                             failure = Some(reason);
-                            return;
+                            break;
                         }
                     }
                 };
@@ -331,21 +297,20 @@ pub(crate) fn import_layers(
         if let Some(layer) = layers.last_mut() {
             if let Err(reason) = mask.attach(layer) {
                 failure = Some(reason);
+                break;
             }
         }
-    });
+    }
     // A decode failure refuses the layer choice. The caller can offer the
     // saved composite explicitly, but must never substitute it silently.
     if let Some(reason) = failure {
-        return Err(format!(
-            "PSD {path}: {reason}; explicitly choose the stored composite if available"
-        ));
+        return Err(OpenRefusal::Composite.of(path, &reason));
     }
     if layers.is_empty() {
-        return Err(format!("PSD {path}: no layer pixels could be imported; explicitly choose the stored composite if available"));
+        return Err(OpenRefusal::NoPixels.of(path, ""));
     }
     if !validate_structure(&layers) {
-        return Err(format!("PSD {path}: malformed layer group structure"));
+        return Err(OpenRefusal::Structure.of(path, ""));
     }
     let document = DrDocument {
         width: cw,
@@ -419,94 +384,76 @@ pub(crate) enum Node {
     Group(u32),
 }
 
-/// The PSD's tree, rebuilt from `parent_id()` alone: each parent's children in
-/// BOTTOM-FIRST order, which is the order our stack wants.
-///
-/// The ordering key is each node's position in the reader's TOP-DOWN
-/// `layers()` list — a layer is at its own flat index, and a group's folder
-/// row sits immediately above its contents, so a group takes the flat index
-/// its descendants begin at, with groups before the layer at the same index
-/// and nested groups outermost first (ids are assigned in top-down OPEN
-/// order, so the outer folder gets the smaller id). Reversing that key gives
-/// bottom-first.
-pub(crate) struct PsdTree {
-    children: HashMap<Option<u32>, Vec<Node>>,
+/// A folder for `blood/psd_import_tree.blood`, which has the same record.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct Folder {
+    id: u32,
+    parent: u32,
+    locks: u32,
+    unused: u32,
+    start: usize,
 }
 
-/// One node with its TOP-DOWN sort key: `(position, groups-first, group id)`.
-type Keyed = (usize, u8, u32, Node);
+/// One entry of the stack as Blood answers it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Step {
+    node: usize,
+    group: u32,
+    depth: u32,
+    locks: u32,
+    unused: u32,
+}
 
-impl PsdTree {
-    pub(crate) fn build(psd: &Psd) -> Self {
-        let mut keyed: HashMap<Option<u32>, Vec<Keyed>> = HashMap::new();
-        for (i, layer) in psd.layers().iter().enumerate() {
-            keyed
-                .entry(layer.parent_id())
-                .or_default()
-                // 1 = "after a group at the same index": the folder row comes
-                // first in top-down order.
-                .push((i, 1, 0, Node::Layer(i)));
+impl Folder {
+    /// The folder `id`, in the folder `parent` or 0, whose contents begin at flat layer `start`.
+    pub(crate) fn new(id: u32, parent: u32, locks: u32, start: usize) -> Self {
+        Self {
+            id,
+            parent,
+            locks,
+            unused: 0,
+            start,
         }
-        for (&id, group) in psd.groups() {
-            // The flat `layers()` index the group's contents begin at — the
-            // position its folder row occupies in the reader's TOP-DOWN
-            // ordering, since a folder row sits immediately above its contents.
-            // An EMPTY group has one too, though it has no descendants to be
-            // anchored by.
-            let start = group.contained_layers().start;
-            keyed
-                .entry(group.parent_id())
-                .or_default()
-                .push((start, 0, id, Node::Group(id)));
-        }
-        let children = keyed
-            .into_iter()
-            .map(|(parent, mut nodes)| {
-                nodes.sort_by_key(|&(start, group_last, id, _)| (start, group_last, id));
-                // Top-down -> bottom-first.
-                nodes.reverse();
-                (parent, nodes.into_iter().map(|(_, _, _, n)| n).collect())
-            })
-            .collect();
-        PsdTree { children }
     }
+}
 
-    /// Walks `parent`'s children bottom-first, emitting each node — a group's
-    /// descendants first, then the group's own record, which is exactly
-    /// `doc_group`'s layout. A group that would push its children past
-    /// [`MAX_GROUP_DEPTH`] is DISSOLVED: its children take the cap's depth as
-    /// siblings and its folder row is dropped, so the invariant holds and only
-    /// the container is lost. A dissolved folder's lock bits (`group_locks`)
-    /// are not lost with it: `out`'s third argument is the OR of every
-    /// dissolved ancestor's bits, which the caller adds to each node's own.
-    /// A kept group is never inside a dissolved one, so only layers
-    /// ever receive a nonzero value.
-    pub(crate) fn emit(
-        &self,
-        parent: Option<u32>,
-        depth: u16,
-        dissolved_locks: u32,
-        group_locks: &impl Fn(u32) -> u32,
-        out: &mut impl FnMut(Node, u16, u32),
-    ) {
-        let Some(nodes) = self.children.get(&parent) else {
-            return;
+/// The file's folders in their ids' order, each with its own lock bits.
+pub(crate) fn folders(psd: &Psd, records: &GroupRecords<'_>) -> Vec<Folder> {
+    let mut ids: Vec<u32> = psd.groups().keys().copied().collect();
+    ids.sort_unstable();
+    let folder = |&id: &u32| {
+        let group = &psd.groups()[&id];
+        Folder::new(
+            id,
+            group.parent_id().unwrap_or(0),
+            records.groups[id as usize - 1].features.locks(),
+            group.contained_layers().start,
+        )
+    };
+    ids.iter().map(folder).collect()
+}
+
+/// The stack's entries bottom-first, each with its depth and the lock bits of the folders dissolved around it
+/// (`psd_import_tree.emit`): a folder follows what it holds.
+pub(crate) fn steps(psd: &Psd, records: &GroupRecords<'_>) -> Vec<(Node, u16, u32)> {
+    let parent = |layer: &PsdLayer| layer.parent_id().unwrap_or(0);
+    let parents: Vec<u32> = psd.layers().iter().map(parent).collect();
+    steps_of(&parents, &folders(psd, records))
+}
+
+/// [`steps`] of each layer's folder, or 0, and the folders.
+pub(crate) fn steps_of(parents: &[u32], folders: &[Folder]) -> Vec<(Node, u16, u32)> {
+    let mut steps = vec![Step::default(); parents.len() + folders.len()];
+    let mut count = 0;
+    blood::import_tree(parents, folders, &mut steps, &mut count);
+    let step = |step: &Step| {
+        let node = match step.group {
+            0 => Node::Layer(step.node),
+            _ => Node::Group(step.node as u32),
         };
-        for &node in nodes {
-            match node {
-                Node::Layer(_) => out(node, depth.min(MAX_GROUP_DEPTH), dissolved_locks),
-                Node::Group(id) if depth >= MAX_GROUP_DEPTH => self.emit(
-                    Some(id),
-                    MAX_GROUP_DEPTH,
-                    dissolved_locks | group_locks(id),
-                    group_locks,
-                    out,
-                ),
-                Node::Group(id) => {
-                    self.emit(Some(id), depth + 1, dissolved_locks, group_locks, out);
-                    out(node, depth, dissolved_locks);
-                }
-            }
-        }
-    }
+        (node, step.depth as u16, step.locks)
+    };
+    steps[..count].iter().map(step).collect()
 }

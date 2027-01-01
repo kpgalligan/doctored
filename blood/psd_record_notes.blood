@@ -18,7 +18,7 @@ const FORM_CLAUSES: [str; 3] = [
 ]
 
 /// A carried style's effects by their titles, and the rest of what it carries.
-struct StyleNote {
+pub struct StyleNote {
     titles: Vec<str>
     /// The fill opacity, in percent.
     fill: Option<f64>
@@ -47,8 +47,8 @@ fn Carried.from_code(code: u64) -> Carried {
     }
 }
 
-struct FillNote {
-    kind: str
+pub struct FillNote {
+    pub kind: str
     form: u64
     carried: Carried
     /// Some colour of it is kept as a wide one.
@@ -58,7 +58,7 @@ struct FillNote {
 }
 
 /// One thing the report says about a record.
-enum Note {
+pub enum Note {
     /// A carried layer style.
     Style(StyleNote)
     /// A declined one.
@@ -120,8 +120,7 @@ fn hear_fill(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -
 }
 
 /// The note the host told: which one, at its place here, and its fields in their order.
-fn hear_note(bytes: [u8], words: [u64]) -> Note {
-    let at = doctored.psd_descriptor.start()
+pub fn hear_note(bytes: [u8], words: [u64], mut at: doctored.psd_descriptor.Place) -> Note {
     let which = doctored.psd_descriptor.hear_word(words, mut at)
     match which {
         0 => .Style(hear_style(bytes, words, mut at)),
@@ -164,21 +163,27 @@ fn noun(group: bool) -> str { if group { "group" } else { "layer" } }
 /// What a dropped mask is called on a record.
 fn mask_kind(group: bool) -> str { if group { "raster mask record/channel" } else { "raster mask channel" } }
 
-/// Where the sentences go, each as it is made.
+/// Where the sentences go, each as it is made, and the number of the record they are about (`bullets`), or `FILE`.
 @derive(Copy)
-struct Lines {
-    losses: u64
-    observations: u64
+pub struct Lines {
+    pub losses: u64
+    pub observations: u64
+    pub record: u64
 }
 
-fn Lines.loss(lines: Lines, move predicate: str) needs { doctored.source.Source } { doctored.psd_paths.say(lines.losses, predicate) }
+pub fn Lines.loss(lines: Lines, move predicate: str) needs { doctored.source.Source } { said(lines.losses, predicate, lines.record) }
 
-fn Lines.observation(lines: Lines, move predicate: str) needs { doctored.source.Source } {
-    doctored.psd_paths.say(lines.observations, predicate)
+pub fn Lines.observation(lines: Lines, move predicate: str) needs { doctored.source.Source } {
+    said(lines.observations, predicate, lines.record)
+}
+
+/// `psd_paths.say` of a line with its record's number.
+fn said(context: u64, move text: str, record: u64) needs { doctored.source.Source } {
+    let _ = doctored.refusal.pieces_handed(context, std.text.into_bytes(text), [record])
 }
 
 /// Words one of a record's notes.
-fn word(note: Note, lines: Lines) needs { doctored.source.Source } {
+pub fn word(note: Note, lines: Lines) needs { doctored.source.Source } {
     match note {
         .Style(carried) => style(carried, lines),
         .StyleDeclined { reason } => {
@@ -306,7 +311,7 @@ fn label(name: str, group: bool, shared: Shared) -> str {
 }
 
 /// The line of a file's own sentence, which is a bullet by itself.
-const FILE: u64 = 0
+pub const FILE: u64 = 0
 
 /// Which bullet each line goes to, counted from 0: a record's lines all to one, at the place of its first. A
 /// record is known by its number, which is not `FILE`.
@@ -336,12 +341,14 @@ fn bullets(records: [u64], mut out: [u64]) {
 // ------------------------------------------------------------- the exports --
 // For `core/src/psd_record_notes.rs`. A trap answers 0.
 
-/// One note of a record, told as `hear_note` hears it. Each list takes a text at a time.
+/// One note of a record, told as `hear_note` hears it, for the tests: the report's walk is `psd_import_report`'s. Each list takes a line at a
+/// time, with `record` as its count.
 @export("drb_record_note")
-pub fn export_note(bytes: [u8], words: [u64], losses: u64, observations: u64) -> i32
+pub fn export_note(bytes: [u8], words: [u64], record: u64, losses: u64, observations: u64) -> i32
     needs { doctored.source.Source }
 {
-    word(hear_note(bytes, words), Lines { losses, observations })
+    let at = doctored.psd_descriptor.start()
+    word(hear_note(bytes, words, mut at), Lines { losses, observations, record })
     1
 }
 

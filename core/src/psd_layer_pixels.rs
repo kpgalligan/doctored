@@ -247,19 +247,29 @@ pub struct Extent {
     flags: u64,
 }
 
+impl Extent {
+    /// A record's, `omitted` when Import Layers drops it entirely (`GroupRecords::omitted`) and a `canvas_raster`
+    /// when it imports as the canvas (`psd_import_rules.is_canvas_raster` of Blood), charged as the canvas whatever its rectangle.
+    pub(crate) fn of(layer: &LayerPixels<'_>, omitted: bool, canvas_raster: bool) -> Self {
+        Self {
+            bounds: layer.bounds,
+            encoded: layer
+                .channels
+                .iter()
+                .map(|c| c.bytes.len() as u64)
+                .max()
+                .unwrap_or(0),
+            flags: u64::from(layer.large) | u64::from(omitted) << 1 | u64::from(canvas_raster) << 2,
+        }
+    }
+}
+
 /// Bound retained storage before any wrapper, codec channel copy or RGBA plane
 /// is allocated. Source bytes have already been read by the FFI; this is not an
 /// admission of that read or of unrelated documents retained by the host.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn admit(
-    layers: &[LayerPixels<'_>],
-    // Parallel to `layers`: a record Import Layers drops entirely
-    // (`GroupRecords::omitted`) retains nothing at all.
-    omitted: &[bool],
-    // Parallel to `layers`: a retained record that imports as a canvas-sized
-    // raster (`GroupRecords::canvas_raster`), charged as the canvas whatever
-    // its rectangle.
-    canvas_rasters: &[bool],
+    extents: &[Extent],
     groups: usize,
     source_bytes: usize,
     metadata_bytes: usize,
@@ -272,20 +282,6 @@ pub(crate) fn admit(
     // encoders, `GroupRecords::fill_scratch_bytes`).
     extra_scratch: u64,
 ) -> Result<(), String> {
-    let flag = |flags: &[bool], index: usize| u64::from(flags.get(index).copied().unwrap_or(false));
-    let extent = |(index, layer): (usize, &LayerPixels<'_>)| Extent {
-        bounds: layer.bounds,
-        encoded: layer
-            .channels
-            .iter()
-            .map(|c| c.bytes.len() as u64)
-            .max()
-            .unwrap_or(0),
-        flags: u64::from(layer.large)
-            | flag(omitted, index) << 1
-            | flag(canvas_rasters, index) << 2,
-    };
-    let extents: Vec<Extent> = layers.iter().enumerate().map(extent).collect();
     let mut inputs = PeakInputs {
         source_bytes: source_bytes as u64,
         metadata_bytes: metadata_bytes as u64,
@@ -298,7 +294,7 @@ pub(crate) fn admit(
         planes,
     };
     let mut peak = 0;
-    refusable(|refusal| blood::raster_admit(&extents, &mut inputs, &mut peak, refusal))?;
+    refusable(|refusal| blood::raster_admit(extents, &mut inputs, &mut peak, refusal))?;
     let peak = peak.saturating_add(extra_scratch);
     let envelope = import_envelope_bytes();
     if peak > envelope {

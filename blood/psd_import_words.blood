@@ -1,0 +1,222 @@
+// What the import report says of a file whatever its records are, and the sentences an open refuses with, ported from
+// `core/src/psd_import.rs`, `core/src/psd_import16.rs` and `core/src/psd_import_{float,gray,gray32,lab,cmyk}.rs`. What it says of the records
+// is `psd_import_report`'s.
+namespace doctored.psd_import_words
+
+// ------------------------------------------------------ the general limits --
+
+/// An RGB import's general limits.
+const GENERAL_LIMITATIONS: [str; 6] = [
+    "Layer styles arrive as Photoshop layer effects (lfx2, lfxs on a group, or lmfx for stacked instances: up to 10 each of Drop Shadow, Inner Shadow, Stroke, Color Overlay and Gradient Overlay), fill opacity (iOpa) and Blend If blending ranges, and are carried as one Doctored layer style whose parameters are mapped onto Doctored's own renderer; a Pattern Overlay (patternFill) and a Stroke filled with a pattern (FrFX PntT Ptrn) arrive with their pattern from the file's Patt table (8- or 16-bit RGB or Gray tiles up to 512 px); contours with their Anti-aliased (TrnS, MpgS), the glows' Range and the bevel's Contour sub-panel are carried too, and so is the shadows' and glows' Noise (Nose), the glows' gradient fill and Jitter (Grad, ShdN) and the bevel's Texture (useTexture, with its pattern from the same table); legacy effects (lrFX) and the glows' technique are not imported, and an effect Doctored cannot render is discarded with its reason. Text/shape descriptions, smart objects and other live Photoshop constructs are not imported as editable state. Photoshop Invert, Threshold, Posterize, Levels, Curves, Color Balance, Hue/Saturation, Photo Filter, Exposure, Vibrance, Black & White, Channel Mixer, Selective Color and Brightness/Contrast adjustment layers are carried as Doctored adjustment layers with their parameters mapped onto Doctored's own arithmetic, so their appearance can differ from Photoshop's; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted from Import Layers, reported per record; the stored composite keeps their appearance. Knockout (knko: shallow or deep) and Blend interior effects as group (infx) are carried on that same layer style at both depths; clbl is not interpreted.",
+    "Layer/group masks retain ordinary 20-byte -2 Raw/RLE/ZIP masks with default0/255 and enabled state. Mask rectangles are read as canvas coordinates; the PSD position-relative flag is recorded but not applied, matching Photoshop. Imported masks are independent (unlinked); PSD linkage, extended masks and density/feather parameters are not retained. A vector mask (vmsk) with no raster mask beside it, whose path neither starts from all pixels nor subtracts or intersects its subpaths, is retained as the layer's vector mask — a shape layer's as its fill layer under the path (at 32 bits a Solid Color one only; a Gradient or Pattern shape layer keeps its pixels), unless its fill does not decode or it has an enabled stroke — while the file's paths and vector masks fit the document's 65,536-anchor cap, and every other vector mask is not. The file's paths (the work path and each saved path) are retained on both import choices. Saved alpha channels are not retained; spot channels are, at 8 and 16 bits.",
+    "Group folder opacity, visibility, open/closed state, clipping and recognized blend keys are retained; both depths evaluate clipping. Blending ranges restricting gray, red, green or blue are imported as Blend If, one range per restricted channel; ranges on alpha, advanced masks and other advanced Photoshop blending options are not.",
+    "Layer locks (lspf) are carried: transparency, pixels, position and Lock All. A folder dissolved beyond the 10-level nesting limit adds its locks to each layer it held. Photoshop's artboard-nesting lock, a Background layer's implicit transparency and position locks and the legacy header protection flag are not. Guides, ruler origin and capture metadata are not imported. Embedded RGB ICC and print resolution are retained. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility; a comp's recorded position and appearance are not imported.",
+    "Full admitted raster rectangles and signed offsets are retained, including hidden RGB and off-canvas pixels. Reversed or one-side-zero raster rectangles, incomplete color channels, unsupported compression and exceeded decode limits refuse layers — Raw, RLE and ZIP/ZIP-with-prediction channels are read at both depths, including from the `Lr16` tail block Photoshop's 16-bit files keep their records in, from a large-document PSB (up to 300000 pixels per side) and from the Photoshop layer block of a big-endian 8- or 16-bit RGB TIFF or of a 32-bit float RGB TIFF in either byte order (a little-endian one's descriptor blocks, such as layer effects, fills and adjustments, refuse layers by name); a PSB layer record holding a 64-bit-length block refuses layers, and a layered TIFF has no stored composite here because its flat image opens as an ordinary TIFF; a rectangle that is zero on both sides carries no pixels and is an adjustment/fill or empty record, handled per record; groups deeper than 10 levels are dissolved.",
+    "These are general importer limits, not a claim that this file contains every listed feature. The bounded record walk additionally recognizes a finite set of style, adjustment/fill, text, smart/placed, vector and blending metadata markers. Marker presence does not establish active settings or matching appearance; descriptor payloads other than the carried adjustment kinds, unknown keys and global additional-info blocks are not interpreted.",
+]
+
+/// The CMYK import's general limits, stated once.
+const CMYK_GENERAL_LIMITATIONS: [str; 5] = [
+    "A CMYK file opens as a CMYK document with its own ink numbers, declared depth and embedded CMYK profile (an untagged file takes the working CMYK profile), whichever choice is made.",
+    "Raster layers keep their ink and transparency, rectangle and signed offset; groups keep Normal or Pass Through, their own blend mode, opacity, visibility, mask and open state; every record keeps its name, opacity, visibility, all 27 CMYK blend modes, clipping, ordinary 20-byte mask, colour label, locks and Fill (fill opacity) where it can hold one. Groups deeper than 10 levels are dissolved.",
+    "Levels, Curves (point curves), Hue/Saturation, Brightness/Contrast, Color Balance, Selective Color, Channel Mixer, Photo Filter, Invert, Posterize, Threshold and Gradient Map adjustment layers are carried as Doctored CMYK adjustment layers; a Pattern Fill layer (PtFl) is carried as a Doctored pattern fill layer with its pattern from the same Patt/Pat2 table, a Solid Color Fill layer (SoCo) as a Doctored solid color fill layer and a Gradient Fill layer (GdFl) as a Doctored gradient fill layer; every other adjustment or fill layer carries no pixels and is omitted, reported per record. A drawn (mapped) curve is omitted. The stored composite keeps their appearance.",
+    "Layer effects (their colours in ink), knockout and Blend interior effects as group are carried as a Doctored layer style on rasters, adjustment layers and every group (a styled Pass Through group composites isolated). Blend If ranges (Gray, Cyan, Magenta, Yellow and Black, one range per restricted channel) carry on rasters, adjustment layers and every group. Type and smart-object layers import as their pixels only; a shape layer imports as its fill layer under its vector mask, unless its fill does not decode or it has an enabled stroke.",
+    "Saved alpha and spot channels, colour samplers, guides and the ruler origin are not imported; a saved composite's merged transparency is not read. The file's layer comps (image resource 1065 and each layer's cmls settings) are kept with their names, comments and per-layer visibility and written back on export, and a vector mask (vmsk) with no raster mask beside it arrives as the layer's vector mask.",
+]
+
+/// The gray import's.
+const GRAY_GENERAL_LIMITATIONS: [str; 5] = [
+    "A Grayscale file opens as a Grayscale document with its own gray values, declared depth (8, 16 or 32 bits) and embedded Gray profile (an untagged file takes the working Gray), whichever choice is made.",
+    "Raster layers keep their gray and transparency, rectangle and signed offset; groups keep Normal or Pass Through, their own blend mode, opacity, visibility, mask and open state; every record keeps its name, opacity, visibility, clipping, ordinary 20-byte mask, colour label, locks and Fill (fill opacity) where it can hold one, and a blend mode from the 21 Photoshop offers in Grayscale (any other opens as Normal). Groups deeper than 10 levels are dissolved.",
+    "Levels, Curves, Brightness/Contrast, Exposure, Invert, Posterize, Threshold and Gradient Map adjustment layers are carried as Doctored adjustment layers on the gray values; every other adjustment layer, and every fill layer, carries no pixels and is omitted, reported per record. The stored composite keeps their appearance.",
+    "Layer effects (their colours as gray), knockout and Blend interior effects as group are carried as a Doctored layer style on rasters, adjustment layers and every group, and Blend If ranges on Gray; a style a Grayscale document cannot hold (an effect mode outside the Grayscale list, a range on another channel) is discarded, reported per record. Type, shape and smart-object layers import as their pixels only.",
+    "Saved alpha and spot channels, guides and the ruler origin are not imported; colour samplers and the global light are. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility, and a vector mask (vmsk) with no raster mask beside it, on any layer but a shape layer, as the layer's vector mask.",
+]
+
+/// The Lab import's.
+const LAB_GENERAL_LIMITATIONS: [str; 5] = [
+    "A Lab Color file opens as a Lab Color document with its own L*a*b* values and declared depth (8 or 16 bits), whichever choice is made; an embedded profile is not used, because L*a*b* values are CIE D50 by definition.",
+    "Raster layers keep their L*, a*, b* and transparency, rectangle and signed offset; groups keep Normal or Pass Through, their own blend mode, opacity, visibility, mask and open state; every record keeps its name, opacity, visibility, clipping, ordinary 20-byte mask, colour label, locks and Fill (fill opacity) where it can hold one, and a blend mode a Lab Color document offers (any other opens as Normal). Groups deeper than 10 levels are dissolved.",
+    "Levels, Curves, Brightness/Contrast, Hue/Saturation, Color Balance, Photo Filter, Color Lookup, Invert, Posterize, Threshold and Gradient Map adjustment layers are carried as Doctored adjustment layers on the L*a*b* values; every other adjustment layer, and every fill layer, carries no pixels and is omitted, reported per record. The stored composite keeps their appearance.",
+    "Layer effects (their colours as sRGB), knockout and Blend interior effects as group are carried as a Doctored layer style on rasters, adjustment layers and every group, and Blend If ranges on Lightness, a and b; a style a Lab Color document cannot hold (an effect mode it does not offer, a range on another channel) is discarded, reported per record. Type, shape and smart-object layers import as their pixels only.",
+    "Saved alpha and spot channels, guides and the ruler origin are not imported; colour samplers and the global light are. The file's layer comps (image resource 1065 and each layer's cmls settings) arrive with their names, comments and per-layer visibility, and a vector mask (vmsk) with no raster mask beside it, on any layer but a shape layer, as the layer's vector mask.",
+]
+
+/// A Duotone file's first general limitation, in place of
+/// `GRAY_GENERAL_LIMITATIONS`' first; the rest are
+/// Gray's, through `duotone_worded`.
+const DUOTONE_FIRST_LIMITATION: str = "A Duotone file opens as a Duotone document whichever choice is made: its inks (their type, names, colours, curves and overprint colours) are kept, and its gray channel keeps its own gray values, declared depth (8 or 16 bits) and embedded Gray profile (an untagged file takes the working Gray)."
+
+// --------------------------------------------------- what each choice opens --
+
+/// The layered choice, as every report notes it.
+const LAYERED_NOTE: str = "Availability means bounded raster/mask extents, channel/row framing, decode memory and the existing metadata parser were admitted. Pixel decoding can still refuse; it never substitutes a composite implicitly."
+
+/// The saved-composite choice of an RGB file, as the report notes it, and of each other mode's.
+const STORED_COMPOSITE_NOTE: str = "Uses the file's saved composite, including reconstruction from white when it has merged transparency. It is a single raster layer; editable layers, masks and descriptions are intentionally discarded. The saved composite may reflect an older save by the authoring application."
+
+const CMYK_COMPOSITE_NOTE: str = "Opens the saved composite as one CMYK layer with its own ink numbers and embedded CMYK profile; editable layers are not imported."
+
+const GRAY_COMPOSITE_NOTE: str = "Opens the saved composite as one Grayscale layer with its own gray values and embedded Gray profile, including reconstruction from white when it has merged transparency; editable layers are not imported."
+
+const LAB_COMPOSITE_NOTE: str = "Opens the saved composite as one Lab Color layer with its own L*a*b* values, including reconstruction from white when it has merged transparency; editable layers are not imported."
+
+/// The saved-composite note of an RGB, Gray or Lab file whose merged alpha
+/// holds a sample below full.
+pub const MERGED_TRANSPARENCY: str = "Saved-composite transparency is decoded from a preview stored against white; faint transparent colors may have less detail than editable layers."
+
+fn general_limitations(kind: doctored.psd_import_rules.Kind, duotone: bool) -> Vec<str> {
+    if duotone {
+        let limits: Vec<str> = [DUOTONE_FIRST_LIMITATION.clone()]
+        for text in GRAY_GENERAL_LIMITATIONS[1..] { limits.push(duotone_worded(text)) }
+        return limits
+    }
+    match kind {
+        .Cmyk => CMYK_GENERAL_LIMITATIONS.to_vec(),
+        .Gray => GRAY_GENERAL_LIMITATIONS.to_vec(),
+        .Lab => LAB_GENERAL_LIMITATIONS.to_vec(),
+        .Byte | .Deep | .Float => GENERAL_LIMITATIONS.to_vec(),
+    }
+}
+
+fn composite_note(kind: doctored.psd_import_rules.Kind) -> str {
+    match kind {
+        .Cmyk => CMYK_COMPOSITE_NOTE,
+        .Gray => GRAY_COMPOSITE_NOTE,
+        .Lab => LAB_COMPOSITE_NOTE,
+        .Byte | .Deep | .Float => STORED_COMPOSITE_NOTE,
+    }
+}
+
+/// The report's `import_precision`.
+fn precision(kind: doctored.psd_import_rules.Kind) -> str {
+    match kind {
+        .Byte => "rgba8",
+        .Deep => "rgba16",
+        .Float => "rgba32",
+        .Cmyk => "cmyk",
+        .Gray => "gray",
+        .Lab => "lab",
+    }
+}
+
+/// `text` as a Duotone file's report says it: the document and its layer
+/// named by their own mode, nothing else changed. The host's twin for errors
+/// and refusals is `DuotoneDocument.reworded`.
+fn duotone_worded(text: str) -> str { text.replace("Grayscale document", "Duotone document").replace("Grayscale layer", "Duotone layer") }
+
+/// A Duotone report's first observation, its specification being readable; `inks` is how many it has, as their type names them.
+fn duotone_inks(inks: str) -> str {
+    "This file opens as a Duotone document: its $inks inks are kept, and its gray channel opens as a Grayscale file's does."
+}
+
+// ------------------------------------------------------------ the refusals --
+
+/// What an open that cannot be made says, by its place here. `path` is the file's, and `detail` what the rest turns on: a reason found
+/// before, a colour mode's name or a depth.
+fn refusal(which: u32, path: str, detail: str) -> str {
+    match which {
+        0 => "PSD $path: $detail",
+        1 => "PSD $path: $detail; inspect the saved-composite option",
+        2 => "PSD $path: $detail; explicitly choose the stored composite if available",
+        3 => "PSD $path: no layer pixels could be imported; explicitly choose the stored composite if available",
+        4 => "PSD $path: malformed layer group structure",
+        5 => "unknown PSD import mode; use 0 (layers) or 1 (stored composite)",
+        // Never a silent depth conversion: the typed importer owns a 16-bit file, and the float importer a 32-bit one.
+        6 => "PSD $path: 16-bit PSD opens only as a 16-bit document",
+        7 => "PSD $path: 32-bit PSD opens only as a 32-bit float document",
+        8 => "PSD $path: this is a Grayscale file; open it as a Grayscale document",
+        9 => "PSD $path: this is an $detail-bit file; open it as an 8-bit document",
+        10 => "PSD $path: this is an $detail-bit file, not a 32-bit one",
+        11 => "PSD $path: a $detail file is not Grayscale",
+        _ => "\"$detail\" is not a Gray working space",
+    }
+}
+
+/// The byte document holds 8-bit RGB and grayscale alone, so the layered
+/// import rejects anything else up front. The view it asks (`psd_group_records.view`) is always 8-bit RGB. `color` and `depth` are a
+/// header's numbers, and the sentence has the names of `psd_layer_records`' types.
+fn unsupported(path: str, color: u32, depth: u32) -> Option<str> {
+    if depth == 8 && color is 1 | 3 { return .None }
+    let mode = match color {
+        0 => "Bitmap",
+        1 => "Grayscale",
+        2 => "Indexed",
+        3 => "Rgb",
+        4 => "Cmyk",
+        7 => "Multichannel",
+        8 => "Duotone",
+        _ => "Lab",
+    }
+    let bits = match depth {
+        1 => "One",
+        8 => "Eight",
+        16 => "Sixteen",
+        _ => "ThirtyTwo",
+    }
+    .Some("PSD $path: unsupported $mode color at depth $bits; only 8-bit RGB and grayscale PSDs are supported")
+}
+
+/// Why the LAYERED choice refuses at 32 bits: a carried Gradient
+/// or Pattern fill layer, whose 32-bit record Photoshop has not shown (a
+/// Solid Color fill is carried). `kind` is the fill's, as `psd_fill_layer` names it.
+fn float_fill(label: str, kind: str) -> str {
+    let end = kind.len()
+    let suffix = " Fill"
+    while kind[0..end].ends_with(suffix) { end -= suffix.len() }
+    "$label is a Photoshop ${kind[0..end]} fill layer, which Doctored does not read at 32 bits; open the stored composite."
+}
+
+// -------------------------------------------------- what an open discloses --
+
+/// The sentence naming a Lab file's unused embedded profile.
+pub fn unused_profile(name: str) -> str {
+    "The file's embedded profile “$name” is not used: a Lab Color document's L*a*b* values are CIE D50 by definition."
+}
+
+// ------------------------------------------------------------- the exports --
+// For the Rust modules named above. Each answers what handing its text over answers; a trap answers 0.
+
+/// Hands over the import precision, the layered note, the composite's, and the general limits after them.
+@export("drb_import_words")
+pub fn export_words(kind: u32, duotone: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    let of = doctored.psd_import_rules.Kind.from_code(kind)
+    let note = composite_note(of)
+    let texts: Vec<str> = [precision(of), LAYERED_NOTE.clone(), if duotone { duotone_worded(note) } else { note }]
+    for text in general_limitations(of, duotone) { texts.push(text.clone()) }
+    doctored.refusal.texts_handed(context, texts)
+}
+
+@export("drb_import_duotone_worded")
+pub fn export_duotone_worded(text: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, duotone_worded(std.text.from_utf8_lossy(text)))
+}
+
+@export("drb_import_duotone_inks")
+pub fn export_duotone_inks(inks: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, duotone_inks(std.text.from_utf8_lossy(inks)))
+}
+
+@export("drb_import_refusal")
+pub fn export_refusal(which: u32, path: [u8], detail: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, refusal(which, std.text.from_utf8_lossy(path), std.text.from_utf8_lossy(detail)))
+}
+
+/// Refuses the view's mode and depth with the whole sentence.
+@export("drb_import_unsupported")
+pub fn export_unsupported(path: [u8], color: u32, depth: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    match unsupported(std.text.from_utf8_lossy(path), color, depth) {
+        .Some(why) => doctored.refusal.told(refusal, why),
+        .None => 1,
+    }
+}
+
+@export("drb_import_float_fill")
+pub fn export_float_fill(label: [u8], kind: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, float_fill(std.text.from_utf8_lossy(label), std.text.from_utf8_lossy(kind)))
+}
+
+@export("drb_import_unused_profile")
+pub fn export_unused_profile(name: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.handed(context, unused_profile(std.text.from_utf8_lossy(name)))
+}

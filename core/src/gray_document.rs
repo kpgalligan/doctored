@@ -22,7 +22,7 @@
 //! [`admit_edit`], asked first by `ffi_precision_edit::request`, admits the
 //! structure edits (phase 1a) and the layer structure (phase 1b): New
 //! Layer, groups, clipping, merges, Stamp Visible, layer masks, Fill
-//! Opacity and knockout, the blend modes of [`GRAY_BLEND_MODES`] (the 21,
+//! Opacity and knockout, the blend modes of `GRAY_BLEND_MODES` (the 21,
 //! measured against Photoshop 26.10 by
 //! `scripts/photoshop-probe/gray_mode_take.py`) and Edit ▸ Fill; the paint
 //! tools (phase 2a-ii: Brush and Fill's `paint`, the Eraser's
@@ -89,6 +89,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::gray_working::GrayWorkingSpace;
 use crate::icc::IccProfile;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
@@ -177,41 +178,24 @@ const ADMITTED_EDITS: &[&str] = &[
     "layer_detail",
 ];
 
-/// The blend modes a Gray document offers, Normal first, in the layer menu's
-/// order, at 8 and 16 bits under Dot Gain 20 % and Gray Gamma 2.2 alike
+/// Whether `mode` is of a Gray document's blend modes
+/// (`blend_offered.GRAY_BLEND_MODES` of Blood), at 8 and 16 bits under Dot
+/// Gain 20 % and Gray Gamma 2.2 alike
 /// (measured against Photoshop 26.10: `gray-mode-547/take1`,
 /// `scripts/photoshop-probe/gray_mode_take.py`): every mode but Darker
 /// Color, Lighter Color, Hue, Saturation, Color and Luminosity, which refuse
 /// permanently by name ([`blend_refusal`]). Pass
 /// Through is a group's, as in RGB. A gray document composites them through
 /// the one compositor (`blend.rs`) on R = G = B.
-pub(crate) const GRAY_BLEND_MODES: &[BlendMode] = &[
-    BlendMode::Normal,
-    BlendMode::Dissolve,
-    BlendMode::Darken,
-    BlendMode::Multiply,
-    BlendMode::ColorBurn,
-    BlendMode::LinearBurn,
-    BlendMode::Lighten,
-    BlendMode::Screen,
-    BlendMode::ColorDodge,
-    BlendMode::Addition,
-    BlendMode::Overlay,
-    BlendMode::SoftLight,
-    BlendMode::HardLight,
-    BlendMode::VividLight,
-    BlendMode::LinearLight,
-    BlendMode::PinLight,
-    BlendMode::HardMix,
-    BlendMode::Difference,
-    BlendMode::Exclusion,
-    BlendMode::Subtract,
-    BlendMode::Divide,
-];
+pub(crate) fn offers_blend(mode: BlendMode) -> bool {
+    let mut offered = false;
+    blood::blend_offered(mode.to_c(), 0, &mut offered);
+    offered
+}
 
 /// `mode`'s refusal on a Gray document (`float` for a 32-bit one), or
 /// `None` for a mode it offers: Pass Through (a group's rule decides), a
-/// mode of [`GRAY_BLEND_MODES`] — at 32 bits only one the float document
+/// mode of `GRAY_BLEND_MODES` — at 32 bits only one the float document
 /// admits (`float_document::admitted_blend`), the others refusing with the
 /// float document's own sentence. A mode outside the list is a permanent
 /// refusal (no phase lifts it).
@@ -219,7 +203,7 @@ pub(crate) fn blend_refusal(mode: BlendMode, float: bool) -> Option<String> {
     if mode == BlendMode::PassThrough {
         return None;
     }
-    if !GRAY_BLEND_MODES.contains(&mode) {
+    if !offers_blend(mode) {
         return Some(format!(
             "The {} blend mode is unavailable in a Grayscale document.",
             crate::cmyk_document::mode_name(mode)
@@ -274,14 +258,14 @@ fn mode_refusal(value: &Value, key: &str, float: bool) -> Option<String> {
 /// (`float` = a 32-bit one): `Ok` for an edit of [`ADMITTED_EDITS`] or an
 /// admitted conditional edit — a layer's blend mode, a Brush stroke or Fill
 /// (`paint_blend`), a Paint Bucket (`bucket_fill`) or a Gradient in
-/// [`GRAY_BLEND_MODES`], the mode-less `paint` and `erase_native` (phase
+/// `GRAY_BLEND_MODES`, the mode-less `paint` and `erase_native` (phase
 /// 2a-ii; every ink is greyed by `precision_paint::prepare_colors` or
 /// `float_paint_ink::linear_inks`) and phase 6a-ii's legacy `erase`, `clone`,
 /// `heal` and `rasterize` (u16 storage only, `PaintEdit`'s own rule), the
 /// retouch tools of phase 2c (Dodge and Burn, the Blur, Sharpen and Sponge
-/// brushes, Healing, Spot Healing and a Clone Stamp in [`GRAY_BLEND_MODES`];
+/// brushes, Healing, Spot Healing and a Clone Stamp in `GRAY_BLEND_MODES`;
 /// none on a colour plane; Remove Red Eye refuses for good), phase 2e's
-/// Stroke… (`stroke_layer_edge`, its mode in [`GRAY_BLEND_MODES`]),
+/// Stroke… (`stroke_layer_edge`, its mode in `GRAY_BLEND_MODES`),
 /// Content-Aware Fill (not on a colour plane) and Import Channel (in
 /// [`ADMITTED_EDITS`]), a layer style (phase 2d: its effect modes and colours
 /// are `LayerStyleEdit::target`'s, `gray_style`) and a Blend If with
