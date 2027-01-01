@@ -80,8 +80,40 @@ pub fn signal_to_linear(hlg: bool, signal: [f64; 3], luma: [f64; 3]) -> [f64; 3]
     [pq_to_linear(signal[0]), pq_to_linear(signal[1]), pq_to_linear(signal[2])]
 }
 
+fn code(v: f64) -> u16 { std.f64.clamp((v * 65535.0).round(), 0.0, 65535.0).to_u16() }
+
+/// A run of linear light, its first pixel at flat index `from`, as the PQ codes of BT.2020 primaries that `matrix` takes it to, its alpha as
+/// it is; `peak` rises to the brightest component PQ can hold.
+fn pq_run(run: [[f32; 4]], from: u64, matrix: [[f64; 3]; 3], mut peak: f64, mut out: [[u16; 4]], job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.libm.Libm }
+    fails { doctored.job.Cancelled }
+{
+    let ceiling = PQ_PEAK_NITS / REFERENCE_WHITE_NITS
+    for i in 0..run.len() {
+        job.every(from + i)?
+        let p = run[i]
+        let linear = doctored.adjust_white_balance.mat_vec(matrix, [p[0].to_f64(), p[1].to_f64(), p[2].to_f64()])
+        for c in 0..3 {
+            peak = doctored.float.max64(peak, doctored.float.min64(linear[c], ceiling))
+            out[i][c] = code(pq_signal(linear[c] * REFERENCE_WHITE_NITS))
+        }
+        out[i][3] = code(std.f32.clamp(p[3], 0.0f32, 1.0f32).to_f64())
+    }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/hdr_transfer.rs`. Each answers 1; a trap answers 0.
+// For `core/src/hdr_transfer.rs`. Each answers 1, or 2 when the host stopped it; a trap answers 0.
+
+/// For `core/src/doc_export_float.rs`.
+@export("drb_pq_run")
+pub fn export_pq_run(run: [[f32; 4]], from: u64, matrix: [[f64; 3]], mut peak: f64, mut out: [[u16; 4]], job: u64) -> i32
+    needs { doctored.job.Host, doctored.libm.Libm }
+{
+    try {
+        pq_run(run, from, [matrix[0], matrix[1], matrix[2]], mut peak, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
 
 @export("drb_pq_eotf_nits")
 pub fn export_pq_eotf_nits(signal: f64, mut out: f64) -> i32 needs { doctored.libm.Libm } {

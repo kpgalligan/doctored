@@ -444,3 +444,104 @@ fn a_buffer_is_refused_the_same() {
     }
     assert!(read > 50_000 && refused > 50_000, "{read} {refused}");
 }
+
+/// What `doc_export_float.rs` did to a PQ export's pixels.
+fn pq_codes(
+    pixels: &[[f32; 4]],
+    matrix: [[f64; 3]; 3],
+    job: JobContext<'_>,
+) -> Result<(Vec<[u16; 4]>, f64), String> {
+    let row = |r: [f64; 3], v: [f64; 3]| r[0] * v[0] + r[1] * v[1] + r[2] * v[2];
+    let ceiling = 10000.0 / 203.0;
+    let (mut codes, mut peak) = (Vec::new(), 1.0_f64);
+    for (i, pixel) in pixels.iter().enumerate() {
+        job.every(i)?;
+        let v = [pixel[0], pixel[1], pixel[2]].map(f64::from);
+        let linear = matrix.map(|r| row(r, v));
+        for v in linear {
+            peak = peak.max(v.min(ceiling));
+        }
+        let signal = linear.map(|v| old_signal(v * 203.0));
+        let code = |v: f64| (v * 65535.0).round().clamp(0.0, 65535.0) as u16;
+        codes.push([
+            code(signal[0]),
+            code(signal[1]),
+            code(signal[2]),
+            code(f64::from(pixel[3].clamp(0.0, 1.0))),
+        ]);
+    }
+    Ok((codes, peak))
+}
+
+/// The inverse PQ curve, as `hdr_transfer` had it.
+fn old_signal(nits: f64) -> f64 {
+    let (m1, m2) = (2610.0 / 16384.0, 2523.0 / 4096.0 * 128.0);
+    let (c1, c2, c3) = (
+        3424.0 / 4096.0,
+        2413.0 / 4096.0 * 32.0,
+        2392.0 / 4096.0 * 32.0,
+    );
+    let p = (nits / 10000.0).clamp(0.0, 1.0).powf(m1);
+    ((c1 + c2 * p) / (1.0 + c3 * p)).powf(m2)
+}
+
+#[test]
+fn hdr_exports_write_the_same_codes_and_headroom() {
+    let mut r = Random(4221);
+    let mut stopped = 0;
+    for round in 0..600 {
+        // Past a check every 4,096 pixels, and a run cut anywhere.
+        let count = if round % 20 == 0 {
+            9000
+        } else {
+            1 + r.below(60)
+        };
+        let pixels: Vec<[f32; 4]> = (0..count)
+            .map(|_| [(); 4].map(|()| light(&mut r)))
+            .collect();
+        let cut = r.below(count + 1);
+        let runs = [&pixels[..cut], &pixels[cut..]];
+        let matrix = MATRICES[round % 3];
+        let refuse_at = if round % 40 == 0 {
+            1 + r.below(3) as u64
+        } else {
+            0
+        };
+        let job = Job::refusing(refuse_at);
+        let want = pq_codes(&pixels, matrix, JobContext::new(&job));
+        let (got, control) =
+            controlled(refuse_at, |control| live::pq_codes(&runs, &matrix, control));
+        same_job(&control, &job, "pq");
+        stopped += u32::from(want.is_err());
+        match (got, want) {
+            (Ok((codes, peak)), Ok((old, high))) => {
+                assert_eq!(codes, old);
+                assert_eq!(peak.to_bits(), high.to_bits());
+            }
+            (got, want) => assert_eq!(got, want),
+        }
+        let want = pixels
+            .iter()
+            .fold(1.0_f32, |m, p| m.max(p[0]).max(p[1]).max(p[2]));
+        assert_eq!(live::float_peak(&runs).to_bits(), want.to_bits());
+    }
+    assert!(stopped > 5, "{stopped} were stopped");
+}
+
+#[test]
+fn a_host_still_is_charged_the_same() {
+    for (w, h) in [
+        (1, 1),
+        (4000, 3000),
+        (10_000, 10_000),
+        (10_001, 10_000),
+        (0, 5),
+        (u32::MAX, 2),
+    ] {
+        for profile in [0, 1, 3144, 16 << 20] {
+            let old =
+                live::pixel_count_of(w, h).map(|count| count as u64 * 16 + profile as u64 * 64);
+            assert_eq!(live::host_still_seam(w, h, profile), old);
+        }
+    }
+}

@@ -97,6 +97,21 @@ pub fn interleaved(run: &[[u16; 5]], eight: bool) -> Vec<u16> {
     out
 }
 
+/// A run's two pictures for the output sharpen.
+pub fn ink_split(run: &[[u16; 5]]) -> [Vec<[u16; 4]>; 2] {
+    let mut out = [vec![[0; 4]; run.len()], vec![[0; 4]; run.len()]];
+    let [inks, black] = &mut out;
+    blood::ink_split(run, inks, black);
+    out
+}
+
+/// The two pictures as ink again.
+pub fn ink_joined(inks: &[[u16; 4]], black: &[[u16; 4]]) -> Vec<[u16; 5]> {
+    let mut out = vec![[0; 5]; inks.len()];
+    blood::ink_joined(inks, black, &mut out);
+    out
+}
+
 fn scanned(scan: impl FnOnce(&mut u32) -> i32) -> [bool; 3] {
     let mut found = 0;
     scan(&mut found);

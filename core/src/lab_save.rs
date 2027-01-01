@@ -19,6 +19,7 @@ use std::io::Cursor;
 
 use serde_json::{json, Value};
 
+use crate::blood;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::lab_document::LabDepth;
 use crate::precision_document::PrecisionDocument;
@@ -192,11 +193,12 @@ impl PrecisionDocument {
         let mut alpha = false;
         for y in 0..h {
             job.check()?;
-            if rows(y)?
-                .iter()
-                .flat_map(|run| run.iter())
-                .any(|p| p[3] < 65535)
-            {
+            let translucent = |run: &&[[u16; 4]]| {
+                let mut found = false;
+                blood::gray_clip_translucent(run, &mut found);
+                found
+            };
+            if rows(y)?.iter().any(translucent) {
                 alpha = true;
                 break;
             }

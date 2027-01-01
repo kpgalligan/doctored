@@ -256,6 +256,30 @@ fn cmyk_samples_are_keyed_and_printed_as_they_were() {
                 .collect();
             assert_eq!(live::interleaved(run, eight), want);
         }
+        // The output sharpen's two pictures, and the ink they make again.
+        let [inks, black] = live::ink_split(run);
+        let want = |s: &[u16; 5]| [65535 - s[0], 65535 - s[1], 65535 - s[2], 65535];
+        assert_eq!(inks, run.iter().map(want).collect::<Vec<_>>());
+        let want = |s: &[u16; 5]| [65535 - s[3], 65535 - s[3], 65535 - s[3], 65535];
+        assert_eq!(black, run.iter().map(want).collect::<Vec<_>>());
+        // Pictures of any codes: black is the second sample, and every pixel is opaque.
+        let (a, b): (Vec<[u16; 4]>, Vec<[u16; 4]>) = run
+            .iter()
+            .map(|s| ([s[0], s[1], s[2], s[4]], [s[4], s[3], s[0], s[1]]))
+            .unzip();
+        let want = |s: &[u16; 5]| {
+            [
+                65535 - s[0],
+                65535 - s[1],
+                65535 - s[2],
+                65535 - s[3],
+                65535,
+            ]
+        };
+        assert_eq!(
+            live::ink_joined(&a, &b),
+            run.iter().map(want).collect::<Vec<_>>()
+        );
         let ink: Vec<[u8; 4]> = run
             .iter()
             .map(|s| [0, 1, 2, 3].map(|c| (s[c] >> 8) as u8))

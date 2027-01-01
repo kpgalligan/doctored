@@ -82,8 +82,11 @@ what goes on around a third-party call.
 
 ## Phase 4
 
-The formats' own code, in seventeen batches (ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes'
-files), a document's own reads and writes staying Rust until Phase 5. 4.1 to 4.19, but for the closing check of 4.17, have shipped.
+The formats' own code: ICC, metadata, PNG and gray, `.doctored`, the `psd` crate, PSD, TIFF, the colour modes' files. Batches 4.1 to 4.19
+have shipped, and the last of them, 4.17c, looked through every module for format code and found none left but what is named below. What remains
+is the final measurement of time and memory, which closes the phase. The whole core was compared with the all-Rust one: nine test suites with
+every document, sentence, plan, reservation and check recorded, and some 140,000 whole files and buffers. Only a layer's id can differ, since a float PSD's report
+asks once, not twice, whether an adjustment builds, and each asking takes an id from the process's counter.
 
 ## What Phases 4 to 7 inherit
 
@@ -101,6 +104,13 @@ them:
   told of it (`psd_import_report::Importer`), and whether its document holds a `LayerStyle` or an adjustment.
 - **Phase 5, a style contribution's landing on the canvas** (`style_inside_layer`), one pixel at a time over the band's stored
   backdrop, and Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
+- **Phase 5, numbers that sit in a walk of a document:** `raw_source_geometry` (`MapPlan`'s checks, taps and work and both maps' pixels, 330 lines),
+  `raw_local_effective`'s feathered plane, `pool_skeleton` (DRSK), the charges of a typed clipboard's window, trim and conversion
+  (`precision_clipboard*`) and `doc_tiff_pages`' stack of pages.
+- **Phase 5, sizes that are fixed:** `resources::Counted` holds what four values took before their fields were laid out for Blood, and
+  `indexed_palette::grown` and `blood_host::worded` the room a list and a sentence had, since a document's figures count both.
+- **Phase 6, an export's stages:** the request, its refusals, sizes, names and plans (`doc_export*`, `gray_export`, `bitmap_export`,
+  `cmyk_export*`, `lab_save`, `export_sharpen`, `contact_sheet`), and the ink a spot channel prints over (`spot_cmyk`).
 - **Phase 5, who owns a document's memory:** a trap keeps what the call owned (below).
 
 ## Shipped runs

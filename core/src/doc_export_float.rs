@@ -140,16 +140,16 @@
 use std::sync::Arc;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::doc_export::{output_dimensions, ExportRequest, ExportResult};
+use crate::float_document::FloatPolicy;
 use crate::float_document::{display_scratch, encoded_u16_gained, sanitize};
-use crate::float_document::{FloatPolicy, FLOAT_RANGE_MAX};
-use crate::float_io::FloatContainer;
+use crate::float_io::{FloatContainer, Stored};
 use crate::float_primaries;
-use crate::hdr_transfer;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::precision_document::{Content, PrecisionDocument};
-use crate::precision_image::{process_working_limit, reserved_vec, PrecisionImage};
+use crate::precision_image::{filled, process_working_limit, PrecisionImage};
 use crate::precision_preservation::alpha_facts;
 use crate::precision_quantize::PrecisionDither;
 use crate::tiff_float::FloatSampleType;
@@ -266,32 +266,20 @@ impl FloatDeliverable {
             );
         }
         sanitize(&mut samples, channels);
-        let stride = width as usize;
+        // A preview turns nothing, and keeps the file's primaries.
+        let size = (width as usize, height as usize);
+        let stored = [Stored::new(size, channels, 1, associated, None)];
+        let host = blood::host(&JobContext::NONE);
         let fill_row = |y: u32, row: &mut [[f32; 4]]| {
-            let first = y as usize * stride;
-            for (x, pixel) in row.iter_mut().enumerate() {
-                let at = (first + x) * channels;
-                // A kept-gray TIFF (#1 phase 3c) is R = G = B.
-                let (rgb, a) = match channels {
-                    1 => ([samples[at]; 3], 1.0),
-                    2 => ([samples[at]; 3], samples[at + 1]),
-                    3 => ([samples[at], samples[at + 1], samples[at + 2]], 1.0),
-                    _ => (
-                        [samples[at], samples[at + 1], samples[at + 2]],
-                        samples[at + 3],
-                    ),
-                };
-                // `float_io`'s open rule: an associated file divides, and
-                // alpha 0 has no colour to recover.
-                let rgb = match (associated, a > 0.0) {
-                    (true, true) => rgb.map(|v| v / a),
-                    (true, false) => [0.0; 3],
-                    (false, _) => rgb,
-                };
-                let rgb = rgb.map(|v| v.clamp(-FLOAT_RANGE_MAX, FLOAT_RANGE_MAX));
-                *pixel = [rgb[0], rgb[1], rgb[2], a];
-            }
-            Ok(())
+            let (y, mut bounded) = (y as usize, 0);
+            blood::finished(blood::float_row(
+                &samples,
+                &stored,
+                y,
+                row,
+                &mut bounded,
+                host,
+            ))
         };
         let plane = TilePlane::from_rows_with_job(width, height, fill_row, JobContext::NONE)?;
         drop(samples);
@@ -478,9 +466,10 @@ impl PrecisionDocument {
         job.check()?;
         let (bytes, content_headroom) = match encoding {
             HdrExportEncoding::GainMap => {
-                let peak = runs
-                    .flatten()
-                    .fold(1.0_f32, |m, p| m.max(p[0]).max(p[1]).max(p[2]));
+                let mut peak = 1.0_f32;
+                for run in runs {
+                    blood::float_peak(run, &mut peak);
+                }
                 let bytes = crate::float_io::encode_float(
                     source,
                     FloatContainer::Tiff,
@@ -494,27 +483,12 @@ impl PrecisionDocument {
                 let primaries = crate::float_io::primaries_of(profile)?;
                 let matrix = float_primaries::conversion(&primaries, &float_primaries::BT2020)
                     .ok_or("the document profile's primaries do not describe a colour basis")?;
-                let ceiling = 10000.0 / hdr_transfer::REFERENCE_WHITE_NITS;
-                let count = w as usize * h as usize;
-                let mut codes = reserved_vec(count)?;
-                let mut peak = 1.0_f64;
-                for (i, pixel) in runs.flatten().enumerate() {
-                    job.every(i)?;
-                    let linear = crate::adjust_white_balance::mat_vec(
-                        matrix,
-                        [pixel[0], pixel[1], pixel[2]].map(f64::from),
-                    );
-                    for v in linear {
-                        peak = peak.max(v.min(ceiling));
-                    }
-                    let signal = hdr_transfer::linear_to_pq_signal(linear);
-                    let code = |v: f64| (v * 65535.0).round().clamp(0.0, 65535.0) as u16;
-                    codes.push([
-                        code(signal[0]),
-                        code(signal[1]),
-                        code(signal[2]),
-                        code(f64::from(pixel[3].clamp(0.0, 1.0))),
-                    ]);
+                let mut codes = filled(w as usize * h as usize, [0; 4])?;
+                let (mut from, mut peak, host) = (0, 1.0_f64, blood::host(&job));
+                for run in runs {
+                    let out = &mut codes[from..][..run.len()];
+                    blood::finished(blood::pq_run(run, from, &matrix, &mut peak, out, host))?;
+                    from += run.len();
                 }
                 let image =
                     PrecisionImage::from_rgba16_unseeded(w, h, codes, profile.clone(), None)?;

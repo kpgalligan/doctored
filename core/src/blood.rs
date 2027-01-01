@@ -2994,6 +2994,8 @@ exports! {
     fn jfif_density = drb_jfif_density(val ppi: f32, out out: u16);
     fn jfif_header = drb_jfif_header(slice ppi: f32, val context: u64);
     fn cmyk_interleaved = drb_cmyk_interleaved(slice run: [u16; 5], val eight: bool, edit out: u16);
+    fn ink_split = drb_ink_split(slice run: [u16; 5], edit inks: [u16; 4], edit black: [u16; 4]);
+    fn ink_joined = drb_ink_joined(slice inks: [u16; 4], slice black: [u16; 4], edit out: [u16; 5]);
     fn flat_scan8 = drb_flat_scan8(slice run: [u8; 4], out found: u32);
     fn flat_scan16 = drb_flat_scan16(slice run: [u16; 4], out found: u32);
     fn flat_scan32 = drb_flat_scan32(slice run: [f32; 4], out found: u32);
@@ -3885,6 +3887,11 @@ exports! {
     fn float_row = drb_float_row(
         slice samples: f32, slice of: FloatStored, val y: usize, edit row: [f32; 4], out clamped: u64,
         val job: u64);
+    fn host_still_seam = drb_host_still_seam(
+        val width: u32, val height: u32, val profile_length: usize, out out: u64, val refusal: u64);
+    fn float_peak = drb_float_peak(slice run: [f32; 4], out peak: f32);
+    fn pq_run = drb_pq_run(
+        slice run: [f32; 4], val from: usize, slice matrix: [f64; 3], out peak: f64, edit out: [u16; 4], val job: u64);
     fn float_translucent = drb_float_translucent(slice run: [f32; 4], out out: bool);
     fn float_stored_run = drb_float_stored_run(
         slice run: [f32; 4], val from: usize, val form: u32, edit out: f32, val job: u64);

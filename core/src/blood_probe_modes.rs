@@ -429,6 +429,42 @@ pub fn float_rows(
     Ok((out, clamped))
 }
 
+/// A PQ export's codes of light cut into `runs`, and its brightest component.
+pub fn pq_codes(
+    runs: &[&[[f32; 4]]],
+    matrix: &[[f64; 3]; 3],
+    control: &DrJobControl,
+) -> Result<(Vec<[u16; 4]>, f64), String> {
+    let (job, mut from, mut peak) = (JobContext::new(control), 0, 1.0);
+    let mut out = vec![[0; 4]; runs.iter().map(|run| run.len()).sum()];
+    for run in runs {
+        let (codes, host) = (&mut out[from..from + run.len()], blood::host(&job));
+        blood::finished(blood::pq_run(run, from, matrix, &mut peak, codes, host))?;
+        from += run.len();
+    }
+    Ok((out, peak))
+}
+
+/// A gain-map export's brightest component.
+pub fn float_peak(runs: &[&[[f32; 4]]]) -> f32 {
+    let mut peak = 1.0;
+    for run in runs {
+        blood::float_peak(run, &mut peak);
+    }
+    peak
+}
+
+pub fn pixel_count_of(width: u32, height: u32) -> Result<usize, String> {
+    crate::precision_image::pixel_count(width, height)
+}
+
+/// What a host's decoded still is charged beside its tiles.
+pub fn host_still_seam(width: u32, height: u32, profile_length: usize) -> Result<u64, String> {
+    let mut seam = 0;
+    refusable(|refusal| blood::host_still_seam(width, height, profile_length, &mut seam, refusal))?;
+    Ok(seam)
+}
+
 /// An export's samples in the form at place `form` of `FloatForm`.
 pub fn float_export(
     runs: &[&[[f32; 4]]],

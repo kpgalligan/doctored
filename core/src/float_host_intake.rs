@@ -101,11 +101,10 @@ impl HostPixelPlan {
         other: u64,
         job: JobContext<'_>,
     ) -> Result<(), String> {
-        let count = pixel_count(self.width, self.height)? as u64;
-        let seam = count
-            .checked_mul(16)
-            .and_then(|v| v.checked_add(profile_length as u64 * 64))
-            .ok_or("HDR still working-memory calculation overflow")?;
+        let (width, height, mut seam) = (self.width, self.height, 0);
+        refusable(|refusal| {
+            blood::host_still_seam(width, height, profile_length, &mut seam, refusal)
+        })?;
         float_io::admit_open(
             FloatContainer::HostStill,
             input,

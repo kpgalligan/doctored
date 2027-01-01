@@ -127,6 +127,23 @@ pub fn export_open_scratch(container: u32, width: u32, height: u32, seam: u64, m
     } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }
 
+/// What a host's decoded still holds beside its tiles: 16 bytes a pixel, and its profile as it is parsed.
+@export("drb_host_still_seam")
+pub fn export_host_still_seam(width: u32, height: u32, profile_length: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        // At most 100 million pixels, and a profile held in memory.
+        let pixels = doctored.precision_image.pixel_count(width, height)? * 16
+        let profile = profile_length.wrapping_mul(64)
+        if profile > std.u64.MAX - pixels {
+            fail doctored.refusal.Refused { why: "HDR still working-memory calculation overflow" }
+        }
+        out = pixels + profile
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
 /// A refusal's sentence of `category` about the file `label` names.
 @export("drb_float_problem")
 pub fn export_problem(container: u32, category: [u8], label: [u8], error: [u8], context: u64) -> i32
@@ -153,6 +170,13 @@ pub fn export_row(samples: [f32], of: [Stored], y: u64, mut row: [[f32; 4]], mut
 @export("drb_float_translucent")
 pub fn export_translucent(run: [[f32; 4]], mut out: bool) -> i32 {
     out = std.slice.any(run, { p => p[3] != 1.0f32 })
+    1
+}
+
+/// `peak` rises to the run's brightest component.
+@export("drb_float_peak")
+pub fn export_peak(run: [[f32; 4]], mut peak: f32) -> i32 {
+    for p in run { for c in 0..3 { peak = doctored.float.max32(peak, p[c]) } }
     1
 }
 

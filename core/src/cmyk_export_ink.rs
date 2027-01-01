@@ -41,6 +41,7 @@
 //! The unstaged plan is the save's plus canvas × `KEEP_BYTES_PER_PIXEL`, as
 //! round 1's was.
 
+use crate::blood;
 use crate::cmyk_composite::{codes, on_paper};
 use crate::cmyk_document::CmykDepth;
 use crate::cmyk_export::KEEP_BYTES_PER_PIXEL;
@@ -51,7 +52,9 @@ use crate::export_sharpen::OutputSharpen;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage, BOOKKEEPING_BYTES};
+use crate::precision_image::{
+    filled, pixel_count, reserved_vec, PrecisionImage, PrecisionRun, BOOKKEEPING_BYTES,
+};
 use crate::precision_sampling::{
     cmyk_adoption_copy_bytes, cmyk_source_copy_bytes, resize_cmyk, resize_cost_channels,
 };
@@ -75,15 +78,14 @@ pub(crate) fn sharpen_ink(
 ) -> Result<CmykImage, String> {
     let (w, h) = image.dimensions();
     let n = pixel_count(w, h)?;
-    let mut a_px: Vec<[u16; 4]> = reserved_vec(n)?;
-    let mut b_px: Vec<[u16; 4]> = reserved_vec(n)?;
+    let (mut a_px, mut b_px) = (filled(n, [0; 4])?, filled(n, [0; 4])?);
+    let mut at = 0;
     for y in 0..h {
         job.check()?;
         for (_, run) in image.row_segments(y, 0, w) {
-            for s in run {
-                a_px.push([65535 - s[0], 65535 - s[1], 65535 - s[2], 65535]);
-                b_px.push([65535 - s[3], 65535 - s[3], 65535 - s[3], 65535]);
-            }
+            let (inks, black) = (&mut a_px[at..], &mut b_px[at..]);
+            blood::ink_split(run, &mut inks[..run.len()], &mut black[..run.len()]);
+            at += run.len();
         }
     }
     drop(image);
@@ -97,20 +99,19 @@ pub(crate) fn sharpen_ink(
         w,
         h,
         |y, row| {
-            for (x, dst) in (0u32..).zip(row.iter_mut()) {
-                let pa = a
-                    .rgba16_at(x, y)
-                    .ok_or("the kept-CMYK sharpen lost a pixel")?;
-                let pb = b
-                    .rgba16_at(x, y)
-                    .ok_or("the kept-CMYK sharpen lost a pixel")?;
-                *dst = [
-                    65535 - pa[0],
-                    65535 - pa[1],
-                    65535 - pa[2],
-                    65535 - pb[1],
-                    65535,
-                ];
+            // Two pictures of one size are cut into runs at the same places.
+            let runs = a.row_segments(y, 0, w).zip(b.row_segments(y, 0, w));
+            let mut at = 0;
+            for ((_, inks), (_, black)) in runs {
+                let (PrecisionRun::Rgba16(inks), PrecisionRun::Rgba16(black)) = (inks, black)
+                else {
+                    return Err("the kept-CMYK sharpen lost a pixel".into());
+                };
+                if inks.len() != black.len() {
+                    return Err("the kept-CMYK sharpen lost a pixel".into());
+                }
+                blood::ink_joined(inks, black, &mut row[at..at + inks.len()]);
+                at += inks.len();
             }
             job.every(y as usize * w as usize)
         },

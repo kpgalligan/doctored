@@ -131,3 +131,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Tested: `core/tests/blood_{indexed_files,mode_files,float_host,mode_clipboards}.rs` in the new `suite_blood_9`. Whole files, as the commit
     before: 18,000 generated, 42,000 fixtures and spoilings, 27,000 host buffers, 60 documents in every mode. No difference is excused. DRIVES
   - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then: level.
+
+- 4.17c, the close: what format code was left (`raw_local_coverage`, `develop_filter_masks`, `open_profile`, `dr_image`, the flat-file scans,
+  `cmyk_export_ink`, `selection_paint`, the HDR exports' codes, an export's preview). The counts stay.
+  - Still Rust, by phase: `blood-port-status.md`.
+  - Against the all-Rust core: the nine suites' records, 110,000 flat files, 7,000 layered and native ones, 24,000 host buffers, 1,600 documents
+    in every mode, 35,000 exports, 450,000 clipboards. Fixed: the counted size of four values and the room of palettes, hue tables and
+    kept sentences. Left: layer ids (a float PSD's report asks once if an adjustment builds). No pixel, file or figure is excused.
+  - Tested: `core/tests/blood_{flat_files,local_shapes,kept_room}.rs` in `suite_blood_10`, `blood_float_host.rs`.

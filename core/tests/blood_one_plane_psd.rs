@@ -418,10 +418,13 @@ fn every_palette_and_transparent_index_is_written_and_read_back() {
             let got = live::indexed_file([3, 1], false, &[], &palette, transparent, &indices);
             let want = indexed::file((3, 1), false, &[], (&palette, transparent), &indices);
             assert_eq!(got, want, "{colors} {transparent:?}");
-            assert_eq!(
-                live::indexed_plane(&got.unwrap()),
+            // The writer takes the palette it is given; an open holds it to 2 colours at least.
+            let want = if colors == 1 {
+                Err("an Indexed Color palette holds 2 to 256 colours".to_owned())
+            } else {
                 Ok((palette.clone(), transparent, indices.to_vec()))
-            );
+            };
+            assert_eq!(live::indexed_plane(&got.unwrap()), want);
         }
     }
 }
