@@ -277,10 +277,8 @@ impl PrecisionDocument {
         if refusal.is_some() {
             return refusal;
         }
-        if self.root_layers().iter().any(|layer| !layer.visible) {
-            return Some(crate::indexed_export::HIDDEN_LAYER.into());
-        }
-        None
+        let hidden = self.root_layers().iter().any(|layer| !layer.visible);
+        crate::indexed_export::kept_refusal(hidden, false, 8)
     }
 
     /// The image resources the export writes but for 1046 and 1047, which follow them (module doc).
@@ -405,10 +403,7 @@ pub(crate) fn export_refusal(container: LayeredContainer, size: [u32; 2]) -> Opt
 /// A file's worst case and its plan, `resources` the length of its image resources but for the table's two.
 pub(crate) fn figures(size: [u32; 2], large: bool, resources: usize) -> Result<[u64; 2], String> {
     let mut out = [0; 2];
-    let pixel_bytes = crate::indexed_export::EXPORT_BYTES_PER_PIXEL;
-    refusable(|refusal| {
-        blood::indexed_psd_figures(&size, large, resources, pixel_bytes, &mut out, refusal)
-    })?;
+    refusable(|refusal| blood::indexed_psd_figures(&size, large, resources, &mut out, refusal))?;
     Ok(out)
 }
 

@@ -367,6 +367,7 @@ pub mod ffi_zip;
 pub mod file_info;
 mod fill_align_box;
 mod fill_align_native;
+mod flat_open;
 mod flat_png;
 mod flat_state;
 mod float_adjust_apply;

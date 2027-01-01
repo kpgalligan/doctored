@@ -6,10 +6,10 @@ ceil(1.25 x max E), where E is `ri_interval_max_phys_footprint` - pre around
 ONE MCP call, read once the footprint has been still for 2 s (so the result's
 display projection is inside the interval). The gates are FIXED here before the
 drive runs; a miss is recorded in `receipt.json` and fails, and the answer to a
-miss is the plan's own new per-pixel term (`indexed_io::OPEN_BYTES_PER_PIXEL`
+miss is the plan's own new per-pixel term (`indexed_io.OPEN_BYTES_PER_PIXEL` of `blood/`
 for the opens, `indexed_tiff::open_plan`'s samples term for the palette TIFF,
 `indexed_convert::TO_INDEXED_BYTES_PER_PIXEL` and the Adaptive term for the
-conversions and the colour table edit, `indexed_export::EXPORT_BYTES_PER_PIXEL` for
+conversions and the colour table edit, `indexed_export.EXPORT_BYTES_PER_PIXEL` of `blood/` for
 the kept exports, an Indexed-arm term in the host's `scratch` for the direct CMYK and
 Lab conversions, `indexed_paint::INDEXED_PAINT_BYTES_PER_PIXEL` for the Brush,
 `indexed_geometry::GEOMETRY_BYTES_PER_PIXEL` for the geometry), never
@@ -97,7 +97,7 @@ The plans:
   (`DR_PASTEBOARD_NAME`); `paste` placement centered (the RGB paste, Merge
   Down and the re-index); plan = the reply's `working_memory_plan_bytes` (the
   core's `indexed_clipboard::paste_plan` scratch). A miss raises
-  `indexed_clipboard::PASTE_MERGE_BYTES_PER_PIXEL`. The selected pixels'
+  `indexed_clipboard.PASTE_MERGE_BYTES_PER_PIXEL` of `blood/`. The selected pixels'
   transform and Warp add the measured `transform_scratch` term beside their
   kernels' own plans, so they take no case of their own.
 - `convert-profile-indexed` (phase 3a): the `to-indexed-8` document converted
@@ -153,8 +153,8 @@ cmyk = gray.cmyk
 LIMIT = 8589934592
 SIZE = (6000, 4000)
 OPEN_BYTES_PER_PIXEL = int(re.search(
-    r'pub\(crate\) const OPEN_BYTES_PER_PIXEL: u64 = (\d+);',
-    (ROOT / 'core/src/indexed_io.rs').read_text()).group(1))
+    r'pub const OPEN_BYTES_PER_PIXEL: u64 = (\d+)',
+    (ROOT / 'blood/indexed_io.blood').read_text()).group(1))
 TO_INDEXED_BYTES_PER_PIXEL = int(re.search(
     r'pub\(crate\) const TO_INDEXED_BYTES_PER_PIXEL: u64 = (\d+);',
     (ROOT / 'core/src/indexed_convert.rs').read_text()).group(1))

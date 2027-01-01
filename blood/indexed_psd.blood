@@ -113,8 +113,8 @@ fn table_resources(colors: u64, transparent: Option<u8>) -> Vec<u8> {
 }
 
 /// The largest file the export can write, and its working memory: the file's worst case, the planes the
-/// encoder takes, `pixel_bytes` each, and bookkeeping. `resources` is the length of the image resources but for the table's two.
-fn figures(size: [u32; 2], large: bool, resources: u64, pixel_bytes: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
+/// encoder takes, `indexed_export.EXPORT_BYTES_PER_PIXEL` each, and bookkeeping. `resources` is the length of the image resources but for the table's two.
+fn figures(size: [u32; 2], large: bool, resources: u64) -> [u64; 2] fails { doctored.refusal.Refused } {
     let plane = doctored.psd_export_encode.plane_worst_case(size[0].to_u64(), size[1].to_u64(), large)
     // The header, the table and its
     // length, the resources, the empty layer section and the composite's
@@ -126,7 +126,7 @@ fn figures(size: [u32; 2], large: bool, resources: u64, pixel_bytes: u64) -> [u6
     let pixels = doctored.precision_image.pixel_count(size[0], size[1])?
     [
         worst,
-        worst.saturating_add(pixels * pixel_bytes).saturating_add(doctored.precision_image.BOOKKEEPING_BYTES),
+        worst.saturating_add(pixels * doctored.indexed_export.EXPORT_BYTES_PER_PIXEL).saturating_add(doctored.precision_image.BOOKKEEPING_BYTES),
     ]
 }
 
@@ -205,18 +205,17 @@ pub fn export_export_words(facts: u32, channels: u64, contexts: [u64]) -> i32 ne
     doctored.refusal.texts_handed(contexts[2], export_observations(facts))
 }
 
-/// `pixel_bytes` is `indexed_export::EXPORT_BYTES_PER_PIXEL`. `out` is the worst case and the plan.
+/// `out` is the worst case and the plan.
 @export("drb_indexed_psd_figures")
 pub fn export_figures(
     size: [u32],
     large: bool,
     resources: u64,
-    pixel_bytes: u64,
     mut out: [u64],
     refusal: u64,
 ) -> i32 needs { doctored.source.Source } {
     try {
-        let made = figures([size[0], size[1]], large, resources, pixel_bytes)?
+        let made = figures([size[0], size[1]], large, resources)?
         out[0] = made[0]
         out[1] = made[1]
         1

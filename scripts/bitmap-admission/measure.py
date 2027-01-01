@@ -7,7 +7,7 @@ ONE MCP call, read once the footprint has been still for 2 s (so the result's
 display projection is inside the interval). The gates are FIXED here before the
 drive runs; a miss is recorded in `receipt.json` and fails, and the answer to a
 miss is the plan's own per-pixel term (`bitmap_convert::TO_BITMAP_BYTES_PER_PIXEL`,
-since phase 1c `bitmap_io::OPEN_BYTES_PER_PIXEL` for the opens and
+since phase 1c `bitmap_io.OPEN_BYTES_PER_PIXEL` of `blood/` for the opens and
 `bitmap_export::EXPORT_BYTES_PER_PIXEL` for the kept export, since phase 2a-i
 `bitmap_edit::BITMAP_EDIT_BYTES_PER_PIXEL` for the edits), never this bound
 and never a shared constant.

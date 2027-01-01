@@ -13,12 +13,15 @@
 //! already holds; [`cmyk_source_at`] asks a path without reading the file whole (a
 //! JPEG's header segments, a TIFF's directory through a file-backed
 //! decoder), which is what the host's open routing calls.
+//!
+//! What a JPEG's header is read by is Blood's (`blood/cmyk_source.blood`).
 
 use std::fs::File;
 use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
 
 use tiff::decoder::Decoder;
 
+use crate::blood;
 use crate::cmyk_document::CmykDepth;
 use crate::cmyk_io::file_policy;
 use crate::open_profile::{cmyk_container, cmyk_gate};
@@ -64,16 +67,10 @@ fn tiff_source<R: Read + Seek>(reader: R) -> Option<CmykSource> {
     Some(CmykSource::Tiff)
 }
 
-/// The most header bytes [`jpeg_header`] collects before it gives up: 255
-/// APP2 chunks carry a ~16 MiB ICC profile, and EXIF and XMP add a few
-/// segments more, so a real file stays far below it while a malformed one
-/// cannot make the header question read the file whole.
-const JPEG_HEADER_CAP: usize = 32 << 20;
-
 /// A JPEG's bytes from SOI through its first SOS segment — everything
 /// [`jpeg_source`] reads — without the entropy-coded data after it. `None`
 /// for a malformed marker run, a short file or a header over
-/// [`JPEG_HEADER_CAP`].
+/// `JPEG_HEADER_CAP` (`blood/cmyk_source.blood`).
 pub(crate) fn jpeg_header(reader: &mut impl Read) -> Option<Vec<u8>> {
     let mut out = vec![0xFF, 0xD8];
     let mut soi = [0u8; 2];
@@ -82,25 +79,32 @@ pub(crate) fn jpeg_header(reader: &mut impl Read) -> Option<Vec<u8>> {
     loop {
         let mut marker = [0u8; 2];
         reader.read_exact(&mut marker).ok()?;
-        (marker[0] == 0xFF).then_some(())?;
-        // Fill bytes: any number of 0xFF may precede a marker code.
-        while marker[1] == 0xFF {
-            reader.read_exact(&mut marker[1..]).ok()?;
+        let answer = loop {
+            match blood::jpeg_header_marker(marker[0], marker[1]) {
+                // Fill bytes: any number of 0xFF may precede a marker code.
+                6 => reader.read_exact(&mut marker[1..]).ok()?,
+                answer => break answer,
+            }
+        };
+        if answer == 3 {
+            return None;
         }
         out.extend_from_slice(&marker);
-        // TEM and RSTn stand alone; EOI ends a header-only file.
-        match marker[1] {
-            0x01 | 0xD0..=0xD7 => continue,
-            0xD9 => return Some(out),
+        // A marker that stands alone, or the end of a header-only file.
+        match answer {
+            4 => continue,
+            5 => return Some(out),
             _ => {}
         }
         let mut field = [0u8; 2];
         reader.read_exact(&mut field).ok()?;
-        let length = usize::from(u16::from_be_bytes(field));
-        (length >= 2 && out.len() + length <= JPEG_HEADER_CAP).then_some(())?;
+        let mut count = 0;
+        if blood::jpeg_header_segment(&field, out.len(), &mut count) != blood::DONE {
+            return None;
+        }
         out.extend_from_slice(&field);
         let at = out.len();
-        out.resize(at + length - 2, 0);
+        out.resize(at + count, 0);
         reader.read_exact(&mut out[at..]).ok()?;
         if marker[1] == 0xDA {
             return Some(out);

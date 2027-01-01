@@ -24,40 +24,26 @@
 //! (`doc_export_layers`' typed arms): an untrimmed kept request is the kept
 //! export above with the layer's description; a trimmed one, or any other
 //! request, is the typed layer route over the RGB storage.
+//!
+//! The refusals' order and sentences and the scratch are Blood's (`blood/indexed_export.blood`).
 
 use serde_json::{json, Value};
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::doc_export::{output_dimensions, ExportRequest, ExportResult, OutputProfile};
 use crate::doc_export_layers::LayerExportInfo;
 use crate::dr_image::Format;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{admit, pixel_count, BOOKKEEPING_BYTES};
+use crate::precision_image::admit;
 
-/// Bytes a canvas pixel a kept-Indexed export charges, its whole scratch
-/// beside bookkeeping: the packed or interleaved plane the encoder takes (at
-/// most 2 B/px, a TIFF's index and alpha) and the encoded bytes the result
-/// holds. The heaviest case, a TIFF with a transparent index, measured
-/// 4.01 B/px (2 B/px of interleaved samples and 2 B/px of uncompressed
-/// output), so 1.25 × that needs 5.01 B/px: 6 keeps the rule with margin.
-/// Held by `scripts/indexed-admission/measure.py` (`export-indexed-png`,
-/// `export-indexed-gif`, `export-indexed-tiff` and their `-alpha` twins) to
-/// ⌈1.25 × the measured peak⌉; a miss raises this term.
-pub(crate) const EXPORT_BYTES_PER_PIXEL: u64 = 6;
-
-/// The kept-depth refusal (module doc).
-const KEPT_DEPTH: &str = "An Indexed Color export with profile document keeps the palette at 8 \
-                          bits; choose bit_depth 8, or profile srgb, display-p3 or file to export \
-                          RGB.";
-
-/// The kept refusal while the one layer is hidden (module doc, phase 3a).
-pub(crate) const HIDDEN_LAYER: &str =
-    "The Index layer is hidden: show it before exporting or saving a copy that keeps Indexed Color.";
-
-/// The kept size-or-sharpen refusal (module doc).
-const KEPT_SIZE: &str = "An Indexed Color export with profile document keeps every index, so it \
-                         takes no size or sharpen; choose profile srgb, display-p3 or file to \
-                         export a resized or sharpened RGB copy.";
+/// Why a kept-Indexed file cannot be written (module doc): the one layer is `hidden`, the depth is not 8 bits, or the output is
+/// resized or sharpened (`changed`).
+pub(crate) fn kept_refusal(hidden: bool, changed: bool, bit_depth: u32) -> Option<String> {
+    let of = u32::from(hidden) | u32::from(changed) << 1;
+    refusable(|refusal| blood::indexed_export_checked(of, bit_depth, refusal)).err()
+}
 
 impl PrecisionDocument {
     /// True when `request` keeps Indexed (module doc).
@@ -72,16 +58,11 @@ impl PrecisionDocument {
         if !self.keeps_indexed(request) {
             return None;
         }
-        if self.root_layers().iter().any(|layer| !layer.visible) {
-            return Some(HIDDEN_LAYER.into());
-        }
-        if request.bit_depth != 8 {
-            return Some(KEPT_DEPTH.into());
-        }
+        let hidden = self.root_layers().iter().any(|layer| !layer.visible);
         let canvas = self.dimensions();
         let resized = !matches!(output_dimensions(canvas, request), Ok(out) if out == canvas);
         let sharpened = request.sharpen.is_some_and(|s| !s.is_bypass());
-        (resized || sharpened).then(|| KEPT_SIZE.into())
+        kept_refusal(hidden, resized || sharpened, request.bit_depth)
     }
 
     /// The typed `export_plan` of a kept-Indexed request:
@@ -91,10 +72,8 @@ impl PrecisionDocument {
             return Err(reason);
         }
         let (w, h) = self.dimensions();
-        let canvas = pixel_count(w, h)? as u64;
-        // The palette encoders never run the 16-bit RGBA codec, so its
-        // encode scratch is not charged.
-        let scratch = canvas * EXPORT_BYTES_PER_PIXEL + BOOKKEEPING_BYTES;
+        let mut scratch = 0;
+        refusable(|refusal| blood::indexed_export_scratch(w, h, &mut scratch, refusal))?;
         Ok(
             json!({"retained_bytes":self.retained_bytes(),"scratch_bytes":scratch,
             "width":w,"height":h}),

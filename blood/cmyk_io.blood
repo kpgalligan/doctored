@@ -1,0 +1,106 @@
+// A CMYK file's samples on their way into a document and out of one, and what its opens and saves are charged, ported from
+// `core/src/cmyk_io.rs`, whose module doc has the files, the inks and the saves. The containers, the profiles, the stack's render and the
+// writers are there; `cmyk_tiff_read` and `cmyk_jpeg` have the files' own samples.
+namespace doctored.cmyk_io
+
+/// The samples turned upright by an EXIF orientation (module doc).
+fn turned(stored: [[u16; 5]], w: u64, h: u64, orientation: u8, mut out: [[u16; 5]]) {
+    let (wide, high) = doctored.pixel_orientation.dimensions(w, h, orientation)
+    for y in 0..high {
+        for x in 0..wide {
+            let (sx, sy) = doctored.pixel_orientation.source(x, y, w, h, orientation)
+            out[y * wide + x] = stored[sy * w + sx]
+        }
+    }
+}
+
+/// The flattened composite's four inks at the file's depth: each pixel laid on paper, and at 8 bits `round(v / 257)`.
+fn flat_row(row: [[f32; 5]], eight: bool, mut out: [u16]) {
+    for i in 0..row.len() {
+        let paper = doctored.cmyk_composite.on_paper(row[i])
+        for c in 0..4 {
+            let v = doctored.cmyk_composite.code(paper[c])
+            out[4 * i + c] = if eight { doctored.precision_quantize.nearest(v).to_u16() } else { v }
+        }
+    }
+}
+
+/// One ink of interleaved `samples` at the file's depth as a PSD stores it: `max − ink` (module doc), big-endian at 16 bits.
+fn stored_plane(samples: [u16], ink: u64, eight: bool, mut out: [u8]) {
+    for i in 0..samples.len() / 4 {
+        let v = samples[4 * i + ink]
+        if eight {
+            // A code of the file's depth: at most 255.
+            out[i] = (255 - v).to_u8()
+        } else {
+            let stored = 65535 - v
+            out[2 * i] = (stored >> 8).to_u8()
+            out[2 * i + 1] = (stored & 0xFF).to_u8()
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_io.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+/// The open's working memory: `per_pixel` bytes a pixel, the encoded
+/// file the open holds, the decoded bytes of a TIFF's transparency
+/// past its four inks (`extra`, 0 for every other file) and
+/// bookkeeping.
+@export("drb_cmyk_open_scratch")
+pub fn export_open_scratch(
+    width: u32,
+    height: u32,
+    per_pixel: u64,
+    encoded: u64,
+    extra: u64,
+    mut out: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        out = doctored.flat_open.open_scratch(width, height, per_pixel, encoded)? + extra
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// A save's: `per_pixel` bytes a pixel, one ink row, the `stack`'s own render and bookkeeping.
+@export("drb_cmyk_save_scratch")
+pub fn export_save_scratch(pixels: u64, width: u32, per_pixel: u64, stack: u64, mut out: u64) -> i32 {
+    out = pixels * per_pixel + width.to_u64() * 20 + stack + doctored.precision_image.BOOKKEEPING_BYTES
+    1
+}
+
+@export("drb_cmyk_turned")
+pub fn export_turned(stored: [[u16; 5]], w: u64, h: u64, orientation: u8, mut out: [[u16; 5]]) -> i32 {
+    turned(stored, w, h, orientation, mut out)
+    1
+}
+
+/// A JPEG's 8-bit inks as opaque CMYKA16.
+@export("drb_cmyk_opaque")
+pub fn export_opaque(ink: [u8], mut out: [[u16; 5]]) -> i32 {
+    for i in 0..out.len() {
+        for c in 0..4 { out[i][c] = ink[4 * i + c].to_u16() * 257 }
+        out[i][4] = 65535
+    }
+    1
+}
+
+@export("drb_cmyk_flat_row")
+pub fn export_flat_row(row: [[f32; 5]], eight: bool, mut out: [u16]) -> i32 {
+    flat_row(row, eight, mut out)
+    1
+}
+
+/// Codes of 8 bits as the bytes a TIFF holds.
+@export("drb_cmyk_narrowed")
+pub fn export_narrowed(codes: [u16], mut out: [u8]) -> i32 {
+    for i in 0..codes.len() { out[i] = (codes[i] & 0xFF).to_u8() }
+    1
+}
+
+@export("drb_cmyk_stored_plane")
+pub fn export_stored_plane(samples: [u16], ink: u64, eight: bool, mut out: [u8]) -> i32 {
+    stored_plane(samples, ink, eight, mut out)
+    1
+}

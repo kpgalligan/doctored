@@ -1,0 +1,99 @@
+// The palette, the transparent index and the index plane of an Indexed Color document as a PNG, a GIF and a TIFF hold them, ported from
+// `core/src/indexed_encode.rs`, whose module doc has each file's form. The encoders, the packets and the stream are there.
+namespace doctored.indexed_encode
+
+/// The least PNG bit depth whose indices reach every one of `entries`.
+fn png_depth(entries: u64) -> u32 {
+    if entries <= 2 { 1 } else if entries <= 4 { 2 } else if entries <= 16 { 4 } else { 8 }
+}
+
+/// A row's bytes at `depth` bits a pixel.
+fn packed_line(w: u64, depth: u64) -> u64 { (w * depth + 7) / 8 }
+
+/// The plane's rows packed at `depth` bits, most significant bits first, into `out`, zeros before.
+fn packed_rows(indices: [u8], w: u64, h: u64, depth: u64, mut out: [u8]) {
+    let line = packed_line(w, depth)
+    for y in 0..h {
+        for x in 0..w {
+            let bit = x * depth
+            let placed = indices[y * w + x].to_u32() << (8 - depth - bit % 8).to_u32()
+            out[y * line + bit / 8] |= (placed & 0xFF).to_u8()
+        }
+    }
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+fn check_plane(entries: u64, held: u64, w: u32, h: u32) fails { doctored.refusal.Refused } {
+    if held != w.to_u64() * h.to_u64() { fail refused("encoding failed: the index plane does not match the dimensions") }
+    if entries < 2 || entries > 256 {
+        fail refused("encoding failed: an Indexed Color palette holds 2 to 256 colours")
+    }
+}
+
+/// The entries of a GIF's colour table, a power of two.
+fn gif_entries(entries: u64) -> u64 {
+    let out: u64 = 2
+    while out < entries { out *= 2 }
+    out
+}
+
+/// A palette TIFF's ColorMap: 256 reds, greens and blues, each code c as c·257, zeros past the palette.
+fn color_map(palette: [[u8; 3]], mut map: [u16]) {
+    for i in 0..palette.len() {
+        for c in 0..3 { map[c * 256 + i] = palette[i][c].to_u16() * 257 }
+    }
+}
+
+/// Each index with its alpha: 0 at `transparent`, 255 elsewhere.
+fn with_alpha(indices: [u8], transparent: u8, mut out: [u8]) {
+    for i in 0..indices.len() {
+        out[2 * i] = indices[i]
+        out[2 * i + 1] = if indices[i] == transparent { 0 } else { 255 }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/indexed_encode.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_indexed_check_plane")
+pub fn export_check_plane(entries: u64, held: u64, w: u32, h: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_plane(entries, held, w, h), refusal)
+}
+
+/// A PNG's bit depth, and its rows' bytes.
+@export("drb_indexed_png_form")
+pub fn export_png_form(entries: u64, w: u64, mut depth: u32, mut line: u64) -> i32 {
+    depth = png_depth(entries)
+    line = packed_line(w, depth.to_u64())
+    1
+}
+
+@export("drb_indexed_packed_rows")
+pub fn export_packed_rows(indices: [u8], w: u64, h: u64, depth: u64, mut out: [u8]) -> i32 {
+    packed_rows(indices, w, h, depth, mut out)
+    1
+}
+
+/// Refuses a GIF past its sides' 16 bits, else the entries of its table.
+@export("drb_indexed_gif_entries")
+pub fn export_gif_entries(entries: u64, w: u32, h: u32, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    if w > 65535 || h > 65535 {
+        return doctored.refusal.told(refusal, "encoding failed: a GIF is at most 65535 pixels a side")
+    }
+    out = gif_entries(entries)
+    1
+}
+
+/// `map` is 768 zeros.
+@export("drb_indexed_color_map")
+pub fn export_color_map(palette: [[u8; 3]], mut map: [u16]) -> i32 {
+    color_map(palette, mut map)
+    1
+}
+
+@export("drb_indexed_with_alpha")
+pub fn export_with_alpha(indices: [u8], transparent: u8, mut out: [u8]) -> i32 {
+    with_alpha(indices, transparent, mut out)
+    1
+}

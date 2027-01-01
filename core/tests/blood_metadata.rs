@@ -32,11 +32,7 @@ fn same(bytes: &[u8]) -> Scanned {
     let want = scanned(bytes);
     if got != want {
         // A large file's packets would drown the difference.
-        // A document keeps the list and counts its room.
-        assert_eq!(
-            (&got.warnings, got.warnings.capacity()),
-            (&want.warnings, want.warnings.len())
-        );
+        assert_eq!(got.warnings, want.warnings);
         assert_eq!(got.resolution, want.resolution);
         assert!(
             bytes.len() > 100_000,
@@ -45,6 +41,8 @@ fn same(bytes: &[u8]) -> Scanned {
         );
         panic!("a packet of {} bytes differs", bytes.len());
     }
+    // A document keeps the list and counts its room.
+    assert_eq!(got.warnings.capacity(), got.warnings.len());
     assert_eq!(live::walks(bytes), containers::walks(bytes));
     got
 }

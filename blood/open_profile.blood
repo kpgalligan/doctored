@@ -92,14 +92,14 @@ fn chunks(w: u32, h: u32, context: u64) -> (u64, u64) needs { doctored.source.So
     let rows = asked(context, ONE, ROWS_PER_STRIP, WIDE)?
     let across = asked(context, ONE, TILE_WIDTH, WIDE)? ?? 0
     let down = asked(context, ONE, TILE_LENGTH, WIDE)? ?? 0
-    let (width, height) = (w.to_u64(), h.to_u64())
     if across > 0 && down > 0 {
         let held = asked(context, COUNT, TILE_OFFSETS, WIDEST)? ?? 0
-        return ((width + across - 1) / across * ((height + down - 1) / down), held)
+        let along = doctored.cmyk_tiff_read.div_ceil(w, across.to_u32())
+        return (along * doctored.cmyk_tiff_read.div_ceil(h, down.to_u32()), held)
     }
-    let strip = std.num.clamp(rows ?? height, 1, height)
+    let strip = std.num.clamp(rows ?? h.to_u64(), 1, h.to_u64()).to_u32()
     let held = asked(context, COUNT, STRIP_OFFSETS, WIDEST)? ?? 0
-    ((height + strip - 1) / strip, held)
+    (doctored.cmyk_tiff_read.div_ceil(h, strip), held)
 }
 
 /// The layout when the TIFF is 8/16-bit CMYK (or CMYK with transparency) with 4 to 56
@@ -128,7 +128,8 @@ fn layout(w: u32, h: u32, most: u64, context: u64) -> Layout
         fail text("PlanarConfiguration $planar is not a CMYK layout this open reads")
     }
     let first_extra = asked(context, FIRST, EXTRA_SAMPLES, 0)? ?? 0
-    let kept = INKS + (if transparent { 1 } else { 0 })
+    let alpha: u32 = if !transparent { 0 } else if first_extra == 1 { 1 } else { 2 }
+    let kept = doctored.cmyk_tiff_read.decoded_samples(alpha)
     // One strip or tile set a plane: `tiff` indexes a planar file's chunks
     // by plane, so a short offset list must refuse here, not in the decode.
     let (needed, held) = chunks(w, h, context)?
@@ -156,7 +157,7 @@ fn layout(w: u32, h: u32, most: u64, context: u64) -> Layout
         bytes: depth.to_u32(),
         samples: samples.to_u32(),
         planar: if planar == 2 { 1 } else { 0 },
-        alpha: if !transparent { 0 } else if first_extra == 1 { 1 } else { 2 },
+        alpha,
         extras: (samples - kept).to_u32(),
     }
 }

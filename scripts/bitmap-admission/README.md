@@ -26,7 +26,7 @@ document's), `to-bitmap-halftone`, `to-bitmap-custom`, `to-gray-from-bitmap` (Si
 shape) beside Diffusion's error rows (phase 2b's Sierra Lite; 1b's Floyd–Steinberg also held a
 32 MiB nearest-colour memo), the resample's own geometry plan and
 Flatten Image's render when they run, and bookkeeping. Phase 1c's 24 MP 1-bit PNG, TIFF and PSD
-are written by the drive; an open's plan is pixels × `bitmap_io::OPEN_BYTES_PER_PIXEL` (42) +
+are written by the drive; an open's plan is pixels × `bitmap_io.OPEN_BYTES_PER_PIXEL` of `blood/` (42) +
 the file + bookkeeping, the kept TIFF export's the reply's `working_memory_plan_bytes`
 (`bitmap_export::EXPORT_BYTES_PER_PIXEL`), and the PSD export's `inspect_psd_export`'s. Phase
 2a-i's edits, `brush-bitmap`, `rotate90-bitmap` and `crop-extend-bitmap` (a crop past the

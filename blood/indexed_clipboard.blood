@@ -1,0 +1,25 @@
+// What a paste into an Indexed Color document is charged, ported from `core/src/indexed_clipboard.rs`, whose module doc has the paste and
+// its stages. All else there is a document's.
+namespace doctored.indexed_clipboard
+
+/// The merge's working memory per pixel of the canvas and of the payload:
+/// Merge Down's two captured planes (32 B/px over the canvas, `32·n`), its
+/// members' render windows over the union frame (32 B/px) and the merged
+/// RGBA16 output (8 B/px). Declared before measuring
+/// (`scripts/indexed-admission/measure.py`, case `paste-indexed`).
+const PASTE_MERGE_BYTES_PER_PIXEL: u64 = 72
+
+/// The paste's scratch: the RGB paste's own term, or for a payload whose conversion admits itself twice its pixels at 8 B/px; the
+/// merge's over the canvas and the payload; and the re-index's.
+fn scratch(rgb_term: Option<u64>, payload: u64, canvas: u64, reindex: u64) -> u64 {
+    (rgb_term ?? payload.saturating_mul(16))
+        .saturating_add(canvas.saturating_add(payload).saturating_mul(PASTE_MERGE_BYTES_PER_PIXEL))
+        .saturating_add(reindex)
+}
+
+/// For `core/src/indexed_clipboard.rs`. `rgb` says that `rgb_term` is one. Answers 1; a trap answers 0.
+@export("drb_indexed_paste_scratch")
+pub fn export_scratch(rgb: bool, rgb_term: u64, payload: u64, canvas: u64, reindex: u64, mut out: u64) -> i32 {
+    out = scratch(if rgb { .Some(rgb_term) } else { .None }, payload, canvas, reindex)
+    1
+}

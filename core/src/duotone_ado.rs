@@ -47,11 +47,12 @@
 //! The overprint slot order for three and four inks is `overprint_subsets`'
 //! (by size, then lexicographic); the smokes measured the two-ink slot only.
 //!
-//! The fields are Blood's both ways (`blood/duotone_ado.blood`); the names' text, the sentences and the way from sRGB to
+//! The fields are Blood's both ways (`blood/duotone_ado.blood`); the names' text and the way from sRGB to
 //! Lab, which is the built-in profile's, are here.
 
 use crate::blood;
-use crate::duotone_ink::{overprint_subsets, DuotoneInk, DuotoneInks, CURVE_INPUTS, MAX_INKS};
+use crate::blood_host::refusable;
+use crate::duotone_ink::{overprint_subsets, DuotoneInk, DuotoneInks};
 
 /// The bytes of a duotone specification Photoshop writes.
 pub(crate) const SPEC_BYTES: usize = 524;
@@ -71,30 +72,19 @@ pub(crate) struct DuotoneFileBlock {
     pub resources: Vec<(u16, Vec<u8>)>,
 }
 
-/// A colour record's fields as Blood read them.
-#[derive(Default)]
-struct Record {
-    lab: [f64; 3],
-    srgb: [f32; 3],
-    space: u16,
-}
-
-impl Record {
-    /// The record `read` answers for as D50 Lab (module doc), `None` for a blank one, or the refusal
-    /// naming `what`.
-    fn lab(read: impl FnOnce(&mut Self) -> i32, what: &str) -> Result<Option<[f64; 3]>, String> {
-        let mut record = Self::default();
-        match read(&mut record) {
-            blood::DONE => Ok(Some(record.lab)),
-            3 => crate::lab::srgb_to_lab(record.srgb)
-                .map(|lab| Some(lab.map(f64::from)))
-                .ok_or_else(|| format!("{what}'s colour cannot be read through sRGB")),
-            4 => Err(format!(
-                "{what}'s colour is in colour space {}, which Doctored does not read (Lab, RGB, HSB and Gray only)",
-                record.space
-            )),
-            _ => Ok(None),
-        }
+/// The record `read` answers for as D50 Lab (module doc), `None` for a blank one, or the refusal
+/// naming `what`. `read` takes the Lab, the sRGB and the refusal it hands on.
+fn colour(
+    read: impl FnOnce(&mut [f64; 3], &mut [f32; 3], u64) -> i32,
+    what: &str,
+) -> Result<Option<[f64; 3]>, String> {
+    let (mut lab, mut srgb) = ([0.0; 3], [0.0; 3]);
+    match refusable(|refusal| read(&mut lab, &mut srgb, refusal))? {
+        blood::DONE => Ok(Some(lab)),
+        4 => crate::lab::srgb_to_lab(srgb)
+            .map(|lab| Some(lab.map(f64::from)))
+            .ok_or_else(|| format!("{what}'s colour cannot be read through sRGB")),
+        _ => Ok(None),
     }
 }
 
@@ -108,45 +98,23 @@ fn name_of(bytes: &[u8]) -> String {
 /// The description a duotone specification holds (module doc). A refusal
 /// names the field.
 pub(crate) fn read_spec(bytes: &[u8]) -> Result<DuotoneInks, String> {
-    if bytes.len() < SPEC_BYTES {
-        return Err(format!(
-            "the duotone specification is {} bytes, shorter than the {SPEC_BYTES} Photoshop writes",
-            bytes.len()
-        ));
-    }
-    let (mut version, mut count) = (0, 0);
-    blood::ado_head(bytes, &mut version, &mut count);
-    if version != 1 {
-        return Err(format!(
-            "the duotone specification's version is {version}, not 1"
-        ));
-    }
+    let mut count = 0;
+    refusable(|refusal| blood::ado_head(bytes, &mut count, refusal))?;
     let count = usize::from(count);
-    if !(1..=MAX_INKS).contains(&count) {
-        return Err(format!(
-            "the duotone specification holds {count} inks; a Duotone holds 1 to {MAX_INKS}"
-        ));
-    }
     let mut inks = Vec::with_capacity(count);
     for i in 0..count {
         let what = format!("ink {}", i + 1);
-        let lab = Record::lab(
-            |r| blood::ado_ink_colour(bytes, i, &mut r.lab, &mut r.srgb, &mut r.space),
+        let named = what.as_bytes();
+        let lab = colour(
+            |lab, srgb, refusal| blood::ado_ink_colour(bytes, i, named, lab, srgb, refusal),
             &what,
         )?
         .unwrap_or_default();
         let (mut start, mut length) = (0, 0);
-        if blood::ado_ink_name(bytes, i, &mut start, &mut length) != blood::DONE {
-            return Err(format!("{what}'s name is longer than its 63-byte record"));
-        }
+        refusable(|refusal| blood::ado_ink_name(bytes, i, &mut start, &mut length, refusal))?;
         let name = name_of(&bytes[start..start + length]);
-        let (mut slots, mut slot, mut raw) = ([0.0; 13], 0, 0);
-        if blood::ado_ink_curve(bytes, i, &mut slots, &mut slot, &mut raw) != blood::DONE {
-            let input = CURVE_INPUTS[slot];
-            return Err(format!(
-                "{what}'s curve slot {input} % holds {raw}, outside 0 to 1000 tenths of a percent"
-            ));
-        }
+        let mut slots = [0.0; 13];
+        refusable(|refusal| blood::ado_ink_curve(bytes, i, &mut slots, refusal))?;
         let curve = slots.map(|v: f64| (!v.is_nan()).then_some(v));
         inks.push(DuotoneInk { name, lab, curve });
     }
@@ -158,8 +126,9 @@ pub(crate) fn read_spec(bytes: &[u8]) -> Result<DuotoneInks, String> {
     for (j, (subset, default)) in overprint_subsets(count).iter().zip(&defaults).enumerate() {
         let key: Vec<String> = subset.iter().map(|i| (i + 1).to_string()).collect();
         let what = format!("overprint {}", key.join("+"));
-        overprints.push(Record::lab(
-            |r| blood::ado_overprint(bytes, j, default, &mut r.lab, &mut r.srgb, &mut r.space),
+        let named = what.as_bytes();
+        overprints.push(colour(
+            |lab, srgb, refusal| blood::ado_overprint(bytes, j, default, named, lab, srgb, refusal),
             &what,
         )?);
     }

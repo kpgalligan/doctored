@@ -22,52 +22,44 @@
 //! Each writes through `cancel_io::Polled`, polling `job` as its bytes move
 //! (the TIFF while it streams, the PNG and GIF while they copy out); a cancel
 //! answers exactly `operation cancelled`.
+//!
+//! What each file holds of the palette, the index and the plane is Blood's (`blood/indexed_encode.blood`); the encoders and the packets
+//! are here.
 
 use std::borrow::Cow;
 use std::io::Write;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
 use crate::dr_image::Format;
 use crate::indexed_palette::Rgb;
 use crate::job_control::JobContext;
 use crate::metadata_write::EncodeSidecar;
+use crate::precision_image::filled;
 
-/// The least PNG bit depth whose indices reach every one of `entries`.
-fn png_depth(entries: usize) -> u8 {
-    match entries {
-        0..=2 => 1,
-        3..=4 => 2,
-        5..=16 => 4,
-        _ => 8,
-    }
-}
-
-/// The plane's rows packed at `depth` bits, most significant bits first.
-fn packed_rows(indices: &[u8], (w, h): (u32, u32), depth: u8) -> Result<Vec<u8>, String> {
-    let (w, h, depth) = (w as usize, h as usize, usize::from(depth));
+/// The plane's rows packed at `depth` bits, `line` bytes each, most significant bits first.
+pub(crate) fn packed_rows(
+    indices: &[u8],
+    (w, h): (u32, u32),
+    depth: u32,
+    line: usize,
+) -> Result<Vec<u8>, String> {
     if depth == 8 {
         return Ok(indices.to_vec());
     }
-    let line = (w * depth).div_ceil(8);
-    let mut out = crate::precision_image::reserved_vec(line * h)?;
-    out.resize(line * h, 0u8);
-    for (y, row) in indices.chunks_exact(w).enumerate().take(h) {
-        for (x, &index) in row.iter().enumerate() {
-            let bit = x * depth;
-            out[y * line + bit / 8] |= index << (8 - depth - bit % 8);
-        }
-    }
+    let mut out = filled(line * h as usize, 0u8)?;
+    blood::indexed_packed_rows(indices, w as usize, h as usize, depth as usize, &mut out);
     Ok(out)
 }
 
-fn check_plane(palette: &[Rgb], indices: &[u8], (w, h): (u32, u32)) -> Result<(), String> {
-    if indices.len() as u64 != u64::from(w) * u64::from(h) {
-        return Err("encoding failed: the index plane does not match the dimensions".into());
-    }
-    if !(2..=256).contains(&palette.len()) {
-        return Err("encoding failed: an Indexed Color palette holds 2 to 256 colours".into());
-    }
-    Ok(())
+pub(crate) fn check_plane(
+    palette: &[Rgb],
+    indices: &[u8],
+    (w, h): (u32, u32),
+) -> Result<(), String> {
+    refusable(|refusal| blood::indexed_check_plane(palette.len(), indices.len(), w, h, refusal))
+        .map(|_| ())
 }
 
 /// A palette PNG (module doc).
@@ -80,7 +72,8 @@ pub(crate) fn encode_png(
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
     check_plane(palette, indices, dims)?;
-    let depth = png_depth(palette.len());
+    let (mut depth, mut line) = (0, 0);
+    blood::indexed_png_form(palette.len(), dims.0 as usize, &mut depth, &mut line);
     let mut info = png::Info::with_size(dims.0, dims.1);
     info.color_type = png::ColorType::Indexed;
     info.bit_depth = match depth {
@@ -97,7 +90,7 @@ pub(crate) fn encode_png(
     });
     info.icc_profile = side.icc.map(|icc| Cow::Owned(icc.to_vec()));
     info.exif_metadata = side.exif.clone().map(Cow::Owned);
-    let data = packed_rows(indices, dims, depth)?;
+    let data = packed_rows(indices, dims, depth, line)?;
     let mut injected = crate::gray_encode::injector(Format::Png, side);
     let fail = |e: png::EncodingError| format!("encoding failed: {e}");
     let written = (|| {
@@ -130,11 +123,13 @@ fn gif_polled(
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
     check_plane(palette, indices, dims)?;
-    let (Ok(w), Ok(h)) = (u16::try_from(dims.0), u16::try_from(dims.1)) else {
-        return Err("encoding failed: a GIF is at most 65535 pixels a side".into());
-    };
+    let mut entries = 0;
+    refusable(|refusal| {
+        blood::indexed_gif_entries(palette.len(), dims.0, dims.1, &mut entries, refusal)
+    })?;
+    let (w, h) = (dims.0 as u16, dims.1 as u16);
     let mut table = palette.concat();
-    table.resize(palette.len().next_power_of_two().max(2) * 3, 0);
+    table.resize(entries * 3, 0);
     let fail = |e: gif::EncodingError| format!("encoding failed: {e}");
     let mut encoder =
         gif::Encoder::new(Polled::new(Vec::new(), job), w, h, &table).map_err(fail)?;
@@ -162,18 +157,12 @@ pub(crate) fn encode_tiff(
 ) -> Result<Vec<u8>, String> {
     check_plane(palette, indices, dims)?;
     let mut map = vec![0u16; 768];
-    for (i, rgb) in palette.iter().enumerate() {
-        for (c, &v) in rgb.iter().enumerate() {
-            map[c * 256 + i] = u16::from(v) * 257;
-        }
-    }
+    blood::indexed_color_map(palette, &mut map);
     let samples: Cow<'_, [u8]> = match transparent {
         None => Cow::Borrowed(indices),
         Some(t) => {
-            let mut both = crate::precision_image::reserved_vec(indices.len() * 2)?;
-            for &index in indices {
-                both.extend_from_slice(&[index, if index == t { 0 } else { 255 }]);
-            }
+            let mut both = filled(indices.len() * 2, 0)?;
+            blood::indexed_with_alpha(indices, t, &mut both);
             Cow::Owned(both)
         }
     };

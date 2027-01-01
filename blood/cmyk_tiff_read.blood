@@ -1,0 +1,137 @@
+// A CMYK TIFF's own samples as ink, and the planar file no decoder reads, ported from `core/src/cmyk_tiff_read.rs`, whose module doc has the
+// layouts and the alpha. The `tiff` decoder and its refusals are there.
+namespace doctored.cmyk_tiff_read
+
+/// The number at `at`, of 2 or 4 bytes, or `None` past the end.
+fn number(big: bool, bytes: [u8], at: u64, size: u64) -> Option<u32> {
+    if at + size > bytes.len() { return .None }
+    let b = bytes[at..at + size]
+    .Some(if size == 2 { doctored.tiff_directory.u16_of(big, b).to_u32() } else { doctored.tiff_directory.u32_of(big, b) })
+}
+
+pub fn div_ceil(a: u32, b: u32) -> u64 { (a.to_u64() + b.to_u64() - 1) / b.to_u64() }
+
+/// True for a separated (Photometric 5) planar TIFF whose strip or tile
+/// offsets are not one set per sample — header bytes only, both byte orders,
+/// the first directory. `false` for anything it cannot read.
+fn planar_shortfall(bytes: [u8]) -> bool {
+    if bytes.len() < 4 { return false }
+    let big = doctored.tiff_layers.same(bytes[0..4], [0x4D, 0x4D, 0, 42])
+    if !big && !doctored.tiff_layers.same(bytes[0..4], [0x49, 0x49, 42, 0]) { return false }
+    let .Some(directory) = number(big, bytes, 4, 4) else { return false }
+    let .Some(count) = number(big, bytes, directory.to_u64(), 2) else { return false }
+    let photometric: u32 = 0
+    let planar: u32 = 1
+    let samples: u32 = 1
+    let height: u32 = 0
+    let rows = std.u32.MAX
+    let strips: u32 = 0
+    let tile_width: u32 = 0
+    let tile_height: u32 = 0
+    let tiles: Option<u32> = .None
+    let width: u32 = 0
+    for i in 0..std.num.min(count, 4096).to_u64() {
+        let at = directory.to_u64() + 2 + i * 12
+        let .Some(tag) = number(big, bytes, at, 2) else { return false }
+        let .Some(kind) = number(big, bytes, at + 2, 2) else { return false }
+        let .Some(n) = number(big, bytes, at + 4, 4) else { return false }
+        let scalar = number(big, bytes, at + 8, if kind == 3 { 2 } else { 4 })
+        match tag {
+            256 => width = scalar ?? 0,
+            257 => height = scalar ?? 0,
+            262 => photometric = scalar ?? 0,
+            277 => samples = scalar ?? 1,
+            278 => rows = scalar ?? std.u32.MAX,
+            284 => planar = scalar ?? 1,
+            273 => strips = n,
+            322 => tile_width = scalar ?? 0,
+            323 => tile_height = scalar ?? 0,
+            324 => tiles = .Some(n),
+            _ => {}
+        }
+    }
+    if photometric != 5 || planar != 2 || height == 0 { return false }
+    let chunks = div_ceil(height, std.num.max(std.num.min(rows, height), 1))
+    let offsets = strips
+    if tiles is .Some(n) && tile_width > 0 && tile_height > 0 {
+        chunks = div_ceil(width, tile_width) * div_ceil(height, tile_height)
+        offsets = n
+    }
+    // More chunks than a file can hold wrap, as the Rust's did.
+    offsets.to_u64() != chunks.wrapping_mul(samples.to_u64())
+}
+
+/// How the first extra sample stores the transparency: there is none, the inks are premultiplied by alpha (ExtraSamples 1), or straight
+/// (2).
+const NO_ALPHA: u32 = 0
+const ASSOCIATED: u32 = 1
+
+/// The samples `tiff`'s readout keeps a pixel in either layout: the four
+/// inks and the transparency (module doc).
+pub fn decoded_samples(alpha: u32) -> u64 { if alpha == NO_ALPHA { 4 } else { 5 } }
+
+/// One pixel of stored samples of maximum `max` as straight CMYKA16.
+fn ink(stored: [u32; 5], alpha: u32, max: u32) -> [u16; 5] {
+    let scale = 65535 / max
+    let out: [u16; 5] = [0, 0, 0, 0, (stored[4] * scale).to_u16()]
+    for c in 0..4 {
+        let v = if alpha == ASSOCIATED { doctored.unpremultiply.straight(stored[c], stored[4], max) } else { stored[c] }
+        out[c] = (v * scale).to_u16()
+    }
+    out
+}
+
+/// Where sample `c` of pixel `i` of `count` is.
+fn place(c: u64, i: u64, count: u64, stride: u64, planar: bool) -> u64 { if planar { c * count + i } else { i * stride + c } }
+
+fn samples8(raw: [u8], alpha: u32, planar: bool, mut out: [[u16; 5]]) {
+    let stride = decoded_samples(alpha)
+    for i in 0..out.len() {
+        let stored: [u32; 5] = [0, 0, 0, 0, 255]
+        for c in 0..stride { stored[c] = raw[place(c, i, out.len(), stride, planar)].to_u32() }
+        out[i] = ink(stored, alpha, 255)
+    }
+}
+
+fn samples16(raw: [u16], alpha: u32, planar: bool, mut out: [[u16; 5]]) {
+    let stride = decoded_samples(alpha)
+    for i in 0..out.len() {
+        let stored: [u32; 5] = [0, 0, 0, 0, 65535]
+        for c in 0..stride { stored[c] = raw[place(c, i, out.len(), stride, planar)].to_u32() }
+        out[i] = ink(stored, alpha, 65535)
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/cmyk_tiff_read.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_cmyk_planar_shortfall")
+pub fn export_planar_shortfall(bytes: [u8], mut out: bool) -> i32 {
+    out = planar_shortfall(bytes)
+    1
+}
+
+/// The bytes `tiff` decodes the whole image into (its output buffer), and those past the four inks — the transparency — which an
+/// open's plan charges beside its ink. `bytes` are a sample's. Dimensions no image has wrap, as the Rust's did.
+@export("drb_cmyk_decoded_bytes")
+pub fn export_decoded_bytes(width: u32, height: u32, bytes: u64, alpha: u32, mut all: u64, mut extra: u64) -> i32 {
+    let pixels = width.to_u64() * height.to_u64()
+    all = pixels.wrapping_mul(decoded_samples(alpha)).wrapping_mul(bytes)
+    extra = pixels.wrapping_mul(decoded_samples(alpha) - 4).wrapping_mul(bytes)
+    1
+}
+
+/// 3 is a `raw` shorter than the image.
+@export("drb_cmyk_samples8")
+pub fn export_samples8(raw: [u8], alpha: u32, planar: bool, mut out: [[u16; 5]]) -> i32 {
+    if raw.len() < out.len() * decoded_samples(alpha) { return 3 }
+    samples8(raw, alpha, planar, mut out)
+    1
+}
+
+@export("drb_cmyk_samples16")
+pub fn export_samples16(raw: [u16], alpha: u32, planar: bool, mut out: [[u16; 5]]) -> i32 {
+    if raw.len() < out.len() * decoded_samples(alpha) { return 3 }
+    samples16(raw, alpha, planar, mut out)
+    1
+}

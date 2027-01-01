@@ -1,0 +1,87 @@
+// What the opens of the colour modes' flat files share (`core/src/{indexed_io,indexed_tiff,bitmap_io,lab_tiff_read,cmyk_io}.rs`): a file's
+// kind by its first bytes, what is laid over a TIFF's directory for its decoder, what an open is charged and how it refuses a file.
+namespace doctored.flat_open
+
+/// A file's kind by its first bytes, as `core/src/flat_open.rs` numbers it.
+const OTHER: u32 = 0
+const PNG: u32 = 1
+const GIF: u32 = 2
+const TIFF: u32 = 3
+const BMP: u32 = 4
+
+const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+fn starts(bytes: [u8], with: [u8]) -> bool {
+    bytes.len() >= with.len() && doctored.tiff_layers.same(bytes[0..with.len()], with)
+}
+
+/// Whether `magic` starts a classic TIFF.
+fn is_tiff(magic: [u8]) -> bool {
+    starts(magic, [0x49, 0x49, 0x2A, 0x00]) || starts(magic, [0x4D, 0x4D, 0x00, 0x2A])
+}
+
+fn kind_of(bytes: [u8]) -> u32 {
+    if starts(bytes, PNG_SIGNATURE) { return PNG }
+    if starts(bytes, b"GIF87a") || starts(bytes, b"GIF89a") { return GIF }
+    if is_tiff(bytes) { return TIFF }
+    if starts(bytes, b"BM") { return BMP }
+    OTHER
+}
+
+/// A SHORT in the file's byte order, laid at `at` over the file as its decoder reads it (`tiff_directory`'s overlay).
+@repr(C) @derive(Copy)
+pub struct Patch {
+    pub at: u64
+    pub bytes: [u8; 2]
+    pub unused: [u8; 6]
+}
+
+pub const NO_PATCH: Patch = Patch { at: 0, bytes: [0, 0], unused: [0, 0, 0, 0, 0, 0] }
+
+pub fn patch(big: bool, at: u64, value: u16) -> Patch {
+    let high = (value >> 8).to_u8()
+    let low = (value & 0xFF).to_u8()
+    Patch { at, bytes: if big { [high, low] } else { [low, high] }, unused: [0, 0, 0, 0, 0, 0] }
+}
+
+/// The largest embedded profile read (the TIFF Lab and RGB opens' cap).
+const MAX_ICC_BYTES: u32 = 16 * 1024 * 1024
+
+/// Where a TIFF's embedded profile is, and its length: `None` for an entry that holds none that is read.
+pub fn profile_at(big: bool, entry: doctored.tiff_directory.Entry) -> Option<[u64; 2]> {
+    if !(entry.kind is 1 | 7) || entry.count <= 4 || entry.count > MAX_ICC_BYTES { return .None }
+    .Some([doctored.tiff_directory.u32_of(big, entry.value).to_u64(), entry.count.to_u64()])
+}
+
+/// The refusal of a file whose pixels are not what its header says.
+pub fn undecoded(path: [u8], what: str) -> doctored.refusal.Refused {
+    let name = std.text.from_utf8_lossy(path)
+    doctored.refusal.Refused { why: "failed to decode $name: $what" }
+}
+
+/// An open's working memory: `per_pixel` bytes a pixel, the encoded
+/// file and bookkeeping. A file's length is far from where the sum would wrap.
+pub fn open_scratch(width: u32, height: u32, per_pixel: u64, encoded: u64) -> u64 fails { doctored.refusal.Refused } {
+    doctored.precision_image.pixel_count(width, height)? * per_pixel + encoded + doctored.precision_image.BOOKKEEPING_BYTES
+}
+
+/// The most bytes a TIFF's decoder may make of an image: what the image takes, and never less than a packet may. Dimensions no image has
+/// wrap, as the Rust's did.
+pub fn decoding_bytes(width: u32, height: u32, per_pixel: u64) -> u64 {
+    std.num.max((width.to_u64() * height.to_u64()).wrapping_mul(per_pixel), doctored.metadata.MAX_BLOB)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/flat_open.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_flat_kind")
+pub fn export_kind(bytes: [u8], mut out: u32) -> i32 {
+    out = kind_of(bytes)
+    1
+}
+
+@export("drb_flat_decoding_bytes")
+pub fn export_decoding_bytes(width: u32, height: u32, per_pixel: u64, mut out: u64) -> i32 {
+    out = decoding_bytes(width, height, per_pixel)
+    1
+}

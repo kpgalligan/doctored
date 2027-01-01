@@ -334,7 +334,7 @@ pub fn padded(info: u64) -> u64 { info + info % 2 }
 
 /// One image resource up to its body: signature, id, and its Pascal name: its UTF-8 bytes, cut on a character
 /// boundary at 255, the length byte and the name padded to an even size. The body is then padded to an even length.
-fn push_resource_head(mut out: Vec<u8>, id: u16, name: [u8], len: u64) {
+pub fn push_resource_head(mut out: Vec<u8>, id: u16, name: [u8], len: u64) {
     let end = truncated_end(name)
     out.push_bytes(b"8BIM")
     out.push_u16_be(id)

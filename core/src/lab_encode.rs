@@ -1,7 +1,7 @@
 //! A Lab Color document's file samples both ways (#1): the TIFF 6.0
 //! CIELab samples `lab_save` writes (phase 1b), and the file codes a Lab
 //! PSD, PSB, layered TIFF or flat Lab TIFF stores, decoded into the
-//! document's codes (phase 3a, [`storage_code`]). Free functions over
+//! document's codes (phase 3a, `storage_code`). Free functions over
 //! samples; the caller has rendered the composite or framed the planes.
 //!
 //! The document's codes are the ICC v4 16-bit Lab encoding (`lab_document`):
@@ -21,8 +21,8 @@
 //!
 //! # Reading (phase 3a)
 //!
-//! [`storage_code`] turns one stored sample into the document's code, by
-//! the file's [`LabFileEncoding`]. The PSD arms and the CIELab arms were
+//! `storage_code` turns one stored sample into the document's code, by
+//! the file's `LabFileEncoding`. The PSD arms and the CIELab arms were
 //! MEASURED against Photoshop 26.10.0 by phase 3a's take
 //! (`scripts/photoshop-probe/lab_files_take.py`, `lab-files-547/take1`: the
 //! file's sample at each of 104 colour-sampler points against Photoshop's
@@ -58,7 +58,7 @@
 //! # Writing (phase 3b)
 //!
 //! The PSD export (`psd_export_lab`) stores each document code as
-//! [`psd_sample`] — the reading above inverted, so `psd_import_lab` returns
+//! `psd_sample` — the reading above inverted, so `psd_import_lab` returns
 //! exactly the codes it was given wherever the file can hold them:
 //!
 //! * **8 bits** — the code to its nearest byte (`precision_quantize::nearest`,
@@ -73,58 +73,12 @@
 //!
 //! A flat picture (a PSD's composite planes, a layered TIFF's strip) carries
 //! no alpha: Photoshop's own Lab files hold three planes. Its colour is
-//! matted over Lab white (`LAB_WHITE`) by [`matte_white`], linearly in the
+//! matted over Lab white (`LAB_WHITE`) by `matte_white`, linearly in the
 //! codes, the inverse of `psd_import_lab::lab_composite`'s unmatte.
 //!
-//! The arithmetic is Blood's (`blood/lab_encode.blood`).
+//! The arithmetic is Blood's (`blood/lab_encode.blood`), and but for the TIFF writer's samples only Blood calls it.
 
 use crate::blood;
-
-/// How a Lab file stores its samples (module doc's reading).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LabFileEncoding {
-    /// A PSD, a PSB, or a layered TIFF's layer block (measured).
-    Psd,
-    /// A TIFF's PhotometricInterpretation 8 (measured).
-    CieLab,
-    /// A TIFF's PhotometricInterpretation 9 (declared from the published
-    /// spec, not measured against Photoshop).
-    IccLab,
-}
-
-/// One document code of `channel` (0 L\*, 1 a\*, 2 b\*) as the sample a
-/// `bits`-deep Lab PSD stores (module doc's writing): at 8 bits its nearest
-/// byte (P8), at 16 the L\* code unchanged and a\*/b\* through
-/// `psd16_ab_sample`.
-pub(crate) fn psd_sample(bits: u16, channel: usize, code: u16) -> u16 {
-    let mut out = 0;
-    blood::lab_psd_sample(bits, channel, code, &mut out);
-    out
-}
-
-/// `code` of `channel` over `LAB_WHITE` at `alpha`, linearly in the codes
-/// and rounded to the nearest code: (code·α + white·(65535 − α)) / 65535,
-/// the flat picture's matte (module doc), which `psd_import_lab`'s unmatte
-/// inverts.
-pub(crate) fn matte_white(channel: usize, code: u16, alpha: u16) -> u16 {
-    let mut out = 0;
-    blood::lab_matte_white(channel, code, alpha, &mut out);
-    out
-}
-
-/// One stored sample of `channel` (0 L\*, 1 a\*, 2 b\*) as the document's
-/// ICC v4 u16 code (module doc). `bits` is 8 or 16; an 8-bit `sample` is
-/// its byte (0…255) and a signed sample arrives as its unsigned bits.
-pub(crate) fn storage_code(
-    encoding: LabFileEncoding,
-    bits: u16,
-    channel: usize,
-    sample: u16,
-) -> u16 {
-    let mut out = 0;
-    blood::lab_storage_code(encoding as i32, bits, channel, sample, &mut out);
-    out
-}
 
 /// `out` grown by `pixels`' samples, three a pixel or four with `alpha`: the new ones.
 fn grown<'a, T: Copy + Default>(

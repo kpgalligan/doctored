@@ -1,0 +1,167 @@
+// A float container's samples as a 32-bit document's and back, ported from `core/src/float_io.rs`, whose module doc has what a value above 1.0,
+// a NaN and each alpha convention mean: the open's charge, the repaired samples straightened, converted and bounded, and an export's
+// samples in its container's form. The codecs, the profiles, the primaries' choice, the document and the sentences it keeps are there.
+namespace doctored.float_io
+
+/// The name a refusal or warning calls the container by, as `FloatContainer` of `float_io.rs` orders them.
+fn container_name(container: u32) -> str {
+    match container {
+        0 => "float TIFF",
+        1 => "OpenEXR",
+        2 => "Radiance HDR",
+        _ => "HDR still",
+    }
+}
+
+/// The working memory of one float open: the seam's scratch, 16 B/px of
+/// tiles and bookkeeping.
+fn open_scratch(container: u32, width: u32, height: u32, seam: u64) -> u64 fails { doctored.refusal.Refused } {
+    // At most 100 million pixels.
+    let own = doctored.precision_image.pixel_count(width, height)? * 16 + doctored.precision_image.BOOKKEEPING_BYTES
+    if seam > std.u64.MAX - own {
+        fail doctored.refusal.Refused { why: "${container_name(container)} working-memory calculation overflow" }
+    }
+    seam + own
+}
+
+/// A decoded container's samples and where they lie: `channels` (1 to 4) a stored pixel, whose alpha, when `associated`, the colour
+/// was multiplied by.
+@repr(C)
+pub struct Stored {
+    pub matrix: [[f64; 3]; 3]
+    pub width: u64
+    pub height: u64
+    pub channels: u64
+    pub orientation: u32
+    pub associated: u32
+    /// Whether `matrix` takes each straight colour into the document's primaries.
+    pub converted: u32
+    pub unused: u32
+}
+
+/// Upright row `y` as a float document stores it, and how many samples it had to bound.
+/// Each output pixel reads its stored
+/// sample through the shared EXIF mapping, so a turned file needs no
+/// second sample buffer and every stored pixel is still read once.
+fn row_of(samples: [f32], of: Stored, y: u64, mut row: [[f32; 4]], job: doctored.job.JobContext) -> u64
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let clamped: u64 = 0
+    let limit = doctored.float_document.FLOAT_RANGE_MAX
+    for x in 0..row.len() {
+        job.every(y * row.len() + x)?
+        let (sx, sy) = doctored.pixel_orientation.source(x, y, of.width, of.height, of.orientation.to_u8())
+        let at = (sy * of.width + sx) * of.channels
+        let gray = of.channels <= 2
+        let rgb: [f32; 3] = [
+            samples[at],
+            if gray { samples[at] } else { samples[at + 1] },
+            if gray { samples[at] } else { samples[at + 2] },
+        ]
+        let a = if of.channels is 2 | 4 { samples[at + of.channels - 1] } else { 1.0f32 }
+        // Straight alpha is the document's storage: an associated-alpha
+        // file divides here, and `α = 0` has no colour to recover, so its
+        // RGB is the canonical zero rather than a division by zero.
+        if of.associated != 0 { for c in 0..3 { rgb[c] = if a > 0.0f32 { rgb[c] / a } else { 0.0f32 } } }
+        if of.converted != 0 {
+            let made = doctored.adjust_white_balance.mat_vec(of.matrix, [rgb[0].to_f64(), rgb[1].to_f64(), rgb[2].to_f64()])
+            for c in 0..3 { rgb[c] = made[c].to_f32() }
+        }
+        for c in 0..3 {
+            let bounded = std.f32.clamp(rgb[c], -limit, limit)
+            if bounded != rgb[c] {
+                clamped += 1
+                rgb[c] = bounded
+            }
+        }
+        row[x] = [rgb[0], rgb[1], rgb[2], a]
+    }
+    clamped
+}
+
+/// What an export stores a pixel as: its four samples, as they are (a TIFF's); its colour times its alpha, and the alpha (OpenEXR's,
+/// which is associated); its colour, no component below 0, times its alpha (RGBE has no alpha and no negative value); its gray; or its
+/// gray and its alpha.
+const STRAIGHT: u32 = 0
+const PREMULTIPLIED: u32 = 1
+const OPAQUE: u32 = 2
+const GRAY: u32 = 3
+const GRAY_ALPHA: u32 = 4
+
+/// A run's pixels, the first at flat index `from`, in `form`.
+fn stored_run(run: [[f32; 4]], from: u64, form: u32, mut out: [f32], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    for i in 0..run.len() {
+        job.every(from + i)?
+        let p = run[i]
+        let a = p[3]
+        match form {
+            STRAIGHT => { for c in 0..4 { out[4 * i + c] = p[c] } }
+            PREMULTIPLIED => {
+                for c in 0..3 { out[4 * i + c] = p[c] * a }
+                out[4 * i + 3] = a
+            }
+            OPAQUE => { for c in 0..3 { out[3 * i + c] = doctored.float.max32(p[c], 0.0f32) * a } }
+            GRAY => out[i] = p[0],
+            _ => {
+                out[2 * i] = p[0]
+                out[2 * i + 1] = a
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/float_io.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_float_open_scratch")
+pub fn export_open_scratch(container: u32, width: u32, height: u32, seam: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = open_scratch(container, width, height, seam)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// A refusal's sentence of `category` about the file `label` names.
+@export("drb_float_problem")
+pub fn export_problem(container: u32, category: [u8], label: [u8], error: [u8], context: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let kind = std.text.from_utf8_lossy(category)
+    let name = std.text.from_utf8_lossy(label)
+    let why = std.text.from_utf8_lossy(error)
+    doctored.refusal.handed(context, "${container_name(container)} $kind for $name: $why")
+}
+
+/// `of` is one; `clamped` grows by what the row bounded.
+@export("drb_float_row")
+pub fn export_row(samples: [f32], of: [Stored], y: u64, mut row: [[f32; 4]], mut clamped: u64, job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        clamped += row_of(samples, of[0], y, mut row, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Whether any pixel of the run is not opaque.
+@export("drb_float_translucent")
+pub fn export_translucent(run: [[f32; 4]], mut out: bool) -> i32 {
+    out = std.slice.any(run, { p => p[3] != 1.0f32 })
+    1
+}
+
+@export("drb_float_stored_run")
+pub fn export_stored_run(run: [[f32; 4]], from: u64, form: u32, mut out: [f32], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        stored_run(run, from, form, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

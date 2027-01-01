@@ -129,7 +129,7 @@ is admitted or refused for good by name; no refusal names a phase.
 - **Plans.** To Bitmap: Flatten Image's render when it flattens + the larger of the resample's geometry plan and
   output pixels × `TO_BITMAP_BYTES_PER_PIXEL` (41) + the method's scratch (Sierra Lite's two error rows, the
   512 KiB spot order, the tile) + bookkeeping. To Gray: output pixels × 41 + bookkeeping. Open: pixels ×
-  `bitmap_io::OPEN_BYTES_PER_PIXEL` (42) + the file. Kept export: pixels × `bitmap_export::EXPORT_BYTES_PER_PIXEL`
+  `bitmap_io.OPEN_BYTES_PER_PIXEL` of `blood/` (42) + the file. Kept export: pixels × `bitmap_export::EXPORT_BYTES_PER_PIXEL`
   (2); PSD export: the file's worst case + the inverted plane. An edit: the inner plan + output pixels ×
   `bitmap_edit::BITMAP_EDIT_BYTES_PER_PIXEL` (34; declared 31, raised after `crop-extend-bitmap` missed). Held by
   `scripts/bitmap-admission/measure.py`; a miss raises the case's own term only.

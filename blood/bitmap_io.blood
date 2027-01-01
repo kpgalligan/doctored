@@ -1,0 +1,58 @@
+// A 1-bit file's packed plane turned upright, and what its open is charged, ported from `core/src/bitmap_io.rs`, whose module doc has the
+// open. Which files hold a plane is `bitmap_codec`'s; the files, the profiles and the document are there.
+namespace doctored.bitmap_io
+
+/// Bytes a canvas pixel the open charges beside the encoded file: the
+/// decoded and the oriented packed planes (an eighth of a byte each), the
+/// RGBA16 tiles of the "Bitmap" layer (8 B/px) and the opened document's
+/// display preparation the host runs right after. It starts at Indexed's
+/// measured open shape (`indexed_io.OPEN_BYTES_PER_PIXEL`, 42), the same
+/// layer and display under a smaller plane. Held by
+/// `scripts/bitmap-admission/measure.py` (`open-bitmap-png`,
+/// `open-bitmap-tiff`, `open-bitmap-psd`) to ⌈1.25 × its measured peak⌉; a
+/// miss raises this term.
+pub const OPEN_BYTES_PER_PIXEL: u64 = 42
+
+/// The stored `sw × sh` plane turned by EXIF `orientation` into `out`, whose rows it packs:
+/// each output bit read from its source pixel (`pixel_orientation`), each
+/// row packed by `bitmap_method.pack_row`.
+fn turned(stored: [u8], sw: u32, sh: u32, orientation: u8, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host }
+    fails { doctored.job.Cancelled }
+{
+    let (w, h) = doctored.pixel_orientation.dimensions(sw.to_u64(), sh.to_u64(), orientation)
+    let from = doctored.bitmap_codec.stride(sw)
+    let to = doctored.bitmap_codec.stride(w.to_u32())
+    let bits: Vec<u8> = Vec.filled(w, 0)
+    for y in 0..h {
+        for x in 0..w {
+            let (sx, sy) = doctored.pixel_orientation.source(x, y, sw.to_u64(), sh.to_u64(), orientation)
+            bits[x] = if doctored.bitmap_method.is_white(stored[sy * from..(sy + 1) * from], sx) { 1 } else { 0 }
+        }
+        doctored.bitmap_method.pack_row(bits, mut out[y * to..(y + 1) * to])
+        job.every(y * w)?
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/bitmap_io.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0.
+
+@export("drb_bitmap_open_scratch")
+pub fn export_open_scratch(width: u32, height: u32, encoded: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = doctored.flat_open.open_scratch(width, height, OPEN_BYTES_PER_PIXEL, encoded)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_bitmap_turned")
+pub fn export_turned(stored: [u8], sw: u32, sh: u32, orientation: u8, mut out: [u8], job: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        turned(stored, sw, sh, orientation, mut out, doctored.job.JobContext { host: job })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

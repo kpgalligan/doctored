@@ -31,11 +31,12 @@
 //! The plan's scratch is the RGB paste's own term (`clipboard_paste_plan`
 //! less the document's retained bytes for an RGB payload; for a CMYK, Gray
 //! or Lab payload, whose conversion admits itself, twice its pixels at
-//! 8 B/px), the merge's [`PASTE_MERGE_BYTES_PER_PIXEL`] over the canvas and
-//! the payload, and the re-index's `indexed_paint::reindex_bytes`.
+//! 8 B/px), the merge's `PASTE_MERGE_BYTES_PER_PIXEL` over the canvas and
+//! the payload, and the re-index's `indexed_paint::reindex_bytes`: `blood/indexed_clipboard.blood`.
 
 use serde_json::{json, Value};
 
+use crate::blood;
 use crate::cmyk_clipboard_codec::AnyClipboardPayload;
 use crate::indexed_edge::{EdgeInk, BACKGROUND};
 use crate::indexed_paint::{reindex_bytes, republish, NOT_INDEXED};
@@ -45,13 +46,6 @@ use crate::precision_clipboard::PasteRequest;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
 use crate::precision_mask_edit::MaskEdit;
-
-/// The merge's working memory per pixel of the canvas and of the payload:
-/// Merge Down's two captured planes (32 B/px over the canvas, `32·n`), its
-/// members' render windows over the union frame (32 B/px) and the merged
-/// RGBA16 output (8 B/px). Declared before measuring
-/// (`scripts/indexed-admission/measure.py`, case `paste-indexed`).
-pub(crate) const PASTE_MERGE_BYTES_PER_PIXEL: u64 = 72;
 
 /// The inner RGB paste's request (module doc): `request` as a new record
 /// directly above the Index layer.
@@ -75,33 +69,27 @@ pub(crate) fn paste_plan(
     doc.indexed_policy().ok_or(NOT_INDEXED)?;
     let rgb = doc.without_indexed();
     let pixels = |(w, h): (u32, u32)| u64::from(w) * u64::from(h);
-    let (paste, payload_pixels) = match payload {
-        AnyClipboardPayload::Rgb(p) => (
-            rgb.clipboard_paste_plan(p, &inner_request(request))?
-                .saturating_sub(rgb.retained_bytes()),
-            pixels(p.dimensions()),
-        ),
-        AnyClipboardPayload::Cmyk(p) => {
-            let n = pixels(p.dimensions());
-            (n.saturating_mul(16), n)
+    let mut rgb_term = None;
+    let window = match payload {
+        AnyClipboardPayload::Rgb(p) => {
+            let plan = rgb.clipboard_paste_plan(p, &inner_request(request))?;
+            rgb_term = Some(plan.saturating_sub(rgb.retained_bytes()));
+            p.dimensions()
         }
-        AnyClipboardPayload::Gray(p) => {
-            let n = pixels(p.rgb.dimensions());
-            (n.saturating_mul(16), n)
-        }
-        AnyClipboardPayload::Lab(p) => {
-            let n = pixels(p.rgb.dimensions());
-            (n.saturating_mul(16), n)
-        }
+        AnyClipboardPayload::Cmyk(p) => p.dimensions(),
+        AnyClipboardPayload::Gray(p) => p.rgb.dimensions(),
+        AnyClipboardPayload::Lab(p) => p.rgb.dimensions(),
     };
     let (w, h) = doc.dimensions();
-    let scratch = paste
-        .saturating_add(
-            pixels((w, h))
-                .saturating_add(payload_pixels)
-                .saturating_mul(PASTE_MERGE_BYTES_PER_PIXEL),
-        )
-        .saturating_add(reindex_bytes(w, h));
+    let mut scratch = 0;
+    blood::indexed_paste_scratch(
+        rgb_term.is_some(),
+        rgb_term.unwrap_or(0),
+        pixels(window),
+        pixels((w, h)),
+        reindex_bytes(w, h),
+        &mut scratch,
+    );
     Ok(json!({"retained_bytes": doc.retained_bytes(), "scratch_bytes": scratch}))
 }
 

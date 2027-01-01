@@ -14,18 +14,16 @@
 //! refused. The writer always writes 772 bytes, the unused entries zero, so
 //! the count and the transparent index survive the round trip.
 //!
-//! The file's bytes are Blood's both ways (`blood/indexed_act.blood`); the JSON, the checks and the sentences are here.
+//! The file is Blood's both ways (`blood/indexed_act.blood`); the JSON and the checks of a table are here.
 
 use serde_json::{json, Map, Value};
 
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::indexed_palette::{Rgb, MAX_COLORS, MIN_COLORS};
 
-/// The bytes of the 256 triples.
-pub(crate) const ACT_TABLE_BYTES: usize = 768;
-
-/// The bytes of a table with its count and transparent index.
-pub(crate) const ACT_FILE_BYTES: usize = 772;
+/// The bytes of a written table: its 256 triples, its count and its transparent index.
+const ACT_FILE_BYTES: usize = 772;
 
 /// The table-size sentence (`ColorTable::new`, [`custom`], the `table`
 /// option and `set_color_table` share it).
@@ -64,26 +62,9 @@ impl ColorTable {
 pub(crate) fn parse_act(bytes: &[u8]) -> Result<ColorTable, String> {
     let mut colors = vec![[0; 3]; MAX_COLORS];
     let (mut count, mut transparent) = (0, 0);
-    match blood::act_parse(bytes, &mut colors, &mut count, &mut transparent) {
-        blood::DONE => {}
-        4 => {
-            return Err(format!(
-                "the colour table file holds {count} colours; a colour table holds 2 to 256"
-            ))
-        }
-        5 => {
-            return Err(format!(
-                "the colour table file's transparent index {transparent} is outside its {count} \
-                 colours"
-            ))
-        }
-        _ => {
-            return Err(format!(
-                "a colour table file is {ACT_TABLE_BYTES} or {ACT_FILE_BYTES} bytes, not {}",
-                bytes.len()
-            ))
-        }
-    }
+    refusable(|refusal| {
+        blood::act_parse(bytes, &mut colors, &mut count, &mut transparent, refusal)
+    })?;
     colors.truncate(usize::from(count));
     ColorTable::new(colors, u8::try_from(transparent).ok())
 }

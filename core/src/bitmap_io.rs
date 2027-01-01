@@ -18,6 +18,8 @@
 //! `bitmap_convert::convert_to_bitmap` builds: the plane's policy, its
 //! render in the Gray twin as ONE "Bitmap" layer, the Gray policy, then the
 //! Bitmap policy.
+//!
+//! The turn and the plan are Blood's (`blood/bitmap_io.blood`).
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -25,24 +27,16 @@ use std::sync::Arc;
 
 use crate::bitmap_codec::BitmapSource;
 use crate::bitmap_document::{BitmapPolicy, LAYER_NAME};
-use crate::bitmap_method::{is_white, pack_row, stride};
+use crate::bitmap_method::stride;
+use crate::blood;
+use crate::blood_host::refusable;
+use crate::flat_open::{kind_of, FileKind};
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};
-use crate::metadata::{Metadata, Resolution, PNG_SIGNATURE};
+use crate::metadata::{Metadata, Resolution};
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{admit, pixel_count, BOOKKEEPING_BYTES};
-
-/// Bytes a canvas pixel the open charges beside the encoded file: the
-/// decoded and the oriented packed planes (an eighth of a byte each), the
-/// RGBA16 tiles of the "Bitmap" layer (8 B/px) and the opened document's
-/// display preparation the host runs right after. It starts at Indexed's
-/// measured open shape (`indexed_io::OPEN_BYTES_PER_PIXEL`, 42), the same
-/// layer and display under a smaller plane. Held by
-/// `scripts/bitmap-admission/measure.py` (`open-bitmap-png`,
-/// `open-bitmap-tiff`, `open-bitmap-psd`) to ⌈1.25 × its measured peak⌉; a
-/// miss raises this term.
-pub(crate) const OPEN_BYTES_PER_PIXEL: u64 = 42;
+use crate::precision_image::{admit, filled};
 
 /// Which 1-bit container the file at `path` is (`bitmap_codec`'s claim),
 /// header work only. `Err` only when the file cannot be opened.
@@ -52,7 +46,8 @@ pub(crate) fn bitmap_source_at(path: &str) -> Result<Option<BitmapSource>, Strin
     if file.read_exact(&mut magic).is_err() {
         return Ok(None);
     }
-    if magic.starts_with(b"II*\0") || magic.starts_with(b"MM\0*") {
+    let kind = kind_of(&magic);
+    if kind == FileKind::Tiff {
         drop(file);
         let mut read = crate::tiff_directory::file_reader(path)?;
         return Ok(crate::bitmap_codec::tiff_facts(&mut read).map(|facts| facts.source));
@@ -60,13 +55,13 @@ pub(crate) fn bitmap_source_at(path: &str) -> Result<Option<BitmapSource>, Strin
     file.seek(SeekFrom::Start(0))
         .map_err(|e| format!("failed to read {path}: {e}"))?;
     let mut reader = BufReader::new(file);
-    if magic == PNG_SIGNATURE {
+    if kind == FileKind::Png {
         let head = crate::gray_io::png_head_from(&mut reader);
         return Ok(head
             .and_then(|head| crate::bitmap_codec::png_facts(&head))
             .map(|facts| facts.source));
     }
-    if magic.starts_with(b"BM") {
+    if kind == FileKind::Bmp {
         let mut head = Vec::new();
         reader
             .take(crate::bitmap_codec::BMP_HEAD_BYTES as u64)
@@ -77,16 +72,16 @@ pub(crate) fn bitmap_source_at(path: &str) -> Result<Option<BitmapSource>, Strin
     Ok(None)
 }
 
-/// The open's working memory: [`OPEN_BYTES_PER_PIXEL`] a pixel, the encoded
+/// The open's working memory: `OPEN_BYTES_PER_PIXEL` (`blood/bitmap_io.blood`) a pixel, the encoded
 /// file and bookkeeping. The PSD open charges the same (`bitmap_psd`).
 pub(crate) fn open_scratch(width: u32, height: u32, encoded: u64) -> Result<u64, String> {
-    Ok(pixel_count(width, height)? as u64 * OPEN_BYTES_PER_PIXEL + encoded + BOOKKEEPING_BYTES)
+    let mut out = 0;
+    refusable(|refusal| blood::bitmap_open_scratch(width, height, encoded, &mut out, refusal))?;
+    Ok(out)
 }
 
-/// The stored `sw × sh` plane turned by EXIF `orientation` (1 keeps it):
-/// each output bit read from its source pixel (`pixel_orientation`), each
-/// row packed by `bitmap_method::pack_row`.
-fn oriented(
+/// The stored `sw × sh` plane turned by EXIF `orientation` (1 keeps it).
+pub(crate) fn oriented(
     stored: Vec<u8>,
     (sw, sh): (u32, u32),
     orientation: u8,
@@ -95,20 +90,17 @@ fn oriented(
     if orientation == 1 {
         return Ok((stored, sw, sh));
     }
-    let (sw, sh) = (sw as usize, sh as usize);
-    let (w, h) = crate::pixel_orientation::dimensions(sw, sh, orientation);
-    let (from, to) = (stride(sw as u32), stride(w as u32));
-    let mut out = crate::precision_image::reserved_vec(to * h)?;
-    out.resize(to * h, 0u8);
-    let mut bits = vec![0u8; w];
-    for (y, row) in out.chunks_exact_mut(to.max(1)).enumerate().take(h) {
-        for (x, bit) in bits.iter_mut().enumerate() {
-            let (sx, sy) = crate::pixel_orientation::source(x, y, sw, sh, orientation);
-            *bit = u8::from(is_white(&stored[sy * from..(sy + 1) * from], sx));
-        }
-        pack_row(&bits, row);
-        job.every(y * w)?;
-    }
+    let (w, h) = crate::pixel_orientation::dimensions(sw as usize, sh as usize, orientation);
+    let mut out = filled(stride(w as u32) * h, 0u8)?;
+    let host = blood::host(&job);
+    blood::finished(blood::bitmap_turned(
+        &stored,
+        sw,
+        sh,
+        orientation,
+        &mut out,
+        host,
+    ))?;
     Ok((out, w as u32, h as u32))
 }
 

@@ -29,11 +29,15 @@
 //! Adobe APP14 CMYK is stored inverted, APP14-less CMYK as ink, YCCK's first three planes go
 //! through the JFIF equations (master: zune's private `color_convert_ycbcr`) to C/M/Y ink with K
 //! inverted; `metadata::Scan::adobe_transform` says whether an APP14 is present.
+//!
+//! The samples' way to ink is Blood's (`blood/cmyk_jpeg.blood`); the decoder is here.
 
 use zune_jpeg::zune_core::bytestream::ZCursor;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
+
+use crate::blood;
 
 /// THE zune configuration (module doc): `image` 0.25's `JpegDecoder::new`
 /// settings, so this module reads every JPEG `image` reads.
@@ -85,36 +89,12 @@ pub(crate) fn ink_samples(
         return Err(fail("the image data is shorter than its dimensions".into()));
     }
     samples.truncate(count * 4);
-    for px in samples.as_chunks_mut::<4>().0 {
-        match space {
-            ColorSpace::YCCK => {
-                let [c, m, y] = ycc_to_rgb(px[0], px[1], px[2]);
-                let k = 255 - px[3];
-                px.copy_from_slice(&[c, m, y, k]);
-            }
-            _ if adobe => {
-                for s in px.iter_mut() {
-                    *s = 255 - *s;
-                }
-            }
-            _ => {}
-        }
-    }
+    let form = match space {
+        ColorSpace::YCCK => 2,
+        _ => u32::from(adobe),
+    };
+    blood::cmyk_jpeg_ink(&mut samples, form);
     let w = u32::try_from(w).map_err(|e| fail(e.to_string()))?;
     let h = u32::try_from(h).map_err(|e| fail(e.to_string()))?;
     Ok((w, h, samples))
-}
-
-/// The JFIF YCbCr → RGB equations, rounded and clamped to 0…255. The master
-/// is zune-jpeg's private `color_convert_ycbcr`, unreachable from here for a
-/// YCCK file's first three planes, so the published equations are written
-/// out once more.
-fn ycc_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
-    let (y, cb, cr) = (f64::from(y), f64::from(cb) - 128.0, f64::from(cr) - 128.0);
-    let code = |v: f64| v.round().clamp(0.0, 255.0) as u8;
-    [
-        code(y + 1.402 * cr),
-        code(y - 0.344_136 * cb - 0.714_136 * cr),
-        code(y + 1.772 * cb),
-    ]
 }

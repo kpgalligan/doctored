@@ -12,7 +12,7 @@
 //!   profile).
 //! - [`HdrEncoding::Signal`] — a PQ or HLG still as ImageIO's integer decode:
 //!   a 16-bit or `rgb10_packed_le` layout, each code read by the layout's
-//!   existing rule (`HostPixelPlan::codes`, so `E′ = code / 65535`), turned
+//!   existing rule (`Layout.codes` of `blood/host_pixels.blood`, so `E′ = code / 65535`), turned
 //!   into linear light by `hdr_transfer::signal_to_linear` under the one
 //!   reference-white rule (203 cd/m² is 1.0). Its stated primaries take
 //!   `float_io::profile_of`'s rule: BT.709 → the built-in sRGB, Display P3 →
@@ -22,7 +22,7 @@
 //! An f32 sample that is not finite, or whose magnitude is past
 //! `FLOAT_RANGE_MAX`, refuses by name: the host rendered it, so a repair
 //! would hide a host defect rather than a file's. Alpha is straightened
-//! here (`HostLayout::float_straight`), so `document_of` sees straight
+//! here (`float_straight` in `blood/host_pixels.blood`, which reads both encodings), so `document_of` sees straight
 //! samples and its own clamp discloses anything a tiny alpha pushed past
 //! the range.
 //!
@@ -36,17 +36,18 @@
 
 use std::sync::Arc;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::exr_float::Chromaticities;
-use crate::float_document::FLOAT_RANGE_MAX;
 use crate::float_io::{self, FloatContainer, FloatSource};
 use crate::float_primaries;
-use crate::hdr_transfer::{self, HdrTransfer};
+use crate::hdr_transfer::HdrTransfer;
 use crate::host_pixels::HostPixelPlan;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::metadata::{Metadata, Resolution};
 use crate::precision_document::PrecisionDocument;
-use crate::precision_image::{pixel_count, reserved_vec};
+use crate::precision_image::{filled, pixel_count};
 
 /// What the host's pixels are (module doc).
 pub(crate) enum HdrEncoding {
@@ -131,40 +132,22 @@ impl HostPixelPlan {
         }
         let count = pixel_count(self.width, self.height)?;
         let mut warnings = Vec::new();
-        let mut samples = reserved_vec(count * 4)?;
+        let mut samples = filled(count * 4, 0.0)?;
+        let pixels = samples.as_chunks_mut::<4>().0;
+        let host = blood::host(&job);
         let (profile, matrix) = match encoding {
             HdrEncoding::Linear(profile) => {
                 if !self.layout.is_float() {
                     return Err("linear HDR host pixels require an rgba32f layout".into());
                 }
-                for index in 0..count {
-                    job.every(index)?;
-                    let raw = self.float_at(input, index);
-                    if let Some(problem) = raw.iter().find_map(|v| {
-                        if !v.is_finite() {
-                            Some("a non-finite sample")
-                        } else if v.abs() > FLOAT_RANGE_MAX {
-                            Some("a sample outside ±65504")
-                        } else {
-                            None
-                        }
-                    }) {
-                        let width = self.width as usize;
-                        return Err(format!(
-                            "HDR host pixels hold {problem} at ({}, {})",
-                            index % width,
-                            index / width
-                        ));
-                    }
-                    samples.extend(self.layout.float_straight(raw));
-                }
+                refusable(|refusal| blood::host_linear(input, &[*self], pixels, host, refusal))?;
                 (profile, None)
             }
             HdrEncoding::Signal {
                 transfer,
                 primaries,
             } => {
-                if self.layout.is_float() || self.layout.depth != 16 {
+                if self.layout.is_float() || self.layout.depth() != 16 {
                     return Err(
                         "PQ and HLG host pixels require an integer 16-bit or rgb10_packed_le layout"
                             .into(),
@@ -179,18 +162,10 @@ impl HostPixelPlan {
                     LABEL,
                     &mut warnings,
                 )?;
-                for index in 0..count {
-                    job.every(index)?;
-                    let codes = self.codes(input, index)?;
-                    let signal = [codes[0], codes[1], codes[2]].map(|c| f64::from(c) / 65535.0);
-                    let linear = hdr_transfer::signal_to_linear(transfer, signal, luma);
-                    samples.extend([
-                        linear[0] as f32,
-                        linear[1] as f32,
-                        linear[2] as f32,
-                        f32::from(codes[3]) / 65535.0,
-                    ]);
-                }
+                let hlg = transfer == HdrTransfer::Hlg;
+                refusable(|refusal| {
+                    blood::host_signal(input, &[*self], hlg, &luma, pixels, host, refusal)
+                })?;
                 chosen
             }
         };

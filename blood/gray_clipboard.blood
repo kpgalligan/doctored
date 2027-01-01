@@ -1,0 +1,150 @@
+// The RZCB v5 stream of a Grayscale clipboard window around its v3 one, and what the clipboard's conversions across colour modes and the
+// pastes that follow are charged, ported from `core/src/gray_clipboard.rs`, whose module doc is the format, the pastes and the measurements;
+// `core/src/lab_clipboard.rs` shares the charges. The payloads, the profiles and the documents are there.
+namespace doctored.gray_clipboard
+
+/// The Gray payload's version.
+const VERSION_GRAY: u32 = 5
+/// The inner stream's version.
+pub const VERSION_INNER: u32 = 3
+/// Magic, version, depth byte and ICC length word.
+const HEADER: u64 = 13
+
+const OVERFLOW: str = "clipboard size overflow"
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// What of the stream is the payload's own: its declared depth, and where the inner stream starts, after the profile at `HEADER`.
+fn head(bytes: [u8]) -> (u32, u64) fails { doctored.refusal.Refused } {
+    if bytes.len() < HEADER { fail refused("clipboard payload is not an RZCB stream") }
+    let .Some(version) = doctored.precision_clipboard_codec.version_of(bytes) else {
+        fail refused("clipboard payload is not an RZCB stream")
+    }
+    if version != VERSION_GRAY {
+        fail refused(
+            "clipboard payload version $version is not a Grayscale payload (Grayscale payloads are version $VERSION_GRAY)",
+        )
+    }
+    let bits = bytes[8]
+    if !(bits is 8 | 16 | 32) { fail refused("clipboard payload Gray depth $bits is not 8, 16 or 32") }
+    let length = doctored.tiff_directory.u32_of(false, bytes[9..13]).to_u64()
+    if length == 0 || length > doctored.metadata.MAX_BLOB {
+        fail refused("clipboard payload Gray profile length is out of range")
+    }
+    if HEADER + length > bytes.len() { fail refused("clipboard payload is shorter than its Gray profile") }
+    (bits.to_u32(), HEADER + length)
+}
+
+/// The stream's bytes before its profile.
+fn head_bytes(depth: u32, profile: u64) -> Vec<u8> fails { doctored.refusal.Refused } {
+    if profile > std.u32.MAX.to_u64() { fail refused("clipboard profile is too large") }
+    let out: Vec<u8> = Vec.with_capacity(HEADER)
+    out.push_bytes(doctored.precision_clipboard_codec.MAGIC)
+    out.push_u32_le(VERSION_GRAY)
+    out.push(depth.to_u8())
+    out.push_u32_le(profile.to_u32())
+    out
+}
+
+/// `held` samples' charge, `per` bytes each, with bookkeeping: the one-channel TIFF's samples and its encoding, a conversion into Gray's
+/// result and its encoding, or one through a Lab pipeline with the `tables` that prepares.
+fn conversion(held: u64, per: u64, tables: u64) -> u64 fails { doctored.refusal.Refused } {
+    let pixels = doctored.cmyk_clipboard_codec.multiplied(held, per, OVERFLOW)?
+    let prepared = doctored.cmyk_clipboard_codec.added(pixels, tables, OVERFLOW)?
+    doctored.cmyk_clipboard_codec.added(prepared, doctored.precision_image.BOOKKEEPING_BYTES, OVERFLOW)?
+}
+
+/// The insertion and the host's display preparation of a converted paste's result (module doc, "Memory"): `margin`
+/// (`doc_paste_layers::LAYER_PASTE_MARGIN_PER_PIXEL`) a canvas pixel and four bookkeeping units.
+fn insertion(pixels: u64, margin: u64) -> u64 fails { doctored.refusal.Refused } {
+    let fitted = doctored.cmyk_clipboard_codec.multiplied(pixels, margin, OVERFLOW)?
+    doctored.cmyk_clipboard_codec.added(fitted, 4 * doctored.precision_image.BOOKKEEPING_BYTES, OVERFLOW)?
+}
+
+/// One-channel samples of a run, each gray with its alpha when `alpha`, at 8 bits `round(v / 257)`.
+fn samples8(run: [[u16; 4]], alpha: bool, mut out: [u8]) {
+    for i in 0..run.len() {
+        if alpha {
+            out[2 * i] = doctored.precision_quantize.nearest(run[i][0])
+            out[2 * i + 1] = doctored.precision_quantize.nearest(run[i][3])
+        } else {
+            out[i] = doctored.precision_quantize.nearest(run[i][0])
+        }
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/gray_clipboard.rs` and `core/src/lab_clipboard.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+@export("drb_gray_clip_head")
+pub fn export_head(bytes: [u8], mut depth: u32, mut inner_at: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = head(bytes)?
+        depth = made.0
+        inner_at = made.1
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// Refuses what follows the profile unless it starts as a v3 stream does.
+@export("drb_gray_clip_inner")
+pub fn export_inner(inner: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    if doctored.precision_clipboard_codec.version_of(inner) == .Some(VERSION_INNER) { return 1 }
+    doctored.refusal.told(refusal, "a Grayscale clipboard payload must hold one RZCB version 3 stream")
+}
+
+/// `out` is `HEADER` bytes.
+@export("drb_gray_clip_head_bytes")
+pub fn export_head_bytes(depth: u32, profile: u64, mut out: [u8], refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        let made = head_bytes(depth, profile)?
+        for i in 0..made.len() { out[i] = made[i] }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_clip_conversion")
+pub fn export_conversion(held: u64, per: u64, tables: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = conversion(held, per, tables)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+@export("drb_clip_insertion")
+pub fn export_insertion(pixels: u64, margin: u64, mut out: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        out = insertion(pixels, margin)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `other` and a converted payload's `held` bytes, `times` over: itself, or with its encoding.
+@export("drb_clip_holding")
+pub fn export_holding(other: u64, held: u64, times: u64, mut out: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        out = doctored.cmyk_clipboard_codec.added(
+            other,
+            doctored.cmyk_clipboard_codec.multiplied(held, times, OVERFLOW)?,
+            OVERFLOW,
+        )?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// Whether any pixel of the run is not opaque.
+@export("drb_gray_clip_translucent")
+pub fn export_translucent(run: [[u16; 4]], mut out: bool) -> i32 {
+    out = std.slice.any(run, { p => p[3] != 65535 })
+    1
+}
+
+@export("drb_gray_clip_samples8")
+pub fn export_samples8(run: [[u16; 4]], alpha: bool, mut out: [u8]) -> i32 {
+    samples8(run, alpha, mut out)
+    1
+}

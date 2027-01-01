@@ -113,7 +113,6 @@ use crate::precision_image::{
 };
 use crate::precision_quantize::PrecisionDither;
 
-pub(crate) const MAGIC: &[u8; 4] = b"RZCB";
 /// The version this build writes.
 const VERSION: u32 = 3;
 const STORAGE_U16: u32 = 1;
@@ -124,8 +123,9 @@ pub(crate) const FIXED_HEADER: usize = 40;
 pub(crate) const TONE_WORDS: usize = 8;
 pub(crate) const FLAG_COVERAGE: u8 = 1;
 pub(crate) const FLAG_BYTE_ORIGIN: u8 = 2;
-/// v3: the stream ends with an editable section.
-pub(crate) const FLAG_EDITABLE: u8 = 4;
+
+/// The refusal of a depth `blood/` read and this side does not know, which no stream reaches.
+pub(crate) const UNREAD_DEPTH: &str = "clipboard payload depth is unknown";
 
 /// One typed clipboard window. Immutable; pixels are `Arc`-shared with every
 /// document a paste produces.
@@ -148,11 +148,11 @@ pub struct ClipboardPayload {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Head {
     /// Where the samples start.
-    samples_at: usize,
+    pub(crate) samples_at: usize,
     /// The samples' bytes, with the coverage's.
-    payload: u64,
-    profile_len: u32,
-    section_len: u32,
+    pub(crate) payload: u64,
+    pub(crate) profile_len: u32,
+    pub(crate) section_len: u32,
     storage: u32,
     width: u32,
     height: u32,
@@ -166,8 +166,49 @@ pub(crate) struct Head {
     white: f32,
 }
 
+impl Head {
+    /// The header of a stream to be written, as far as the payload says it: `flags` are [`FLAG_COVERAGE`] and [`FLAG_BYTE_ORIGIN`].
+    pub(crate) fn of(
+        storage: u32,
+        (width, height): (u32, u32),
+        (x, y): (i32, i32),
+        ppi: Resolution,
+        flags: u32,
+        map: ToneMap,
+    ) -> Self {
+        Head {
+            storage,
+            width,
+            height,
+            x,
+            y,
+            ppi_x: ppi.x,
+            ppi_y: ppi.y,
+            flags,
+            operator: map.code(),
+            white: map.white(),
+            ..Head::default()
+        }
+    }
+    pub(crate) fn dimensions(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+    pub(crate) fn offset(&self) -> (i32, i32) {
+        (self.x, self.y)
+    }
+    pub(crate) fn resolution(&self) -> Resolution {
+        Resolution {
+            x: self.ppi_x,
+            y: self.ppi_y,
+        }
+    }
+    pub(crate) fn has_coverage(&self) -> bool {
+        self.flags & u32::from(FLAG_COVERAGE) != 0
+    }
+}
+
 /// Appends `len` bytes to `out`, which `write` fills.
-fn appended(out: &mut Vec<u8>, len: usize, write: impl FnOnce(&mut [u8]) -> i32) {
+pub(crate) fn appended(out: &mut Vec<u8>, len: usize, write: impl FnOnce(&mut [u8]) -> i32) {
     let at = out.len();
     out.resize(at + len, 0);
     write(&mut out[at..]);
@@ -177,40 +218,6 @@ fn storage_name(storage: PrecisionStorage) -> &'static str {
     match storage {
         PrecisionStorage::Rgba16Unorm => "rgba16_unorm",
         PrecisionStorage::Rgba32Float => crate::float_document::STORAGE_FLOAT,
-    }
-}
-
-/// A little-endian cursor over a borrowed stream; every read is bounded. The CMYK and Lab payloads' (`cmyk_clipboard_codec`,
-/// `lab_clipboard`).
-pub(crate) struct Reader<'a> {
-    pub(crate) bytes: &'a [u8],
-    pub(crate) at: usize,
-}
-
-impl<'a> Reader<'a> {
-    pub(crate) fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        let end = self
-            .at
-            .checked_add(n)
-            .filter(|&end| end <= self.bytes.len())
-            .ok_or("clipboard payload is truncated")?;
-        let out = &self.bytes[self.at..end];
-        self.at = end;
-        Ok(out)
-    }
-    pub(crate) fn word(&mut self) -> Result<[u8; 4], String> {
-        let mut out = [0; 4];
-        out.copy_from_slice(self.take(4)?);
-        Ok(out)
-    }
-    pub(crate) fn u32(&mut self) -> Result<u32, String> {
-        self.word().map(u32::from_le_bytes)
-    }
-    pub(crate) fn i32(&mut self) -> Result<i32, String> {
-        self.word().map(i32::from_le_bytes)
-    }
-    pub(crate) fn f32(&mut self) -> Result<f32, String> {
-        self.word().map(f32::from_le_bytes)
     }
 }
 
@@ -263,11 +270,6 @@ pub(crate) fn validate_section(bytes: &[u8]) -> Result<&str, String> {
         return Err("clipboard editable section has no `record`".into());
     }
     Ok(text)
-}
-
-pub(crate) fn sane_resolution(resolution: Resolution) -> Result<(), String> {
-    refusable(|refusal| blood::clipboard_resolution(resolution.x, resolution.y, refusal))
-        .map(|_| ())
 }
 
 impl ClipboardPayload {
@@ -448,23 +450,13 @@ impl ClipboardPayload {
         let section = self.editable.as_deref().unwrap_or("");
         let map = self.tone_map.unwrap_or(ToneMap::Clip);
         let flag = |set: bool, bit: u8| if set { u32::from(bit) } else { 0 };
-        let head = Head {
-            storage: match self.storage() {
-                PrecisionStorage::Rgba16Unorm => STORAGE_U16,
-                PrecisionStorage::Rgba32Float => STORAGE_F32,
-            },
-            width: w,
-            height: h,
-            x: self.offset.0,
-            y: self.offset.1,
-            ppi_x: self.resolution.x,
-            ppi_y: self.resolution.y,
-            flags: flag(self.coverage.is_some(), FLAG_COVERAGE)
-                | flag(self.byte_origin, FLAG_BYTE_ORIGIN),
-            operator: map.code(),
-            white: map.white(),
-            ..Head::default()
+        let storage = match self.storage() {
+            PrecisionStorage::Rgba16Unorm => STORAGE_U16,
+            PrecisionStorage::Rgba32Float => STORAGE_F32,
         };
+        let flags =
+            flag(self.coverage.is_some(), FLAG_COVERAGE) | flag(self.byte_origin, FLAG_BYTE_ORIGIN);
+        let head = Head::of(storage, (w, h), self.offset, self.resolution, flags, map);
         let mut around = [0; FIXED_HEADER + 1 + TONE_WORDS + 4];
         refusable(|refusal| {
             let (profile, section) = (profile.len(), section.len());
@@ -507,12 +499,10 @@ impl ClipboardPayload {
         let mut head = Head::default();
         let one = std::slice::from_mut(&mut head);
         refusable(|refusal| blood::clipboard_head(bytes, one, refusal))?;
-        let (width, height) = (head.width, head.height);
+        let (width, height) = head.dimensions();
         let (profile_len, section_len) = (head.profile_len as usize, u64::from(head.section_len));
-        let (has_coverage, byte_origin) = (
-            head.flags & u32::from(FLAG_COVERAGE) != 0,
-            head.flags & u32::from(FLAG_BYTE_ORIGIN) != 0,
-        );
+        let has_coverage = head.has_coverage();
+        let byte_origin = head.flags & u32::from(FLAG_BYTE_ORIGIN) != 0;
         // Blood has refused what this would.
         let tone_map = (head.storage == STORAGE_F32)
             .then(|| ToneMap::from_code(head.operator, head.white))
@@ -557,11 +547,8 @@ impl ClipboardPayload {
         };
         Ok(Self {
             image,
-            offset: (head.x, head.y),
-            resolution: Resolution {
-                x: head.ppi_x,
-                y: head.ppi_y,
-            },
+            offset: head.offset(),
+            resolution: head.resolution(),
             coverage,
             byte_origin,
             tone_map,

@@ -19,24 +19,21 @@
 //!   not the bytes.
 //! * **`.ado`.** The same specification as a file of its own ([`read_ado`],
 //!   [`write_ado`]); an unchanged read writes its own bytes back.
+//!
+//! The file's framing and the refusals are Blood's (`blood/duotone_files.blood`).
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::duotone_ado::{read_spec, write_spec, DuotoneFileBlock, DUOTONE_RESOURCE_IDS};
 use crate::duotone_ink::DuotoneInks;
 use crate::psd_container::Container;
 use crate::psd_framing::LayeredContainer;
 
-/// The largest `.ado` file read: the specification is 524 bytes.
-const ADO_MAX_BYTES: u64 = 65_536;
-
 /// The description a Duotone container holds, carrying its file block
 /// (module doc).
 pub(crate) fn container_inks(container: &Container<'_>) -> Result<DuotoneInks, String> {
-    if container.kind == LayeredContainer::Tiff {
-        return Err("a TIFF holds no duotone specification; a Duotone file is a PSD or PSB".into());
-    }
-    if container.color != 8 {
-        return Err(format!("a {} file is not Duotone", container.color_name()));
-    }
+    let (tiff, color) = (container.kind == LayeredContainer::Tiff, container.color);
+    refusable(|refusal| blood::duotone_container(tiff, color.into(), refusal))?;
     let inks = read_spec(container.color_mode_data)?;
     let mut resources = Vec::new();
     for id in DUOTONE_RESOURCE_IDS {
@@ -50,68 +47,46 @@ pub(crate) fn container_inks(container: &Container<'_>) -> Result<DuotoneInks, S
     }))
 }
 
-fn u32_at(bytes: &[u8], at: usize) -> Result<usize, String> {
-    let b = bytes
-        .get(at..at + 4)
-        .ok_or("the Grayscale file is truncated")?;
-    Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
-}
-
-/// One image resource as the PSD resource section frames it: `8BIM`, the
-/// id, an empty even-padded name, the length, the body, an even pad.
-fn resource_block(id: u16, body: &[u8]) -> Result<Vec<u8>, String> {
-    let length = u32::try_from(body.len()).map_err(|_| "a duotone resource is too large")?;
-    let mut out = Vec::with_capacity(12 + body.len() + 1);
-    out.extend_from_slice(b"8BIM");
-    out.extend_from_slice(&id.to_be_bytes());
-    out.extend_from_slice(&[0, 0]);
-    out.extend_from_slice(&length.to_be_bytes());
-    out.extend_from_slice(body);
-    if body.len() % 2 == 1 {
-        out.push(0);
-    }
-    Ok(out)
-}
-
 /// `gray_file` (a colour-mode-1 PSD or PSB the Gray writer built) as the
 /// Duotone file of `inks` (module doc). One more copy of the file is built.
 pub(crate) fn into_duotone_file(gray_file: Vec<u8>, inks: &DuotoneInks) -> Result<Vec<u8>, String> {
-    if gray_file.get(..4) != Some(b"8BPS") || gray_file.len() < 30 {
-        return Err("the Grayscale file to make Duotone is not a PSD".into());
-    }
-    let mode_length = u32_at(&gray_file, 26)?;
-    let resources_at = 30usize
-        .checked_add(mode_length)
-        .ok_or("the Grayscale file's colour-mode data overflows")?;
-    let resources_length = u32_at(&gray_file, resources_at)?;
-    let rest_at = resources_at
-        .checked_add(4)
-        .and_then(|v| v.checked_add(resources_length))
-        .filter(|&end| end <= gray_file.len())
-        .ok_or("the Grayscale file's image resources are truncated")?;
+    let written;
     let (mode_data, carried) = match inks.carried() {
-        Some(block) => (block.mode_data.clone(), block.resources.as_slice()),
-        None => (write_spec(inks), &[][..]),
+        Some(block) => (block.mode_data.as_slice(), block.resources.as_slice()),
+        None => {
+            written = write_spec(inks);
+            (written.as_slice(), &[][..])
+        }
     };
-    let mut appended = Vec::new();
+    laid(&gray_file, mode_data, carried)
+}
+
+/// The same of a description's bytes and the resources it was read with.
+pub(crate) fn laid(
+    gray_file: &[u8],
+    mode_data: &[u8],
+    carried: &[(u16, Vec<u8>)],
+) -> Result<Vec<u8>, String> {
+    let bodies: Vec<usize> = carried.iter().map(|(_, body)| body.len()).collect();
+    let (mut total, mut appended, mut at) = (0, 0, 0);
+    refusable(|refusal| {
+        let mode_data = mode_data.len();
+        blood::duotone_file_size(
+            gray_file,
+            mode_data,
+            &bodies,
+            &mut total,
+            &mut appended,
+            refusal,
+        )
+    })?;
+    let mut out = vec![0; total];
+    refusable(|refusal| {
+        blood::duotone_file(gray_file, mode_data, appended, &mut out, &mut at, refusal)
+    })?;
     for (id, body) in carried {
-        appended.extend_from_slice(&resource_block(*id, body)?);
+        blood::duotone_resource(*id, body, &mut out, &mut at);
     }
-    let new_resources = resources_length
-        .checked_add(appended.len())
-        .and_then(|v| u32::try_from(v).ok())
-        .ok_or("the Duotone file's image resources are too large")?;
-    let mode_bytes =
-        u32::try_from(mode_data.len()).map_err(|_| "the duotone specification is too large")?;
-    let mut out = Vec::with_capacity(gray_file.len() + mode_data.len() + appended.len());
-    out.extend_from_slice(&gray_file[..24]);
-    out.extend_from_slice(&8u16.to_be_bytes());
-    out.extend_from_slice(&mode_bytes.to_be_bytes());
-    out.extend_from_slice(&mode_data);
-    out.extend_from_slice(&new_resources.to_be_bytes());
-    out.extend_from_slice(&gray_file[resources_at + 4..rest_at]);
-    out.extend_from_slice(&appended);
-    out.extend_from_slice(&gray_file[rest_at..]);
     Ok(out)
 }
 
@@ -120,11 +95,8 @@ pub(crate) fn read_ado(path: &str) -> Result<DuotoneInks, String> {
     let length = std::fs::metadata(path)
         .map_err(|e| format!("failed to read {path}: {e}"))?
         .len();
-    if length > ADO_MAX_BYTES {
-        return Err(format!(
-            "failed to read {path}: a Duotone Options file is 524 bytes, not {length}"
-        ));
-    }
+    let named = path.as_bytes();
+    refusable(|refusal| blood::ado_file_checked(named, length, refusal))?;
     let bytes = std::fs::read(path).map_err(|e| format!("failed to read {path}: {e}"))?;
     let inks = read_spec(&bytes).map_err(|e| format!("failed to read {path}: {e}"))?;
     Ok(inks.with_carried(DuotoneFileBlock {

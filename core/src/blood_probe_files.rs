@@ -2,6 +2,7 @@
 
 use crate::bitmap_codec;
 use crate::blood;
+use crate::blood_host::reading;
 use crate::exr_float::Chromaticities;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
@@ -153,12 +154,45 @@ pub type TagFacts = (
     Option<Option<Vec<(u16, u64)>>>,
 );
 
+/// `tiff_directory.shorts`: `Some(None)` for a tag that is absent, `None` for one that is no such array or cannot be read.
+fn shorts(
+    of: &Directory,
+    tag: u16,
+    max: u32,
+    read: &mut Reader,
+) -> Option<Option<Vec<(u16, u64)>>> {
+    let mut values = vec![0; max as usize];
+    let (mut count, mut start) = (0, 0);
+    let answer = reading(read, |context| {
+        let big = of.big.into();
+        blood::tiff_shorts(
+            big,
+            &of.entries,
+            tag,
+            max,
+            &mut values,
+            &mut count,
+            &mut start,
+            context,
+        )
+    });
+    match answer {
+        blood::DONE => {
+            values.truncate(count);
+            let at = (0..).map(|i| start + i * 2);
+            Some(Some(values.into_iter().zip(at).collect()))
+        }
+        3 => Some(None),
+        _ => None,
+    }
+}
+
 /// The first directory's facts for each of `tags`, a SHORT array of at most `max`.
 pub fn directory(read: &mut Reader, tags: &[u16], max: u32) -> Option<Vec<TagFacts>> {
     let found = Directory::first(read)?;
     let facts = |&tag: &u16| {
         let entry = found.entry(tag).map(|e| (e.kind, e.count, e.at, e.value));
-        (entry, found.scalar(tag), found.shorts(tag, max, read))
+        (entry, found.scalar(tag), shorts(&found, tag, max, read))
     };
     Some(tags.iter().map(facts).collect())
 }

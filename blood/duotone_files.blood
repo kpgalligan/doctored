@@ -1,0 +1,136 @@
+// The Grayscale writer's file made a Duotone one, and what a file that holds no description is refused with, ported from
+// `core/src/duotone_files.rs`, whose module doc has what is carried. The container, the inks and the files are there; the specification is
+// `duotone_ado`'s.
+namespace doctored.duotone_files
+
+/// The largest `.ado` file read: the specification is 524 bytes.
+const ADO_MAX_BYTES: u64 = 65_536
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: why.clone() } }
+
+/// Where the Grayscale file's resource section starts, its length field first, and ends.
+@derive(Copy)
+struct Section {
+    at: u64
+    end: u64
+}
+
+fn u32_at(bytes: [u8], at: u64) -> u64 fails { doctored.refusal.Refused } {
+    if at + 4 > bytes.len() { fail refused("the Grayscale file is truncated") }
+    doctored.tiff_directory.u32_of(true, bytes[at..at + 4]).to_u64()
+}
+
+/// The resource section of a colour-mode-1 PSD or PSB the Gray writer built. Two lengths are u32s, so no sum here wraps.
+fn section(file: [u8]) -> Section fails { doctored.refusal.Refused } {
+    if file.len() < 30 || !doctored.tiff_layers.same(file[0..4], b"8BPS") {
+        fail refused("the Grayscale file to make Duotone is not a PSD")
+    }
+    let at = 30 + u32_at(file, 26)?
+    let end = at + 4 + u32_at(file, at)?
+    if end > file.len() { fail refused("the Grayscale file's image resources are truncated") }
+    Section { at, end }
+}
+
+/// How many bytes the resources `bodies` long take (`psd_export_encode.push_resource`'s form, without names).
+fn appended_len(bodies: [u64]) -> u64 fails { doctored.refusal.Refused } {
+    let total: u64 = 0
+    for length in bodies {
+        if length > std.u32.MAX.to_u64() { fail refused("a duotone resource is too large") }
+        total += 12 + length + length % 2
+    }
+    total
+}
+
+fn put(mut out: [u8], mut at: u64, bytes: [u8]) {
+    for i in 0..bytes.len() { out[at + i] = bytes[i] }
+    at += bytes.len()
+}
+
+fn put32(mut out: [u8], mut at: u64, v: u64) {
+    let word: Vec<u8> = Vec.with_capacity(4)
+    word.push_u32_be(v.to_u32())
+    put(mut out, mut at, word)
+}
+
+/// The Grayscale `file` as a Duotone one into `out`, `appended` bytes longer than it and `mode_data` (module doc), up to the carried
+/// resources; answers where they go. What follows the section is laid after them.
+fn lay(file: [u8], of: Section, mode_data: [u8], appended: u64, mut out: [u8]) -> u64 {
+    let at: u64 = 0
+    put(mut out, mut at, file[0..24])
+    put(mut out, mut at, [0, 8])
+    put32(mut out, mut at, mode_data.len())
+    put(mut out, mut at, mode_data)
+    put32(mut out, mut at, of.end - of.at - 4 + appended)
+    put(mut out, mut at, file[of.at + 4..of.end])
+    let carried = at
+    at += appended
+    put(mut out, mut at, file[of.end..file.len()])
+    carried
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/duotone_files.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+
+/// Refuses a container that holds no description: a TIFF, or a file of another colour mode.
+@export("drb_duotone_container")
+pub fn export_container(tiff: bool, color: u32, refusal: u64) -> i32 needs { doctored.source.Source } {
+    if tiff {
+        return doctored.refusal.told(refusal, "a TIFF holds no duotone specification; a Duotone file is a PSD or PSB")
+    }
+    if color == 8 { return 1 }
+    doctored.refusal.told(refusal, "a ${doctored.psd_container.color_name(color)} file is not Duotone")
+}
+
+/// Checks the Grayscale `file` and the lengths of the carried resources' `bodies`: how long the Duotone file is, and how much of it the
+/// resources are.
+@export("drb_duotone_file_size")
+pub fn export_file_size(
+    file: [u8],
+    mode_data: u64,
+    bodies: [u64],
+    mut total: u64,
+    mut appended: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        let of = section(file)?
+        appended = appended_len(bodies)?
+        if of.end - of.at - 4 + appended > std.u32.MAX.to_u64() {
+            fail refused("the Duotone file's image resources are too large")
+        }
+        if mode_data > std.u32.MAX.to_u64() { fail refused("the duotone specification is too large") }
+        // The file's own colour-mode data, from 30 on, is replaced.
+        total = file.len() - (of.at - 30) + mode_data + appended
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// `carried` is where the `appended` bytes of resources go.
+@export("drb_duotone_file")
+pub fn export_file(file: [u8], mode_data: [u8], appended: u64, mut out: [u8], mut carried: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        carried = lay(file, section(file)?, mode_data, appended, mut out)
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// One carried resource at `at` of `out`, zeros before; answers in `at` where the next one goes.
+@export("drb_duotone_resource")
+pub fn export_resource(id: u16, body: [u8], mut out: [u8], mut at: u64) -> i32 {
+    let head: Vec<u8> = Vec.with_capacity(12)
+    doctored.psd_export_encode.push_resource_head(mut head, id, [], body.len())
+    put(mut out, mut at, head)
+    put(mut out, mut at, body)
+    at += body.len() % 2
+    1
+}
+
+/// Refuses an `.ado` file of a length no description has.
+@export("drb_ado_file_checked")
+pub fn export_file_checked(path: [u8], length: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    if length <= ADO_MAX_BYTES { return 1 }
+    let name = std.text.from_utf8_lossy(path)
+    doctored.refusal.told(refusal, "failed to read $name: a Duotone Options file is 524 bytes, not $length")
+}
