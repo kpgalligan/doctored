@@ -11,8 +11,8 @@
 //! depths — in a byte file a word inside 45 (after 105, ahead of 103), in a
 //! typed file the word after the CMYK slot (after 105, ahead of 103), a CMYK
 //! file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without such a gradient is [`INVALID_WORD`], such a gradient
-//! without the word is [`WORD_REFUSAL`]. No file before this word holds a
+//! the word without such a gradient is refused, such a gradient
+//! without the word is refused. No file before this word holds a
 //! `midpoint` or `opacity_midpoint` key, so the second check refuses no
 //! prior file. A document with none writes nothing, so its bytes are the
 //! prior writer's. `DRDC_VERSION` stays 89.
@@ -24,12 +24,6 @@ use crate::style::{Effect, GradientFill, LayerStyle};
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 104;
-
-/// A midpoint other than 50 % in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native gradient midpoints require DRDC 104";
-
-/// The word in a file holding no midpoint other than 50 %.
-pub(crate) const INVALID_WORD: &str = "invalid native gradient midpoint word";
 
 /// Whether `fill` has a stop whose midpoint or opacity midpoint is not 0.5.
 fn fill_midpoints(fill: &GradientFill) -> bool {

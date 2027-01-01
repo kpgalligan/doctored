@@ -8,8 +8,8 @@
 //! depths — in a byte file the FIRST word inside 45 (ahead of 91), in a typed
 //! file the word right after the CMYK slot (ahead of 91), a CMYK file's too —
 //! and the claim is checked both ways before any pixel decodes: the word
-//! without an angled overlay is [`INVALID_WORD`], an angled overlay without
-//! the word is [`WORD_REFUSAL`]. An angled overlay is a pattern overlay, so
+//! without an angled overlay is refused, an angled overlay without
+//! the word is refused. An angled overlay is a pattern overlay, so
 //! 93 implies 90 and both checks run. A document with no angled overlay
 //! writes nothing, so its bytes are the prior writer's. `DRDC_VERSION` stays
 //! 89.
@@ -21,12 +21,6 @@ use crate::style::{Effect, LayerStyle};
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 93;
-
-/// An angled pattern overlay in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native pattern overlay angles require DRDC 93";
-
-/// The word in a file holding no angled pattern overlay.
-pub(crate) const INVALID_WORD: &str = "invalid native pattern overlay angle word";
 
 /// Whether `style` holds a pattern overlay, enabled or not, whose angle is
 /// not 0.

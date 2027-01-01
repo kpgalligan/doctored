@@ -1,0 +1,13 @@
+namespace doctored.doc_group
+
+test "a group closes the run below it, a leaf does not" {
+    let group: u32 = 1 << 16
+    assert validate_structure([])
+    assert validate_structure([0, 0])
+    assert validate_structure([1, 1, group])
+    assert validate_structure([2, 1 + group, group, 0])
+    assert !validate_structure([1, 0])
+    assert !validate_structure([1, 2, group])
+    assert !validate_structure([group, 1])
+    assert !validate_structure([11, group])
+}

@@ -97,12 +97,7 @@ use crate::precision_image::PrecisionImage;
 use crate::precision_png::{inspect_native_payload, native_png_pixels_only, native_png_scratch};
 use crate::tile_store::TilePlane;
 
-/// The rows of PNG data the banded reader's figure allows for (png's
-/// unfiltering window keeps a few rows; declared before measuring). The 8-bit reader's (`png_rows8_read`); the 16-bit one's
-/// is in `blood/precision_png.blood`.
-pub(crate) const NATIVE_BAND_ROWS: u64 = 16;
-
-/// The banded reader's transient for one plane: `NATIVE_BAND_ROWS` PNG rows
+/// The banded reader's transient for one plane: `NATIVE_BAND_ROWS` PNG rows (`blood/precision_png.blood`)
 /// (`8·w + 1` bytes each, the filter byte included) plus the fixed codec
 /// allowance. Also png's own allocation limit for the decode.
 pub(crate) fn native_png_band_scratch(dimensions: (u32, u32)) -> Result<u64, String> {

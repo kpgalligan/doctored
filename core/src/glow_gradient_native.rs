@@ -10,8 +10,8 @@
 //! depths — in a byte file the word inside 45 after 101 and 100 and ahead
 //! of 98, in a typed file the word after the CMYK slot, 101 and 100 (ahead
 //! of 98), a CMYK file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without such an effect is [`INVALID_WORD`], such an effect
-//! without the word is [`WORD_REFUSAL`]. A document with none writes
+//! the word without such an effect is refused, such an effect
+//! without the word is refused. A document with none writes
 //! nothing, so its bytes are the prior writer's. `DRDC_VERSION` stays 89.
 
 use crate::doc::{DrDocument, Layer};
@@ -22,12 +22,6 @@ use crate::style_glow_gradient::glow_carries_stops;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 99;
-
-/// A gradient glow in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native gradient glow requires DRDC 99";
-
-/// The word in a file holding no gradient glow.
-pub(crate) const INVALID_WORD: &str = "invalid native glow gradient word";
 
 /// Whether `effect` writes a glow's gradient keys: an Outer or Inner Glow
 /// whose `fill_type` is gradient, whose stops are not the default, or whose

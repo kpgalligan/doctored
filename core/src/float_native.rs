@@ -40,7 +40,7 @@
 //! iff some written asset has depth 32 ([`masters_present`]), so a document
 //! without one writes exactly the prior writer's bytes. The reader admits
 //! depth 32 only under 67 and refuses 67 with no depth-32 asset
-//! ([`MASTER_WORD_REFUSAL`]), before any payload decodes. A build before 67
+//! (`blood/native_words.blood`), before any payload decodes. A build before 67
 //! refuses such a file with its generic high-depth sentence. A 16-bit
 //! document writes 67 as a float one does; an earlier build that admits 67
 //! only in a float document refuses that file ("a 32-bit float master
@@ -53,7 +53,7 @@
 //! [`BYTE_MASTER_VERSION`]: the FIRST word inside 45, ahead of 71, with no
 //! table, written iff [`masters_present`]. The byte reader admits depth 32
 //! only under 72 and refuses 72 with no depth-32 asset
-//! ([`MASTER_WORD_REFUSAL`]) before any PNG decodes; a byte file without
+//! (`blood/native_words.blood`) before any PNG decodes; a byte file without
 //! one writes exactly the 71 writer's bytes, and an older byte build refuses
 //! the file with "unsupported DRDC version 72".
 //!
@@ -184,9 +184,6 @@ pub const MASTER_VERSION: u32 = 67;
 /// The byte file's float-master word (module doc, `# Float masters in a
 /// byte file`).
 pub(crate) const BYTE_MASTER_VERSION: u32 = 72;
-
-/// Word 67 (or 72) with no depth-32 asset in the source table.
-pub(crate) const MASTER_WORD_REFUSAL: &str = "invalid native float master word";
 
 /// Whether some asset is a 32-bit float master, the writer's word-67 (and
 /// word-72) rule.

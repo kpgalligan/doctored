@@ -11,8 +11,8 @@
 //! both depths — in a byte file the word inside 45 after 101
 //! (`blend_if_channels_native`) and ahead of 99, in a typed file the word
 //! after the CMYK slot and 101 (ahead of 99), a CMYK file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without such a slot is [`INVALID_WORD`], such a slot without the
-//! word is [`WORD_REFUSAL`]. A document with none writes nothing, so its
+//! the word without such a slot is refused, such a slot without the
+//! word is refused. A document with none writes nothing, so its
 //! bytes are the prior writer's. `DRDC_VERSION` stays 89.
 
 use crate::doc::{DrDocument, Layer};
@@ -22,12 +22,6 @@ use crate::style::{Effect, LayerStyle};
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 100;
-
-/// A wide style colour in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native wide style colour requires DRDC 100";
-
-/// The word in a file holding no wide style colour.
-pub(crate) const INVALID_WORD: &str = "invalid native wide colour word";
 
 /// Whether `effect` writes a wide colour, enabled or not.
 pub(crate) fn carries_wide(effect: &Effect) -> bool {

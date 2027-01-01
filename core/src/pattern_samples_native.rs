@@ -13,8 +13,8 @@
 //! 114; in a typed file the word right after the CMYK slot, ahead of 114, a
 //! CMYK file's too) and `gradient_smoothness_native`'s word 103 in its claim,
 //! checked both ways before any pixel decodes: the word without such a
-//! pattern is [`INVALID_WORD`], such a pattern without the word is
-//! [`WORD_REFUSAL`]. No file before this word holds a `native` key, so the
+//! pattern is refused, such a pattern without the word is
+//! refused. No file before this word holds a `native` key, so the
 //! second check refuses no prior file. A document with none writes nothing,
 //! so its bytes are the prior writer's. `DRDC_VERSION` stays 89.
 //!
@@ -37,12 +37,6 @@ use crate::style_pattern_fill::PatternFill;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 115;
-
-/// Native pattern samples in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native pattern samples require DRDC 115";
-
-/// The word in a file holding no native pattern samples.
-pub(crate) const INVALID_WORD: &str = "invalid native pattern samples word";
 
 /// The largest canonical style body a typed `LSTY` entry whose style holds
 /// samples may carry (module doc). A 512² tile with `rgb32` samples is

@@ -83,8 +83,8 @@
 //! ahead of 89 — a CMYK file's too), no table — the overlay rides inside each record's
 //! style JSON — and the claim that some stored style (a layer's or a comp's
 //! recorded appearance) [`holds_pattern`]. Both directions are checked before
-//! any pixel decodes: the word without such a style is [`INVALID_WORD`], such
-//! a style without the word is [`WORD_REFUSAL`]. An older build refuses the
+//! any pixel decodes: the word without such a style is refused, such
+//! a style without the word is refused. An older build refuses the
 //! word by its number instead of silently dropping the effect. A document
 //! with no pattern overlay writes nothing, so its bytes are the prior
 //! writer's.
@@ -530,12 +530,6 @@ pub(crate) fn ink_level_bytes(style: &LayerStyle) -> u64 {
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 90;
-
-/// A pattern overlay in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native pattern overlays require DRDC 90";
-
-/// The word in a file holding no pattern overlay.
-pub(crate) const INVALID_WORD: &str = "invalid native pattern overlay word";
 
 /// Whether `style` holds a pattern overlay, enabled or not.
 pub fn holds_pattern(style: &LayerStyle) -> bool {

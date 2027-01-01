@@ -12,8 +12,8 @@
 //! both depths — in a byte file the FIRST word inside 45 (ahead of 100), in
 //! a typed file the word right after the CMYK slot (ahead of 100), a CMYK
 //! file's too — and the claim is checked both ways before any pixel decodes:
-//! the word without a multichannel Blend If is [`INVALID_WORD`], one without
-//! the word is [`WORD_REFUSAL`]. A document with none writes nothing, so its
+//! the word without a multichannel Blend If is refused, one without
+//! the word is refused. A document with none writes nothing, so its
 //! bytes are the prior writer's. `DRDC_VERSION` stays 89. Word 100
 //! (`wide_color_native`, wide-gamut style colours) is the next word after
 //! it.
@@ -25,12 +25,6 @@ use crate::style::LayerStyle;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 101;
-
-/// A multichannel Blend If in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native multichannel blend if requires DRDC 101";
-
-/// The word in a file holding no multichannel Blend If.
-pub(crate) const INVALID_WORD: &str = "invalid native multichannel blend if word";
 
 /// Whether `style`'s Blend If holds more than one range.
 pub(crate) fn holds_multichannel(style: &LayerStyle) -> bool {

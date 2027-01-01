@@ -21,19 +21,13 @@
 //! prior writer's. This build checks the claim in BOTH directions right after
 //! the source table is parsed, before a single PNG decodes: the word with no
 //! such sources is `invalid native RAW locals word`, and such sources with
-//! no word refuse with [`MISSING_WORD`].
+//! no word refuse with `blood/native_words.blood`'s sentence.
 use crate::source_asset::SourceAsset;
 use std::collections::HashSet;
 use std::sync::Arc;
 
 /// The word, at both depths.
 pub(crate) const VERSION: u32 = 79;
-/// The reader's refusal of the word with no sources that need it.
-pub(crate) const INVALID_WORD: &str = "invalid native RAW locals word";
-/// The reader's refusal of sources that need the word when it is absent.
-pub(crate) const MISSING_WORD: &str =
-    "RAW sources with more than four local masks or over 512 MiB of resources require DRDC 79";
-
 /// The predicate both sides share: the pool's deduplicated byte total
 /// exceeds the pre-79 aggregate, or some attachment holds more than the
 /// pre-79 resource count.

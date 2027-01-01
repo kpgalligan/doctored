@@ -1,6 +1,5 @@
-// The conditional table of a native file's Generative Layer variations as it is written, `GVAR`, ported from
-// `core/src/generated_native.rs`, whose module doc is the format. Its reader, which asks the document what each record offers, and the
-// pictures are there.
+// The conditional table of a native file's Generative Layer variations, `GVAR`, ported from `core/src/generated_native.rs`, whose
+// module doc is the format. What the document's records offer, a tag's JSON and the pictures are there.
 namespace doctored.generated_native
 
 /// The longest tag (`artwork_document::MAX_DESCRIPTION`).
@@ -65,8 +64,166 @@ fn entry(words: [u32], ink: bool, selected: u64, pictures: [Picture]) -> doctore
     out
 }
 
+// ------------------------------------------------------------- what is read --
+
+/// Why a table's entry is refused.
+fn invalid(why: str) -> doctored.refusal.Refused {
+    doctored.drdc_capacity.refused("invalid native generative variations table: $why")
+}
+
+/// The count of a table's entries, in a file of `layers` records.
+fn opened(mut reader: doctored.native_stream.Reader, layers: u64) -> u32
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if !reader.is_next(b"GVAR")? || reader.u32()? != 1 {
+        fail doctored.drdc_capacity.refused("invalid native generative variations table tag or schema")
+    }
+    let count = reader.u32()?
+    if count == 0 { fail doctored.drdc_capacity.refused("invalid native generative variations word") }
+    if count.to_u64() > layers { fail invalid("more entries than layers") }
+    count
+}
+
+/// An entry up to its pictures.
+@repr(C) @derive(Copy)
+pub struct Entry {
+    layer: u32
+    raster: [u32; 2]
+    /// The covered rect and the crop: a corner, then a size.
+    rect: [u32; 4]
+    crop: [u32; 4]
+    native: [u32; 2]
+    /// 1 for a CMYK document's.
+    ink: u32
+    selected: u32
+    items: u32
+}
+
+/// Reads an entry's numbers. `seen` are the layers listed so far.
+fn read_entry(mut reader: doctored.native_stream.Reader, seen: [u32]) -> Entry
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let layer = reader.u32()?
+    if std.slice.any(seen, { s => s == layer }) { fail invalid("a layer is listed twice") }
+    let words: [u32; 12] = [0; 12]
+    for i in 0..12 { words[i] = reader.u32()? }
+    let ink = reader.u8()?
+    let selected = reader.u32()?
+    Entry {
+        layer,
+        raster: [words[0], words[1]],
+        rect: [words[2], words[3], words[4], words[5]],
+        crop: [words[6], words[7], words[8], words[9]],
+        native: [words[10], words[11]],
+        ink: if ink != 0 { 1 } else { 0 },
+        selected,
+        items: reader.u32()?,
+    }
+}
+
+/// What a layer offers the reader's checks: its raster's size, its mask's size and place, and `TAGGED` when it holds a generated tag
+/// with `MASKED` when it has a mask.
+@repr(C) @derive(Copy)
+pub struct Candidate {
+    raster: [u32; 2]
+    mask: [u32; 2]
+    mask_at: [i32; 2]
+    held: u32
+}
+
+const TAGGED: u32 = 1
+const MASKED: u32 = 2
+
+/// The sides of a native size, and of a result's picture (`gen_fill::NATIVE_SIDES` and `RESULT_SIDES`).
+const LEAST_NATIVE: u32 = 64
+const MOST_NATIVE: u32 = 2048
+const MOST_RESULT: u32 = 4096
+
+/// `inner` lies inside a `raster`-sized plane and is not empty.
+fn inside(inner: [u32; 4], raster: [u32; 2]) -> bool {
+    inner[2] > 0
+        && inner[3] > 0
+        && inner[0].to_u64() + inner[2].to_u64() <= raster[0].to_u64()
+        && inner[1].to_u64() + inner[3].to_u64() <= raster[1].to_u64()
+}
+
+fn is_offered(offered: Candidate, raster: [u32; 2]) -> bool {
+    offered.held == TAGGED | MASKED
+        && offered.raster[0] == raster[0]
+        && offered.raster[1] == raster[1]
+        && offered.mask[0] == raster[0]
+        && offered.mask[1] == raster[1]
+        && offered.mask_at[0] == 0
+        && offered.mask_at[1] == 0
+}
+
+/// Checks an entry against what its layer offers, one candidate or none, in a document whose model is CMYK when `ink`.
+fn check_entry(entry: Entry, offered: [Candidate], ink: bool) fails { doctored.refusal.Refused } {
+    if offered.is_empty() || !is_offered(offered[0], entry.raster) {
+        fail invalid("an entry names no generated raster")
+    }
+    if (entry.ink == 1) != ink { fail invalid("an entry's colour model is not the document's") }
+    for side in entry.native {
+        if side < LEAST_NATIVE || side > MOST_NATIVE {
+            fail invalid("generative fill native size must be $LEAST_NATIVE…$MOST_NATIVE on each side")
+        }
+    }
+    if !inside(entry.rect, entry.raster) || !inside(entry.crop, entry.raster) {
+        fail invalid("an entry's frame lies outside its raster")
+    }
+    if entry.items == 0
+        || entry.items.to_u64() > doctored.gen_variations.MAX_VARIATIONS
+        || entry.selected >= entry.items
+    {
+        fail invalid("an entry's count or selection is out of range")
+    }
+}
+
+/// Reads a picture up to its PNG: its size, and its tag, which is UTF-8.
+fn read_tag(mut reader: doctored.native_stream.Reader, mut size: [u32]) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    for i in 0..2 { size[i] = reader.u32()? }
+    for i in 0..2 {
+        if size[i] == 0 || size[i] > MOST_RESULT { fail invalid("a variation's size is out of range") }
+    }
+    let length = reader.u32()?.to_u64()
+    if length > MAX_TAG_BYTES { fail invalid("a variation's tag is too long") }
+    let tag = reader.take(length)?
+    if !std.bytes.is_valid_utf8(reader.bytes(tag)?) { fail invalid("a variation's tag is not UTF-8") }
+    tag
+}
+
+/// Reads a picture's PNG, which must be of its `size`.
+fn read_png(mut reader: doctored.native_stream.Reader, size: [u32]) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let length = reader.u32()?.to_u64()
+    if length > doctored.gen_variations.MAX_VARIATION_PNG_BYTES { fail invalid("a generative variation is over 80 MiB") }
+    let png = reader.take(length)?
+    // Its size stands in its first 24 bytes.
+    let head = reader.start(png, std.num.min(length, 24))?
+    let stated = doctored.gen_variations.png_size(head) ?? [0, 0]
+    if stated[0] != size[0] || stated[1] != size[1] { fail invalid("a variation's PNG does not match its size") }
+    png
+}
+
+/// Checks an entry's pictures together by the lengths of their PNGs, and adds those to the document's `total`.
+fn check_pictures(lengths: [u64], mut total: u64) fails { doctored.refusal.Refused } {
+    try {
+        doctored.gen_variations.check_caps(lengths)?
+        for length in lengths { total = total.saturating_add(length) }
+        doctored.gen_variations.check_document(total)?
+    } catch { doctored.refusal.Refused { why } => fail invalid(why) }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/generated_native.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+// For `core/src/generated_native.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `entry` holds
+// one record.
 
 @export("drb_generated_size")
 pub fn export_size(entries: u64, pictures: [Picture], mut out: u64) -> i32 {
@@ -89,4 +246,80 @@ pub fn export_entry(words: [u32], ink: bool, selected: u64, pictures: [Picture],
     needs { doctored.source.Source }
 {
     entry(words, ink, selected, pictures).handed(fields)
+}
+
+@export("drb_generated_open")
+pub fn export_open(context: u64, mut cursor: [u64], layers: u64, mut count: u32, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        count = opened(mut reader, layers)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_generated_read_entry")
+pub fn export_read_entry(context: u64, mut cursor: [u64], seen: [u32], mut entry: [Entry], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        entry[0] = read_entry(mut reader, seen)?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_generated_check_entry")
+pub fn export_check_entry(entry: [Entry], offered: [Candidate], ink: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try check_entry(entry[0], offered, ink), refusal)
+}
+
+/// `place` is the tag's.
+@export("drb_generated_read_tag")
+pub fn export_read_tag(context: u64, mut cursor: [u64], mut size: [u32], mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let tag = read_tag(mut reader, mut size)?
+        reader.left(mut cursor)
+        place = tag.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `place` is the PNG's.
+@export("drb_generated_read_png")
+pub fn export_read_png(context: u64, mut cursor: [u64], size: [u32], mut place: u64, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let png = read_png(mut reader, size)?
+        reader.left(mut cursor)
+        place = png.place
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_generated_check_pictures")
+pub fn export_check_pictures(lengths: [u64], mut total: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.checked(try check_pictures(lengths, mut total), refusal)
 }

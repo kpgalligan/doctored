@@ -1,0 +1,16 @@
+namespace doctored.native_words
+
+fn why_ended(words: [u32], word: u32, remaining: u64) -> str {
+    try {
+        ended(words, word, remaining)?
+        ""
+    } catch { doctored.refusal.Refused { why } => why }
+}
+
+test "only the last table refuses bytes after it" {
+    assert why_ended([38, 28], 38, 1) == "native evaluation has trailing bytes"
+    assert why_ended([38, 28], 28, 1).is_empty()
+    assert why_ended([45, 38], 38, 1).is_empty()
+    assert why_ended([45, 38], 45, 1) == "native layer ids have trailing bytes"
+    assert why_ended([45, 38], 45, 0).is_empty()
+}

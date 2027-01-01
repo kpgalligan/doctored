@@ -13,8 +13,8 @@
 //! ahead of 105, a CMYK file's too) and `levels_native`'s table-less
 //! adjustment words in its predicate (`levels_native::params_carry`, KEY
 //! PRESENCE), checked both ways before any pixel decodes: the word without
-//! such a description is [`INVALID_WORD`], such a description without the
-//! word is [`WORD_REFUSAL`]. No description written before this word holds a
+//! such a description is refused, such a description without the
+//! word is refused. No description written before this word holds a
 //! `method` key, so the second check refuses no prior file. A legacy map (no
 //! `method`) writes nothing, so its bytes are the prior writer's.
 //! `DRDC_VERSION` stays 89.
@@ -24,12 +24,6 @@ use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLay
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 111;
-
-/// A Gradient Map method in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native gradient map method requires DRDC 111";
-
-/// The word in a file holding no Gradient Map method.
-pub(crate) const INVALID_WORD: &str = "invalid native gradient map method word";
 
 /// Whether `meta` is a `gradient_map` adjustment (byte or typed form, RGB or
 /// CMYK) whose params hold a `method` key.

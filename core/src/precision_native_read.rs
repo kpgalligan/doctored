@@ -1076,9 +1076,12 @@ pub(super) fn parse_within(
         crate::native_sources::PendingSources::default()
     };
     // Word 67 claims a float master the source table must hold (`float_native`).
-    if has_float_masters && sources.float_master_pixels() == 0 {
-        return Err(crate::float_native::MASTER_WORD_REFUSAL.into());
-    }
+    let has_master = sources.float_master_pixels() != 0;
+    crate::drdc::claim(
+        crate::float_native::MASTER_VERSION,
+        has_float_masters,
+        has_master,
+    )?;
     // Word 78 claims one of them carries a camera original.
     if has_float_raw_masters && !sources.float_raw_master_present() {
         return Err(crate::float_native::RAW_MASTER_WORD_REFUSAL.into());
@@ -1086,12 +1089,7 @@ pub(super) fn parse_within(
     // Word 79's claim, both directions, before any payload decodes.
     let (pool_bytes, most_resources) = sources.raw_locals_claim();
     let claimed = crate::raw_locals_native::claim(pool_bytes, most_resources);
-    if has_raw_locals && !claimed {
-        return Err(crate::raw_locals_native::INVALID_WORD.into());
-    }
-    if claimed && !has_raw_locals {
-        return Err(crate::raw_locals_native::MISSING_WORD.into());
-    }
+    crate::drdc::claim(crate::raw_locals_native::VERSION, has_raw_locals, claimed)?;
     let descriptions = if matches!(
         version,
         crate::artwork_document::NATIVE_VERSION
@@ -1111,24 +1109,16 @@ pub(super) fn parse_within(
     };
     // Word 102's claim, both directions: an entry over 64 KiB without the
     // word was refused by the cap above; the word without one is refused here.
-    if has_large
-        && !descriptions
-            .iter()
-            .any(|(_, text)| crate::large_description_native::is_large(text))
-    {
-        return Err(crate::large_description_native::INVALID_WORD.into());
-    }
+    let large = descriptions
+        .iter()
+        .any(|(_, text)| crate::large_description_native::is_large(text));
+    crate::drdc::claim(crate::large_description_native::WORD, has_large, large)?;
     // Word 105's claim, both directions (`fill_align_native`), over the
     // parsed descriptions before any payload decodes.
     let aligned = descriptions
         .iter()
         .any(|(_, text)| crate::fill_align_native::describes_align(text));
-    if aligned && !has_align {
-        return Err(crate::fill_align_native::WORD_REFUSAL.into());
-    }
-    if has_align && !aligned {
-        return Err(crate::fill_align_native::INVALID_WORD.into());
-    }
+    crate::drdc::claim(crate::fill_align_native::WORD, has_align, aligned)?;
     fn raster_indices(nodes: &[Pending<'_>], out: &mut Vec<bool>) {
         for node in nodes {
             if let Pixels::Group { children, .. } = &node.pixels {
@@ -1415,12 +1405,7 @@ pub(super) fn parse_within(
     // Word 71's claim, the same way (`look_native::meta_carries`).
     {
         let carried = any_description(&pending, crate::look_native::meta_carries);
-        if has_looks && !carried {
-            return Err("invalid native look word".into());
-        }
-        if carried && !has_looks {
-            return Err("Color Lookup abstract looks require DRDC 71".into());
-        }
+        crate::drdc::claim(crate::look_native::VERSION, has_looks, carried)?;
     }
     // Word 111's claim, both directions (`gradient_map_method_native`), over
     // every adjustment description in the tree, a CMYK record's included.
@@ -1436,12 +1421,7 @@ pub(super) fn parse_within(
             })
         }
         let carried = carried(&pending);
-        if has_method && !carried {
-            return Err(crate::gradient_map_method_native::INVALID_WORD.into());
-        }
-        if carried && !has_method {
-            return Err(crate::gradient_map_method_native::WORD_REFUSAL.into());
-        }
+        crate::drdc::claim(crate::gradient_map_method_native::WORD, has_method, carried)?;
     }
     // The EVALUATION table, after every prior tail. A bad schema, a policy
     // this build does not know or a trailing word refuses HERE, before any
@@ -1501,12 +1481,7 @@ pub(super) fn parse_within(
                 return Err(crate::cmyk_native::STACKED_INVALID.into());
             }
         } else {
-            if stacked && !has_stacked {
-                return Err(crate::style_instances::WORD_REFUSAL.into());
-            }
-            if has_stacked && !stacked {
-                return Err(crate::style_instances::INVALID_WORD.into());
-            }
+            crate::drdc::claim(crate::style_instances::WORD, has_stacked, stacked)?;
         }
         // Word 90 (`style_pattern`), both directions.
         let pattern = any_pending(&pending, &|node| {
@@ -1514,12 +1489,7 @@ pub(super) fn parse_within(
                 .as_deref()
                 .is_some_and(crate::style_pattern::holds_pattern)
         }) || crate::style_pattern::comps_pattern(&comps);
-        if pattern && !has_pattern {
-            return Err(crate::style_pattern::WORD_REFUSAL.into());
-        }
-        if has_pattern && !pattern {
-            return Err(crate::style_pattern::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::style_pattern::WORD, has_pattern, pattern)?;
         // Word 115 (`pattern_samples_native`), both directions: a record's
         // or comp's style, or a Pattern Fill description.
         let samples = any_pending(&pending, &|node| {
@@ -1530,24 +1500,14 @@ pub(super) fn parse_within(
             || descriptions
                 .iter()
                 .any(|(_, text)| crate::pattern_samples_native::describes_samples(text));
-        if samples && !has_samples {
-            return Err(crate::pattern_samples_native::WORD_REFUSAL.into());
-        }
-        if has_samples && !samples {
-            return Err(crate::pattern_samples_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::pattern_samples_native::WORD, has_samples, samples)?;
         // Word 93 (`pattern_angle_native`), both directions.
         let angled = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::pattern_angle_native::holds_angle)
         }) || crate::pattern_angle_native::comps_angle(&comps);
-        if angled && !has_angle {
-            return Err(crate::pattern_angle_native::WORD_REFUSAL.into());
-        }
-        if has_angle && !angled {
-            return Err(crate::pattern_angle_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::pattern_angle_native::WORD, has_angle, angled)?;
         // Word 103 (`gradient_smoothness_native`), both directions: a
         // record's or comp's style, or a Gradient Fill description.
         let smooth = any_pending(&pending, &|node| {
@@ -1558,12 +1518,7 @@ pub(super) fn parse_within(
             || descriptions
                 .iter()
                 .any(|(_, text)| crate::gradient_smoothness_native::describes_smoothness(text));
-        if smooth && !has_smooth {
-            return Err(crate::gradient_smoothness_native::WORD_REFUSAL.into());
-        }
-        if has_smooth && !smooth {
-            return Err(crate::gradient_smoothness_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::gradient_smoothness_native::WORD, has_smooth, smooth)?;
         // Word 104 (`gradient_midpoint_native`), both directions: a
         // record's or comp's style, or a Gradient Fill description.
         let midpoints = any_pending(&pending, &|node| {
@@ -1574,108 +1529,79 @@ pub(super) fn parse_within(
             || descriptions
                 .iter()
                 .any(|(_, text)| crate::gradient_midpoint_native::describes_midpoints(text));
-        if midpoints && !has_midpoint {
-            return Err(crate::gradient_midpoint_native::WORD_REFUSAL.into());
-        }
-        if has_midpoint && !midpoints {
-            return Err(crate::gradient_midpoint_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(
+            crate::gradient_midpoint_native::WORD,
+            has_midpoint,
+            midpoints,
+        )?;
         // Word 94 (`gradient_options_native`), both directions.
         let options = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::gradient_options_native::holds_options)
         }) || crate::gradient_options_native::comps_options(&comps);
-        if options && !has_options {
-            return Err(crate::gradient_options_native::WORD_REFUSAL.into());
-        }
-        if has_options && !options {
-            return Err(crate::gradient_options_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::gradient_options_native::WORD, has_options, options)?;
         // Word 95 (`stroke_pattern_native`), both directions.
         let stroke_pattern = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::stroke_pattern_native::holds_stroke_pattern)
         }) || crate::stroke_pattern_native::comps_stroke_pattern(&comps);
-        if stroke_pattern && !has_stroke_pattern {
-            return Err(crate::stroke_pattern_native::WORD_REFUSAL.into());
-        }
-        if has_stroke_pattern && !stroke_pattern {
-            return Err(crate::stroke_pattern_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(
+            crate::stroke_pattern_native::WORD,
+            has_stroke_pattern,
+            stroke_pattern,
+        )?;
         // Word 96 (`contour_native`), both directions.
         let contour = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::contour_native::holds_contour)
         }) || crate::contour_native::comps_contour(&comps);
-        if contour && !has_contour {
-            return Err(crate::contour_native::WORD_REFUSAL.into());
-        }
-        if has_contour && !contour {
-            return Err(crate::contour_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::contour_native::WORD, has_contour, contour)?;
         // Word 97 (`noise_native`), both directions.
         let noise = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::noise_native::holds_noise)
         }) || crate::noise_native::comps_noise(&comps);
-        if noise && !has_noise {
-            return Err(crate::noise_native::WORD_REFUSAL.into());
-        }
-        if has_noise && !noise {
-            return Err(crate::noise_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::noise_native::WORD, has_noise, noise)?;
         // Word 98 (`texture_native`), both directions.
         let texture = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::texture_native::holds_texture)
         }) || crate::texture_native::comps_texture(&comps);
-        if texture && !has_texture {
-            return Err(crate::texture_native::WORD_REFUSAL.into());
-        }
-        if has_texture && !texture {
-            return Err(crate::texture_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::texture_native::WORD, has_texture, texture)?;
         // Word 99 (`glow_gradient_native`), both directions.
         let glow_gradient = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::glow_gradient_native::holds_glow_gradient)
         }) || crate::glow_gradient_native::comps_glow_gradient(&comps);
-        if glow_gradient && !has_glow_gradient {
-            return Err(crate::glow_gradient_native::WORD_REFUSAL.into());
-        }
-        if has_glow_gradient && !glow_gradient {
-            return Err(crate::glow_gradient_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(
+            crate::glow_gradient_native::WORD,
+            has_glow_gradient,
+            glow_gradient,
+        )?;
         // Word 100 (`wide_color_native`), both directions.
         let wide = any_pending(&pending, &|node| {
             node.style
                 .as_deref()
                 .is_some_and(crate::wide_color_native::holds_wide)
         }) || crate::wide_color_native::comps_wide(&comps);
-        if wide && !has_wide {
-            return Err(crate::wide_color_native::WORD_REFUSAL.into());
-        }
-        if has_wide && !wide {
-            return Err(crate::wide_color_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(crate::wide_color_native::WORD, has_wide, wide)?;
         // Word 101 (`blend_if_channels_native`), both directions: a record's
         // own Blend If (`LBIF` schema 2 already refused without the word) or
         // a comp's recorded style.
         let multichannel = any_pending(&pending, &|node| {
             node.blend_if.is_some_and(|b| b.is_multichannel())
         }) || crate::blend_if_channels_native::comps_multichannel(&comps);
-        if multichannel && !has_multichannel {
-            return Err(crate::blend_if_channels_native::WORD_REFUSAL.into());
-        }
-        if has_multichannel && !multichannel {
-            return Err(crate::blend_if_channels_native::INVALID_WORD.into());
-        }
+        crate::drdc::claim(
+            crate::blend_if_channels_native::WORD,
+            has_multichannel,
+            multichannel,
+        )?;
     }
     // The LLNK table, after LCMP and before LIDS. A bad tag or schema and a
     // count that is not the record count refuse here, before any pixel
@@ -1840,9 +1766,15 @@ pub(super) fn parse_within(
         crate::path_native::ParsedTable::empty()
     };
     // Word 114's claim, both ways (`clipping_path_native`).
-    crate::clipping_path_native::check(has_clipping_path, &paths.entries)?;
+    let clipping = crate::clipping_path_native::carries(&paths.entries);
+    crate::drdc::claim(
+        crate::clipping_path_native::WORD,
+        has_clipping_path,
+        clipping,
+    )?;
     // Word 116's claim, both ways (`subpath_ops_native`).
-    crate::subpath_ops_native::check(has_ops, &paths.entries, &paths.masks)?;
+    let ops = crate::subpath_ops_native::carries(&paths.entries, &paths.masks);
+    crate::drdc::claim(crate::subpath_ops_native::WORD, has_ops, ops)?;
     // A vector mask's raster part is one more mask plane of its record: it
     // counts in the mask total and in the decoded bytes the admission below
     // charges. Each record must also agree with the mask its record stores

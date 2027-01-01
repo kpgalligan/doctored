@@ -8,11 +8,16 @@
 //! no-op, common integral translation shares original allocations, and filtered re-edits always
 //! sample the retained originals. Pixel-target linked masks ride; unlinked masks stay; mask-only
 //! works on raster/group/adjustment masks. Flat/PSD preflight discloses loss of editability.
+//!
+//! A field's rules, its contraction bound and where it takes a plane are Blood's (`blood/warp.blood`); the displacement at a point and
+//! its inverse, asked for each destination pixel, are here.
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::blood;
+use crate::blood_host::{refusable, Lists};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::precision_image::PrecisionImage;
@@ -61,11 +66,6 @@ pub(crate) struct WarpFault {
     pub row: usize,
     pub component: usize,
 }
-
-/// The largest Jacobian row sum a cell may have.
-const CONTRACTION_BOUND: f64 = 0.5;
-/// The largest displacement a node may have, in either direction.
-const MAX_DISPLACEMENT: f64 = 30_000.0;
 
 #[derive(Clone, Debug)]
 pub struct WarpField {
@@ -220,22 +220,14 @@ impl WarpEdit {
 }
 
 impl WarpField {
+    /// The lattice as Blood takes it: its columns and its rows.
+    fn lattice(&self) -> [u32; 2] {
+        [self.columns, self.rows]
+    }
+
     pub fn validate(&self) -> Result<(), String> {
-        if !(2..=16).contains(&self.columns) || !(2..=16).contains(&self.rows) {
-            return Err("warp lattice dimensions must each be in 2...16".into());
-        }
-        if self.displacements.len() != (self.columns * self.rows) as usize {
-            return Err("warp displacement count differs from lattice dimensions".into());
-        }
-        if self
-            .displacements
-            .iter()
-            .flat_map(|v| v.iter())
-            .any(|v| !v.is_finite() || v.abs() > MAX_DISPLACEMENT)
-        {
-            return Err("warp displacement must be finite and within 30000 pixels".into());
-        }
-        Ok(())
+        let (lattice, held) = (self.lattice(), &self.displacements);
+        refusable(|refusal| blood::warp_validate(&lattice, held, refusal)).map(|_| ())
     }
 
     pub(crate) fn normalize(&mut self) {
@@ -251,9 +243,9 @@ impl WarpField {
     }
 
     pub(crate) fn identity(&self) -> bool {
-        self.displacements
-            .iter()
-            .all(|v| v[0] == 0.0 && v[1] == 0.0)
+        let mut identity = false;
+        blood::warp_identity(&self.displacements, &mut identity);
+        identity
     }
 
     pub(crate) fn translation(&self) -> Option<(i32, i32)> {
@@ -279,133 +271,67 @@ impl WarpField {
         self.displacements[y * self.columns as usize + x]
     }
 
-    /// One component's Jacobian row sum in the cell whose top-left node is
-    /// (x, y), over `rect`: the worst partial derivative along each axis. It
-    /// holds everywhere in the bilinear cell because each partial derivative
-    /// is affine along its perpendicular coordinate. Every reading of the
-    /// contraction bound compares this sum.
-    fn cell_sum(&self, rect: WarpRect, x: usize, y: usize, component: usize) -> f64 {
-        let sx = (self.columns - 1) as f64 / f64::from(rect.2);
-        let sy = (self.rows - 1) as f64 / f64::from(rect.3);
-        let a = self.node(x, y)[component];
-        let b = self.node(x + 1, y)[component];
-        let c = self.node(x, y + 1)[component];
-        let d = self.node(x + 1, y + 1)[component];
-        (b - a).abs().max((d - c).abs()) * sx + (c - a).abs().max((d - b).abs()) * sy
-    }
-
-    /// Every cell and component of a valid field past the bound over `rect`,
+    /// Every cell and component of a valid field past the contraction bound over `rect`,
     /// row-major, dx before dy.
     pub(crate) fn contraction_faults(&self, rect: WarpRect) -> Vec<WarpFault> {
-        let mut faults = Vec::new();
-        for row in 0..self.rows as usize - 1 {
-            for column in 0..self.columns as usize - 1 {
-                for component in 0..2 {
-                    if self.cell_sum(rect, column, row, component) > CONTRACTION_BOUND {
-                        faults.push(WarpFault {
-                            column,
-                            row,
-                            component,
-                        });
-                    }
-                }
-            }
-        }
+        let (lattice, size) = (self.lattice(), [rect.2, rect.3]);
+        let faults =
+            Lists::taken(|faults| blood::warp_faults(&lattice, &self.displacements, &size, faults));
+        let (_, faults) = faults.unwrap_or_default();
+        let faults = faults.counts.as_chunks::<3>().0.iter();
         faults
+            .map(|&[column, row, component]| WarpFault {
+                column,
+                row,
+                component,
+            })
+            .collect()
     }
 
     /// The values `node`'s `component` may take with every other displacement
     /// unchanged, so that each cell touching the node keeps the bound over
     /// every one of `rects`; `None` when no value does. Both ends keep the
     /// bound themselves.
-    ///
-    /// The excess over the bound is convex in the one displacement (a maximum
-    /// of sums of maxima of absolute values), so a ternary search finds its
-    /// minimum and the allowed values are one interval around it, whose ends
-    /// are bisected on `cell_sum` itself instead of solved for.
     pub(crate) fn node_range(
         &self,
         rects: &[WarpRect],
         node: usize,
         component: usize,
     ) -> Option<[f64; 2]> {
-        let columns = self.columns as usize;
-        let (x, y) = (node % columns, node / columns);
-        let cells_x = x.saturating_sub(1)..=x.min(columns - 2);
-        let cells_y = y.saturating_sub(1)..=y.min(self.rows as usize - 2);
-        let mut trial = self.clone();
-        let mut excess = |value: f64| {
-            Arc::make_mut(&mut trial.displacements)[node][component] = value;
-            let mut worst = f64::NEG_INFINITY;
-            for &rect in rects {
-                for row in cells_y.clone() {
-                    for column in cells_x.clone() {
-                        worst = worst.max(trial.cell_sum(rect, column, row, component));
-                    }
-                }
-            }
-            worst - CONTRACTION_BOUND
-        };
-        let (mut low, mut high) = (-MAX_DISPLACEMENT, MAX_DISPLACEMENT);
-        // Two thirds remain each time: 60000 pixels reach binary64's spacing
-        // well inside 200 steps.
-        for _ in 0..200 {
-            let third = (high - low) / 3.0;
-            if excess(low + third) <= excess(high - third) {
-                high -= third;
-            } else {
-                low += third;
-            }
-        }
-        let inside = low + (high - low) / 2.0;
-        if excess(inside) > 0.0 {
-            return None;
-        }
-        let mut end = |limit: f64| {
-            if excess(limit) <= 0.0 {
-                return limit;
-            }
-            let (mut allowed, mut refused) = (inside, limit);
-            loop {
-                let middle = allowed + (refused - allowed) / 2.0;
-                if middle == allowed || middle == refused {
-                    return allowed;
-                }
-                if excess(middle) <= 0.0 {
-                    allowed = middle;
-                } else {
-                    refused = middle;
-                }
-            }
-        };
-        Some([end(-MAX_DISPLACEMENT), end(MAX_DISPLACEMENT)])
+        let sizes: Vec<_> = rects.iter().map(|rect| [rect.2, rect.3]).collect();
+        let mut trial = self.displacements.to_vec();
+        let (mut range, mut found) = ([0.0; 2], false);
+        blood::warp_node_range(
+            &self.lattice(),
+            &mut trial,
+            &sizes,
+            node,
+            component,
+            &mut range,
+            &mut found,
+        );
+        found.then_some(range)
     }
 
     pub(crate) fn validate_for_rect(&self, rect: WarpRect) -> Result<(), String> {
-        self.validate()?;
-        if self.contraction_faults(rect).is_empty() {
-            Ok(())
-        } else {
-            Err("warp field exceeds the non-folding contraction bound".into())
-        }
+        let (lattice, held) = (self.lattice(), &self.displacements);
+        let size = [rect.2, rect.3];
+        refusable(|refusal| blood::warp_validate_for(&lattice, held, &size, refusal)).map(|_| ())
     }
 
     /// The displaced lattice over `rect`, row-major: each node's point on the
     /// rectangle plus its displacement, in canvas pixels.
     pub(crate) fn points(&self, rect: WarpRect) -> Vec<[f64; 2]> {
-        let at = |origin: i32, length: u32, node: u32, nodes: u32| {
-            f64::from(origin) + f64::from(length) * f64::from(node) / f64::from(nodes - 1)
-        };
-        (0..self.rows)
-            .flat_map(|y| (0..self.columns).map(move |x| (x, y)))
-            .map(|(x, y)| {
-                let d = self.node(x as usize, y as usize);
-                [
-                    at(rect.0, rect.2, x, self.columns) + d[0],
-                    at(rect.1, rect.3, y, self.rows) + d[1],
-                ]
-            })
-            .collect()
+        let mut points = vec![[0.0; 2]; self.displacements.len()];
+        let (at, size) = ([rect.0, rect.1], [rect.2, rect.3]);
+        blood::warp_points(
+            &self.lattice(),
+            &self.displacements,
+            &at,
+            &size,
+            &mut points,
+        );
+        points
     }
 
     pub(crate) fn displacement(&self, rect: (i32, i32, u32, u32), p: [f64; 2]) -> [f64; 2] {
@@ -450,34 +376,12 @@ impl WarpField {
         Err("warp inverse did not converge within 64 iterations".into())
     }
 
-    pub(crate) fn bounds(
-        &self,
-        rect: (i32, i32, u32, u32),
-    ) -> Result<(i32, i32, u32, u32), String> {
-        self.validate_for_rect(rect)?;
-        let mut min = [f64::INFINITY; 2];
-        let mut max = [f64::NEG_INFINITY; 2];
-        for p in self.points(rect) {
-            for c in 0..2 {
-                min[c] = min[c].min(p[c]);
-                max[c] = max[c].max(p[c]);
-            }
-        }
-        let low = [min[0].floor(), min[1].floor()];
-        let high = [max[0].ceil(), max[1].ceil()];
-        if low
-            .iter()
-            .chain(high.iter())
-            .any(|v| !v.is_finite() || *v < i32::MIN as f64 || *v > i32::MAX as f64)
-        {
-            return Err("warp destination exceeds signed coordinate bounds".into());
-        }
-        let w = high[0] - low[0];
-        let h = high[1] - low[1];
-        if w < 1.0 || h < 1.0 || w * h > crate::doc::MAX_PIXELS as f64 {
-            return Err("warp destination exceeds the native pixel limit".into());
-        }
-        Ok((low[0] as i32, low[1] as i32, w as u32, h as u32))
+    /// The rectangle a field takes the plane at `rect` to.
+    pub(crate) fn bounds(&self, rect: WarpRect) -> Result<WarpRect, String> {
+        let (lattice, held) = (self.lattice(), &self.displacements);
+        let (mut at, mut size) = ([rect.0, rect.1], [rect.2, rect.3]);
+        refusable(|refusal| blood::warp_bounds(&lattice, held, &mut at, &mut size, refusal))?;
+        Ok((at[0], at[1], size[0], size[1]))
     }
 
     pub(crate) fn json(

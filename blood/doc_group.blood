@@ -1,0 +1,51 @@
+// Whether a stack's depths make groups, ported from `core/src/doc_group.rs`, whose module doc has the structure and what rests on it.
+namespace doctored.doc_group
+
+/// The deepest an entry may sit.
+pub const MAX_GROUP_DEPTH: u32 = 10
+
+/// An entry as `validate_structure` takes it: its depth, and this more for a group.
+const GROUP: u32 = 1 << 16
+
+fn depth_of(entry: u32) -> u32 { entry & 0xFFFF }
+
+/// The ONE structural check: `false` for any malformed depth sequence (a child
+/// with no enclosing group, a leaf closing a non-empty run, a depth past the
+/// cap, a last entry not at depth 0). An EMPTY stack is vacuously valid —
+/// "at least one entry" is a separate invariant the removal ops enforce.
+///
+/// This is a HARD RUNTIME CHECK; the
+/// module doc there says why, and `validated` is how every op applies it.
+fn validate_structure(entries: [u32]) -> bool {
+    if std.slice.any(entries, { e => depth_of(e) > MAX_GROUP_DEPTH }) { return false }
+    valid_level(entries, 0, entries.len(), 0)
+}
+
+/// One level of `validate_structure`'s scan, the entries `from` to `end`. Recursion is bounded by
+/// `MAX_GROUP_DEPTH`, which the caller has already checked against every
+/// entry, so this cannot run away on a crafted file.
+fn valid_level(entries: [u32], from: u64, end: u64, depth: u32) -> bool {
+    let start = from
+    for i in from..end {
+        let entry = entries[i]
+        if depth_of(entry) < depth {
+            return false // an entry shallower than the level it sits in
+        }
+        if depth_of(entry) == depth {
+            // A non-empty run belongs to this entry: only a group may
+            // close one, and the run must itself be a valid level.
+            if start < i && (entry & GROUP == 0 || !valid_level(entries, start, i, depth + 1)) { return false }
+            start = i + 1
+        }
+    }
+    // Anything left after the last entry AT this depth is a child with no
+    // enclosing group — the silent-data-loss shape the module doc names.
+    start == end
+}
+
+/// For `core/src/doc_group.rs`. Answers 1; a trap answers 0.
+@export("drb_group_structure")
+pub fn export_structure(entries: [u32], mut valid: bool) -> i32 {
+    valid = validate_structure(entries)
+    1
+}

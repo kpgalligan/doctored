@@ -38,8 +38,8 @@
 //! ride inside each record's style JSON, and the word is the claim that some
 //! stored style — a layer's, or a comp's recorded appearance — is
 //! [`is_stacked`]. Both directions are checked before any pixel decodes: the
-//! word without such a style is [`INVALID_WORD`], such a style without the
-//! word is [`WORD_REFUSAL`]. An older build refuses the word by its number,
+//! word without such a style is refused, such a style without the
+//! word is refused. An older build refuses the word by its number,
 //! which is what keeps it from opening a file whose styles it would silently
 //! cut to one instance a kind. A document with no stacked style writes
 //! nothing here, so its bytes stay exactly the prior writer's.
@@ -54,12 +54,6 @@ pub const MAX_INSTANCES: usize = 10;
 
 /// The conditional `.rz` word at both depths (module doc).
 pub(crate) const WORD: u32 = 89;
-
-/// A stacked style in a file that does not claim the word.
-pub(crate) const WORD_REFUSAL: &str = "native stacked layer effects require DRDC 89";
-
-/// The word in a file holding no stacked style.
-pub(crate) const INVALID_WORD: &str = "invalid native stacked effects word";
 
 /// Whether `style` is STACKED: some kind holds two or more instances,
 /// enabled or not (a disabled instance is stored, so it needs the word too).

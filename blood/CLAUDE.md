@@ -110,7 +110,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A native table is read by a `native_stream.Reader`** (`native_sources.parse`), handed on by `Reader::lend` of the Rust reader and handed
   back past the table: numbers, takes and payload heads are asked of the host one by one, in the Rust's order, so the file's reads
   and its working limit answer as they did. A take is known by its place, a payload by its span, and neither crosses unless a check
-  needs its bytes. A count is checked against its cap before anything is made for it; caps are `drdc_capacity`'s.
+  needs its bytes. A count is checked against its cap before anything is made for it; caps are `drdc_capacity`'s. Where a crate or
+  `serde_json` answers in mid-record (a PNG's size, a comp's JSON), the parse is an export before it and one after (`drdc_read.layer_start`
+  and `layer_rest`, `comps_native.opened` and `check_comp`).
+- **A list the Rust made with room for a stated count** is made so still: a document's plans count a `Vec`'s room, not its length.
+- **A search through a list for every entry of it** has no way out of its loop (`comps_native.is_listed`), so that it is compared several
+  at a time: with an early return, or `std.slice.any`, it took ten times as long as Rust's.
 - **A native record is laid out as `native_stream.Fields`** and put field by field by the writer's own `append` (`put_fields`), so
   what a cancel or a full disk leaves is what it always left. A text or a payload is not copied: `own` says where the writer's next buffer
   goes, `announced` the same as one payload, `slot` after its length. Rust walks the document and asks for one record at a time.

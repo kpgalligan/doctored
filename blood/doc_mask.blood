@@ -1,0 +1,64 @@
+// What a mask's properties may be and how far its feather reaches, ported from `core/src/doc_mask.rs`, whose module doc has what they
+// mean. The planes, their caches and the rest of the module are there.
+namespace doctored.doc_mask
+
+const MAX_MASK_FEATHER: f32 = 1000.0
+
+/// A mask's numbers.
+@derive(Copy)
+pub struct Properties {
+    pub density: f32
+    pub feather: f32
+    /// Raw coverage outside the stored rectangle.
+    pub outside: u32
+}
+
+pub fn sigma(feather: f32) -> f32 { if feather == 0.0 { 0.0 } else { 0.3f32 * (feather - 1.0) + 0.8f32 } }
+
+/// The width and height of a mask with the pad its feather needs on each side, and the pad; `None` when that is no plane.
+fn padded_dimensions(feather: f32, width: u32, height: u32) -> Option<[u32; 3]> {
+    let pad = doctored.style_plane_ops.blur_reach(sigma(feather)).to_u64()
+    let pw = width.to_u64() + 2 * pad
+    let ph = height.to_u64() + 2 * pad
+    let most = std.u32.MAX.to_u64()
+    if width == 0 || height == 0 || pw > most || ph > most || pw * ph > doctored.precision_image.MAX_PIXELS {
+        return .None
+    }
+    .Some([pw.to_u32(), ph.to_u32(), pad.to_u32()])
+}
+
+/// Whether a mask `width` by `height` may have them.
+pub fn valid(p: Properties, width: u32, height: u32) -> bool {
+    p.outside is 0 | 255
+        && p.density >= 0.0
+        && p.density <= 1.0
+        && p.feather >= 0.0
+        && p.feather <= MAX_MASK_FEATHER
+        && padded_dimensions(p.feather, width, height).is_some()
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/doc_mask.rs`. Each answers 1; a trap answers 0.
+
+@export("drb_mask_sigma")
+pub fn export_sigma(feather: f32, mut out: f32) -> i32 {
+    out = sigma(feather)
+    1
+}
+
+/// `found` says whether `out` was written.
+@export("drb_mask_padded")
+pub fn export_padded(feather: f32, width: u32, height: u32, mut out: [u32], mut found: bool) -> i32 {
+    found = false
+    if padded_dimensions(feather, width, height) is .Some(padded) {
+        found = true
+        for i in 0..3 { out[i] = padded[i] }
+    }
+    1
+}
+
+@export("drb_mask_valid")
+pub fn export_valid(density: f32, feather: f32, outside: u32, width: u32, height: u32, mut out: bool) -> i32 {
+    out = valid(Properties { density, feather, outside }, width, height)
+    1
+}

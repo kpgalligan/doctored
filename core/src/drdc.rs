@@ -3,11 +3,11 @@
 //! comment on [`DrDocument::write_native`] IS the format spec.
 
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::settle;
 use crate::doc::{DrDocument, Layer, LayerKind, MAX_PIXELS};
 use crate::doc_group::validate_structure;
-use crate::doc_guide::{sane_origin, sane_position, GuideOrientation, MAX_GUIDES};
-use crate::doc_lock::LOCK_ALL;
+use crate::doc_guide::GuideOrientation;
 use crate::dr_image::save_atomically;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::Resolution;
@@ -196,9 +196,6 @@ pub(crate) const MAX_DRDC_BLOB_LEN: u32 = 16 * 1024 * 1024;
 /// and their tables are read and skipped, never written
 /// (`native_sources`' module doc).
 pub(crate) const DRDC_VERSION: u32 = 89;
-/// Byte documents keep their established version-10 layout and evaluation.
-/// Version 11 is the separately tagged preserving u16 document type.
-const LEGACY_DRDC_VERSION: u32 = 10;
 
 /// Parse-time ceiling on the canvas area a file's ISOLATED groups could ask
 /// the compositor for: the canvas pixel count summed over every Group record
@@ -388,7 +385,7 @@ impl DrDocument {
     /// (`doc_group`), which is the one place the record's shape depends on a
     /// field written LATER than the mask:
     ///
-    /// * the writer validates dimensions with [`expected_mask_dims`] — the
+    /// * the writer validates dimensions by the entry's kind (`expected_mask_dims` in `blood/drdc.blood`) — the
     ///   layer's for a raster entry, the canvas's for a group — before PNG
     ///   encoding. A mismatched mask refuses the save rather than disappearing;
     /// * the reader DEFERS building the mask image until the kind byte has
@@ -997,6 +994,7 @@ impl DrDocument {
 
 /// A layer's record but for its pixels and its texts (`LayerRecord` in `blood/drdc.blood`, which has the flags).
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct LayerRecord {
     pub(crate) offset: [i32; 2],
     pub(crate) opacity: f32,
@@ -1063,17 +1061,11 @@ fn put_slot(
     Ok(())
 }
 
-/// The dimensions a layer record's MASK must have: the layer's own pixel
-/// size for a raster entry, the CANVAS's for a group, which has no pixel
-/// buffer to be the size of (`doc_group`). The ONE definition, shared by the
-/// writer's preflight and the reader's
-/// deferred construction — the two would otherwise be a matched pair that can
-/// drift, and the drift silently DROPS every group mask.
-fn expected_mask_dims(kind: LayerKind, pixels: (u32, u32), width: u32, height: u32) -> (u32, u32) {
-    match kind {
-        LayerKind::Raster => pixels,
-        LayerKind::Group => (width, height),
-    }
+/// The reader's check of a conditional word against what the file holds (`blood/native_words.blood`, which has each word's two
+/// sentences): `has` whether the file has the word, and `carries` whether it holds what the word claims. Both depths' readers ask it.
+pub(crate) fn claim(word: u32, has: bool, carries: bool) -> Result<(), String> {
+    let form = u32::from(has) | u32::from(carries) << 1;
+    refusable(|refusal| blood::native_claim(word, form, refusal)).map(|_| ())
 }
 
 /// The canvas area a stack's groups could ask the compositor for (`blood/drdc.blood`).

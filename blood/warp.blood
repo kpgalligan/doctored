@@ -1,0 +1,297 @@
+// A displacement lattice's rules and where it takes a plane, ported from `core/src/warp.rs`, whose module doc has the model. A field
+// is its columns and rows, and its nodes' displacements in row-major order. The displacement at a point and its inverse, which a
+// resample asks for each pixel, are there.
+namespace doctored.warp
+
+/// The largest Jacobian row sum a cell may have.
+const CONTRACTION_BOUND: f64 = 0.5
+/// The largest displacement a node may have, in either direction.
+const MAX_DISPLACEMENT: f64 = 30_000.0
+
+/// A plane's canvas rectangle.
+@derive(Copy)
+pub struct Rect {
+    pub at: [i32; 2]
+    pub size: [u32; 2]
+}
+
+/// A cell (its top-left node's column and row) and a component (0 for dx, 1
+/// for dy) past the contraction bound.
+@derive(Copy)
+struct Fault {
+    column: u64
+    row: u64
+    component: u64
+}
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+pub fn is_side(nodes: u32) -> bool { nodes >= 2 && nodes <= 16 }
+
+pub fn validate(lattice: [u32; 2], displacements: [[f64; 2]]) fails { doctored.refusal.Refused } {
+    if !is_side(lattice[0]) || !is_side(lattice[1]) {
+        fail refused("warp lattice dimensions must each be in 2...16")
+    }
+    if displacements.len() != (lattice[0] * lattice[1]).to_u64() {
+        fail refused("warp displacement count differs from lattice dimensions")
+    }
+    for d in displacements {
+        for v in d {
+            if !v.is_finite() || v.abs() > MAX_DISPLACEMENT {
+                fail refused("warp displacement must be finite and within 30000 pixels")
+            }
+        }
+    }
+}
+
+pub fn identity(displacements: [[f64; 2]]) -> bool {
+    std.slice.all(displacements, { d => d[0] == 0.0 && d[1] == 0.0 })
+}
+
+/// One component's Jacobian row sum in the cell whose top-left node is
+/// (x, y), over a rectangle of `size`: the worst partial derivative along each axis. It
+/// holds everywhere in the bilinear cell because each partial derivative
+/// is affine along its perpendicular coordinate. Every reading of the
+/// contraction bound compares this sum.
+fn cell_sum(
+    lattice: [u32; 2],
+    displacements: [[f64; 2]],
+    size: [u32; 2],
+    x: u64,
+    y: u64,
+    component: u64,
+) -> f64 {
+    let sx = (lattice[0] - 1).to_f64() / size[0].to_f64()
+    let sy = (lattice[1] - 1).to_f64() / size[1].to_f64()
+    let columns = lattice[0].to_u64()
+    let at = y * columns + x
+    let a = displacements[at][component]
+    let b = displacements[at + 1][component]
+    let c = displacements[at + columns][component]
+    let d = displacements[at + columns + 1][component]
+    doctored.float.max64((b - a).abs(), (d - c).abs()) * sx + doctored.float.max64((c - a).abs(), (d - b).abs()) * sy
+}
+
+/// Every cell and component of a valid field past the bound over a rectangle of `size`,
+/// row-major, dx before dy.
+fn contraction_faults(lattice: [u32; 2], displacements: [[f64; 2]], size: [u32; 2]) -> Vec<Fault> {
+    let faults: Vec<Fault> = []
+    for row in 0..lattice[1].to_u64() - 1 {
+        for column in 0..lattice[0].to_u64() - 1 {
+            for component in 0u64..2 {
+                if cell_sum(lattice, displacements, size, column, row, component) > CONTRACTION_BOUND {
+                    faults.push(Fault { column, row, component })
+                }
+            }
+        }
+    }
+    faults
+}
+
+/// A node of a field, and the rectangles' sizes its cells must keep the bound over.
+@derive(Copy)
+struct Node {
+    lattice: [u32; 2]
+    sizes: view [[u32; 2]]
+    at: u64
+    component: u64
+}
+
+/// How far past the bound the worst cell touching the node is once its displacement is `value`, which `trial` keeps.
+fn excess(node: Node, mut trial: [[f64; 2]], value: f64) -> f64 {
+    trial[node.at][node.component] = value
+    let columns = node.lattice[0].to_u64()
+    let x = node.at % columns
+    let y = node.at / columns
+    let worst = -std.f64.INFINITY
+    for size in node.sizes {
+        for row in (if y == 0 { 0 } else { y - 1 })..std.num.min(y, node.lattice[1].to_u64() - 2) + 1 {
+            for column in (if x == 0 { 0 } else { x - 1 })..std.num.min(x, columns - 2) + 1 {
+                worst = doctored.float.max64(
+                    worst,
+                    cell_sum(node.lattice, trial, size, column, row, node.component),
+                )
+            }
+        }
+    }
+    worst - CONTRACTION_BOUND
+}
+
+/// The values `node`'s component may take with every other displacement
+/// unchanged, so that each cell touching the node keeps the bound over
+/// every one of its rectangles; `None` when no value does. Both ends keep the
+/// bound themselves. `trial` are the field's displacements, to change.
+///
+/// The excess over the bound is convex in the one displacement (a maximum
+/// of sums of maxima of absolute values), so a ternary search finds its
+/// minimum and the allowed values are one interval around it, whose ends
+/// are bisected on `cell_sum` itself instead of solved for.
+fn node_range(node: Node, mut trial: [[f64; 2]]) -> Option<[f64; 2]> {
+    let low = -MAX_DISPLACEMENT
+    let high = MAX_DISPLACEMENT
+    // Two thirds remain each time: 60000 pixels reach binary64's spacing
+    // well inside 200 steps.
+    for _ in 0..200 {
+        let third = (high - low) / 3.0
+        let below = excess(node, mut trial, low + third)
+        if below <= excess(node, mut trial, high - third) { high -= third } else { low += third }
+    }
+    let inside = low + (high - low) / 2.0
+    if excess(node, mut trial, inside) > 0.0 { return .None }
+    let least = range_end(node, mut trial, inside, -MAX_DISPLACEMENT)
+    .Some([least, range_end(node, mut trial, inside, MAX_DISPLACEMENT)])
+}
+
+fn range_end(node: Node, mut trial: [[f64; 2]], inside: f64, limit: f64) -> f64 {
+    if excess(node, mut trial, limit) <= 0.0 { return limit }
+    let allowed = inside
+    let refused = limit
+    loop {
+        let middle = allowed + (refused - allowed) / 2.0
+        if middle == allowed || middle == refused { return allowed }
+        if excess(node, mut trial, middle) <= 0.0 { allowed = middle } else { refused = middle }
+    }
+}
+
+pub fn validate_for_rect(lattice: [u32; 2], displacements: [[f64; 2]], size: [u32; 2])
+    fails { doctored.refusal.Refused }
+{
+    validate(lattice, displacements)?
+    if !contraction_faults(lattice, displacements, size).is_empty() {
+        fail refused("warp field exceeds the non-folding contraction bound")
+    }
+}
+
+/// The displaced lattice over `rect`, row-major: each node's point on the
+/// rectangle plus its displacement, in canvas pixels.
+fn points(lattice: [u32; 2], displacements: [[f64; 2]], rect: Rect) -> Vec<[f64; 2]> {
+    let out: Vec<[f64; 2]> = Vec.with_capacity(displacements.len())
+    for y in 0..lattice[1] {
+        for x in 0..lattice[0] {
+            let d = displacements[out.len()]
+            out.push([
+                on_edge(rect.at[0], rect.size[0], x, lattice[0]) + d[0],
+                on_edge(rect.at[1], rect.size[1], y, lattice[1]) + d[1],
+            ])
+        }
+    }
+    out
+}
+
+/// Where the node `node` of `nodes` is along a side from `origin`.
+fn on_edge(origin: i32, length: u32, node: u32, nodes: u32) -> f64 {
+    origin.to_f64() + length.to_f64() * node.to_f64() / (nodes - 1).to_f64()
+}
+
+/// The pixels a field takes the plane at `rect` to.
+pub fn bounds(lattice: [u32; 2], displacements: [[f64; 2]], rect: Rect) -> Rect
+    fails { doctored.refusal.Refused }
+{
+    validate_for_rect(lattice, displacements, rect.size)?
+    let min = [std.f64.INFINITY; 2]
+    let max = [-std.f64.INFINITY; 2]
+    for p in points(lattice, displacements, rect) {
+        for c in 0..2 {
+            min[c] = doctored.float.min64(min[c], p[c])
+            max[c] = doctored.float.max64(max[c], p[c])
+        }
+    }
+    let low = [min[0].floor(), min[1].floor()]
+    let high = [max[0].ceil(), max[1].ceil()]
+    for edge in [low[0], low[1], high[0], high[1]] {
+        if !edge.is_finite() || edge < std.i32.MIN.to_f64() || edge > std.i32.MAX.to_f64() {
+            fail refused("warp destination exceeds signed coordinate bounds")
+        }
+    }
+    let w = high[0] - low[0]
+    let h = high[1] - low[1]
+    if w < 1.0 || h < 1.0 || w * h > doctored.precision_image.MAX_PIXELS.to_f64() {
+        fail refused("warp destination exceeds the native pixel limit")
+    }
+    Rect { at: [low[0].to_i32(), low[1].to_i32()], size: [w.to_u32(), h.to_u32()] }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/warp.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `lattice` is the columns and the rows, and `at` and
+// `size` a rectangle's corner and its width and height.
+
+@export("drb_warp_validate")
+pub fn export_validate(lattice: [u32], displacements: [[f64; 2]], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(try validate([lattice[0], lattice[1]], displacements), refusal)
+}
+
+@export("drb_warp_validate_for")
+pub fn export_validate_for(lattice: [u32], displacements: [[f64; 2]], size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    doctored.refusal.checked(
+        try validate_for_rect([lattice[0], lattice[1]], displacements, [size[0], size[1]]),
+        refusal,
+    )
+}
+
+@export("drb_warp_identity")
+pub fn export_identity(displacements: [[f64; 2]], mut out: bool) -> i32 {
+    out = identity(displacements)
+    1
+}
+
+/// `faults` takes three counts a fault: its column, its row and its component.
+@export("drb_warp_faults")
+pub fn export_faults(lattice: [u32], displacements: [[f64; 2]], size: [u32], faults: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let words: Vec<u64> = []
+    for f in contraction_faults([lattice[0], lattice[1]], displacements, [size[0], size[1]]) {
+        for word in [f.column, f.row, f.component] { words.push(word) }
+    }
+    doctored.refusal.pieces_handed(faults, [], words)
+}
+
+/// `trial` are the displacements, which it changes; `found` says whether `out` was written.
+@export("drb_warp_node_range")
+pub fn export_node_range(
+    lattice: [u32],
+    mut trial: [[f64; 2]],
+    sizes: [[u32; 2]],
+    node: u64,
+    component: u64,
+    mut out: [f64],
+    mut found: bool,
+) -> i32 {
+    found = false
+    if node_range(Node { lattice: [lattice[0], lattice[1]], sizes, at: node, component }, mut trial)
+        is .Some(range)
+    {
+        found = true
+        for i in 0..2 { out[i] = range[i] }
+    }
+    1
+}
+
+/// `out` has as many points as there are displacements.
+@export("drb_warp_points")
+pub fn export_points(lattice: [u32], displacements: [[f64; 2]], at: [i32], size: [u32], mut out: [[f64; 2]]) -> i32 {
+    let rect = Rect { at: [at[0], at[1]], size: [size[0], size[1]] }
+    let made = points([lattice[0], lattice[1]], displacements, rect)
+    for i in 0..made.len() { out[i] = made[i] }
+    1
+}
+
+/// `at` and `size` are the plane's, and take its destination's.
+@export("drb_warp_bounds")
+pub fn export_bounds(lattice: [u32], displacements: [[f64; 2]], mut at: [i32], mut size: [u32], refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    let rect = Rect { at: [at[0], at[1]], size: [size[0], size[1]] }
+    try {
+        let to = bounds([lattice[0], lattice[1]], displacements, rect)?
+        for i in 0..2 {
+            at[i] = to.at[i]
+            size[i] = to.size[i]
+        }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}

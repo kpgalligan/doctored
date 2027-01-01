@@ -8,7 +8,7 @@ const OVERFLOW: str = "native save plan overflow"
 /// measured 16.5–20.6 MB.
 const SAVE_OVERHEAD_BYTES: u64 = 32 * 1024 * 1024
 /// `native_stream::NATIVE_STREAM_WINDOW_BYTES`.
-const STREAM_WINDOW_BYTES: u64 = 4 * 1024 * 1024
+pub const STREAM_WINDOW_BYTES: u64 = 4 * 1024 * 1024
 
 /// The fixed fields of the body (the module doc there).
 const FIXED_BYTES: u64 = 256

@@ -5,12 +5,12 @@
 //! and the table before final LIDS; a warp-free file is pinned against stored 51/52-writer files
 //! (`tests/fixtures/rz_byte_51/`, `rz_typed_52/`).
 //!
-//! What the table takes and all in it but the originals' samples are laid out in Blood (`blood/warp_native.blood`) as it is written.
+//! What the table takes and all in it but the originals' samples are laid out, read and checked in Blood (`blood/warp_native.blood`).
 use std::sync::Arc;
 
 use crate::blood;
 use crate::blood_host::refusable;
-use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster, MAX_PIXELS};
+use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
 use crate::drdc::Reader;
 use crate::icc::IccProfile;
 use crate::native_stream::{gather, put_words};
@@ -44,8 +44,33 @@ pub(crate) struct PendingWarp<'a> {
     pub pixels: Option<RawPlane<'a>>,
     pub mask: Option<RawPlane<'a>>,
 }
-fn rect(p: RawPlane<'_>) -> (i32, i32, u32, u32) {
-    (p.offset.0, p.offset.1, p.dimensions.0, p.dimensions.1)
+/// A [`Fallback`] as Blood takes it (`Fallback` in `blood/warp_native.blood`, which has the flags of `held`).
+#[repr(C)]
+pub(crate) struct FallbackRecord {
+    pub(crate) pixels_at: [i32; 2],
+    pub(crate) pixels: [u32; 2],
+    pub(crate) mask_at: [i32; 2],
+    pub(crate) mask: [u32; 2],
+    pub(crate) held: u32,
+    pub(crate) outside: u32,
+}
+impl FallbackRecord {
+    fn of(fallback: Option<Fallback>) -> Self {
+        let (pixels, mask) = fallback.map_or((None, None), |f| (f.pixels, f.mask));
+        let (pixels_at, size) = pixels.unwrap_or_default();
+        let (mask_at, mask_size, linked, outside) = mask.unwrap_or_default();
+        Self {
+            pixels_at: pixels_at.into(),
+            pixels: size.into(),
+            mask_at: mask_at.into(),
+            mask: mask_size.into(),
+            held: u32::from(fallback.is_some())
+                | u32::from(pixels.is_some()) << 1
+                | u32::from(mask.is_some()) << 2
+                | u32::from(linked) << 3,
+            outside: outside.into(),
+        }
+    }
 }
 /// An entry by its sizes (`EntrySize` in `blood/warp_native.blood`).
 #[repr(C)]
@@ -203,45 +228,6 @@ pub(crate) fn encode_typed(doc: &PrecisionDocument) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
-fn read_plane<'a>(
-    r: &mut Reader<'a>,
-    sample_bytes: u64,
-    channels: u64,
-    decoded_cap: u64,
-) -> Result<Option<RawPlane<'a>>, String> {
-    let present = r.u8()?;
-    if present == 0 {
-        return Ok(None);
-    }
-    if present != 1 {
-        return Err("invalid warp plane presence flag".into());
-    }
-    let offset = (r.i32()?, r.i32()?);
-    let dimensions = (r.u32()?, r.u32()?);
-    let length = r.u64()?;
-    let n = u64::from(dimensions.0)
-        .checked_mul(u64::from(dimensions.1))
-        .ok_or("warp original area overflow")?;
-    let expected = n
-        .checked_mul(sample_bytes * channels)
-        .ok_or("warp original length overflow")?;
-    if dimensions.0 == 0
-        || dimensions.1 == 0
-        || n > MAX_PIXELS
-        || expected != length
-        || expected > decoded_cap
-        || i64::from(offset.0) + i64::from(dimensions.0) > i64::from(i32::MAX)
-        || i64::from(offset.1) + i64::from(dimensions.1) > i64::from(i32::MAX)
-    {
-        return Err("invalid warp original plane extent or length".into());
-    }
-    let bytes = r.take(usize::try_from(length).map_err(|_| "warp original length overflow")?)?;
-    Ok(Some(RawPlane {
-        offset,
-        dimensions,
-        bytes,
-    }))
-}
 /// Borrows the table's entries and answers the summed bytes of their original
 /// planes. `decoded_cap` is the reading format's decoded cap
 /// (`drdc::MAX_DRDC_DECODED_BYTES` for a byte file,
@@ -254,121 +240,61 @@ pub(crate) fn parse<'a>(
     decoded_cap: u64,
     fallback: impl Fn(usize) -> Option<Fallback>,
 ) -> Result<(Vec<PendingWarp<'a>>, u64), String> {
-    if r.take(4)? != b"WARP" || r.u32()? != 1 {
-        return Err("invalid WARP table tag or schema".into());
-    }
-    let count = r.u32()? as usize;
-    if count == 0 || count > declared {
-        return Err("invalid WARP entry count".into());
-    }
-    let mut entries = Vec::with_capacity(count);
-    let mut last = None;
-    let mut total = 0u64;
+    let mut count = 0;
+    r.lend(|context, cursor, [], refusal| {
+        blood::warp_open(context, cursor, declared, &mut count, refusal)
+    })?;
+    let fallbacks: Vec<_> = (0..declared)
+        .map(|index| FallbackRecord::of(fallback(index)))
+        .collect();
+    let mut entries = Vec::with_capacity(count as usize);
+    let (mut least, mut total) = (0, 0);
     for _ in 0..count {
-        let index = r.u32()? as usize;
-        if index >= declared || last.is_some_and(|x| index <= x) {
-            return Err("WARP indices must be unique and sorted".into());
-        }
-        last = Some(index);
-        let target = match r.u8()? {
-            0 => WarpTarget::Pixels,
-            1 => WarpTarget::Mask,
-            _ => return Err("invalid WARP target".into()),
+        let (takes, [entry]) = r.lend(|context, cursor, [entry], refusal| {
+            blood::warp_read_entry(
+                context,
+                cursor,
+                least,
+                sample_bytes,
+                decoded_cap,
+                &fallbacks,
+                &mut total,
+                entry,
+                refusal,
+            )
+        })?;
+        let (head, planes) = entry.counts.split_at(6);
+        let &[index, form, outside, columns, rows, held] = head else {
+            return Err("invalid WARP entry".into());
         };
-        let filter = match r.u8()? {
-            0 => WarpFilter::Bilinear,
-            1 => WarpFilter::Bicubic,
-            _ => return Err("invalid WARP filter".into()),
+        let plane = |which: usize| {
+            let &[x, y, width, height, samples] = &planes.as_chunks::<5>().0[which];
+            (held >> which & 1 != 0).then(|| RawPlane {
+                offset: (x as u32 as i32, y as u32 as i32),
+                dimensions: (width as u32, height as u32),
+                bytes: takes[samples],
+            })
         };
-        let linked_mask = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err("invalid WARP link flag".into()),
-        };
-        let mask_outside = r.u8()?;
-        if !matches!(mask_outside, 0 | 255) {
-            return Err("invalid WARP outside coverage".into());
-        }
-        let columns = r.u32()?;
-        let rows = r.u32()?;
-        if !(2..=16).contains(&columns) || !(2..=16).contains(&rows) {
-            return Err("invalid WARP lattice dimensions".into());
-        }
-        let mut values = Vec::with_capacity((columns * rows) as usize);
-        for _ in 0..columns * rows {
-            values.push([r.f64()?, r.f64()?]);
-        }
-        let field = Arc::new(WarpField {
-            columns,
-            rows,
-            displacements: Arc::new(values),
-            filter,
-        });
-        field.validate()?;
-        if field.identity() {
-            return Err("WARP table cannot store an identity field".into());
-        }
-        let pixels = read_plane(r, sample_bytes, 4, decoded_cap)?;
-        let mask = read_plane(r, sample_bytes, 1, decoded_cap)?;
-        if pixels.is_some() != (target == WarpTarget::Pixels)
-            || mask.is_some() != (target == WarpTarget::Mask || linked_mask)
-            || target == WarpTarget::Mask && linked_mask
-        {
-            return Err("WARP original-plane presence contradicts target".into());
-        }
-        let fb = fallback(index).ok_or("WARP layer index has no fallback")?;
-        if target == WarpTarget::Pixels {
-            match fb.mask {
-                Some((_, _, linked, outside)) => {
-                    if linked != linked_mask || outside != mask_outside {
-                        return Err("WARP fallback mask properties differ".into());
-                    }
-                }
-                None if linked_mask => return Err("WARP linked fallback mask missing".into()),
-                None => {}
-            }
-        }
-        let source = if target == WarpTarget::Pixels {
-            pixels.ok_or("WARP original pixels missing")?
-        } else {
-            mask.ok_or("WARP original mask missing")?
-        };
-        field.validate_for_rect(rect(source))?;
-        let expected = field.bounds(rect(source))?;
-        let actual = if target == WarpTarget::Pixels {
-            fb.pixels.ok_or("WARP pixels require a raster fallback")?
-        } else {
-            let (o, d, _, _) = fb.mask.ok_or("WARP mask fallback missing")?;
-            (o, d)
-        };
-        if actual != ((expected.0, expected.1), (expected.2, expected.3)) {
-            return Err("WARP fallback extent differs from field bounds".into());
-        }
-        if let Some(m) = mask {
-            let (offset, dims, linked, outside) = fb.mask.ok_or("WARP mask fallback missing")?;
-            if outside != mask_outside || target == WarpTarget::Pixels && linked != linked_mask {
-                return Err("WARP fallback mask properties differ".into());
-            }
-            let expected = field.bounds(rect(m))?;
-            if (offset, dims) != ((expected.0, expected.1), (expected.2, expected.3)) {
-                return Err("WARP linked mask extent differs from field bounds".into());
-            }
-        }
-        total = total
-            .checked_add(pixels.map_or(0, |p| p.bytes.len() as u64))
-            .and_then(|n| n.checked_add(mask.map_or(0, |p| p.bytes.len() as u64)))
-            .ok_or("WARP original capacity overflow")?;
-        if total > decoded_cap {
-            return Err("WARP originals exceed native capacity".into());
-        }
+        least = index + 1;
         entries.push(PendingWarp {
             index,
-            target,
-            field,
-            linked_mask,
-            mask_outside,
-            pixels,
-            mask,
+            target: match form & 1 {
+                0 => WarpTarget::Pixels,
+                _ => WarpTarget::Mask,
+            },
+            linked_mask: form & 4 != 0,
+            mask_outside: outside as u8,
+            pixels: plane(0),
+            mask: plane(1),
+            field: Arc::new(WarpField {
+                columns: columns as u32,
+                rows: rows as u32,
+                displacements: Arc::new(entry.points),
+                filter: match form & 2 {
+                    0 => WarpFilter::Bilinear,
+                    _ => WarpFilter::Bicubic,
+                },
+            }),
         });
     }
     Ok((entries, total))
