@@ -134,16 +134,9 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then, is level.
 
 - 4.17c, the close: what format code was left (`raw_local_coverage`, `develop_filter_masks`, `open_profile`, `dr_image`, the flat-file scans,
-  `cmyk_export_ink`, `selection_paint`, the HDR exports' codes, an export's preview). The counts stay.
-  - Still Rust, by phase: `blood-port-status.md`.
-  - Against the all-Rust core: the nine suites' records, 110,000 flat files, 7,000 layered and native ones, 24,000 host buffers, 1,600 documents
-    in every mode, 35,000 exports, 450,000 clipboards. Fixed: the counted size of four values and the room of palettes, hue tables and
-    kept sentences. Left: layer ids (a float PSD's report asks once if an adjustment builds). No pixel, file or figure is excused.
+  `cmyk_export_ink`, `selection_paint`, the HDR exports' codes, an export's preview). Still Rust, by phase: `blood-port-status.md`.
+  - Against the all-Rust core: the nine suites' records, 120,000 whole files, 24,000 host buffers, 1,600 documents in every mode, 35,000 exports,
+    450,000 clipboards. Fixed: four values' counted size, the room of palettes, hue tables and kept sentences. Left: layer ids (a float
+    PSD's report asks once if an adjustment builds). No pixel, file or figure is excused.
   - Tested: `core/tests/blood_{flat_files,local_shapes,kept_room}.rs` in `suite_blood_10`, `blood_float_host.rs`.
-- 4.17a, the modes' files and clipboards: `indexed_{io,tiff,encode,act,export}`, `bitmap_io`, `lab_tiff_read`, `cmyk_{tiff_read,source,jpeg,io}`,
-  `duotone_{ado,files}`, `float_io`, `host_pixels`, RZCB v4 to v6.
-  - Still Rust: documents, profiles, pastes, codecs with their refusals, JSON, sentences a document keeps.
-  - Tested: `suite_blood_9`. Whole files, as the commit before: 60,000, 27,000 host buffers, 90 documents in every mode. No difference is
-    excused. 31 drives pass; CMYK geometry, Duotone, 11D, v1 formats, HDR Toning, 11F (F36, F46), 12G (g23) fail where the all-Rust
-    app does.
-  - Peak memory: as Rust's or less. 4.19's large Lab open, not measured then, is level.
+  - 27 drives pass. PSD exchange (AUTHORED) and phase 2 fail where the all-Rust app does; two RAW local drives lack their camera files.
