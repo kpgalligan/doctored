@@ -1,5 +1,8 @@
 //! A source plan must borrow unrelated descriptions. Executing its immutable
 //! result may copy them, but only after that owned-clone cost was admitted.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_retained_source::{dr_doc_mixed_source_edit, dr_doc_mixed_source_plan};

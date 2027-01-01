@@ -2,6 +2,9 @@
 //! kernels against the Rust they replaced (`blood_*`), as one binary.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 #[allow(dead_code)]
 #[path = "common/adjust_bw8_oracle.rs"]
 mod adjust_bw8_oracle;
@@ -463,6 +466,8 @@ mod blood_paths;
 mod blood_pattern_levels;
 #[path = "blood_png_files.rs"]
 mod blood_png_files;
+#[path = "blood_png_stored.rs"]
+mod blood_png_stored;
 #[path = "blood_psd_records.rs"]
 mod blood_psd_records;
 #[path = "blood_style_bevel.rs"]

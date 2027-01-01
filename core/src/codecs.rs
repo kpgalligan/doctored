@@ -162,7 +162,8 @@ impl<W> Drop for Stored<'_, W> {
     }
 }
 
-/// The length of the stored-only stream of `raw` bytes.
+/// The length of the stored-only stream of `raw` bytes as the library counts it: one block short of what it writes when the blocks
+/// are all full, so a number to compare with, never a length to write (`precision_png::stored_zlib_bytes`).
 pub fn stored_size(raw: usize) -> usize {
     c::drc_stored_size(raw)
 }

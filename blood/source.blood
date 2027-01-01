@@ -57,6 +57,8 @@ pub extern service Source {
     fn inks(context: u64, y: u32, mut out: [[u16; 5]]) -> i32 = "drb_host_inks";
     /// Row `r` of a plate's crop, straight and unit.
     fn plate_row(context: u64, r: u64, mut out: [[f32; 4]]) -> i32 = "drb_host_plate_row";
+    /// Row `y` of a tile plane as its samples' bytes, all of them.
+    fn tile_row(context: u64, y: u32, mut row: [u8]) -> i32 = "drb_host_tile_row";
     /// A component's canvas pixels, in discovery order, and its bounds (`heal_components`).
     fn component(context: u64, pixels: [u32], bounds: [u32]) -> i32 = "drb_host_component";
     /// A path's vertices.
@@ -168,6 +170,12 @@ pub fn plate_row(context: u64, r: u64, mut out: [[f32; 4]]) needs { Source }
     fails { doctored.job.Cancelled }
 {
     answered(Source.plate_row(context, r, mut out))?
+}
+
+pub fn tile_row(context: u64, y: u32, mut row: [u8]) needs { Source }
+    fails { doctored.job.Cancelled }
+{
+    answered(Source.tile_row(context, y, mut row))?
 }
 
 pub fn encoded(context: u64, linear: [[f64; 3]], mut out: [[f32; 3]]) needs { Source }

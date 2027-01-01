@@ -2,6 +2,9 @@
 //! Toning's local adaptation) frees its box sums' rings before it makes the plane it keeps, so its peak
 //! is the rings beside the n×16 correction plane and never the kept plane too. Measured under a tracked
 //! global allocator; the buffers are Rust's, lent to Blood, so this sees all but a kernel's rows.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

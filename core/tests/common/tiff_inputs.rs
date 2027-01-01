@@ -93,6 +93,26 @@ impl Form {
     }
 }
 
+/// Either order, either width.
+pub const FORMS: [Form; 4] = [
+    Form {
+        little: true,
+        big: false,
+    },
+    Form {
+        little: false,
+        big: false,
+    },
+    Form {
+        little: true,
+        big: true,
+    },
+    Form {
+        little: false,
+        big: true,
+    },
+];
+
 /// Photoshop's layer block: each entry's signature, key and body.
 pub fn layer_block(entries: &[(&[u8; 4], &[u8; 4], Vec<u8>)]) -> Vec<u8> {
     let mut out = b"Adobe Photoshop Document Data Block\0".to_vec();
@@ -321,6 +341,34 @@ pub fn spoil(random: &mut Random, bytes: &mut Vec<u8>) {
             }
             10 => bytes.truncate(random.below(len)),
             _ => bytes.extend(std::iter::repeat_n(0, random.below(20))),
+        }
+    }
+}
+
+/// `fields` with each of `tags` in turn as no 16-bit number, or as one that is stored in an odd way: past the width, in another type, a
+/// list, none, and a list whose last is past the width.
+pub fn awkward(form: Form, fields: &[Field], tags: &[u16], mut each: impl FnMut(Vec<Field>)) {
+    for &tag in tags {
+        let of = |kind, count, value: Vec<u8>| (tag, kind, count, value);
+        for field in [
+            form.longs(tag, &[1]),
+            form.longs(tag, &[65_536 + 1]),
+            form.longs(tag, &[u32::MAX]),
+            form.longs(tag, &[1, 1, 65_536 + 1]),
+            form.shorts(tag, &[1, 1]),
+            of(1, 1, vec![1]),
+            of(2, 2, vec![b'1', 0]),
+            of(3, 0, Vec::new()),
+            of(3, 9, vec![0; 3]),
+            of(5, 1, [form.long(1), form.long(1)].concat()),
+            of(8, 1, form.short(0xFFFF)),
+            of(11, 1, 1f32.to_be_bytes().to_vec()),
+        ] {
+            let mut changed = fields.to_vec();
+            changed.retain(|f| f.0 != tag);
+            changed.push(field);
+            changed.sort_by_key(|f| f.0);
+            each(changed);
         }
     }
 }

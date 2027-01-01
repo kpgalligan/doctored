@@ -11,6 +11,9 @@
 //! The twenty-five float filters' plans (`float_filter_apply`)
 //! are held the same way against [`measure`]'s footprints, one floor a case
 //! ([`FILTER_FLOORS`]; the record is in that module's doc).
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 

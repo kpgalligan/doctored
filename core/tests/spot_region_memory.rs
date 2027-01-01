@@ -9,6 +9,9 @@
 //! the allocator is process-wide, so the binary is its own and every test
 //! holds `serial()`.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{c_char, CStr};
 use std::ptr;

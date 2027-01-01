@@ -155,9 +155,8 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     before: 14,000 with spoilings, 1,500 documents saved, pooled and rebuilt, 600 bundles, 69,000 small streams, 20 MP ones. No
     difference is excused.
   - Peak memory: as before, but that a JPEG decoder's 29 KB are on the heap, not the stack.
-  - Found, in the all-Rust core as well and left: an 8-bit PNG stored uncompressed has a wrong IDAT length when its filtered rows come to a
-    multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document does not reopen.
-
+  - Found, in the all-Rust core as well, and since fixed from `main` (below): an 8-bit PNG stored uncompressed had a wrong IDAT length when its filtered rows come to a
+    multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document did not reopen.
 - 4b-2, the core's own pixel buffers (`core/src/pixels.rs`): `RgbaImage`, `GrayImage`, `Rgba`, `Luma`, whole turns, flips, crop and paste,
   `Orientation` and `FilterType` in place of the `image` crate's, whose resize, blur and codecs read them where they lie
   (`pixels_image.rs`). Rust; the counts stay. A buffer takes 32 bytes where `image`'s took 40, and is counted at 40.
@@ -165,6 +164,18 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     nine suites' records, whole files, documents in every mode, and 1,350 random stacks turned, cropped, resized, filtered, saved and
     exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
   - Drives: 34 pass; PSD exchange (AUTHORED) and 12F-1b (e3, e7) fail as the all-Rust app does; 8C lacks its camera files.
+- **The fix of a stored PNG's length, from `main` (465422bf).** The recognition of the damage, the mending of a flat PNG, the
+  stored size and the step through full blocks are `blood/png_rows8_read.blood` and `precision_png.blood`; the rows' read into tiles
+  stays in `png_rows8_read.rs` for 4b-3. Tested: `blood_png_stored.rs`, `stored_png_length.rs`; 4,000 random documents and flat PNGs
+  as the commit before.
+- 5-1, counted blocks (`block.rs`, `block.blood`) and nurseries; `tile_store`'s operations over them, one body for the six sample types.
+  The pool's memo and the view cache know a tile and a plane by weak blocks. 24 bytes a plane, 8 a tile; no caller changed.
+  - Still Rust: counts and memory, and what lends samples in place (`row_segments`, `sample_at`, `tile`).
+  - Tested: `blood_tile_store.rs` (the old store, every edge, rect and cancel), `blood_blocks.rs`, `block_faults.rs` (each trap, refusal and
+    cancel), also under Thread- and AddressSanitizer; no binary ends with a block. Nine suites and 97,000 whole files and buffers against
+    the original Rust: figures, plans and checks the same.
+  - Peak memory of 24 MP 8- and 16-bit and 100 MP Indexed open, edit, undo, save: within 0.1 %.
+  - Slower: a call is 0.03 µs more, minting an index of 384 tiles 5 µs. Comparing is 3 to 20 times as fast (`memcmp`).
 
 - 4b-4, reading a TIFF behind the codec crate (`codecs/src/tiff.rs`, `source.rs`): every open of one but the flat open's (`image`, 4b-7). The
   tags of a CMYK layout, a float TIFF, a gray one and a 16-bit one are asked from Blood, with the sentences about them. The counts stay.
@@ -172,4 +183,4 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     stop or panic. Whole opens as the commit before and, most of them, as the all-Rust core: 20,000 forms and fixtures, 360,000 cut or
     with a byte spoilt, 85,000 spoilt at random, a cancel at each checkpoint, limits. No difference.
   - Peak memory of 20 MP opens in each mode: as before, and 520 bytes of decoder on the heap.
-  - Found and left: a planar RGB TIFF in tiles wider than the image's last column panics in the library (an internal error).
+  - Found and left: many a planar RGB TIFF in tiles panics in the library inside the flat open (an internal error).

@@ -98,6 +98,8 @@ name = "suite_blood_9"
 [[test]]
 name = "suite_blood_10"
 [[test]]
+name = "suite_blood_11"
+[[test]]
 name = "suite_blood_12"
 [[test]]
 name = "suite_color_formats"
@@ -149,6 +151,8 @@ name = "projection_estimate_memory" # isolate: own #[global_allocator], measures
 [[test]]
 name = "guided_pass_memory" # isolate: own #[global_allocator], measures process-wide allocation
 
+[[test]]
+name = "block_faults" # isolate: counts the whole process's live blocks across traps and refusals; own #[global_allocator]
 [[test]]
 name = "blood_boundary" # isolate: measures process-wide allocation across Blood traps
 

@@ -249,6 +249,11 @@ pub fn gray_tiff_icc(bytes: &[u8]) -> Option<Option<Vec<u8>>> {
     gray::tiff_icc(crate::codecs::Tiff::open(bytes).ok()?)
 }
 
+/// The same through a reader, which may fail or panic.
+pub fn gray_tiff_icc_from(reader: impl std::io::Read + std::io::Seek) -> Option<Option<Vec<u8>>> {
+    gray::tiff_icc(crate::codecs::Tiff::read(reader).ok()?)
+}
+
 pub fn gray_scratch(dimensions: (u32, u32), encoded: u64) -> Result<u64, String> {
     gray::open_scratch(dimensions.0, dimensions.1, encoded)
 }

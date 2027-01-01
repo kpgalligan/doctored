@@ -1,6 +1,9 @@
 //! Native source planning may retain descriptor references, not one JSON copy
 //! for every developed asset. All masters share tiny planes in this allocator
 //! regression; a large allocation peak therefore exposes metadata copying.
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_retained_source::{

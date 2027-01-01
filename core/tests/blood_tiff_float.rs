@@ -360,3 +360,36 @@ fn halves_are_made_and_read_the_same() {
         0
     );
 }
+
+/// A tag that is no 16-bit number is refused in the same words at the same place.
+#[test]
+fn a_float_file_s_odd_tags_are_told_the_same() {
+    let (mut read, mut wide) = (0, 0);
+    for form in tiff_inputs::FORMS {
+        let fields = vec![
+            form.longs(256, &[2]),
+            form.longs(257, &[1]),
+            form.shorts(258, &[32]),
+            form.shorts(259, &[1]),
+            form.shorts(262, &[1]),
+            form.longs(273, &[16]),
+            form.shorts(277, &[1]),
+            form.longs(279, &[32]),
+            form.shorts(339, &[3]),
+        ];
+        tiff_inputs::awkward(
+            form,
+            &fields,
+            &[
+                258, 259, 262, 277, 278, 284, 317, 322, 323, 324, 325, 338, 339,
+            ],
+            |fields| match same(&form.file(&[7; 32], &[fields])) {
+                Ok(_) => read += 1,
+                Err(why) => {
+                    wide += usize::from(why.contains("did not have the expected value type"))
+                }
+            },
+        );
+    }
+    assert!(read > 20 && wide > 20, "{read} {wide}");
+}

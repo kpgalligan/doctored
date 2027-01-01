@@ -24,6 +24,9 @@
 //! 0). The record is beside the constants. One 24 MP document at a time:
 //! every `#[test]` holds `ONE_AT_A_TIME`.
 
+#[path = "common/blocks_left.rs"]
+mod blocks_left;
+
 use doctored_core::doc_export::ExportRequest;
 use doctored_core::exr_float;
 use doctored_core::float_primaries::REC709;

@@ -122,16 +122,34 @@ pub fn put_png8(
     }
 }
 
-pub fn writer_form(png: &[u8], channels: u8, control: &DrJobControl) -> Result<bool, String> {
+/// 0 for none, 1 for a sound PNG, 2 for one behind a short IDAT length.
+pub fn writer_form(png: &[u8], channels: u8, control: &DrJobControl) -> Result<u32, String> {
     let job = JobContext::new(control);
-    crate::png_rows8_read::writer_form(&Payload::Bytes(png), channels, job)
+    let form = crate::png_rows8_read::writer_form(&Payload::Bytes(png), channels, job)?;
+    Ok(form.map_or(0, |form| form as u32 + 1))
+}
+
+/// The file with the length its flat PNG's IDAT should have.
+pub fn mended(png: &[u8], control: &DrJobControl) -> Result<Vec<u8>, String> {
+    let mut png = png.to_vec();
+    crate::png_rows8_read::mend_flat_png(&mut png, JobContext::new(control))?;
+    Ok(png)
+}
+
+pub fn stored_zlib_bytes(raw: u64) -> Option<u64> {
+    crate::precision_png::stored_zlib_bytes(raw)
+}
+
+/// Rows of these lengths out of full stored blocks, one after another.
+pub fn stored_rows(blocks: &[u8], rows: &[usize]) -> std::io::Result<Vec<Vec<u8>>> {
+    crate::png_rows8_read::stored_rows(blocks, rows)
 }
 
 /// The walk of a PNG its file says is `length` bytes, over the bytes there are.
-pub fn writer_form_of(png: &[u8], length: u64) -> Result<bool, String> {
+pub fn writer_form_of(png: &[u8], length: u64) -> Result<u32, String> {
     let read = |at: u64, out: &mut [u8]| Payload::Bytes(png).read_at(at, out);
     let hosted = crate::blood_host::Hosted::<crate::blood_host::Stored>::new(&read);
-    let mut out = false;
+    let mut out = 0;
     let answer = blood::png_writer_form(length, 4, &mut out, hosted.context(), 0);
     hosted.settle(answer).map(|_| out)
 }

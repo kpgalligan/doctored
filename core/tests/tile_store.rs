@@ -19,7 +19,7 @@ use common::probe::{
 };
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
-use doctored_core::tile_store::{accounting, Sample, TilePlane, TILE_EDGE};
+use doctored_core::tile_store::{accounting, Sample, Tile, TilePlane, TILE_EDGE};
 
 const TILE_RGBA8_BYTES: u64 = 256 * 256 * 4;
 
@@ -336,10 +336,7 @@ fn rebuilt_from_shares_every_unchanged_tile() {
     edited[(600 * w + 700) as usize][2] ^= 1;
     let b = a.rebuilt_from(&edited, None).unwrap().unwrap();
     assert_eq!(a.shared_tile_count(&b), 11);
-    assert!(!std::sync::Arc::ptr_eq(
-        a.tile(2, 2).unwrap(),
-        b.tile(2, 2).unwrap()
-    ));
+    assert!(!Tile::ptr_eq(a.tile(2, 2).unwrap(), b.tile(2, 2).unwrap()));
     assert_eq!(b.to_contiguous(None).unwrap(), edited);
     assert_eq!(accounting(&[&a, &b]).unique_tiles, 13);
 }

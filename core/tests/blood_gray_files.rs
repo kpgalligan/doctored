@@ -310,3 +310,112 @@ fn a_heads_cap_and_a_profiles_name_are_the_same_from_both_sides() {
         assert_eq!(live::gray_scratch(size, encoded), want);
     }
 }
+
+/// A tag that is no 16-bit number makes a gray TIFF none, where it did.
+#[test]
+fn a_gray_tiff_s_odd_tags_are_judged_the_same() {
+    let mut random = Random(4442);
+    let mut found = [0; 2];
+    for form in tiff_inputs::FORMS {
+        let fields = vec![
+            form.longs(256, &[2]),
+            form.longs(257, &[1]),
+            form.shorts(258, &[8]),
+            form.shorts(259, &[1]),
+            form.shorts(262, &[1]),
+            form.longs(273, &[16]),
+            form.shorts(277, &[1]),
+            form.longs(279, &[32]),
+            form.shorts(339, &[1]),
+        ];
+        tiff_inputs::awkward(
+            form,
+            &fields,
+            &[
+                258, 259, 262, 277, 278, 284, 317, 322, 323, 324, 325, 338, 339,
+            ],
+            |fields| {
+                let gray = same(&mut random, &form.file(&[7; 32], &[fields]));
+                found[usize::from(gray.is_some())] += 1;
+            },
+        );
+    }
+    assert!(found.iter().all(|n| *n > 20), "{found:?}");
+}
+
+/// A reader that fails or panics at its `at`th call.
+struct Halting {
+    file: Cursor<Vec<u8>>,
+    left: usize,
+    panics: bool,
+}
+
+impl Halting {
+    fn called(&mut self) -> io::Result<()> {
+        self.left = self.left.saturating_sub(1);
+        match (self.left, self.panics) {
+            (0, true) => panic!("a reader's panic"),
+            (0, false) => Err(io::Error::other("the disk is gone")),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Read for Halting {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        self.called()?;
+        self.file.read(into)
+    }
+}
+
+impl io::Seek for Halting {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.called()?;
+        self.file.seek(to)
+    }
+}
+
+/// The header is walked in Blood, which asks the decoder, which asks the reader: its panic comes out whole.
+#[test]
+fn a_gray_tiff_s_reader_may_fail_or_panic_inside_the_walk() {
+    let form = tiff_inputs::FORMS[1];
+    let fields = vec![
+        form.longs(256, &[2]),
+        form.longs(257, &[1]),
+        form.shorts(258, &[8]),
+        form.shorts(259, &[1]),
+        form.shorts(262, &[1]),
+        form.longs(273, &[16]),
+        form.shorts(277, &[1]),
+        form.longs(279, &[2]),
+        form.shorts(339, &[1; 5]),
+    ];
+    let bytes = form.file(&[7; 2], &[fields]);
+    let told = |panics, left, live: bool| {
+        let file = Cursor::new(bytes.clone());
+        let reader = Halting { file, left, panics };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if live {
+                live::gray_tiff_icc_from(reader)
+            } else {
+                oracle::tiff_icc(reader)
+            }
+        }))
+        .map_err(|panic| panic.downcast_ref::<&str>().map(|why| why.to_string()))
+    };
+    let whole = told(false, usize::MAX, true);
+    assert_eq!(whole, Ok(Some(None)));
+    let mut ends = [0; 2];
+    for left in 1..400 {
+        for panics in [false, true] {
+            let got = told(panics, left, true);
+            assert_eq!(got, told(panics, left, false), "{left} {panics}");
+            ends[usize::from(panics)] += usize::from(got != whole);
+        }
+    }
+    // As many calls end a read as the whole takes, and some of them are the walk's own.
+    assert!(
+        ends[0] == ends[1] && (30..399).contains(&ends[0]),
+        "{ends:?}"
+    );
+}

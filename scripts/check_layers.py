@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check core/CLAUDE.md's "Layers" rule for the kernel modules. A step of `make lint`.
+"""Check core/CLAUDE.md's "Layers" rule for the kernel modules, and where `blood/` may reach memory by its address. A step of `make lint`.
 
 Standard library only. It reads source text, nothing else:
 
@@ -14,6 +14,10 @@ a listed module that does not exist. One line per failure on stdout, then a
 summary line. Exit 0 when every check holds, 1 otherwise.
 
 A new kernel module is added to `KERNEL_MODULES`.
+
+`blood/block.blood` is the one file of the Blood package that turns a number into memory (blood/CLAUDE.md, "Blocks"), so
+the check also fails on any other file under `blood/` that names `std.Unsafe`, `std.ffi`, an `@indirect` call, one of the
+system's memory calls or a host call of the block module (`BY_ADDRESS`), outside a comment.
 """
 
 from __future__ import annotations
@@ -321,14 +325,40 @@ def check(root: Path) -> list[str]:
     return errors
 
 
+BLOCK_MODULE = "block.blood"
+BY_ADDRESS = re.compile(r'std\.Unsafe\b|std\.ffi\b|@indirect\b|"(?:mem(?:cpy|move|cmp|set)|drb_block_(?:make|retain|release|discard))"')
+
+
+def without_comment(line: str) -> str:
+    """A Blood line up to its `//`, one inside a string not being a comment."""
+    at = line.find("//")
+    while at >= 0 and line.count('"', 0, at) % 2:
+        at = line.find("//", at + 2)
+    return line if at < 0 else line[:at]
+
+
+def check_blood(root: Path) -> list[str]:
+    errors = []
+    if not (root / "blood" / BLOCK_MODULE).is_file():
+        errors.append(f"error: blood/{BLOCK_MODULE}: missing")
+    for path in sorted((root / "blood").rglob("*.blood")):
+        if path.name in (BLOCK_MODULE, "package.blood"):
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
+            for word in dict.fromkeys(BY_ADDRESS.findall(without_comment(line))):
+                errors.append(f"error: {path.relative_to(root)}:{number}: names {word}; only blood/{BLOCK_MODULE} reaches "
+                              'memory by its address (blood/CLAUDE.md "Blocks")')
+    return errors
+
+
 def main() -> int:
-    errors = check(ROOT)
+    errors = check(ROOT) + check_blood(ROOT)
     for message in errors:
         print(message)
     if errors:
         print(f"check_layers: {len(errors)} failures")
         return 1
-    print(f"check_layers: ok ({len(KERNEL_MODULES)} kernel modules)")
+    print(f"check_layers: ok ({len(KERNEL_MODULES)} kernel modules; memory by address in blood/{BLOCK_MODULE} alone)")
     return 0
 
 
