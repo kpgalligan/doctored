@@ -68,7 +68,7 @@
 //! written iff [`raw_masters_present`], and a document without such an asset
 //! writes exactly the prior writer's bytes. The typed reader admits a RAW
 //! record on a depth-32 asset only under 78, requires 67 behind it, and
-//! refuses 78 with no such asset ([`RAW_MASTER_WORD_REFUSAL`]) before any
+//! refuses 78 with no such asset before any
 //! payload decodes. A build before 78 refuses such a file by its unknown
 //! version word. Only a 32-bit float document holds such an asset
 //! (`raw_source_edit`'s attach gate, `precision_conversion_narrow`'s block),
@@ -173,7 +173,7 @@ use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::{NativeSink, Payload};
 use crate::precision_image::{pixel_count, PrecisionImage};
-use crate::precision_native::{append, append_fields, capacity};
+use crate::precision_native::{append, append_fields};
 use crate::tile_store::TilePlane;
 
 pub const PRECISION_VERSION: u32 = 40;
@@ -194,10 +194,6 @@ pub(crate) fn masters_present(assets: &[Arc<crate::source_asset::SourceAsset>]) 
 /// The typed float RAW master word (module doc, `# Float RAW masters`).
 pub const RAW_MASTER_VERSION: u32 = 78;
 
-/// Word 78 with no depth-32 RAW asset in the source table, or without word
-/// 67 behind it.
-pub(crate) const RAW_MASTER_WORD_REFUSAL: &str = "invalid native float RAW master word";
-
 /// Whether some 32-bit float master carries a camera original, the typed
 /// writer's word-78 rule.
 pub(crate) fn raw_masters_present(assets: &[Arc<crate::source_asset::SourceAsset>]) -> bool {
@@ -210,11 +206,6 @@ pub(crate) fn raw_masters_present(assets: &[Arc<crate::source_asset::SourceAsset
 /// (RGBA16 UNORM) keeps its meaning and is the only tag any prior reader
 /// admits.
 pub(crate) const STORAGE_TAG_FLOAT: u32 = 2;
-
-/// The raw payload of one float raster: `w · h · 16` bytes.
-pub(crate) fn raster_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    capacity(2, dimensions, total)
-}
 
 /// Writes a u64 LE length `w · h · 16`, then the samples as LE f32 RGBA in
 /// row order: a float raster's payload after its dimensions, and a float
@@ -276,20 +267,6 @@ pub(crate) fn put_samples(
         append(out, &bytes[..staged * 16], bound, job)?;
     }
     Ok(())
-}
-
-/// Records one float raster record's payload as a span (`native_stream`)
-/// after checking its declared length against its dimensions.
-pub(crate) fn take_raster<'a>(
-    reader: &mut Reader<'a>,
-    dimensions: (u32, u32),
-    decoded: &mut u64,
-) -> Result<Payload<'a>, String> {
-    let bytes = raster_capacity(dimensions, decoded)?;
-    if reader.u64()? != bytes {
-        return Err("float native raster byte length differs from its dimensions".into());
-    }
-    reader.take_payload(bytes)
 }
 
 /// The pixels one span read decodes: 65,536 (1 MiB), the reader's section

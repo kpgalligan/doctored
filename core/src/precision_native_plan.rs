@@ -169,7 +169,7 @@ use crate::native_sources::{decoder_cap, Master};
 use crate::precision_adjustment::AdjustmentAdmission;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::process_working_limit;
-use crate::precision_native::{capacity, record_kind, PrecisionNativePlan};
+use crate::precision_native::{record_kind, PrecisionNativePlan};
 
 /// A record by its kind and the bytes of its name and of its description (`Node` in `blood/precision_native_plan.blood`).
 #[repr(C)]
@@ -220,10 +220,6 @@ pub(crate) struct Counts {
 
 /// Serialized raster extents followed by independent mask extents.
 pub(crate) type NativeDimensions = (Vec<(u32, u32)>, Vec<(u32, u32)>);
-/// Counts a mask's or a channel's plane against `total`, and answers its pixels.
-pub(crate) fn scalar_capacity(dimensions: (u32, u32), total: &mut u64) -> Result<u64, String> {
-    capacity(1, dimensions, total)
-}
 impl PrecisionDocument {
     pub(crate) fn native_dimensions(&self) -> NativeDimensions {
         fn walk(

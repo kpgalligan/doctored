@@ -1,0 +1,677 @@
+// The typed native file as it is read, ported from `core/src/precision_native_read.rs`: its words, its body up to the first record,
+// its records and its channels. The module doc of `core/src/precision_native.rs` is the format. What is then attached to the records
+// and what they may not be is `precision_native_attach`; the tables are the `*_native` modules'; the JSON, the document and its
+// planes are there.
+namespace doctored.precision_native_read
+
+const MAX_RECORDS: u64 = doctored.precision_native_plan.MAX_RECORDS
+const MAX_GROUP_DEPTH: u64 = 16
+const NONE: u64 = doctored.native_sources.NONE
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.drdc_capacity.refused(why) }
+
+fn is_in(word: u32, words: [u32]) -> bool { std.slice.any(words, { w => w == word }) }
+
+// --------------------------------------------------------------- the words --
+
+/// The versions of a body since records have masks.
+const BODIES: [u32; 7] = [13, 15, 17, 19, 20, 22, 24]
+
+/// The wrappers from the evaluation's in, in their order.
+const WRAPPERS: [u32; 12] = [36, 35, 32, 29, 26, 27, 30, 31, 33, 34, 37, 25]
+
+/// Each wrapper whose inside is checked as soon as it is read, where in `WRAPPERS` those it may have start, and its refusal. The
+/// seven words of the blend modes are one place, and go by the first of them.
+const INSIDE: [(u32, u64, str); 7] = [
+    (39, 0, "invalid native evaluation typed body version"),
+    (36, 1, "invalid native layer style typed body version"),
+    (35, 2, "invalid native blend-if typed body version"),
+    (32, 3, "invalid native clipping typed body version"),
+    (29, 4, "invalid native mask outside typed body version"),
+    (26, 11, "invalid native blending body version"),
+    (25, 12, "invalid native channel metadata body version"),
+]
+
+/// The blend modes' words (`precision_blend_native`), of which a file has one.
+fn is_blend(word: u32) -> bool { word is 26 | 27 | 30 | 31 | 33 | 34 | 37 }
+
+/// The words of a CMYK document (`cmyk_native`).
+pub fn is_cmyk(word: u32) -> bool { word >= 82 && word <= 88 }
+
+/// The words of a document's mode, the FIRST inside the identity wrapper, of which a file has one: a CMYK document's, and a Gray,
+/// Duotone, Bitmap, Lab and Indexed one's.
+fn is_mode(word: u32) -> bool { is_cmyk(word) || word is 106 | 109 | 110 | 107 | 108 }
+
+/// Whether a file without the identity wrapper may have the word: locks and links', and those ahead of it in age.
+fn stands_alone(word: u32) -> bool {
+    word is 47 | 48 | 50 | 44 | 42 | 40 | 39 || is_in(word, WRAPPERS)
+}
+
+/// The word of the CMYK document that `words` are of, or 0.
+pub fn cmyk_word(words: [u32]) -> u32 {
+    for word in words { if is_cmyk(word) { return word } }
+    0
+}
+
+/// Whether the word is where the chain stands at it, with the words before it. A stacked style is word 88's in a CMYK document.
+fn is_here(word: u32, words: [u32], wrapped: bool) -> bool {
+    if !wrapped && !stands_alone(word) { return false }
+    if is_mode(word) { return !std.slice.any(words, { w => is_mode(w) }) }
+    if is_blend(word) { return !std.slice.any(words, { w => is_blend(w) }) }
+    word != 89 || cmyk_word(words) == 0
+}
+
+/// What a word that is missing at its place is refused for: each needs one that came before it in the file.
+fn missed(word: u32, words: [u32]) fails { doctored.refusal.Refused } {
+    // Word 78 requires 67 behind it, and the stack modes' word and the float contents' require the contents' one.
+    if word == 67 && is_in(78, words) { fail refused(doctored.native_words.RAW_MASTER_WORD_REFUSAL) }
+    if word == 66 && (is_in(70, words) || is_in(68, words)) {
+        fail refused(doctored.native_words.CONTENTS_WORD_REFUSAL)
+    }
+    // A float document is linear light by construction, so the
+    // word after 40 MUST be 39.
+    if word == 39 && is_in(40, words) {
+        fail refused("a 32-bit float native document must declare linear-light evaluation")
+    }
+}
+
+/// What a word that is there is refused for, before the next one is read: Indexed and Bitmap documents hold no spot channel.
+fn forbidden(word: u32, words: [u32]) fails { doctored.refusal.Refused } {
+    if word != 112 { return }
+    if is_in(108, words) { fail refused("Spot channels are not available in Indexed Color mode.") }
+    if is_in(110, words) { fail refused("Spot channels are not available in Bitmap mode.") }
+}
+
+/// Refuses the word `next` inside `word` when no body of the file's goes on so.
+fn inside(word: u32, next: u32) fails { doctored.refusal.Refused } {
+    let of: u32 = if is_blend(word) { 26 } else { word }
+    for (wrapper, from, why) in INSIDE {
+        if wrapper == of && !is_in(next, BODIES) && !is_in(next, WRAPPERS[from..WRAPPERS.len()]) {
+            fail refused(why)
+        }
+    }
+}
+
+/// The chain of words, and the version of the body they end at. The identity wrapper is the OUTERMOST one and the only one that is
+/// always written: it sits before every prior version word, and its LIDS table closes the file. A file WITHOUT it is
+/// every file an earlier build wrote, and its records keep the ids
+/// the reader mints.
+fn words(mut reader: doctored.native_stream.Reader) -> (Vec<u32>, u32)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let words: Vec<u32> = []
+    let next = reader.u32()?
+    let wrapped = next == doctored.precision_native_write.IDENTITY
+    if wrapped {
+        words.push(next)
+        next = reader.u32()?
+    }
+    for word in doctored.precision_native_write.WORDS {
+        if word == doctored.precision_native_write.MADE_HERE { continue }
+        if next != word || !is_here(word, words, wrapped) {
+            missed(word, words)?
+            continue
+        }
+        words.push(word)
+        forbidden(word, words)?
+        next = reader.u32()?
+        inside(word, next)?
+    }
+    if !(next is 11 | 12) && !is_in(next, BODIES) {
+        fail refused("not a supported version-11/12/13/15/17/19/20/22/24/25 high-depth DRDC document")
+    }
+    (words, next)
+}
+
+// --------------------------------------------------------------- the body --
+
+/// A file up to its first record. A packet that is absent has no take.
+struct Head {
+    words: Vec<u32>
+    version: u32
+    size: [u32; 2]
+    roots: u32
+    declared: u32
+    profile: doctored.native_stream.Held
+    ppi: [f32; 2]
+    packets: [Option<doctored.native_stream.Held>; 3]
+}
+
+/// A counted slot; the cap error names it, and the cap is checked BEFORE a byte is taken.
+fn slot(mut reader: doctored.native_stream.Reader, cap: u64, name: str) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let length = reader.u32()?.to_u64()
+    if length > cap { fail refused("high-depth native $name exceeds its byte limit") }
+    reader.take(length)?
+}
+
+/// The same of text, or the refusal `why`.
+fn text_slot(mut reader: doctored.native_stream.Reader, cap: u64, name: str, why: str) -> doctored.native_stream.Held
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let held = slot(mut reader, cap, name)?
+    if !reader.is_text(held)? { fail refused(why) }
+    held
+}
+
+fn flag(mut reader: doctored.native_stream.Reader, name: str) -> bool
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    match reader.u8()? {
+        0 => false,
+        1 => true,
+        _ => fail refused("invalid high-depth native $name flag"),
+    }
+}
+
+fn head(mut reader: doctored.native_stream.Reader) -> Head
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let magic = reader.take(4)?
+    if !doctored.native_magic.is_native(reader.bytes(magic)?) { fail refused("not a high-depth DRDC document") }
+    let (words, version) = words(mut reader)?
+    // Storage tag 2 is admitted ONLY under version 40, and a float document
+    // may not declare tag 1: the tag and the wrapper are one statement.
+    let float = is_in(40, words)
+    let cmyk = cmyk_word(words) != 0
+    if float && cmyk { fail refused("a native document cannot be both 32-bit float and CMYK") }
+    let storage: u32 = if float { 2 } else if cmyk { 3 } else { 1 }
+    if reader.u32()? != storage { fail refused("unsupported high-depth native storage tag") }
+    if reader.u32()? != doctored.precision_native_write.EVALUATION_TAG {
+        fail refused("unsupported high-depth native evaluation tag")
+    }
+    let size = [reader.u32()?, 0]
+    size[1] = reader.u32()?
+    let _ = doctored.precision_image.pixel_count(size[0], size[1])?
+    let roots = reader.u32()?
+    let declared = reader.u32()?
+    if roots == 0 || declared == 0 || roots > declared || declared.to_u64() > MAX_RECORDS {
+        fail refused("invalid high-depth native root or total record count")
+    }
+    let most = doctored.drdc_capacity.MAX_PACKET_LEN.to_u64()
+    let profile = slot(mut reader, most, "profile")?
+    let ppi: [f32; 2] = [0.0; 2]
+    for i in 0..2 { ppi[i] = reader.f32()? }
+    for v in ppi {
+        if !(v == doctored.metadata.sane_ppi(v)) { fail refused("invalid high-depth native resolution") }
+    }
+    let packets: [Option<doctored.native_stream.Held>; 3] = [.None, .None, .None]
+    for i in 0..3 {
+        if flag(mut reader, "metadata presence")? { packets[i] = .Some(slot(mut reader, most, "metadata")?) }
+    }
+    Head { words, version, size, roots, declared, profile, ppi, packets }
+}
+
+// ------------------------------------------------------------ the records --
+
+/// What the records and the channels read so far add up to, and the tables after them.
+@repr(C) @derive(Copy)
+pub struct Plan {
+    records: u64
+    scheduled: u64
+    pub decoded: u64
+    /// The largest plane's whole-plane decode figure (the float reopen figure).
+    pub decode_scratch: u64
+    /// The largest plane's banded decode figure.
+    pub band_scratch: u64
+    pub names: u64
+    pub mask_pixels: u64
+    /// The float raster records' summed pixel count, which the float reopen
+    /// figure charges its margin over (`reopen_scratch`); a
+    /// CMYK document's raw rasters are counted here too.
+    pub float_raster_pixels: u64
+}
+
+/// A record of the file, and what its tables then say of it. The host holds its texts and reads its planes; where there is none a place
+/// is `NONE`.
+@repr(C)
+pub struct Pending {
+    pub record: doctored.precision_native_write.Record
+    name: u64
+    description: u64
+    /// Where its mask's samples are and their length, and a raster's pixels, which are a PNG, or RAW f32 or CMYKA16 samples.
+    mask: [u64; 2]
+    pixels: [u64; 2]
+    /// `CLIPPED` and those after it.
+    pub marks: u32
+    pub blend: u32
+    pub label: u32
+    pub locks: u32
+    pub link: u32
+    /// The reference point `LREF` carries; (0, 0) unless listed there.
+    pub reference: [i32; 2]
+}
+
+/// What kind of body the records are in.
+@derive(Copy)
+struct Body {
+    version: u32
+    /// Under version 40 a raster record's payload is RAW f32 rather than a
+    /// PNG (`float_native`).
+    float: bool
+    /// The CMYK document's word, whose raster records are RAW CMYKA16 (`cmyk_native`), or 0. From 83 on it may hold masks and
+    /// CMYK adjustment records, and from 84 on groups, clipping masks, blend modes and fill-only styles; under a word before, any
+    /// of them refuses.
+    cmyk: u32
+}
+
+fn Body.is_cmyk(b: Body) -> bool { b.cmyk != 0 }
+
+/// Where the walk stands: how many records have been read whole. A record's place among the tables' is its POSTORDER index, its
+/// group's after every child's.
+@derive(Copy)
+struct Walk {
+    done: u64
+}
+
+/// The next plane of u16 samples, a mask's or a channel's.
+fn raw_plane(mut reader: doctored.native_stream.Reader, size: [u32; 2], mut plan: Plan) -> doctored.native_stream.Span
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let n = doctored.precision_native.scalar_capacity(size[0], size[1], mut plan.decoded)?
+    if reader.u64()? != n * 2 { fail refused("typed native scalar byte length differs from dimensions") }
+    reader.span(n * 2)?
+}
+
+/// A record's mask slot, which a body has from version 13 on.
+fn mask(mut reader: doctored.native_stream.Reader, body: Body, mut plan: Plan, mut node: Pending)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if body.version < 13 || !flag(mut reader, "mask presence")? { return }
+    if body.is_cmyk() && body.cmyk < 83 { fail refused("a CMYK layer mask requires DRDC 83") }
+    node.record.flags |= doctored.precision_native_write.MASKED
+    if flag(mut reader, "mask enabled")? { node.record.flags |= doctored.precision_native_write.MASK_ENABLED }
+    if flag(mut reader, "mask link")? { node.record.flags |= doctored.precision_native_write.MASK_LINKED }
+    if reader.u16()? != 0 { fail refused("unsupported typed native mask flags") }
+    for i in 0..2 { node.record.mask_offset[i] = reader.i32()? }
+    for i in 0..2 { node.record.mask_size[i] = reader.u32()? }
+    node.record.density = reader.f32()?
+    node.record.feather = reader.f32()?
+    let size = node.record.mask_size
+    let held = doctored.doc_mask.Properties {
+        density: node.record.density,
+        feather: node.record.feather,
+        outside: 0,
+    }
+    if !doctored.doc_mask.valid(held, size[0], size[1]) {
+        fail refused("invalid typed native mask properties or padded extent")
+    }
+    // A valid mask has at most `MAX_PIXELS`.
+    plan.mask_pixels += size[0].to_u64() * size[1].to_u64()
+    mask_pixels(plan)?
+    let data = raw_plane(mut reader, size, mut plan)?
+    node.mask = [data.at, data.len]
+}
+
+pub fn mask_pixels(plan: Plan) fails { doctored.refusal.Refused } {
+    if plan.mask_pixels > doctored.drdc_capacity.MAX_TOTAL_MASK_PIXELS {
+        fail refused("typed native mask pixel count exceeds its limit")
+    }
+}
+
+/// A raster record's payload after its size, when it is raw: `bytes` long, or the refusal `why`.
+fn raw_raster(
+    mut reader: doctored.native_stream.Reader,
+    bytes: u64,
+    size: [u32; 2],
+    why: str,
+    mut plan: Plan,
+) -> doctored.native_stream.Span
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if reader.u64()? != bytes { fail refused(why) }
+    let data = reader.span(bytes)?
+    plan.float_raster_pixels += size[0].to_u64() * size[1].to_u64()
+    data
+}
+
+/// A raster record's payload: a PNG by what its first bytes state, whose rows are not looked at.
+fn png_raster(mut reader: doctored.native_stream.Reader, size: [u32; 2], mut plan: Plan) -> doctored.native_stream.Span
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let width = size[0]
+    let height = size[1]
+    doctored.precision_native.plane_capacity(width, height, mut plan.decoded)?
+    let length = reader.u64()?
+    if length > doctored.drdc_capacity.MAX_PNG_LEN { fail refused("high-depth native PNG exceeds its byte limit") }
+    let png = reader.span(length)?
+    let stated = doctored.precision_png.header(reader.lead(png, 33)?, true)?
+    if stated.width != width || stated.height != height {
+        fail refused("high-depth native PNG dimensions differ from the record")
+    }
+    plan.decode_scratch = std.num.max(plan.decode_scratch, doctored.precision_png.native_decode_scratch(width, height)?)
+    plan.band_scratch = std.num.max(plan.band_scratch, doctored.precision_png.native_band_scratch(width, height)?)
+    png
+}
+
+fn raster(mut reader: doctored.native_stream.Reader, body: Body, mut plan: Plan, mut node: Pending)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    for i in 0..2 { node.record.size[i] = reader.u32()? }
+    let size = node.record.size
+    let data = if body.is_cmyk() {
+        let bytes = doctored.cmyk_native.raster_capacity(size[0], size[1], mut plan.decoded)?
+        raw_raster(mut reader, bytes, size, "CMYK native raster byte length differs from its dimensions", mut plan)?
+    } else if body.float {
+        let bytes = doctored.float_native.raster_capacity(size[0], size[1], mut plan.decoded)?
+        raw_raster(mut reader, bytes, size, "float native raster byte length differs from its dimensions", mut plan)?
+    } else {
+        png_raster(mut reader, size, mut plan)?
+    }
+    node.pixels = [data.at, data.len]
+}
+
+/// An adjustment's description, which a body has from version 12 on.
+fn adjustment(mut reader: doctored.native_stream.Reader, body: Body, mut node: Pending)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if body.is_cmyk() && body.cmyk < 83 { fail refused("a CMYK adjustment layer requires DRDC 83") }
+    if is_placed(node) { fail refused("high-depth native adjustments cannot carry raster placement") }
+    let text = text_slot(
+        mut reader,
+        doctored.drdc_capacity.MAX_PACKET_LEN.to_u64(),
+        "adjustment description",
+        "high-depth adjustment description is not UTF-8",
+    )?
+    node.description = text.place
+    node.record.length = text.len
+}
+
+fn is_placed(node: Pending) -> bool { node.record.offset[0] != 0 || node.record.offset[1] != 0 }
+
+/// The count of a group's records.
+fn group(
+    mut reader: doctored.native_stream.Reader,
+    depth: u64,
+    declared: u64,
+    body: Body,
+    mut plan: Plan,
+    mut node: Pending,
+)
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if body.is_cmyk() && body.cmyk < 84 { fail refused(doctored.cmyk_native.STRUCTURE_REFUSAL) }
+    if is_placed(node) { fail refused("high-depth native groups cannot carry raster placement") }
+    if depth >= MAX_GROUP_DEPTH { fail refused("high-depth native group nesting exceeds its limit") }
+    let children = reader.u32()?.to_u64()
+    // At most `declared` were scheduled before, and a count is a u32.
+    plan.scheduled += children
+    if plan.scheduled > declared {
+        fail refused("high-depth native child counts exceed the declared record total")
+    }
+    node.record.length = children
+}
+
+/// A record up to what its kind has of its own.
+fn record_start(mut reader: doctored.native_stream.Reader, body: Body, mut plan: Plan) -> Pending
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let record = doctored.precision_native_write.Record {
+        kind: reader.u8()?.to_u32(),
+        flags: 0,
+        opacity: 0.0,
+        offset: [0, 0],
+        mask_offset: [0, 0],
+        mask_size: [0, 0],
+        density: 1.0,
+        feather: 0.0,
+        size: [0, 0],
+        length: 0,
+    }
+    if flag(mut reader, "visibility")? { record.flags |= doctored.precision_native_write.VISIBLE }
+    if reader.u16()? != 0 { fail refused("unsupported high-depth native record flags") }
+    record.opacity = reader.f32()?
+    if !record.opacity.is_finite() || !(record.opacity >= 0.0 && record.opacity <= 1.0) {
+        fail refused("invalid high-depth native opacity")
+    }
+    let name = text_slot(
+        mut reader,
+        doctored.drdc_capacity.MAX_NAME_LEN,
+        "layer name",
+        "high-depth native layer name is not UTF-8",
+    )?
+    plan.names += name.len
+    for i in 0..2 { record.offset[i] = reader.i32()? }
+    let node = Pending {
+        record,
+        name: name.place,
+        description: NONE,
+        mask: [NONE, NONE],
+        pixels: [NONE, NONE],
+        marks: 0,
+        blend: 0,
+        label: 0,
+        locks: 0,
+        link: 0,
+        reference: [0, 0],
+    }
+    mask(mut reader, body, mut plan, mut node)?
+    node
+}
+
+/// The next `count` records, which are `depth` groups deep, each into `out` at its postorder index; `order` takes those indices in
+/// the order the file has the records in. `declared` is how many the header says there are, and both have room for them.
+fn records(
+    mut reader: doctored.native_stream.Reader,
+    count: u64,
+    depth: u64,
+    declared: u64,
+    body: Body,
+    mut plan: Plan,
+    mut walk: Walk,
+    mut out: [Pending],
+    mut order: [u64],
+    job: doctored.job.JobContext,
+)
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if count > MAX_RECORDS || depth > MAX_GROUP_DEPTH || count > declared.saturating_sub(plan.records) {
+        fail refused("high-depth native record count or group depth exceeds its limit")
+    }
+    for _ in 0..count {
+        job.check()?
+        let place = plan.records
+        plan.records += 1
+        if plan.records > declared { fail refused("high-depth native record count differs from header") }
+        let node = record_start(mut reader, body, mut plan)?
+        match node.record.kind {
+            0 => raster(mut reader, body, mut plan, mut node)?,
+            3 => {
+                if !body.is_cmyk() && body.version < 12 { fail refused(UNKNOWN_KIND) }
+                adjustment(mut reader, body, mut node)?
+            }
+            1 | 2 => {
+                group(mut reader, depth, declared, body, mut plan, mut node)?
+                let children = node.record.length
+                records(
+                    mut reader, children, depth + 1, declared, body, mut plan, mut walk, mut out, mut order, job,
+                )?
+            }
+            _ => fail refused(UNKNOWN_KIND),
+        }
+        order[place] = walk.done
+        out[walk.done] = node
+        walk.done += 1
+    }
+}
+
+const UNKNOWN_KIND: str = "unsupported high-depth native record kind or group mode"
+
+// ------------------------------------------------ the channels, and after --
+
+/// The channels, which a body has from version 13 on: each one's name, and where its samples are and their length, one after the
+/// other.
+fn channels(
+    mut reader: doctored.native_stream.Reader,
+    version: u32,
+    size: [u32; 2],
+    mut plan: Plan,
+    job: doctored.job.JobContext,
+) -> Vec<u64>
+    needs { doctored.source.Source, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    if version < 13 { return [] }
+    let count = reader.u32()?.to_u64()
+    // The canvas has at most `MAX_PIXELS`, so a u32 of them is within 64 bits.
+    if count > doctored.drdc_capacity.MAX_CHANNELS
+        || size[0].to_u64() * size[1].to_u64() * count > doctored.drdc_capacity.MAX_TOTAL_CHANNEL_PIXELS
+    {
+        fail refused("typed native channel count exceeds its limit")
+    }
+    let out: Vec<u64> = Vec.with_capacity(3 * count)
+    for _ in 0..count {
+        job.check()?
+        let name = text_slot(
+            mut reader,
+            doctored.drdc_capacity.MAX_NAME_LEN,
+            "channel name",
+            "typed native channel name is not UTF-8",
+        )?
+        plan.names += name.len
+        let data = raw_plane(mut reader, size, mut plan)?
+        out.push(name.place)
+        out.push(data.at)
+        out.push(data.len)
+    }
+    out
+}
+
+/// The version of the source table that is next, or 0 for none: the body's, or under the descriptions' wrapper the one it states.
+fn source_version(mut reader: doctored.native_stream.Reader, version: u32) -> u32
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let stated = version
+    if version == doctored.artwork_native.NATIVE_VERSION {
+        stated = reader.u32()?
+        if !(stated is 13 | 15 | 17 | 19) { fail refused("invalid typed artwork embedded-source schema") }
+    }
+    if stated is 15 | 17 | 19 | 22 | 24 { stated } else { 0 }
+}
+
+/// Whether a body of this version has the table of descriptions.
+fn is_described(version: u32) -> bool {
+    version == doctored.artwork_native.NATIVE_VERSION || doctored.precision_native_write.is_pooled(version)
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/precision_native_read.rs`. Each answers 1, 2 when the host stopped it, or 3 for a refusal; a trap answers 0. `context`
+// and `cursor` are `native_stream.resumed`'s, and `plan` holds one.
+
+/// `header` takes the version, the canvas's width and height, the roots and the records; `held` the places of the profile and the three
+/// packets, and `words` the words there are as counts.
+@export("drb_typed_read_head")
+pub fn export_head(
+    context: u64,
+    mut cursor: [u64],
+    mut header: [u32],
+    mut ppi: [f32],
+    mut held: [u64],
+    words: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let made = head(mut reader)?
+        reader.left(mut cursor)
+        header[0] = made.version
+        for i in 0..2 {
+            header[1 + i] = made.size[i]
+            ppi[i] = made.ppi[i]
+        }
+        header[3] = made.roots
+        header[4] = made.declared
+        held[0] = made.profile.place
+        for i in 0..3 { held[1 + i] = doctored.native_sources.placed(made.packets[i]) }
+        let counts: Vec<u64> = Vec.with_capacity(made.words.len())
+        for word in made.words { counts.push(word.to_u64()) }
+        doctored.source.lists(words, [], counts, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `header` is `export_head`'s and `words` the file's; `out` and `order` have room for the records it declares, and what the file has of
+/// fewer leaves the rest as it was.
+@export("drb_typed_read_records")
+pub fn export_records(
+    context: u64,
+    mut cursor: [u64],
+    header: [u32],
+    words: [u32],
+    mut plan: [Plan],
+    mut out: [Pending],
+    mut order: [u64],
+    job: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    let body = Body { version: header[0], float: is_in(40, words), cmyk: cmyk_word(words) }
+    let walk = Walk { done: 0 }
+    let roots = header[3].to_u64()
+    plan[0].scheduled = roots
+    try {
+        records(
+            mut reader,
+            roots,
+            0,
+            header[4].to_u64(),
+            body,
+            mut plan[0],
+            mut walk,
+            mut out,
+            mut order,
+            doctored.job.JobContext { host: job },
+        )?
+        reader.left(mut cursor)
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+/// `list` takes three counts a channel; `after` the source table's version, or 0, and 1 when the descriptions' table follows it.
+@export("drb_typed_read_channels")
+pub fn export_channels(
+    context: u64,
+    mut cursor: [u64],
+    header: [u32],
+    mut plan: [Plan],
+    mut after: [u32],
+    job: u64,
+    list: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.job.Host } {
+    let reader = doctored.native_stream.resumed(context, cursor)
+    try {
+        let host = doctored.job.JobContext { host: job }
+        let made = channels(mut reader, header[0], [header[1], header[2]], mut plan[0], host)?
+        after[0] = source_version(mut reader, header[0])?
+        after[1] = if is_described(header[0]) { 1 } else { 0 }
+        reader.left(mut cursor)
+        doctored.source.lists(list, [], made, [], [])?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}

@@ -252,3 +252,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3. Rules: `blood/CLAUDE.m
     40 features alone, in pairs and together, each read back; 1.3 million stopped saves, 77,000 plans. No difference is excused.
   - Peak memory: as Rust's for saves and opens of 24 to 100 megapixels and of 1,024 records at their caps. 62 drives of
     the Release app pass; Duotone, 12F-1b, 11F and Stroke fail where the all-Rust app does.
+
+- 4.19, the typed native file, reading: `precision_native_read` (the words, the body's head, records, channels) and
+  `precision_native_attach` (what a table may give a record, what the words claim, the sums and what is retained). The counts stay.
+  - Still Rust: the tables' order, `LayerStyle`, JSON, profiles, preparing, layers and planes. A file that binds a source to a record it
+    declares and lacks panics in both, as before ("internal error").
+  - Tested: `core/tests/blood_typed_read.rs` in the new `suite_blood_7`: files of eight modes with every word alone, in pairs and together,
+    each cut, byte, chain, limit and cancel. Whole files beside the commit before: RESULTS. No difference is excused.
+  - Peak memory: as Rust's at 24 to 100 megapixels in every mode and at the caps; 1,024 records take 0.35 MB more while layers are made.

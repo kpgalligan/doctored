@@ -533,7 +533,10 @@ pub fn reopen_scratch(
 }
 
 pub fn capacity(kind: u32, dimensions: (u32, u32), mut total: u64) -> (Result<u64, String>, u64) {
-    let made = crate::precision_native::capacity(kind, dimensions, &mut total);
+    let ((width, height), mut counted) = (dimensions, 0);
+    let count =
+        |refusal| super::typed_capacity(kind, width, height, &mut total, &mut counted, refusal);
+    let made = crate::blood_host::refusable(count).map(|_| counted);
     (made, total)
 }
 

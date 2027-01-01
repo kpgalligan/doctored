@@ -76,7 +76,7 @@ use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
 use crate::precision_blend_native::Blended;
 use crate::precision_clipboard_codec::Head as ClipboardHead;
-use crate::precision_native::Record as TypedRecord;
+use crate::precision_native::{Pending as TypedPending, Plan as TypedPlan, Record as TypedRecord};
 use crate::precision_native_plan::{Counts as TypedCounts, Node as TypedNode};
 use crate::psd_comp_limits::Weight;
 use crate::psd_comp_records::StateRecord;
@@ -713,6 +713,7 @@ exports! {
     fn checked_alpha = drb_checked_alpha(
         val alpha: f32, val opacity: f32, val coverage: f32, out out: f32);
     fn typed_coverage_byte = drb_typed_coverage_byte(val a16: f32, val coverage: f32, out out: u8);
+    fn style_plane_pixels = drb_style_plane_pixels(slice size: u32, val pad: u32, out out: u64, val refusal: u64);
 
     // `blood/cmyk_adjust.blood`, `blood/cmyk_adjust_ink.blood` and `blood/adjust_curves.blood`'s drawn maps. An op edits a
     // run of inks.
@@ -3316,6 +3317,35 @@ exports! {
     fn typed_channel_start = drb_typed_channel_start(val name: usize, slice size: u32, val fields: u64);
     fn typed_source_prefix = drb_typed_source_prefix(val sources: u32, val described: bool, val fields: u64);
     fn typed_pooled = drb_typed_pooled(val sources: u32, out pooled: bool);
+    /// `doctored.precision_native_read`: the same file as it is read, through a `native_stream::NativeReads`.
+    fn typed_read_head = drb_typed_read_head(
+        val context: u64, edit cursor: u64, edit header: u32, edit ppi: f32, edit held: usize, val words: u64,
+        val refusal: u64);
+    fn typed_read_records = drb_typed_read_records(
+        val context: u64, edit cursor: u64, slice header: u32, slice words: u32, edit plan: TypedPlan,
+        edit out: TypedPending, edit order: usize, val job: u64, val refusal: u64);
+    fn typed_read_channels = drb_typed_read_channels(
+        val context: u64, edit cursor: u64, slice header: u32, edit plan: TypedPlan, edit after: u32, val job: u64,
+        val list: u64, val refusal: u64);
+    /// `doctored.precision_native_attach`: what its tables say of its records, and what its words claim of them.
+    fn typed_attach = drb_typed_attach(
+        val which: u32, slice indices: usize, slice values: [u32; 2], val form: u32, slice canvas: u32,
+        edit nodes: TypedPending, val refusal: u64);
+    fn typed_described = drb_typed_described(
+        slice nodes: TypedPending, slice indices: usize, slice bound: usize, slice words: u32, val refusal: u64);
+    fn typed_structured = drb_typed_structured(
+        slice nodes: TypedPending, slice words: u32, val channels: usize, val refusal: u64);
+    fn typed_claim = drb_typed_claim(val which: u32, slice words: u32, val carries: bool, val refusal: u64);
+    fn typed_warp_capacity = drb_typed_warp_capacity(val originals: u64, edit plan: TypedPlan, val refusal: u64);
+    fn typed_mask_parts = drb_typed_mask_parts(slice parts: [u32; 2], edit plan: TypedPlan, val refusal: u64);
+    fn typed_sources = drb_typed_sources(
+        slice nodes: TypedPending, slice places: [usize; 2], slice numbers: f64, slice ends: usize,
+        slice masters: Master, slice scratch: u64, edit plan: TypedPlan, val refusal: u64);
+    fn typed_finished = drb_typed_finished(
+        slice plan: TypedPlan, val declared: usize, val remaining: usize, val refusal: u64);
+    fn typed_retained = drb_typed_retained(
+        slice plan: TypedPlan, val profile: usize, slice packets: usize, slice descriptions: usize,
+        slice provenances: usize, slice held: u64, out out: u64);
     /// `doctored.precision_native` and `precision_native_plan`: what its planes are counted against, and its capacity plan.
     fn typed_capacity = drb_typed_capacity(
         val kind: u32, val width: u32, val height: u32, out total: u64, out count: u64, val refusal: u64);
@@ -3682,6 +3712,11 @@ pub mod probe_drdc;
 #[doc(hidden)]
 #[path = "blood_probe_typed.rs"]
 pub mod probe_typed;
+
+/// The same file's reader, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_typed_read.rs"]
+pub mod probe_typed_read;
 
 /// The byte file's reader, for its tests.
 #[doc(hidden)]

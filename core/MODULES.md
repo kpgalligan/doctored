@@ -428,7 +428,9 @@ Detail belongs in the source file's own header comment.
 - `precision_content_box.rs` — the typed content box: `PrecisionDocument::layer_bounds`, 16/32-bit twin of the byte `DrDocument::layer_bounds` (`doc_group_query.rs`), same tuple and rules.
 - `precision_layer_canvas.rs` — one typed record's RAW pixels on a transparent canvas (`PrecisionDocument::layer_canvas_image`), the typed twin of `dr_doc_layer_canvas_image`.
 - `precision_layer_hit.rs` — typed layer hit test: `PrecisionDocument::layer_at`, 16/32-bit twin of the byte `DrDocument::layer_at` (`doc_group_query.rs`) behind `dr_precision_doc_layer_at`.
-- `precision_document.rs` / `precision_native.rs` / `precision_native_read.rs` — immutable typed documents and their native records (v11+ reads); open and save stream the file (`native_stream`).
+- `precision_document.rs` / `precision_native.rs` — immutable typed documents and their native format; open and save stream the file (`native_stream`).
+- `precision_native_read.rs` — the typed native reader: the tables' order, JSON and styles, the document. The words, records and refusals are in `blood/precision_native_{read,attach}.blood`.
+- `precision_native_records.rs` — a typed file's records as Blood read them, the adjustments prepared from them and the layers built, each plane decoded from its span.
 - `precision_native_write.rs` — the typed native writer: admission, the walk, planes and tables to a `NativeSink`; the words' order, records and every table's layout are in `blood/`.
 - `precision_native_plan.rs` — the ONE typed native capacity plan (construction, writing, banded reopen, hypothetical edits): counts here, sums and refusals in `blood/`.
 - `native_stream.rs` — native I/O: `Reader` over a slice or a pread-only file (lent to Blood by `lend`), `NativeSink`, `put_fields` and `gather` for a record Blood laid out, `FileSink`, the window.

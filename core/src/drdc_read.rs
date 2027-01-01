@@ -35,19 +35,19 @@ use crate::style::{GlobalLight, LayerStyle};
 /// What stands for a slot that is absent (`NONE` in `blood/native_sources.blood`).
 const NONE: usize = usize::MAX;
 
-/// A file's words, and its body's version.
-struct Words {
-    words: Vec<u32>,
-    version: u32,
+/// A file's words, and its body's version, at either depth.
+pub(crate) struct Words {
+    pub(crate) words: Vec<u32>,
+    pub(crate) version: u32,
 }
 
 impl Words {
-    fn has(&self, word: u32) -> bool {
+    pub(crate) fn has(&self, word: u32) -> bool {
         self.words.contains(&word)
     }
 
     /// Checks `word` against what the file holds (`blood/native_words.blood`).
-    fn claim(&self, word: u32, carries: bool) -> Result<(), String> {
+    pub(crate) fn claim(&self, word: u32, carries: bool) -> Result<(), String> {
         claim(word, self.has(word), carries)
     }
 
@@ -100,7 +100,7 @@ impl Words {
 /// ORIENTATION byte other than 0 or 1 and a guide COUNT over
 /// `doc_guide::MAX_GUIDES`, which are the guide block's two structural
 /// claims; and a file whose isolated groups declare more canvas area than
-/// [`MAX_DRDC_GROUP_CANVAS_PIXELS`], checked as soon as the records are read,
+/// `MAX_GROUP_CANVAS_PIXELS` of `blood/drdc_capacity.blood`, checked as soon as the records are read,
 /// before decoding. PNG dimensions and all record structure are inspected in
 /// a first pass; pixel decoding starts only after the complete file fits.
 ///

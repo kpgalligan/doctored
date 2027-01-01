@@ -719,6 +719,15 @@ extern "C" fn drb_host_native_taken(context: u64, place: u64, out: *mut u8, len:
     })
 }
 
+#[no_mangle]
+extern "C" fn drb_host_native_is_text(context: u64, place: u64, valid: &mut bool) -> i32 {
+    let host = unsafe { hosted::<NativeReads>(context) };
+    host.call(|reads| {
+        *valid = std::str::from_utf8(reads.taken(place as usize)).is_ok();
+        Ok(())
+    })
+}
+
 /// A [`Codes`] reader of one sample type.
 macro_rules! codes_calls {
     ($($name:ident: $sample:ty),*) => {

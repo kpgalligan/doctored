@@ -49,8 +49,7 @@ pub fn scalar_capacity(width: u32, height: u32, mut total: u64) -> u64 fails { d
 }
 
 // ------------------------------------------------------------- the exports --
-// For `core/src/precision_native.rs` and the modules that count a plane of their own. Each answers 1, or 3 for a refusal; a trap
-// answers 0.
+// For its test: the reader and the plan count their planes here. Answers 1, or 3 for a refusal; a trap answers 0.
 
 /// Which planes are counted: a 16-bit raster, a mask or a channel, a float raster, a CMYK one. `counted` is its bytes, or a mask's
 /// or a channel's pixels.

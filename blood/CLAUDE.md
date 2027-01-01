@@ -122,7 +122,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   Pieces a plane stands between share one `@repr(C)` record of the numbers (`drdc.LayerRecord`), and `native_stream::gather` lays a
   record into the writer's scratch. A table's size, `encode` and `parse` are one module, `blood/<name>_native.blood`; the order of a
   file's conditional words is `drdc.WORDS`, and the typed file's `precision_native_write.WORDS`, whose runs end where a table is made
-  that may refuse.
+  that may refuse; the reader follows the same list, so a word that is only read stands in it too.
+- **A tree a file holds crosses flat** (`precision_native_read.Pending`): one `@repr(C)` record each in the order its tables number
+  them, lent by Rust for as many as the header declares, with a list of the order the file has them in. What a later table gives a
+  record is written into it there (`precision_native_attach`), and what only Rust can find of one (a style's pad) is told as numbers.
+- **A text the host holds is asked whether it is UTF-8** (`Reader.is_text`), not copied to look.
 - **A PSD descriptor is a tree in Blood** (`psd_descriptor`): a kernel takes the body's bytes, `read(body)?`, asks `d.long(key)?`,
   `d.object(key)?` and the rest, and builds one with `entry(key, item)`, `object(class, items)` and, for an id, `id(b"…")`, for `write`.
   A key or a class is compared with `key.is(b"…")`, never lent: four bytes lie in the tree itself. No tree crosses: what a codec read, or
@@ -170,7 +174,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
-  typed file, and what comes after them in lane A), `suite_blood_6.rs` (4.13) and `suite_blood_8.rs` (4.14). A suite's limit is 600 s. Another program that flushes the disk
+  typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader) and `suite_blood_8.rs` (4.14).
+  A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

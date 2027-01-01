@@ -64,6 +64,8 @@ use std::sync::Arc;
 use crate::authored_color::AuthoredColors;
 use crate::blend::{composite_buffer_into, composite_source_into, BlendKind, BlendMode};
 use crate::blend_fill::FillBlend;
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
 use crate::doc::MAX_PIXELS;
 use crate::icc::IccProfile;
@@ -359,15 +361,11 @@ pub(crate) fn blend_if_weight_in(
     }
 }
 
-/// `(w + 2·pad) · (h + 2·pad)`, checked — the ONE padded-plane arithmetic
-/// the edit, the native reader and the geometry plan all gate on.
+/// `(w + 2·pad) · (h + 2·pad)`, checked (`blood/precision_style_render.blood`).
 pub(crate) fn plane_pixels(dims: (u32, u32), pad: u32) -> Result<u64, String> {
-    let pad = u64::from(pad) * 2;
-    u64::from(dims.0)
-        .checked_add(pad)
-        .and_then(|w| u64::from(dims.1).checked_add(pad).map(|h| (w, h)))
-        .and_then(|(w, h)| w.checked_mul(h))
-        .ok_or_else(|| "typed layer style plane arithmetic overflow".into())
+    let mut out = 0;
+    refusable(|refusal| blood::style_plane_pixels(&[dims.0, dims.1], pad, &mut out, refusal))?;
+    Ok(out)
 }
 
 fn padded(dims: (u32, u32), pad: u32) -> Result<(u32, u32), String> {
