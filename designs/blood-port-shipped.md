@@ -214,3 +214,10 @@ and [blood-port.md](blood-port.md) the record of 3a to 3o. Rules: `blood/CLAUDE.
   - Time against Rust, best of 9, with 300 linked masters: a 16-bit save in memory 1.07 (1.7 ms) and its parse 1.02, opens 1.01, an 8-bit save
     1.0, a save plan 1.03, one of a single master 1.07 (1.2 µs).
   - Peak memory at 24 megapixels with a 24-megapixel master, and at 16 bits a 200 MB camera original: as Rust's in the opens and saves.
+- 4.9, the `psd` crate: `psd_layer_records` replaces it, and it is a dev-dependency now, the oracle. Of its 4,000 lines the core used one
+  call, over `GroupRecords::metadata_psd`'s view: the header's depth and mode, and the layers' and groups' names, flags, blends and nesting.
+  Its composite, pixels, flattening and image resources were never asked for, so they are not ported.
+  - Every panic of the crate was caught as one sentence; the port refuses with it, in the same order among the crate's own errors.
+  - Tested: `core/tests/blood_psd_layers.rs` in `suite_blood_4`: every PSD, PSB and layered TIFF fixture, files of every mode, channel id,
+    compression, divider order and UTF-16 unit, cut at every length, each length and count at its edges, and about 450,000 spoilt. The
+    reports and opens of 246 fixtures and 72,000 spoilings of them are the same as the commit before. No difference is excused.

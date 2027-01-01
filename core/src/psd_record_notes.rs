@@ -35,6 +35,7 @@ use crate::psd_adjustment::{AdjustmentBody, Carried};
 use crate::psd_fill_layer::{kind_of, CarriedFill, FillKind, Form};
 use crate::psd_group_records::GroupRecords;
 use crate::psd_layer_effects::{channel_list, effect_title, knockout_clause, StyleBody};
+use crate::psd_layer_records::Psd;
 use crate::psd_raster_masks::MaskRecord;
 
 /// The saved-composite note of an RGB, Gray or Lab file whose merged alpha
@@ -109,7 +110,7 @@ impl ReportLines {
     /// The report's `(losses, observations)`: each record's predicates in one
     /// list become one bullet at the place of its first, `{label} {p1} It
     /// {p2}…`, and each file sentence one bullet, in order.
-    pub(crate) fn finish(self, psd: &psd::Psd) -> (Vec<String>, Vec<String>) {
+    pub(crate) fn finish(self, psd: &Psd) -> (Vec<String>, Vec<String>) {
         let labels = Labels::new(psd);
         (labels.join(self.losses), labels.join(self.observations))
     }
@@ -123,7 +124,7 @@ struct Labels {
 }
 
 impl Labels {
-    fn new(psd: &psd::Psd) -> Self {
+    fn new(psd: &Psd) -> Self {
         let layers: Vec<&str> = psd.layers().iter().map(|layer| layer.name()).collect();
         let mut ids: Vec<u32> = psd.groups().keys().copied().collect();
         ids.sort_unstable();
@@ -199,7 +200,7 @@ fn numbered(names: &[&str], quote: impl Fn(&str) -> String) -> Vec<String> {
 
 /// The name `record` is given in the report (module doc), for a sentence
 /// outside the two lists (`psd_import_float::layered_refusal`).
-pub(crate) fn label(psd: &psd::Psd, record: Record) -> String {
+pub(crate) fn label(psd: &Psd, record: Record) -> String {
     Labels::new(psd).get(record)
 }
 
@@ -458,7 +459,7 @@ fn mask(record: Record, body: MaskRecord<'_>, lines: &mut ReportLines) {
 /// body's, else the record's first adjustment or fill key
 /// (`FeatureMarkers::adjustment_key`); `op` is a carried adjustment's Doctored
 /// op; `effects` a carried style's effect names. Absent fields are omitted.
-pub(crate) fn record_codes(psd: &psd::Psd, records: &GroupRecords<'_>) -> Value {
+pub(crate) fn record_codes(psd: &Psd, records: &GroupRecords<'_>) -> Value {
     let key_text = |key: [u8; 4]| String::from_utf8_lossy(&key).trim().to_string();
     let effects = |body: Option<&StyleBody>| match body {
         Some(StyleBody::Carried(carried)) if !carried.effects.is_empty() => {

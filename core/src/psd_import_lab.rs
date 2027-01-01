@@ -82,6 +82,7 @@ use crate::psd_import16::{
 use crate::psd_import_gray::record_plane;
 use crate::psd_layer_effects::{Carried, StyleBody};
 use crate::psd_layer_pixels::LayerPixels;
+use crate::psd_layer_records::Psd;
 use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 use crate::style::{BlendIf, BlendIfChannel, LayerStyle};
 
@@ -290,7 +291,7 @@ pub(crate) fn adjustment_refusal(carried: &crate::psd_adjustment::Carried) -> Op
 /// omits it, it is a fill, or it is an adjustment the Lab table refuses
 /// (module doc). The open's emit and the report's loops ask this one
 /// question.
-pub(crate) fn dropped(psd: &psd::Psd, records: &GroupRecords<'_>, index: usize) -> bool {
+pub(crate) fn dropped(psd: &Psd, records: &GroupRecords<'_>, index: usize) -> bool {
     records.omitted(index)
         || records.fill(index).is_some()
         || records.carried(index).is_some_and(|carried| {
@@ -300,7 +301,7 @@ pub(crate) fn dropped(psd: &psd::Psd, records: &GroupRecords<'_>, index: usize) 
 
 /// The Lab twin of `GroupRecords::retains_nothing`: no folder and every
 /// record [`dropped`], so Import Layers opens the stored composite.
-pub(crate) fn imports_nothing(psd: &psd::Psd, records: &GroupRecords<'_>) -> bool {
+pub(crate) fn imports_nothing(psd: &Psd, records: &GroupRecords<'_>) -> bool {
     records.groups.is_empty() && (0..records.layers.len()).all(|index| dropped(psd, records, index))
 }
 
@@ -347,7 +348,7 @@ pub(crate) fn lbcl_srgb(lab: [f64; 3]) -> [u8; 3] {
 /// `psd_record_notes::word`) or, when [`style_refusal`] refuses, that
 /// refusal as a loss; and each blend key the Lab document does not offer.
 pub(crate) fn lab_report_lines(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     c: &Container<'_>,
     lines: &mut ReportLines,
@@ -387,7 +388,7 @@ pub(crate) fn lab_report_lines(
         if dropped(psd, records, index) {
             continue;
         }
-        let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+        let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
             .unwrap_or(BlendMode::Normal);
         if let Some(reason) = blend_refusal(blend) {
             lines.loss(
@@ -548,7 +549,7 @@ impl PrecisionDocument {
                         records.masks[index],
                         sample_bytes,
                         &twin,
-                        typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+                        typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
                             .unwrap_or(BlendMode::Normal),
                         &body,
                         canvas,

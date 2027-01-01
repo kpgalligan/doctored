@@ -116,13 +116,16 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   goes, `announced` the same as one payload, `slot` after its length. Rust walks the document and asks for one record at a time.
 - **Names out of a file key a sorted list, not a `Map`** (`xmp_rdf.Names`): `std.Map` hashes without a seed, so a crafted file's could
   all meet in one slot, and `std.SecureMap` needs the system's random numbers.
+- **A crate the port replaces** stays a dev-dependency, its parity test's oracle as it is (`psd_layer_records`): only what the core used
+  of it is ported, with its license notice at the head of the file and in the app's acknowledgements. Where it panicked and a caller
+  caught that, the port refuses with the caller's sentence, at the same point.
 - **A constant a script reads out of a source file** (`scripts/*-admission/measure.py`) takes the script's path and pattern with it
   when it moves: grep `scripts/` for the file's name.
 - **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
   test runs the live module and the oracle over a folder each and compares the files.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
-- The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3) and
-  `suite_blood_3.rs` (4.4 on).
+- The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
+  `suite_blood_3.rs` (4.4 on) and `suite_blood_4.rs` (the PSD batches, 4.9 on).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`

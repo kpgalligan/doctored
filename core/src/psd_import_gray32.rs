@@ -189,7 +189,7 @@ pub(crate) fn open_gray32(
                 record_plane(&records, index, canvas),
                 true,
             );
-            let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode() as i32), false)
+            let blend = typed_blend(crate::psd::map_psd_blend(layer.blend_mode()), false)
                 .unwrap_or(BlendMode::Normal);
             let built = if let Some(carried) = records.carried(index) {
                 adjustment_layer(

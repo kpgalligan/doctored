@@ -23,6 +23,7 @@ use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
 use crate::psd_layer_effects::StyleBody;
 use crate::psd_layer_pixels::{peak_forecast, PeakInputs};
+use crate::psd_layer_records::{Psd, PsdLayer};
 use crate::psd_raster_masks::MaskBudget;
 use crate::psd_record_notes::{word, Note, Record, ReportLines};
 use crate::style::LayerStyle;
@@ -103,7 +104,7 @@ pub(crate) fn with_carried_style(
 /// discarded, and an unrepresentable blend key. Clipping is retained on
 /// rasters and folders at both depths.
 pub(crate) fn typed_losses(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     container: &Container<'_>,
     lines: &mut ReportLines,
@@ -155,7 +156,7 @@ pub(crate) fn typed_losses(
         if records.omitted(index) {
             continue;
         }
-        let blend = crate::psd::map_psd_blend(layer.blend_mode() as i32);
+        let blend = crate::psd::map_psd_blend(layer.blend_mode());
         if typed_blend(blend, false).is_none() {
             lines.loss(
                 Record::Layer(index),
@@ -278,7 +279,7 @@ pub(crate) type SampleDecoder<'a> =
 /// and `mask_bytes` is the container's sample width its mask is read at.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn raster_layer(
-    layer: &psd::PsdLayer,
+    layer: &PsdLayer,
     raw: &crate::psd_layer_pixels::LayerPixels<'_>,
     mask: crate::psd_raster_masks::MaskRecord<'_>,
     profile: &Arc<IccProfile>,
@@ -316,7 +317,7 @@ pub(crate) fn raster_layer(
             PrecisionImage::from_rgba16_decoded(w, h, samples, profile.clone(), None)?
         }
     };
-    let blend = crate::psd::map_psd_blend(layer.blend_mode() as i32);
+    let blend = crate::psd::map_psd_blend(layer.blend_mode());
     // A carried fill is the canvas at the origin whatever its record's
     // rectangle (Photoshop's form has the mask's, `psd_fill_layer`).
     let offset = if raw.is_empty() || fill.is_some() {
@@ -359,7 +360,7 @@ pub(crate) fn raster_layer(
 /// (2, or 4 for the 32-bit float open, `psd_import_float`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn adjustment_layer(
-    layer: &psd::PsdLayer,
+    layer: &PsdLayer,
     carried: &crate::psd_adjustment::Carried,
     mask: crate::psd_raster_masks::MaskRecord<'_>,
     mask_bytes: usize,
@@ -432,7 +433,7 @@ pub(crate) fn group_layer(
 /// The first `Err` stops the walk and is the answer; the roots come back
 /// bottom-first.
 pub(crate) fn emit_typed_tree(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &GroupRecords<'_>,
     leaf: &mut dyn FnMut(usize, u32) -> Result<Option<PrecisionDocumentLayer>, String>,
     group: &mut dyn FnMut(
@@ -612,7 +613,7 @@ pub(crate) fn open16(
                         2,
                         &profile,
                         typed_blend(
-                            crate::psd::map_psd_blend(psd.layers()[index].blend_mode() as i32),
+                            crate::psd::map_psd_blend(psd.layers()[index].blend_mode()),
                             false,
                         )
                         .unwrap_or(BlendMode::Normal),

@@ -66,7 +66,6 @@
 //! `duotone_ado` cannot read refuses both choices.
 
 use std::hash::{Hash, Hasher};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use serde_json::{json, Value};
 
@@ -77,6 +76,7 @@ use crate::job_control::JobContext;
 use crate::psd_adjustment::AdjustmentBody;
 use crate::psd_container::Container;
 use crate::psd_group_records::GroupRecords;
+use crate::psd_layer_records::Psd;
 use crate::psd_record_notes::{word, Note, Record, ReportLines, MERGED_TRANSPARENCY};
 
 const GENERAL_LIMITATIONS: &[&str] = &[
@@ -91,7 +91,7 @@ const GENERAL_LIMITATIONS: &[&str] = &[
 pub(crate) fn parse<'a>(
     bytes: &[u8],
     container: &Container<'a>,
-) -> Result<(psd::Psd, GroupRecords<'a>), String> {
+) -> Result<(Psd, GroupRecords<'a>), String> {
     parse_with(bytes, container, None)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn parse_with<'a>(
     bytes: &[u8],
     container: &Container<'a>,
     gray: Option<&crate::gray_document::GrayPolicy>,
-) -> Result<(psd::Psd, GroupRecords<'a>), String> {
+) -> Result<(Psd, GroupRecords<'a>), String> {
     // The ONE colour conversion a carried layer style takes on the way in: a
     // style colour is authored sRGB, so the file's DOCUMENT numbers convert
     // back (`authored_color`). `None` for an sRGB file and for a LUT profile
@@ -197,9 +197,7 @@ pub(crate) fn parse_with<'a>(
     )?;
     records.admit(container, bytes.len(), profile.as_deref())?;
     let metadata = records.metadata_psd();
-    let psd = catch_unwind(AssertUnwindSafe(|| psd::Psd::from_bytes(&metadata)))
-        .map_err(|_| "PSD layer parser refused malformed or unsupported data".to_string())?
-        .map_err(|e| format!("PSD layer parser refused this file: {e}"))?;
+    let psd = Psd::from_bytes(&metadata)?;
     records.verify(&psd)?;
     Ok((psd, records))
 }

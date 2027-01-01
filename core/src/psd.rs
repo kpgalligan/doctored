@@ -1,5 +1,4 @@
-//! Layered PSD import, plus the shared "8-bit RGB and grayscale only" gate
-//! that the flat open path (`DrImage::open_bytes`) applies too. Import
+//! Layered PSD import, and its "8-bit RGB and grayscale only" gate. Import
 //! quirks and fallbacks are documented on [`open_psd`].
 //!
 //! Clipping is retained on rasters and folders at both depths (`with_clipped`); unrepresentable
@@ -24,18 +23,14 @@ use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::metadata::{Metadata, Resolution};
 use crate::psd_layer_effects::StyleBody;
+use crate::psd_layer_records::{ColorMode, Psd, PsdDepth};
 use crate::style::GlobalLight;
 
-/// The psd crate silently mis-decodes anything but 8-bit RGB or grayscale
-/// (CMYK channels land in RGB slots, 16-bit data is read byte-interleaved),
-/// so both open paths — the flat `DrImage::open_bytes` composite and the layered
-/// import — reject those up front with the same message.
-pub(crate) fn check_supported(psd: &psd::Psd, path: &str) -> Result<(), String> {
-    if psd.depth() != psd::PsdDepth::Eight
-        || !matches!(
-            psd.color_mode(),
-            psd::ColorMode::Rgb | psd::ColorMode::Grayscale
-        )
+/// The byte document holds 8-bit RGB and grayscale alone, so the layered
+/// import rejects anything else up front.
+pub(crate) fn check_supported(psd: &Psd, path: &str) -> Result<(), String> {
+    if psd.depth() != PsdDepth::Eight
+        || !matches!(psd.color_mode(), ColorMode::Rgb | ColorMode::Grayscale)
     {
         return Err(format!(
             "PSD {path}: unsupported {:?} color at depth {:?}; only 8-bit RGB and grayscale PSDs are supported",
@@ -48,9 +43,7 @@ pub(crate) fn check_supported(psd: &psd::Psd, path: &str) -> Result<(), String> 
 
 /// PSD -> DrDocument layer blend mapping, also shared by the admitted folder
 /// key mapping. PassThrough on a raster layer becomes Normal. The argument
-/// is psd 0.3.5's private `BlendMode` discriminant (the enum is
-/// not re-exported, so it cannot be named here — but its values are C-like
-/// and cast losslessly): 0 PassThrough, 1 Normal, 2 Dissolve, 3 Darken,
+/// is `PsdLayer::blend_mode`'s: 0 PassThrough, 1 Normal, 2 Dissolve, 3 Darken,
 /// 4 Multiply, 5 ColorBurn, 6 LinearBurn, 7 DarkerColor, 8 Lighten,
 /// 9 Screen, 10 ColorDodge, 11 LinearDodge, 12 LighterColor, 13 Overlay,
 /// 14 SoftLight, 15 HardLight, 16 VividLight, 17 LinearLight, 18 PinLight,
@@ -104,23 +97,20 @@ pub(crate) fn map_psd_blend(mode: i32) -> BlendMode {
 /// remain disclosed by the compatibility report; saved composites always
 /// require an explicit choice.
 ///
-/// psd 0.3.5 quirks this code compensates for (verified against the crate
-/// sources and real files):
-/// - `Psd::layers()` is ordered TOP-to-bottom (its `layer_by_idx` doc comment
-///   claims the opposite, but the crate's own renderer consumes it top-down),
-///   so the iteration is reversed for our bottom-first stack.
+/// Quirks of `psd_layer_records` this code compensates for:
+/// - `Psd::layers()` is ordered TOP-to-bottom, so the iteration is reversed
+///   for our bottom-first stack.
 /// - `PsdLayer::visible()` actually returns the record's HIDDEN flag (bit 1
 ///   of the flags byte set means hidden in real files), so it is negated.
-/// - `PsdLayer::is_clipping_mask()` is INVERTED: the crate stores the PSD
+/// - `PsdLayer::is_clipping_mask()` is INVERTED: it holds the PSD
 ///   spec's "Clipping: 0 = base, 1 = non-base" byte as `byte == 0`, so a true
 ///   there means the layer is a clipping BASE. Our flag is its negation.
-/// - `Psd::group_ids_in_order()` is CLOSE (post) order despite its doc
-///   comment, and `get_group_sub_layers` returns DESCENDANTS rather than
-///   direct children, so neither is used for ordering; the tree is rebuilt
+/// - `PsdGroup::contained_layers()` holds DESCENDANTS rather than
+///   direct children, so it is not used for ordering; the tree is rebuilt
 ///   from `parent_id()` and the flat layer indices, which are exact.
-/// - `PsdLayer::rgba()` clips to a canvas and loses wholly off-canvas pixels.
-///   Exact raw channel framing now feeds the separate bounded layer codec seam;
-///   the dependency receives a metadata-only view for names/properties/tree.
+///
+/// The reader receives a metadata-only view for names/properties/tree; exact
+/// raw channel framing feeds the separate bounded layer codec seam.
 ///
 /// A PSD nested deeper than [`MAX_GROUP_DEPTH`] has its over-deep GROUPS
 /// dissolved: their layers arrive at the tenth level as siblings, keeping
@@ -142,7 +132,7 @@ pub(crate) fn open_psd(
 /// `job` is checked before each record the tree emits; a cancel stops the
 /// walk with the job's own error.
 pub(crate) fn import_layers(
-    psd: &psd::Psd,
+    psd: &Psd,
     records: &crate::psd_group_records::GroupRecords<'_>,
     container: &crate::psd_container::Container<'_>,
     path: &str,
@@ -304,7 +294,7 @@ pub(crate) fn import_layers(
                     offset,
                     name: l.name().to_string(),
                     opacity: f32::from(l.opacity()) / 255.0,
-                    blend: map_psd_blend(l.blend_mode() as i32),
+                    blend: map_psd_blend(l.blend_mode()),
                     visible: !l.visible(),
                     // The admitted descriptor attaches the independent mask
                     // after construction. Advanced masks and effects remain
@@ -366,8 +356,8 @@ pub(crate) fn import_layers(
         // the independently retained RGB ICC and print resolution after import.
         channels: Vec::new(),
         // PSD guides and the ruler origin live in image resource 1032, which
-        // `psd` 0.3.5 does not expose either, so an imported document arrives
-        // with no guides and its ruler zero at the canvas's top-left.
+        // nothing here reads, so an imported document arrives with no guides
+        // and its ruler zero at the canvas's top-left.
         guides: Vec::new(),
         ruler_origin: (0.0, 0.0),
         // Image resource 1073's samplers are set by `Container::tag`.
@@ -422,7 +412,7 @@ pub(crate) fn import_layers(
 }
 
 /// One node of a PSD's layer tree: a raster layer at its flat `layers()`
-/// index, or a group by its crate id.
+/// index, or a group by its id.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Node {
     Layer(usize),
@@ -432,7 +422,7 @@ pub(crate) enum Node {
 /// The PSD's tree, rebuilt from `parent_id()` alone: each parent's children in
 /// BOTTOM-FIRST order, which is the order our stack wants.
 ///
-/// The ordering key is each node's position in the crate's TOP-DOWN
+/// The ordering key is each node's position in the reader's TOP-DOWN
 /// `layers()` list — a layer is at its own flat index, and a group's folder
 /// row sits immediately above its contents, so a group takes the flat index
 /// its descendants begin at, with groups before the layer at the same index
@@ -447,7 +437,7 @@ pub(crate) struct PsdTree {
 type Keyed = (usize, u8, u32, Node);
 
 impl PsdTree {
-    pub(crate) fn build(psd: &psd::Psd) -> Self {
+    pub(crate) fn build(psd: &Psd) -> Self {
         let mut keyed: HashMap<Option<u32>, Vec<Keyed>> = HashMap::new();
         for (i, layer) in psd.layers().iter().enumerate() {
             keyed
@@ -458,7 +448,12 @@ impl PsdTree {
                 .push((i, 1, 0, Node::Layer(i)));
         }
         for (&id, group) in psd.groups() {
-            let start = group_start(psd, id);
+            // The flat `layers()` index the group's contents begin at — the
+            // position its folder row occupies in the reader's TOP-DOWN
+            // ordering, since a folder row sits immediately above its contents.
+            // An EMPTY group has one too, though it has no descendants to be
+            // anchored by.
+            let start = group.contained_layers().start;
             keyed
                 .entry(group.parent_id())
                 .or_default()
@@ -514,28 +509,4 @@ impl PsdTree {
             }
         }
     }
-}
-
-/// The flat `layers()` index group `id`'s contents begin at — the position its
-/// folder row occupies in the crate's TOP-DOWN ordering, since a folder row
-/// sits immediately above its contents.
-///
-/// `get_group_sub_layers` returns `&layers[range]`, so even for an EMPTY group
-/// (length 0) the slice's ADDRESS is `layers.as_ptr() + range.start`, which is
-/// the only way this crate exposes an empty group's position at all — it has
-/// no descendants to be anchored by. The offset is computed in `usize` (so a
-/// slice from anywhere else wraps instead of misbehaving) and clamped to the
-/// layer count, which parks an unplaceable group at the bottom of its parent;
-/// it has no pixels, so nothing about the picture depends on it.
-fn group_start(psd: &psd::Psd, id: u32) -> usize {
-    let layers = psd.layers();
-    let Some(first) = layers.first() else {
-        return 0;
-    };
-    let Some(sub) = psd.get_group_sub_layers(&id) else {
-        return layers.len();
-    };
-    let stride = std::mem::size_of_val(first);
-    let base = layers.as_ptr() as usize;
-    ((sub.as_ptr() as usize).wrapping_sub(base) / stride.max(1)).min(layers.len())
 }

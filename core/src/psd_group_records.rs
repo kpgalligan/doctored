@@ -1,7 +1,7 @@
 //! Bounded PSD folder-record metadata, kept separate from pixel decoding.
 //! Adobe's Layer records and Section divider setting (`lsct`) specify the
 //! fields: https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/
-//! `psd` 0.3.5 reverses file records, assigns group IDs on folder entry, then
+//! `psd_layer_records` reverses file records, assigns group IDs on folder entry, then
 //! builds groups from closing dividers, losing the folder's properties. Walk
 //! the same admitted records first and verify the decoder's parent mapping.
 //! Ordinary mask descriptors stay borrowed; advanced masks/styles are disclosed.
@@ -14,7 +14,7 @@
 //!
 //! A PSB's records (`large`) differ in exactly one field of this walk: a channel's data length is
 //! a u64 (`psd_framing`). Its `LONG_LENGTH_KEYS` blocks would carry a u64 length inside the
-//! record's extra data, where the `psd` crate's metadata view reads a u32, so a record holding one
+//! record's extra data, where that reader's metadata view has a u32, so a record holding one
 //! refuses the LAYERED choice with the key named; the stored composite still opens.
 
 use crate::authored_color::AuthoredColors;
@@ -25,6 +25,7 @@ use crate::psd_feature_markers::FeatureMarkers;
 use crate::psd_framing::LONG_LENGTH_KEYS;
 use crate::psd_layer_effects::{self, RecordStyle, StyleBody};
 use crate::psd_layer_pixels::{Channel, LayerPixels};
+use crate::psd_layer_records::Psd;
 use crate::psd_raster_masks::{MaskBudget, MaskRecord, VectorMaskRole};
 
 // A native row can require both a folder and a closing record. Bound parser
@@ -73,7 +74,7 @@ pub(crate) type CompChain = Option<
 >;
 
 pub(crate) struct GroupRecords<'a> {
-    pub groups: Vec<Group<'a>>, // index + 1 is psd 0.3.5's top-down folder ID
+    pub groups: Vec<Group<'a>>, // index + 1 is `psd_layer_records`' top-down folder ID
     parents: Vec<Option<u32>>,  // top-down raster order
     pub layers: Vec<LayerPixels<'a>>,
     pub masks: Vec<MaskRecord<'a>>,
@@ -368,7 +369,7 @@ impl<'a> GroupRecords<'a> {
                     ));
                 }
                 let body = extra.section()?;
-                // The dependency consumes the declared length verbatim. Adobe
+                // `psd_layer_records` consumes the declared length verbatim. Adobe
                 // requires an even byte count; do not let an odd block shift
                 // its next record away from this bounded walk's interpretation.
                 if !body.len().is_multiple_of(2) {
@@ -977,7 +978,7 @@ impl<'a> GroupRecords<'a> {
         bytes
     }
 
-    pub fn verify(&self, psd: &psd::Psd) -> Result<(), String> {
+    pub fn verify(&self, psd: &Psd) -> Result<(), String> {
         let groups_match = self.groups.len() == psd.groups().len()
             && self.groups.iter().enumerate().all(|(i, g)| {
                 psd.groups()
@@ -1112,18 +1113,18 @@ fn bottom_record(records: &[Record<'_>]) -> Option<BottomRecord> {
     Some(BottomRecord { background })
 }
 
-/// The dependency's documented blend discriminants as file keys, in
-/// `crate::psd::map_psd_blend` order (index + 1 is that discriminant), without
-/// importing its private enum. The export side reads the same table backwards
-/// (`psd_export::blend_key`), so there is exactly one key table in the crate.
+/// `psd_layer_records`' blend numbers as file keys, in
+/// `crate::psd::map_psd_blend` order (index + 1 is that number). The export side reads the same table backwards
+/// (`psd_export::blend_key`), so there is exactly one key table here; the reader of a layer's own key
+/// has Blood's (`blood/psd_layer_records.blood`, `pass` in front).
 pub(crate) const PSD_BLEND_KEYS: [[u8; 4]; 27] = [
     *b"norm", *b"diss", *b"dark", *b"mul ", *b"idiv", *b"lbrn", *b"dkCl", *b"lite", *b"scrn",
     *b"div ", *b"lddg", *b"lgCl", *b"over", *b"sLit", *b"hLit", *b"vLit", *b"lLit", *b"pLit",
     *b"hMix", *b"diff", *b"smud", *b"fsub", *b"fdiv", *b"hue ", *b"sat ", *b"colr", *b"lum ",
 ];
 
-/// Share the existing layer-mode conversion; the key table reproduces the
-/// dependency's documented discriminants, without importing its private enum.
+/// Share the existing layer-mode conversion, whose numbers the key table is in
+/// the order of.
 fn blend(key: [u8; 4]) -> Result<BlendMode, String> {
     if &key == b"pass" {
         return Ok(BlendMode::PassThrough);
