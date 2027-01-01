@@ -115,7 +115,8 @@ impl DrImage {
     /// sRGB here too, with no report, and a CMYK file the open's gate
     /// refuses is an `Err` here too.
     pub(crate) fn open(path: &str) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("failed to read {path}: {e}"))?;
+        let mut bytes = std::fs::read(path).map_err(|e| format!("failed to read {path}: {e}"))?;
+        crate::png_rows8_read::mend_flat_png(&mut bytes, JobContext::NONE)?;
         Ok(DrImage::open_bytes(&bytes, path, JobContext::NONE)?.0)
     }
 

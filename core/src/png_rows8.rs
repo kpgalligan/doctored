@@ -10,9 +10,9 @@
 //! `Writer::write_image_data`'s `FdeflateUltraFast` arm (`encoder.rs` 787–817:
 //! per row the adaptive filter's choice, the filter byte then the filtered row
 //! in ONE `write_data` call to fdeflate 0.3.7's `Compressor`; when the
-//! finished stream is longer than the stored size of the filtered rows
-//! (`StoredOnlyCompressor::compressed_size`), the stored-only stream instead,
-//! filter byte 0 and the raw rows);
+//! finished stream is longer than `StoredOnlyCompressor::compressed_size` of
+//! the filtered rows, the stored-only stream instead, filter byte 0 and the
+//! raw rows);
 //! `adaptive_filter` and `filter_internal` (`filter/mod.rs` 361–528: Up, Sub,
 //! Avg, Paeth in that order, a cost `<=` the best so far wins so a later tie
 //! wins, a zero cost returns at once, the cost the sum of each byte's |i8|);
@@ -24,6 +24,14 @@
 //! that changes `PngEncoder`'s bytes fails there, which is the intent: png's
 //! own stream writer does not reproduce them, which is why the filter is
 //! copied rather than called.
+//!
+//! **Two stored sizes.** `compressed_size` is 65,535 short when the filtered
+//! rows fill whole stored blocks exactly (it counts the last one as empty).
+//! `png` only compares with it ([`Png8::stored_threshold`]) and writes the
+//! length of the stream it has, so this module does the same: a length that
+//! reaches the file is the stream's own ([`Png8::stored_len`], and what the
+//! sink took). Releases 0.4.5 to 0.4.10 wrote the threshold as the IDAT's
+//! length; `png_rows8_read` still opens those files.
 //!
 //! **Two passes, never a whole stream.** The IDAT length precedes a zlib
 //! stream whose length is known only after the last row. On a sink that
@@ -51,7 +59,7 @@ use std::io::Write;
 use crate::cancel_io::POLL_BYTES;
 use crate::job_control::JobContext;
 use crate::native_stream::NativeSink;
-use crate::precision_png::IdatWindow;
+use crate::precision_png::{stored_zlib_bytes, IdatWindow};
 
 const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 /// IEND: zero length, the type and its fixed CRC.
@@ -107,11 +115,21 @@ impl Png8<'_> {
         usize::from(self.channels) * self.width as usize
     }
 
-    /// The stored-only stream's exact length (fdeflate's own formula).
-    fn stored_len(&self) -> u64 {
-        fdeflate::StoredOnlyCompressor::<()>::compressed_size(
-            (self.row_bytes() + 1) * self.height as usize,
-        ) as u64
+    /// The filtered rows' length: a filter byte before each row.
+    fn filtered_bytes(&self) -> usize {
+        (self.row_bytes() + 1) * self.height as usize
+    }
+
+    /// The length past which the stored-only stream replaces fdeflate's:
+    /// png's own comparison, never a length to write (module doc).
+    fn stored_threshold(&self) -> u64 {
+        fdeflate::StoredOnlyCompressor::<()>::compressed_size(self.filtered_bytes()) as u64
+    }
+
+    /// The stored-only stream's exact length.
+    fn stored_len(&self) -> Result<u64, String> {
+        stored_zlib_bytes(self.filtered_bytes() as u64)
+            .ok_or_else(|| format!("{ENCODING}: the image data exceeds one IDAT chunk"))
     }
 
     /// The PNG's length around a `zlib`-byte stream.
@@ -206,10 +224,9 @@ struct Zlib {
 /// One counting pass over the rows (module doc).
 fn measure(png: &Png8<'_>, rows: &mut Rows<'_>, job: JobContext<'_>) -> Result<Zlib, String> {
     let (len, _) = deflate_pass(&mut Counter(0), png, rows, job)?;
-    let stored = png.stored_len();
-    Ok(if len > stored {
+    Ok(if len > png.stored_threshold() {
         Zlib {
-            len: stored,
+            len: png.stored_len()?,
             stored: true,
         }
     } else {
@@ -228,7 +245,7 @@ fn put_rewriting(
     let start = out.position();
     let length_at = put_head(out, png, 0)?;
     let (mut len, mut crc) = deflate_pass(out, png, rows, job)?;
-    if len > png.stored_len() {
+    if len > png.stored_threshold() {
         // Back to just after the IDAT type, which the stored pass's CRC
         // starts over as the first pass's did.
         out.truncate(length_at + 8)?;
@@ -400,7 +417,7 @@ fn deflate_pass(
 }
 
 /// The stored-only stream (filter byte 0, the raw rows) into `out` through
-/// the IDAT window: answers its length and the IDAT CRC.
+/// the IDAT window: answers the length the sink took and the IDAT CRC.
 fn stored_pass(
     out: &mut dyn NativeSink,
     png: &Png8<'_>,
@@ -408,6 +425,7 @@ fn stored_pass(
     job: JobContext<'_>,
 ) -> Result<(u64, u32), String> {
     let row = png.row_bytes();
+    let start = out.position();
     let mut current = zeroed(row)?;
     let mut compressor = fdeflate::StoredOnlyCompressor::new(IdatWindow::new(&mut *out)?)
         .map_err(|e| format!("{ENCODING}: {e}"))?;
@@ -428,7 +446,7 @@ fn stored_pass(
         .finish()
         .map_err(|e| format!("{ENCODING}: {e}"))?
         .close()?;
-    Ok((png.stored_len(), crc))
+    Ok((out.position() - start, crc))
 }
 
 /// A sink that only counts: the measuring pass's.

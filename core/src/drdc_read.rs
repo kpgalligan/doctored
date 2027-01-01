@@ -1321,10 +1321,12 @@ fn layer_pixels(
     job: JobContext<'_>,
 ) -> Result<LayerRaster, String> {
     let prefix = |e: String| format!("failed to decode layer pixels: {e}");
-    if tiles_fit(dims) && writer_form(png, 4, job).map_err(prefix)? {
-        return decode_rgba8(png, dims, job)
-            .map(LayerRaster::from_tile_plane)
-            .map_err(prefix);
+    if tiles_fit(dims) {
+        if let Some(form) = writer_form(png, 4, job).map_err(prefix)? {
+            return decode_rgba8(png, form, dims, job)
+                .map(LayerRaster::from_tile_plane)
+                .map_err(prefix);
+        }
     }
     let pixels = decode_whole(png, job)
         .map_err(|e| prefix(e.to_string()))?
@@ -1368,8 +1370,8 @@ fn channel_plane(
     dimensions: (u32, u32),
     job: JobContext<'_>,
 ) -> Result<GrayRaster, String> {
-    if writer_form(png, 1, job)? {
-        return decode_gray8(png, dimensions, job).map(GrayRaster::from_tile_plane);
+    if let Some(form) = writer_form(png, 1, job)? {
+        return decode_gray8(png, form, dimensions, job).map(GrayRaster::from_tile_plane);
     }
     Ok(GrayRaster::new(
         decode_whole(png, job)

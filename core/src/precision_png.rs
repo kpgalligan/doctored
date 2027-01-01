@@ -374,11 +374,23 @@ const PNG_IHDR_DATA_BYTES: u64 = 13;
 /// The zlib stream's 2-byte header plus its Adler-32.
 const ZLIB_FRAMING_BYTES: u64 = 6;
 /// A stored deflate block's BFINAL/BTYPE byte plus LEN and NLEN.
-const STORED_BLOCK_HEADER_BYTES: u64 = 5;
+pub(crate) const STORED_BLOCK_HEADER_BYTES: u64 = 5;
 /// The most data one stored deflate block carries.
-const STORED_BLOCK_MAX_BYTES: u64 = 65_535;
+pub(crate) const STORED_BLOCK_MAX_BYTES: u64 = 65_535;
 /// png's `MAX_IDAT_CHUNK_LEN` (`u32::MAX >> 1`).
 const IDAT_CHUNK_MAX_BYTES: u64 = (1 << 31) - 1;
+
+/// The exact length of the zlib stream fdeflate's `StoredOnlyCompressor`
+/// writes for `raw` bytes (at least one): stored blocks of at most 65,535
+/// bytes inside the zlib framing. `None` when it overflows. Never
+/// `StoredOnlyCompressor::compressed_size`, which for a whole number of full
+/// blocks counts the last one as empty, 65,535 bytes short.
+pub(crate) fn stored_zlib_bytes(raw: u64) -> Option<u64> {
+    raw.div_ceil(STORED_BLOCK_MAX_BYTES)
+        .checked_mul(STORED_BLOCK_HEADER_BYTES)
+        .and_then(|v| v.checked_add(raw))
+        .and_then(|v| v.checked_add(ZLIB_FRAMING_BYTES))
+}
 
 /// The exact stored length of a native RGBA16 PNG of `dimensions` (derived
 /// in the module doc's `# Encoded bound`).
@@ -392,13 +404,8 @@ pub(crate) fn native_png_encoded_bound(dimensions: (u32, u32)) -> Result<u64, St
         .and_then(|v| v.checked_add(1))
         .and_then(|v| v.checked_mul(h))
         .ok_or(OVERFLOW)?;
-    // Z: stored blocks of at most 65,535 bytes inside the zlib framing.
-    let zlib = rows
-        .div_ceil(STORED_BLOCK_MAX_BYTES)
-        .checked_mul(STORED_BLOCK_HEADER_BYTES)
-        .and_then(|v| v.checked_add(rows))
-        .and_then(|v| v.checked_add(ZLIB_FRAMING_BYTES))
-        .ok_or(OVERFLOW)?;
+    // Z: the stored zlib stream.
+    let zlib = stored_zlib_bytes(rows).ok_or(OVERFLOW)?;
     // L: signature, IHDR, the IDAT chunks, IEND.
     zlib.div_ceil(IDAT_CHUNK_MAX_BYTES)
         .checked_mul(PNG_CHUNK_FRAMING_BYTES)
