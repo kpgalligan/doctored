@@ -19,6 +19,7 @@ use std::ptr;
 
 use doctored_core::doc::{DrDocument, LayerRaster};
 use doctored_core::ffi::dr_string_free;
+use doctored_core::ffi_channel::dr_doc_add_channel;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_precision::dr_precision_doc_free;
 use doctored_core::ffi_retained_source::{
@@ -187,6 +188,31 @@ fn placed_case() -> (Doc, RgbaImage) {
     evict();
     let placed = host.place(&input);
     (placed, source)
+}
+
+/// What holds a raster is counted at what it took while a raster was four pointers wide (`resources::Counted`): 640 bytes a layer's
+/// place, 112 a channel's, 168 an asset.
+#[test]
+fn what_holds_a_raster_is_counted_at_its_old_size() {
+    let _serial = serial();
+    let (placed, _) = placed_case();
+    let (w, h) = (placed.get().width, placed.get().height);
+    let (name, plane) = (c"Alpha 1", vec![7u8; (w * h) as usize]);
+    let name = name.as_ptr();
+    let held = Doc::checked(unsafe {
+        dr_doc_add_channel(placed.0, name, plane.as_ptr(), w, h, 255, 0, 0, 0.5)
+    });
+    let document = held.get();
+    assert!(document.guides.is_empty() && document.channels.len() == 1);
+    let structure = 640 * document.layers.capacity() + 112 * document.channels.capacity();
+    let measured = report(&[&held]);
+    assert_eq!(
+        category(&measured, "document_structure", "unique_bytes"),
+        (size_of::<DrDocument>() + structure) as u64
+    );
+    assert_eq!(size_of::<DrDocument>(), 256);
+    let asset = category(&measured, "embedded_source_structure", "unique_bytes");
+    assert_eq!(asset, 168);
 }
 
 #[test]
