@@ -111,7 +111,7 @@ use std::ffi::c_int;
 use std::io::Cursor;
 use std::sync::Arc;
 
-use image::{DynamicImage, ImageDecoder, RgbaImage};
+use image::{DynamicImage, ImageDecoder};
 use tiff::decoder::Decoder;
 use tiff::tags::Tag;
 use tiff::ColorType;
@@ -127,6 +127,7 @@ use crate::icc::{self, IccBytes, IccProfile, Inspect};
 use crate::icc_intent::RenderingIntent;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
 use crate::icc_transform::Curve;
+use crate::pixels::RgbaImage;
 use crate::soft_proof::MEMO_CAPACITY;
 use crate::working_cmyk::working_cmyk_profile;
 
@@ -434,8 +435,8 @@ pub(crate) fn gray_to_srgb8(
         );
         out
     };
-    let mut out = image.to_rgba8();
-    let pixels = out.as_chunks_mut::<4>().0;
+    let mut out = RgbaImage::from(image.to_rgba8());
+    let pixels = out.samples_mut().as_chunks_mut::<4>().0;
     match image {
         DynamicImage::ImageLuma8(g) => blood::gray_open_u8(g, 1, &table(256), pixels),
         DynamicImage::ImageLumaA8(g) => blood::gray_open_u8(g, 2, &table(256), pixels),
@@ -657,6 +658,7 @@ pub(crate) fn cmyk_tiff_to_srgb8(
     // before the reader was shared: 8-bit codes for an 8-bit file.
     let eight = layout.bytes == 1;
     for (out, samples) in out
+        .samples_mut()
         .as_chunks_mut::<4>()
         .0
         .chunks_mut(BATCH)
@@ -686,6 +688,7 @@ pub(crate) fn cmyk_jpeg_to_srgb8(
     let mut convert = srgb8_converter(profile, path)?;
     let mut out = RgbaImage::new(w, h);
     for (out, ink) in out
+        .samples_mut()
         .as_chunks_mut::<4>()
         .0
         .chunks_mut(BATCH)

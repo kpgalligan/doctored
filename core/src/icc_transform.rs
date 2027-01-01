@@ -50,9 +50,8 @@
 //! The arithmetic is Blood's (`blood/icc_transform.blood`), and so are the tolerances and the two offset-curve exponents. The
 //! models here own the curves, and a curve crosses as a [`CurveRecord`] beside its samples.
 
-use image::RgbaImage;
-
 use crate::blood;
+use crate::pixels::RgbaImage;
 
 #[path = "icc_precision.rs"]
 mod precision;
@@ -466,7 +465,7 @@ impl Transform {
     /// Converts straight (non-premultiplied) RGBA8 pixels in place. Alpha is
     /// copied untouched.
     pub fn apply(&self, pixels: &mut RgbaImage) {
-        self.run(pixels.as_chunks_mut::<4>().0);
+        self.run(pixels.samples_mut().as_chunks_mut::<4>().0);
     }
 }
 

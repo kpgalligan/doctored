@@ -26,8 +26,8 @@ use doctored_core::doc_lock::{LOCK_ALL, LOCK_PIXELS, LOCK_TRANSPARENCY};
 use doctored_core::ffi_retained_source::{dr_doc_mixed_source_edit, dr_precision_doc_source_edit};
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 const EMPTY: &str = "The selection holds no pixels in this colour channel.";
@@ -702,10 +702,13 @@ fn locks_refuse_by_the_core_kinds() {
 
 fn placed8() -> DrDocument {
     let base = DrDocument::from_pixels(RgbaImage::from_fn(CANVAS.0, CANVAS.1, |x, y| {
-        image::Rgba(pattern(x, y))
+        doctored_core::pixels::Rgba(pattern(x, y))
     }));
-    let source =
-        DrDocument::from_pixels(RgbaImage::from_pixel(6, 6, image::Rgba([9, 99, 199, 255])));
+    let source = DrDocument::from_pixels(RgbaImage::from_pixel(
+        6,
+        6,
+        doctored_core::pixels::Rgba([9, 99, 199, 255]),
+    ));
     let text = CString::new(
         json!({"op":"place","source_id":"asset","name":"Placed","x":2,"y":2}).to_string(),
     )

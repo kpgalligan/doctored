@@ -63,13 +63,13 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
 use serde_json::json;
 
 use crate::doc::DrDocument;
 use crate::icc::IccProfile;
 use crate::icc_transform::{MatrixTrc, ToneEncoder};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 
 /// How a document's projection evaluates its stack.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -386,7 +386,11 @@ pub(crate) fn encode_projection_with_job(
         return Ok(out);
     }
     let row = w as usize;
-    for (dst_row, src_row) in out.chunks_exact_mut(row * 4).zip(acc.chunks(row)) {
+    for (dst_row, src_row) in out
+        .samples_mut()
+        .chunks_exact_mut(row * 4)
+        .zip(acc.chunks(row))
+    {
         job.check()?;
         for (dst, src) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(src_row) {
             dst.copy_from_slice(&encode_sample(*src, Some(transfer)));

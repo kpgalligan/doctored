@@ -9,6 +9,7 @@
 //! record walk is compared against a stack it did not build.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CString};
 use std::ptr;
 use std::sync::Arc;
@@ -19,7 +20,6 @@ use doctored_core::ffi_psd::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::style::LayerStyle;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

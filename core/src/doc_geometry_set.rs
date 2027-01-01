@@ -14,8 +14,6 @@
 //! to the C channels; a full-window straighten is the straighten alone and an identity at the full
 //! window is `None` (`core/tests/byte_canvas_geometry_cancel.rs`).
 
-use image::imageops::FilterType;
-
 use crate::doc::{DrDocument, LayerKind, LayerRaster};
 use crate::doc_lock::EditKind;
 use crate::doc_perspective::{
@@ -27,6 +25,7 @@ use crate::doc_transform::{
 };
 use crate::geometry_set::{expand, SetEntry};
 use crate::job_control::JobContext;
+use crate::pixels::FilterType;
 use crate::precision_sampling::GeometryFilter;
 use crate::source_transform::{self, SourceTransform};
 

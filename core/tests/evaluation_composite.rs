@@ -34,12 +34,12 @@ use doctored_core::ffi_precision::{
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{
     PrecisionDocument, PrecisionDocumentLayer as PrecisionLayer,
 };
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use image::{Rgba, RgbaImage};
 
 const ENCODED: c_int = 0;
 const LINEAR: c_int = 1;

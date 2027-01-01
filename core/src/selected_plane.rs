@@ -60,11 +60,10 @@
 //! `plane_scratch` are `pub(crate)` for the colour planes (`selected_color_plane`), which run
 //! the same walk over one component of a layer.
 
-use image::GrayImage;
-
 use crate::doc::{DrDocument, GrayRaster, LayerKind};
 use crate::doc_lock::EditKind;
 use crate::job_control::JobContext;
+use crate::pixels::GrayImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, reserved_vec};
 use crate::precision_mask::{PrecisionChannel, PrecisionMask, PrecisionPlane};

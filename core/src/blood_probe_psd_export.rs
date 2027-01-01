@@ -1,13 +1,12 @@
 //! A layered export's bytes, samples, rules and sentences, for `core/tests/blood_psd_export_{encode,planes,preflight}.rs`: each through the
 //! core's own adapter under plain types.
 
-use image::RgbaImage;
-
 use crate::blend::BlendMode;
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
 use crate::doc_sampler::ColorSampler;
 use crate::metadata::Resolution;
+use crate::pixels::RgbaImage;
 use crate::precision_image::PrecisionImage;
 use crate::psd_adjustment;
 use crate::psd_comp_limits::Narrowed;

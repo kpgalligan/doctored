@@ -28,10 +28,10 @@ use doctored_core::ffi_geometry::{dr_doc_geometry_edit, dr_doc_geometry_edit_pla
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionChannel, PrecisionPlane};
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::cmyk_fixture::press_profile;

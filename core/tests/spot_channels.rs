@@ -11,6 +11,7 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_channel_edit::ChannelEdit;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::PrecisionImage;
@@ -21,7 +22,6 @@ use doctored_core::spot_channel::{
     TO_INDEXED_REFUSAL,
 };
 use doctored_core::spot_overprint::{overprint_rgba16, overprint_rgba8};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

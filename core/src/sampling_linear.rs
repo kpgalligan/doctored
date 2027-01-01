@@ -32,9 +32,7 @@
 //! The accumulation and the finish are Blood's (`sampling`'s, and `blood/sampling_linear.blood`); the
 //! decode before and the encode after them are the document's transfer tables, called here.
 
-use image::imageops::FilterType;
-use image::{Rgba, RgbaImage};
-
+use crate::pixels::{FilterType, Rgba, RgbaImage};
 use crate::sampling::{resize_into, Accumulate, Extended, Kernel, Stored, Unorm};
 
 /// The decode and encode a linear-light resample runs through: a document's

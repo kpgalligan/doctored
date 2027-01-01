@@ -1,7 +1,7 @@
 //! Original analytic fixture corpus. Ground-truth alpha is 4x4 area sampling
 //! of explicit shapes, independent of any selection kernel under evaluation.
 #![allow(dead_code)]
-use image::{GrayImage, Luma, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 
 pub const WIDTH: u32 = 320;
 pub const HEIGHT: u32 = 256;

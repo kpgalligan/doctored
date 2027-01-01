@@ -24,10 +24,10 @@ use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi_doc::{dr_doc_free, dr_doc_with_layer_blend_mode};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common::{add_layer, apply, doc_from, flat_pixels, set_style, BLEND_COLOR_BURN};

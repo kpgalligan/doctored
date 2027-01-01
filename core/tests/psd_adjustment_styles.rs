@@ -11,11 +11,12 @@
 //! per channel, declared before measuring).
 
 use doctored_core::doc::DrDocument;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+use crate::common::image_crate::Ours;
 use crate::common::{adjust_meta, ffi_style, styled};
 use crate::psb_fixture::{self as fixture, LAYERS, PSD};
 
@@ -264,6 +265,7 @@ fn take_png(name: &str) -> RgbaImage {
     image::open(take_dir().join(format!("{name}.png")))
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .to_rgba8()
+        .ours()
 }
 
 /// Opaque, at least `grow` px clear of the hole and the band.
@@ -393,13 +395,17 @@ fn rasterize_matches_photoshop_on_the_take_s_shape_and_order_rows() {
         r##"{"effects":[{"type":"stroke","size":4,"position":"outside","color":"#ff0000"}]}"##;
     const SHADOW8: &str = r##"{"effects":[{"type":"drop_shadow","opacity":1,"color":"#000000","distance":8,"size":0,"spread":0,"angle":180,"use_global_light":false,"layer_knocks_out":false}]}"##;
     let mask = || {
-        doctored_core::doc::GrayRaster::new(image::GrayImage::from_fn(TW, TH, |x, y| {
-            image::Luma([if (48..144).contains(&x) && (32..96).contains(&y) {
-                255
-            } else {
-                0
-            }])
-        }))
+        doctored_core::doc::GrayRaster::new(doctored_core::pixels::GrayImage::from_fn(
+            TW,
+            TH,
+            |x, y| {
+                doctored_core::pixels::Luma([if (48..144).contains(&x) && (32..96).contains(&y) {
+                    255
+                } else {
+                    0
+                }])
+            },
+        ))
     };
     for (row, style, masked, member) in [
         ("a1", STROKE4, false, false),

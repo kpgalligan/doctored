@@ -20,9 +20,9 @@ use doctored_core::icc::IccProfile;
 use doctored_core::icc_intent::RenderingIntent;
 use doctored_core::icc_lut::{self, ProofProfile};
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 use crate::common;
 use common::probe::{cancelled_parked_at, entry_count};

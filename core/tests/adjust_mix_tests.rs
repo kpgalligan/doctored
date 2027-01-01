@@ -15,10 +15,10 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_adjust::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::bw_tint8_reference::h8a_le;

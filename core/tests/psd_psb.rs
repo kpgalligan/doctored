@@ -13,9 +13,9 @@ use std::sync::Arc;
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
-use image::RgbaImage;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -261,7 +261,7 @@ fn a_canvas_past_thirty_thousand_is_refused_as_psd_naming_psb_and_written_as_psb
     let wide = DrDocument::from_pixels(RgbaImage::from_pixel(
         30_016,
         4,
-        image::Rgba([10, 20, 30, 255]),
+        doctored_core::pixels::Rgba([10, 20, 30, 255]),
     ));
     let classic = fixture::export_report8(&wide, PSD, LAYERS);
     assert_eq!(classic["available"], Value::Bool(false));

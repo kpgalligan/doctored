@@ -14,6 +14,7 @@
 
 use crate::common;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
 
 use std::ffi::CString;
 use std::ptr;
@@ -28,7 +29,6 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::precision_capability::capability;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{GrayImage, Luma, RgbaImage};
 use serde_json::{json, Value};
 
 const EMPTY: &str = "The selection holds no pixels to transform.";

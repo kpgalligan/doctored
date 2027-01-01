@@ -83,8 +83,6 @@
 //! numbers are in this module doc's `# Admission: a filtered turn's destination` and
 //! `# Admission: a filtered turn's layer and canvas terms`.
 
-use image::imageops::FilterType;
-
 use crate::doc::{DrDocument, Geometry};
 use crate::doc_geometry_set::is_adjustment;
 use crate::doc_perspective::{
@@ -93,6 +91,7 @@ use crate::doc_perspective::{
 use crate::doc_transform::transformed_plane_bounds;
 use crate::doc_transform::Affine;
 use crate::job_control::JobContext;
+use crate::pixels::FilterType;
 use crate::precision_geometry::{GeometryEdit, GeometryTarget};
 use crate::precision_image::admit;
 use crate::precision_sampling::GeometryFilter;

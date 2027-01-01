@@ -288,7 +288,7 @@ impl DrDocument {
     fn publish_variation(
         &self,
         layer: usize,
-        image: image::RgbaImage,
+        image: crate::pixels::RgbaImage,
         table: Arc<GeneratedVariations>,
         tag: &str,
     ) -> Result<Option<DrDocument>, String> {

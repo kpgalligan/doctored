@@ -5,7 +5,7 @@
 //! an edge map holds after each trace.
 
 use doctored_core::blood::probe_edges::{self as live, Map, Request};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::edge_map_oracle::DrEdgeMap;
 use crate::edge_trace_corridor_oracle::Capsule;
@@ -235,7 +235,7 @@ fn a_trace_and_its_map_match() {
         }
     }
     // Wider than any trace may be: refused with its count, before a sample is read.
-    let image = RgbaImage::from_pixel(2600, 520, image::Rgba([9, 9, 9, 255]));
+    let image = RgbaImage::from_pixel(2600, 520, doctored_core::pixels::Rgba([9, 9, 9, 255]));
     let r = Request {
         from: [10.0, 260.0],
         trail: vec![[2590.0, 250.5]],

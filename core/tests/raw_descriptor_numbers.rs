@@ -9,10 +9,10 @@ use doctored_core::ffi_raw_source::{dr_doc_attach_raw_source, dr_precision_doc_a
 use doctored_core::ffi_retained_source::{dr_doc_source_info, dr_precision_doc_source_info};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

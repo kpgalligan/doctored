@@ -17,11 +17,10 @@
 //! arbitrary canvas rect with linked and outside coverage, never cropped to the layer (groups keep
 //! `add_mask`), the byte twin of the typed `set_mask` edit (which takes `outside_coverage` too).
 
-use image::GrayImage;
-
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_lock::EditKind;
 use crate::doc_mask::MaskProperties;
+use crate::pixels::GrayImage;
 
 impl DrDocument {
     /// Replaces entry `idx`'s mask with `coverage` placed at canvas `offset`

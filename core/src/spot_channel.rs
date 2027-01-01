@@ -23,13 +23,12 @@
 
 use std::sync::Arc;
 
-use image::GrayImage;
-
 use crate::doc::DrDocument;
 use crate::doc_channel::Channel;
 use crate::drdc::MAX_DRDC_NAME_LEN;
 use crate::duotone_ink::{lab_in_range, lab_sentence};
 use crate::job_control::DrJobControl;
+use crate::pixels::GrayImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, BOOKKEEPING_BYTES};
 use crate::precision_mask_edit::MaskEdit;

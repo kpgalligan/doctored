@@ -10,12 +10,14 @@
 //! controlled run reports one stage-6 step per band and equals the
 //! uncontrolled one. The plan is checked against its formula.
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::probe::reports;
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba, dr_string_free};
 use doctored_core::ffi_filters::{dr_image_filter_op, dr_image_filter_op_scratch_bytes};
 use doctored_core::ffi_jobs::{dr_job_control_create, dr_job_control_free};
 use doctored_core::job_control::DrJobControl;
-use image::{Rgba, Rgba32FImage, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
+use image::Rgba32FImage;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
@@ -68,7 +70,7 @@ unsafe fn text(p: *mut c_char) -> String {
 /// `dr_image_filter_op` `blur` with `params` under `control`: the output
 /// bytes, or the error (empty for a NULL with no message).
 fn blur(src: &RgbaImage, params: &str, control: *const DrJobControl) -> Result<Vec<u8>, String> {
-    let img = unsafe { dr_image_from_rgba(src.as_ptr(), src.width(), src.height()) };
+    let img = unsafe { dr_image_from_rgba(src.as_raw().as_ptr(), src.width(), src.height()) };
     assert!(!img.is_null());
     let op = CString::new("blur").unwrap();
     let params = CString::new(params).unwrap();
@@ -156,7 +158,7 @@ fn opaque_blur_below_the_switch_equals_the_whole_image_kernel() {
     for (w, h) in [(131_u32, 300_u32), (97, 300)] {
         let src = opaque(w, h);
         for s in [0.5_f32, 2.0, 3.9] {
-            let want = image::imageops::blur(&src, s).into_raw();
+            let want = image::imageops::blur(&src.lent(), s).into_raw();
             let got = blur(&src, &sigma(s), ptr::null()).unwrap_or_else(|e| panic!("σ{s}: {e}"));
             assert!(
                 got == want,
@@ -172,7 +174,9 @@ fn opaque_blur_below_the_switch_equals_the_whole_image_kernel() {
 fn partial_alpha_blur_below_the_switch_equals_the_whole_image_premultiplied_kernel() {
     let (w, h) = (131_u32, 300_u32);
     let src = partial(w, h);
-    let float = Rgba32FImage::from_fn(w, h, |x, y| Rgba(premultiplied(src.get_pixel(x, y).0)));
+    let float = Rgba32FImage::from_fn(w, h, |x, y| {
+        image::Rgba(premultiplied(src.get_pixel(x, y).0))
+    });
     for s in [0.5_f32, 2.0, 3.9] {
         let low = image::imageops::blur(&float, s);
         let want: Vec<u8> = low.pixels().flat_map(|p| straight(p.0)).collect();

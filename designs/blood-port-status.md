@@ -95,7 +95,8 @@ them:
 
 - **Phase 4b, the codec crate:** [blood-port-codecs.md](blood-port-codecs.md) has its decisions, its batches and which files each touches.
   Deflate, CRC-32, the PNG writers' streams, an indexed GIF, a CMYK JPEG's planes and JPEG XL are behind it. Blood calls it from `psd_zip`,
-  `metadata`, `gray_io` and `png_rows8`.
+  `metadata`, `gray_io` and `png_rows8`. The pixel buffers are the core's own (`pixels.rs`), still Rust, its turns, flips, crop and paste
+  included; `pixels_image.rs` is where they meet `image`'s until 4b-7.
 - **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. What they need, an exclusive create
   with a mode, a positioned read, an append, the barrier flush and a rename, `std.os` has (tried with 0.0.30).
 - **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each

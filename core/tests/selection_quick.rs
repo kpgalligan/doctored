@@ -11,8 +11,8 @@ use std::ptr;
 use doctored_core::ffi_jobs::{
     dr_job_control_create, dr_job_control_free, dr_job_control_set_scratch_limit,
 };
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::{ffi::*, ffi_doc::*, ffi_selection_tools::*};
-use image::{Rgba, RgbaImage};
 
 use crate::common::*;
 

@@ -22,13 +22,12 @@
 //! regenerate them ONLY with an intentional 8-bit writer change, with
 //! `DR_PSD_EXPORT_FIXTURES=tests/fixtures/psd_10c make t F=psd_export`.
 
-use image::RgbaImage;
-
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::doc_sampler::ColorSampler;
 use crate::metadata::Resolution;
 use crate::native_stream::{gather, laid, put_laid};
+use crate::pixels::RgbaImage;
 use crate::precision_image::PrecisionImage;
 use crate::style::GlobalLight;
 

@@ -12,11 +12,11 @@
 use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{
     PrecisionDocument, PrecisionDocumentLayer as PrecisionLayer,
 };
 use doctored_core::precision_image::PrecisionImage;
-use image::{Rgba, RgbaImage};
 
 use crate::linear_oracle::{
     assert_within, encode, flatten, lin, linear, lum, nonseparable, over_blended, pixel,

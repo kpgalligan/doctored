@@ -85,8 +85,8 @@
 use crate::blood;
 use crate::blood_host::{Hosted, Points};
 use crate::edge_map::DrEdgeMap;
+use crate::pixels::RgbaImage;
 use crate::selection_tools::{number, object};
-use image::RgbaImage;
 use serde_json::Value;
 use std::cell::RefCell;
 

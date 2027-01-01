@@ -26,7 +26,7 @@ use doctored_core::ffi_output_color::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::icc_intent::RenderingIntent;
 use doctored_core::icc_lut::{ProofProfile, D50};
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

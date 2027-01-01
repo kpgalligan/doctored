@@ -1,8 +1,8 @@
 //! `core/src/psd_container.rs` as it was before Blood took it (`blood/psd_container.blood`): the parity tests' oracle.
 
 use doctored_core::metadata::Resolution;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::style::GlobalLight;
-use image::{Rgba, RgbaImage};
 
 use crate::psd_framing_oracle::{rle_rows, unpack_packbits, validate_packbits};
 use crate::psd_framing_replaced_oracle::{LayeredContainer, LONG_LENGTH_KEYS, MAX_PSD_CHANNELS};

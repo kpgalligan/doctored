@@ -28,14 +28,15 @@ library type is used outside the crate. `serde`, `serde_json`, `tiny_http` and `
 - **Limits** are arguments, in the library's own units.
 - **Callers.** Rust calls the crate only through `core/src/codecs.rs`, Blood only through the service in `blood/codecs.blood`. Blood's tests are
   not linked with the crate, so a kernel that calls it is tested from `core/tests`.
-- **The replaced `image` buffers** are the core's own type, not the crate's (4b-2).
+- **The replaced `image` buffers** are the core's own type (`core/src/pixels.rs`), not the crate's: a codec takes slices and hands over a
+  `Vec<u8>`, which `from_raw` adopts.
 
 ## Batches
 
 | Batch | What | Files of `core/src` |
 |---|---|---|
 | 4b-1, shipped | the crate; `miniz_oxide`, `fdeflate`, `crc32fast`, `gif`, `zune-jpeg`, `zune-jpegxl` | `psd_zip`, `zip_store`, `tile_pool_codec`, `metadata`, `gray_io`, `png_rows8`, `precision_png`, `indexed_io`, `indexed_encode`, `cmyk_jpeg`, `jxl_encode` |
-| 4b-2 | `pixels.rs`: `Buffer<C, N>` over a `Vec<C>` with `image`'s method names, `RgbaImage`, `GrayImage`, `Rgba`, `Luma`; turns, flips, crop and replace; our own `Orientation` and `FilterType`. `image`'s resize and blur borrow its samples until 4b-7 | about 129 files' imports, `ops`, `doc`, `doc_channel`, `retouch_brush_sampling`, `doc_export_layers`; about 417 test files. `contiguous_views`, `tile_store`, `doc_tile_pool` and `precision_image_plane` only after Phase 5's first batch has landed |
+| 4b-2, shipped | `pixels.rs`: `Buffer<C, N>` over a `Vec<C>` with `image`'s method names and no `Deref`, `RgbaImage`, `GrayImage`, `Rgba`, `Luma`; turns, flips, crop and replace; our own `Orientation` and `FilterType`. `pixels_image.rs` is the one bridge to `image`'s buffers, resize and blur, and lends or hands over, never copies; each later batch takes its callers away and 4b-7 removes it. Tests cross by `tests/common/image_crate.rs`, which needs nothing of the core's | 145 files, mostly an import, and 440 test and example files |
 | 4b-3 | PNG, `png` and `image`'s, both ways; `DrcSource`; rows | `png_rows8_read`, `precision_png_rows`, `precision_codec`, `flat_png`, `gray_io`, `gray_encode`, `bitmap_codec`, `indexed_io`, `indexed_encode`, `drdc_read`, `native_sources_assets`, `gen_variations` |
 | 4b-4 | TIFF, reading: tags by number, limits, strips and tiles into typed samples | `precision_codec`, `gray_io`, `cmyk_io`, `cmyk_source`, `cmyk_tiff_read`, `lab_tiff_read`, `indexed_tiff`, `bitmap_codec`, `tiff_float`, `tiff_spot_samples`, `open_profile`, `flat_open` |
 | 4b-5 | TIFF, writing: strips, tags by number and type, the extra directories | `tiff_encode`, `tiff_float`, `metadata_tiff` |

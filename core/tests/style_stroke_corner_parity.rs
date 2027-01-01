@@ -50,10 +50,10 @@ use std::path::{Path, PathBuf};
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use image::RgbaImage;
 
 use crate::common;
 
@@ -147,12 +147,16 @@ fn style(position: &str, size: u32, fill: f64, opacity: f64) -> String {
 
 /// The 8-bit render, styled or not, as unit RGB.
 fn render8(layers: &[&str], styled: Option<&str>) -> Vec<[f64; 3]> {
-    let mut d = DrDocument::from_pixels(RgbaImage::from_pixel(W, H, image::Rgba([255; 4])));
+    let mut d = DrDocument::from_pixels(RgbaImage::from_pixel(
+        W,
+        H,
+        doctored_core::pixels::Rgba([255; 4]),
+    ));
     for (i, kind) in layers.iter().enumerate() {
         let alpha = plane(kind);
         let pixels = RgbaImage::from_fn(W, H, |x, y| {
             let a = alpha[(y * W + x) as usize];
-            image::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], a])
+            doctored_core::pixels::Rgba([SOURCE[0], SOURCE[1], SOURCE[2], a])
         });
         d = d.adding_image_layer(i, pixels, kind).expect("add layer");
     }

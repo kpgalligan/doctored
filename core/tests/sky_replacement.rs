@@ -47,13 +47,14 @@ use doctored_core::ffi_sky::{
 use doctored_core::icc::IccProfile;
 use doctored_core::layer_insert::InsertPosition;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::cmyk_fixture::press_profile;
+use crate::common::image_crate::{ImageCrate, Ours};
 use crate::common::{img_pixels, layer_bytes, take_err_string};
 use crate::float_fixture::float_doc;
 use crate::native_scalar::selection;
@@ -670,7 +671,9 @@ fn a_quarter_size_sky_frames_the_same() {
             255,
         ])
     });
-    let quarter = image::imageops::resize(&sky, 256, 128, image::imageops::FilterType::Triangle);
+    let quarter =
+        image::imageops::resize(&sky.lent(), 256, 128, image::imageops::FilterType::Triangle)
+            .ours();
     let (w, h) = (96u32, 64u32);
     let fg = RgbaImage::from_pixel(w, h, Rgba([100, 120, 140, 255]));
     let coverage = vec![65535u16; (w * h) as usize];

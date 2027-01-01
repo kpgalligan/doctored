@@ -1,6 +1,6 @@
 //! Independent explicit footprint and observed-color support checks.
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::{foreground_protection::protect, job_control::DrJobControl};
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 #[test]
 fn only_unknown_low_alpha_and_low_prior_pixels_can_change() {

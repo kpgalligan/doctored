@@ -39,10 +39,10 @@ use doctored_core::ffi_puppet::{dr_doc_puppet_warp, dr_precision_doc_puppet_warp
 use doctored_core::ffi_selected_adjustment::dr_precision_doc_selected_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::DrImage;
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::common::selected_pixels::{edit16, edit8, take_err};
@@ -133,7 +133,7 @@ fn doc(depth: Depth, size: (u32, u32), f: impl Fn(u32, u32) -> [u8; 4]) -> Doc {
         Depth::D8 => Doc::Byte(DrDocument::from_pixels(RgbaImage::from_fn(
             size.0,
             size.1,
-            |x, y| image::Rgba(f(x, y)),
+            |x, y| doctored_core::pixels::Rgba(f(x, y)),
         ))),
         Depth::D16 => doc16(size, |x, y| f(x, y).map(|v| Depth::D16.code(v))),
     }
@@ -749,7 +749,7 @@ fn liquify_leaves_untouched_pixels_bit_for_bit() {
 #[test]
 fn only_liquify_reads_the_documents_evaluation() {
     let encoded = DrDocument::from_pixels(RgbaImage::from_fn(64, 24, |x, y| {
-        image::Rgba(stripes(x, y))
+        doctored_core::pixels::Rgba(stripes(x, y))
     }));
     let switched = linear(&encoded);
     let img = byte_image(&Doc::Byte(encoded.clone()).layer());

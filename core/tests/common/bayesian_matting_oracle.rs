@@ -6,7 +6,7 @@ use crate::doc_select_oracle::signed_distance_from_membership;
 use crate::job_oracle::JobContext;
 use crate::matting_samples_oracle::{Nearby, Sample, SampleIndex, CANDIDATES};
 use crate::sampled_matting_oracle::MAX_BOUNDARY_SAMPLES;
-use image::GrayImage;
+use doctored_core::pixels::GrayImage;
 
 const MAX_PIXELS: u64 = 100_000_000;
 

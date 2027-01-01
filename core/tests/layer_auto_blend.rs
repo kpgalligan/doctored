@@ -42,6 +42,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ptr;
 
 use doctored_core::doc::DrDocument;
@@ -51,7 +52,6 @@ use doctored_core::icc::IccProfile;
 use doctored_core::precision_document::PrecisionDocumentLayer;
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::precision_render::MAX_RECORDS;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::auto_blend_fixture::{

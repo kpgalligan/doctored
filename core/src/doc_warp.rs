@@ -1,12 +1,12 @@
 //! Byte document owner for persisted displacement fields.
 use std::sync::Arc;
 
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
 use crate::doc_lock::EditKind;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::precision_image::admit;
 use crate::retained_source::SourcePlan;
 use crate::sampling::warp_into;

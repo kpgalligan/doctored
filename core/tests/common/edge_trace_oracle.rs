@@ -6,7 +6,7 @@ use crate::edge_trace_corridor_oracle::{
     corridor, pixel_of, trail_distance, Corridor, NONE, STEPS,
 };
 use crate::edge_trace_cost_oracle::{edge_terms, place, unit_costs, Placed, AXIS};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 /// Corridor pixels per pointer move the host fastens against before tracing
 /// further (`DR_EDGE_TRACE_WORK_BUDGET` in the C header, which hosts read).

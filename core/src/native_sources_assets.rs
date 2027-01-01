@@ -445,7 +445,7 @@ impl PendingSources<'_> {
                         return Err("embedded source dimensions changed after preflight".into());
                     }
                     SourcePixels::Rgba8 {
-                        pixels: crate::layer_raster::LayerRaster::unseeded(pixels),
+                        pixels: crate::layer_raster::LayerRaster::unseeded(pixels.into()),
                         profile,
                     }
                 };

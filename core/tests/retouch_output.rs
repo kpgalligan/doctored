@@ -17,7 +17,7 @@ use doctored_core::ffi_heal::{
     dr_doc_clone_to_new_layer, dr_doc_heal_layer, dr_doc_heal_to_new_layer, dr_doc_retouch_source,
     dr_doc_spot_heal_to_new_layer,
 };
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

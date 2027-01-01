@@ -31,18 +31,18 @@ use doctored_core::ffi_precision::{
 };
 use doctored_core::ffi_precision_input::dr_precision_doc_from_rgba16;
 use doctored_core::job_control::{DrJobControl, Report};
+use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::{SourceEdit, SourceInput};
 use image::codecs::png::PngEncoder;
-use image::{
-    DynamicImage, ExtendedColorType, GrayImage, ImageBuffer, ImageEncoder, Luma, Rgba, RgbaImage,
-};
+use image::{DynamicImage, ExtendedColorType, ImageBuffer, ImageEncoder};
 use serde_json::json;
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
 use std::ptr;
 use tempfile::TempDir;
 
+use crate::common::image_crate::ImageCrate;
 use crate::common::probe::{cancelled_parked_at, parked_line, reports};
 use crate::gray_fixture::chunk;
 
@@ -315,8 +315,8 @@ fn a_layer_png_in_another_form_decodes_as_image_decodes_it() {
     let dir = TempDir::new().unwrap();
     let file = std::fs::read(save(&doc, dir.path(), "small.doctored")).unwrap();
     let (w, h) = raster.dimensions();
-    let rgb = DynamicImage::ImageRgba8(raster.clone()).to_rgb8();
-    let wide: ImageBuffer<Rgba<u16>, Vec<u16>> = ImageBuffer::from_raw(
+    let rgb = DynamicImage::ImageRgba8(raster.clone().theirs()).to_rgb8();
+    let wide: ImageBuffer<image::Rgba<u16>, Vec<u16>> = ImageBuffer::from_raw(
         w,
         h,
         raster
@@ -327,7 +327,7 @@ fn a_layer_png_in_another_form_decodes_as_image_decodes_it() {
             .collect(),
     )
     .unwrap();
-    let gray_alpha = DynamicImage::ImageRgba8(raster.clone()).to_luma_alpha8();
+    let gray_alpha = DynamicImage::ImageRgba8(raster.clone().theirs()).to_luma_alpha8();
     let rgba8 = encode(raster.as_raw(), w, h, ExtendedColorType::Rgba8);
     let forms = [
         ("RGB8", encode(rgb.as_raw(), w, h, ExtendedColorType::Rgb8)),

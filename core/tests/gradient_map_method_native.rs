@@ -17,9 +17,9 @@ use doctored_core::ffi_precision::dr_precision_doc_free;
 use doctored_core::ffi_precision_color::dr_precision_doc_add_adjustment;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

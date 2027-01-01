@@ -17,10 +17,11 @@ use doctored_core::ffi_channel::*;
 use doctored_core::ffi_color::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::metadata::{Metadata, Resolution};
-use image::imageops::FilterType;
+use doctored_core::pixels::FilterType;
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 /// Mirrored from the header.

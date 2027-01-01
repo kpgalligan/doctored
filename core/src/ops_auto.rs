@@ -41,10 +41,9 @@
 //! `f32::clamp` propagates NaN, and a NaN gamma would fail
 //! `levels_channels`' range check and silently refuse the whole op.
 
-use image::RgbaImage;
-
 use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
 use crate::ops_stats::{counted, histogram};
+use crate::pixels::RgbaImage;
 
 /// Which of the three commands. Mirrors `DrAutoMode` in the C header.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -355,7 +354,7 @@ fn neutral_gamma_weighted(
     black: [f32; 3],
     white: [f32; 3],
     total: u64,
-    weight: impl Fn(usize, &image::Rgba<u8>) -> u64,
+    weight: impl Fn(usize, &crate::pixels::Rgba<u8>) -> u64,
 ) -> [f32; 3] {
     let mut sums = [0f64; 3];
     let mut candidates = 0u64;
@@ -427,7 +426,7 @@ pub(crate) fn selected_auto_levels(
     if coverage.len() != img.width() as usize * img.height() as usize {
         return Err("selected Auto coverage must match source dimensions".into());
     }
-    let weight = |i: usize, px: &image::Rgba<u8>| {
+    let weight = |i: usize, px: &crate::pixels::Rgba<u8>| {
         if px[3] == 0 {
             0
         } else {

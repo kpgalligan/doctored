@@ -1,6 +1,6 @@
 //! `core/src/jxl_encode.rs` as it was before Blood took the samples (`blood/jxl_encode.blood`): the parity tests' oracle.
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use zune_jpeg::zune_core::bit_depth::BitDepth;
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::zune_core::options::EncoderOptions;

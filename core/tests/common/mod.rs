@@ -8,6 +8,7 @@
 //! `allow(dead_code)`.
 #![allow(dead_code)]
 
+use image_crate::ImageCrate;
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::path::Path;
 use std::ptr;
@@ -17,10 +18,10 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_geometry::dr_doc_geometry_edit;
 use doctored_core::ffi_style::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::style::LayerStyle;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -1294,6 +1295,7 @@ pub fn deposit_checkpoints(canvas_pixels: u64, rect: (u32, u32, u32, u32)) -> u6
 
 pub mod extended_xmp_fixture;
 pub mod icc_chain;
+pub mod image_crate;
 pub mod metadata_fixtures;
 pub mod p3_oracle;
 pub mod probe;

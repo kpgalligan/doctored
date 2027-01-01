@@ -23,8 +23,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use doctored_core::doc::DrDocument;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::style::LayerStyle;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{rect_layer_doc, solid, styled, try_styled, WHITE};

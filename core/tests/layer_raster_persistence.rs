@@ -23,6 +23,7 @@
 use crate::phase4_corpus;
 use crate::serial;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 
 use crate::warp_fixture;
 
@@ -49,7 +50,6 @@ use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::{SourceAsset, SourcePixels};
 use doctored_core::warp::WarpEdit;
 use doctored_core::DrImage;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::tempdir;
 

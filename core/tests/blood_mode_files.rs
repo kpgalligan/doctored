@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use doctored_core::blood::probe_modes::{self as live, Lab};
-use image::metadata::Orientation;
+use doctored_core::pixels::Orientation;
 use tiff::decoder::DecodingResult;
 
 use crate::cmyk_jpeg_oracle::{self as old_jpeg, ColorSpace};

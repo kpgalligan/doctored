@@ -4,12 +4,12 @@
 //! in `tests/common`.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_int;
 use std::ptr;
 
 use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi_doc::*;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

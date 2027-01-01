@@ -506,7 +506,7 @@ fn same_stream(bytes: &[u8]) -> [bool; 5] {
     assert_eq!(live::is_tiff(bytes), tiff::is_tiff(bytes));
     let strict = live::export_exif(bytes);
     assert_eq!(strict, tiff::export_exif(bytes).map(relocated), "{bytes:?}");
-    let code = |o: Option<image::metadata::Orientation>| o.map(|o| o.to_exif());
+    let code = |o: Option<doctored_core::pixels::Orientation>| o.map(|o| o.to_exif());
     let turned = live::orientation(bytes);
     assert_eq!(turned, code(tiff::orientation(bytes)), "{bytes:?}");
     assert_eq!(

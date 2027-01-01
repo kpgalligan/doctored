@@ -37,13 +37,13 @@
 //! codes and the tiled copy the output image makes of its codes) and the Sharpen (the stitched output beside
 //! `OutputSharpen::plan_bytes`, which holds its own output, plus the typed
 //! tiled copy). The input image is the caller's retained bytes.
-use image::RgbaImage;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::export_sharpen::OutputSharpen;
 use crate::job_control::{DrJobControl, JobContext, JobRun};
 use crate::neural_tiling::{tile_input, write_tile, TileGrid, TileSample};
+use crate::pixels::RgbaImage;
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,
 };

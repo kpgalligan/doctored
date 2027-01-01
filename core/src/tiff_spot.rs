@@ -58,13 +58,12 @@
 
 use std::sync::Arc;
 
-use image::GrayImage;
-
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
 use crate::doc::DrDocument;
 use crate::doc_channel::{channels_fit_at, Channel};
 use crate::doc_export::ExportRequest;
+use crate::pixels::GrayImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, PrecisionImage};
 use crate::precision_mask::{PrecisionChannel, PrecisionPlane};
@@ -186,7 +185,7 @@ pub(crate) fn has_transparency(run: &[[u16; 4]]) -> bool {
 }
 
 /// [`transparent16`] for an 8-bit composite.
-pub(crate) fn transparent8(image: &image::RgbaImage) -> bool {
+pub(crate) fn transparent8(image: &crate::pixels::RgbaImage) -> bool {
     let mut found = false;
     blood::transparent8(image.as_raw().as_chunks::<4>().0, &mut found);
     found

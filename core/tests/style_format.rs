@@ -11,11 +11,12 @@ use std::sync::Arc;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_style::*;
+use doctored_core::pixels::FilterType;
 use doctored_core::style::*;
-use image::imageops::FilterType;
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 // ---------------------------------------------------------------- helpers --

@@ -1,6 +1,8 @@
 //! Import geometry/storage are checked on the PNG header before any pixels
 //! decode, including files which contain no pixel stream at all.
-use image::{ColorType, GrayImage, RgbImage};
+use crate::common::image_crate::ImageCrate;
+use doctored_core::pixels::GrayImage;
+use image::{ColorType, RgbImage};
 use std::{fs, path::Path};
 #[allow(dead_code)]
 #[path = "../examples/phase6_external_matte_quality.rs"]

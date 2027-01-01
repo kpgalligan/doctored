@@ -4,14 +4,14 @@
 
 use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;
 
 fn image_handle(src: &RgbaImage) -> *mut DrImage {
-    let out = unsafe { dr_image_from_rgba(src.as_ptr(), src.width(), src.height()) };
+    let out = unsafe { dr_image_from_rgba(src.as_raw().as_ptr(), src.width(), src.height()) };
     assert!(!out.is_null());
     out
 }

@@ -32,12 +32,13 @@ use doctored_core::ffi_retouch_brush::{
 };
 use doctored_core::ffi_rotate::*;
 use doctored_core::ffi_style::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use crate::serial;
 use common::*;
 

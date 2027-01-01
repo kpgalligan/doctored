@@ -19,7 +19,7 @@ use std::ptr;
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_style::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

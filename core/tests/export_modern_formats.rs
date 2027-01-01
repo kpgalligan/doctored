@@ -18,7 +18,7 @@ use doctored_core::ffi_export::{
     dr_export_result_preview, dr_export_result_write,
 };
 use doctored_core::icc::IccProfile;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -36,7 +36,7 @@ fn plate(alpha: bool) -> RgbaImage {
         } else {
             255
         };
-        image::Rgba([
+        doctored_core::pixels::Rgba([
             (i * 31 % 256) as u8,
             (i * 57 % 256) as u8,
             (i * 91 % 256) as u8,

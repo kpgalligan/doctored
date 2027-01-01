@@ -25,12 +25,12 @@
 //! The passes over the picture are Blood's (`blood/sampled_matting.blood`, `blood/matting_samples.blood`); the
 //! refusals, the caps and the reservation are here.
 
+use crate::pixels::GrayImage;
 use crate::{
     blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
 };
-use image::GrayImage;
 
 /// Work limits are refusals, never silent downsampling of unknown coverage.
 pub const MAX_UNKNOWN_PIXELS: usize = 1_000_000;

@@ -55,7 +55,7 @@ fn grow_region(
 /// [`composite_source_frozen`]: an alpha-0 pixel stays as it is, a
 /// semi-transparent one takes `lerp(Cb, Cs, sa)` and keeps its alpha, an
 /// opaque one is the free path.
-pub(crate) fn over_straight(src: [f32; 4], dst: &mut image::Rgba<u8>, frozen: bool) {
+pub(crate) fn over_straight(src: [f32; 4], dst: &mut crate::pixels::Rgba<u8>, frozen: bool) {
     let sa = src[3];
     if sa <= 0.0 {
         return;

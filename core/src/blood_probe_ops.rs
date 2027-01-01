@@ -2,7 +2,6 @@
 //! `core/tests/blood_{ops,refine,liquify}.rs`: each under plain types, with a float layer's visible range as an
 //! `Option` and a job as its control.
 
-use image::RgbaImage;
 use serde_json::{Map, Value};
 
 use crate::blood;
@@ -15,6 +14,7 @@ use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::liquify::{Grid, LiquifyField, LiquifyStroke, LiquifyTool};
 use crate::ops_spatial::{Frame, SpatialKernel, TiltShift};
+use crate::pixels::RgbaImage;
 use crate::reference_point::{self, ReferenceOp};
 use crate::rng::SplitMix64;
 use crate::sampling::ColorRange;

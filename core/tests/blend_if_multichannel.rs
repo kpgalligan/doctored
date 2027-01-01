@@ -25,8 +25,8 @@ use std::path::PathBuf;
 
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_style::dr_doc_layer_style;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::style::LayerStyle;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

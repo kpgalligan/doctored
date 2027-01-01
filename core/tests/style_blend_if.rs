@@ -13,7 +13,7 @@
 use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_style::dr_doc_layer_has_style;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use std::ffi::c_int;
 
 use crate::common;

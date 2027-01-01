@@ -160,10 +160,10 @@ impl Map {
 
     pub fn preview(
         &self,
-        proxy: &image::RgbaImage,
+        proxy: &crate::pixels::RgbaImage,
         source: Rect,
         coverage: Option<&[u8]>,
-    ) -> Result<(image::RgbaImage, [f64; 4]), String> {
+    ) -> Result<(crate::pixels::RgbaImage, [f64; 4]), String> {
         puppet_render::render_preview(&self.0, proxy, source, coverage)
     }
 }

@@ -47,7 +47,7 @@ use doctored_core::ffi_insert::dr_doc_adding_layer_at;
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_raster::LayerRaster;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::probe::*;

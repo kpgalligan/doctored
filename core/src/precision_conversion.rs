@@ -12,12 +12,12 @@
 //! pixels; exact old evaluation precedes multiplication by 257. Contracts and core qualification:
 //! `designs/phase-7-conversion-readout.md`.
 
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::doc::DrDocument;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_raster::LayerRaster;
+use crate::pixels::RgbaImage;
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{
     admit, pixel_count, reserved_vec, PrecisionImage, PrecisionStorage, BOOKKEEPING_BYTES,

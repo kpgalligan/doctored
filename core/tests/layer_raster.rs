@@ -10,8 +10,8 @@ use crate::serial;
 use std::sync::Arc;
 
 use doctored_core::doc::{DrDocument, LayerRaster};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::style::LayerStyle;
-use image::{Rgba, RgbaImage};
 
 fn patterned(width: u32, height: u32) -> RgbaImage {
     RgbaImage::from_fn(width, height, |x, y| {

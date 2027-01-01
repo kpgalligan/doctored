@@ -48,7 +48,6 @@
 
 use std::sync::Arc;
 
-use image::{GrayImage, RgbaImage};
 use serde::Deserialize;
 
 use crate::doc::{DrDocument, Layer, LayerRaster};
@@ -62,6 +61,7 @@ use crate::inpaint_source::{plate_scratch_bound, sampling_source};
 use crate::job_control::{DrJobControl, JobContext, JobRun};
 use crate::lab_neural;
 use crate::layer_insert::InsertPosition;
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, reserved_vec, PrecisionImage, BOOKKEEPING_BYTES};
 use crate::precision_mask::{PrecisionMask, PrecisionPlane};
@@ -259,7 +259,7 @@ pub(crate) fn render_byte(
         job,
         |x, y, rgb| {
             let [r, g, b] = rgb.map(|v| (v * 255.0).round() as u8);
-            image.put_pixel(x, y, image::Rgba([r, g, b, 255]));
+            image.put_pixel(x, y, crate::pixels::Rgba([r, g, b, 255]));
         },
     )?;
     Ok(image)

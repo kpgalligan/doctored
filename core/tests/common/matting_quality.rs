@@ -3,7 +3,7 @@
 //! use known reference foregrounds and controlled replacement backgrounds;
 //! they never treat the input composite as true foreground color.
 #![allow(dead_code)]
-use image::{GrayImage, RgbaImage};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 pub fn alpha_metrics(truth: &GrayImage, mask: &GrayImage) -> Value {
@@ -59,6 +59,7 @@ pub fn constraint_audit(truth: &GrayImage, trimap: &GrayImage, before: &Value) -
     let mut false_foreground = 0;
     let mut counts = [0_usize; 3];
     for ((value, &label), &reference) in counterfactual
+        .samples_mut()
         .as_mut()
         .iter_mut()
         .zip(trimap.as_raw())
@@ -102,17 +103,17 @@ pub fn trimap_from_prior(prior: &GrayImage) -> GrayImage {
         } else if value >= 247 {
             255
         } else {
-            return image::Luma([128]);
+            return doctored_core::pixels::Luma([128]);
         };
         for ny in y.saturating_sub(3)..=(y + 3).min(h - 1) {
             for nx in x.saturating_sub(3)..=(x + 3).min(w - 1) {
                 let p = prior.get_pixel(nx, ny)[0];
                 if (class == 0 && p > 8) || (class == 255 && p < 247) {
-                    return image::Luma([128]);
+                    return doctored_core::pixels::Luma([128]);
                 }
             }
         }
-        image::Luma([class])
+        doctored_core::pixels::Luma([class])
     })
 }
 

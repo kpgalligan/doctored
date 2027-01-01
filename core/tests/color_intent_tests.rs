@@ -102,9 +102,13 @@ fn the_default_matrix_pipeline_is_the_shipped_transform_byte_for_byte() {
             cases.push([0, v, 0]);
             cases.push([0, 0, v]);
         }
-        let mut buffer = image::RgbaImage::new(cases.len() as u32, 1);
+        let mut buffer = doctored_core::pixels::RgbaImage::new(cases.len() as u32, 1);
         for (x, rgb) in cases.iter().enumerate() {
-            buffer.put_pixel(x as u32, 0, image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+            buffer.put_pixel(
+                x as u32,
+                0,
+                doctored_core::pixels::Rgba([rgb[0], rgb[1], rgb[2], 255]),
+            );
         }
         shipped.apply(&mut buffer);
         for (x, rgb) in cases.iter().enumerate() {

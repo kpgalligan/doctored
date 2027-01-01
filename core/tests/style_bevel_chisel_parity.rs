@@ -24,12 +24,13 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;
+use crate::common::image_crate::Ours;
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
 const MAX: f64 = 2.0;
@@ -69,7 +70,8 @@ fn style(k: usize, side: &str, technique: &str) -> Value {
 fn render8(style: &Value) -> Vec<f64> {
     let source = image::open(fixtures().join("fx_source_confirm_8.png"))
         .expect("source")
-        .to_rgba8();
+        .to_rgba8()
+        .ours();
     let (w, h) = source.dimensions();
     let d = DrDocument::from_pixels(RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 255])))
         .adding_image_layer(0, source, "fx")

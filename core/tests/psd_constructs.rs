@@ -9,6 +9,7 @@
 //! also writes the files, for review and for driving the built app.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::{c_char, CString};
 use std::path::Path;
 use std::ptr;
@@ -24,7 +25,6 @@ use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::style::{
     BlendIf, BlendIfChannel, ColorOverlay, DropShadow, Effect, LayerStyle, Stroke, StrokePosition,
 };
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

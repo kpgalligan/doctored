@@ -15,7 +15,7 @@ use std::ffi::c_int;
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_style::*;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::common;
 use common::*;

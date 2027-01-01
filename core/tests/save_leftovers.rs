@@ -31,6 +31,7 @@ use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::Ours;
 use common::probe::Released;
 use common::{cpath, opaque_pattern, open_pattern, take_err_string};
 
@@ -104,7 +105,10 @@ fn a_save_removes_only_the_temporaries_of_dead_processes() {
         "only the dead process's regular temporaries go (dead pid {dead})"
     );
     assert_eq!(std::fs::read(&target).unwrap(), b"a symlink's target");
-    let decoded = image::open(&out).expect("the saved PNG decodes").to_rgba8();
+    let decoded = image::open(&out)
+        .expect("the saved PNG decodes")
+        .to_rgba8()
+        .ours();
     assert_eq!(decoded, opaque_pattern(8, 6));
 }
 

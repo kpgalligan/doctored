@@ -17,6 +17,7 @@
 //! `projection_scratch_estimate_bytes`, never from the crate's own helpers.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::CString;
 use std::ptr;
 
@@ -25,7 +26,6 @@ use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi_content_aware::*;
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_jobs::*;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

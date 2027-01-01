@@ -12,7 +12,7 @@ use crate::live_filter_support;
 use doctored_core::ffi_doc::dr_doc_with_layer_meta;
 use doctored_core::ffi_output_color::*;
 use doctored_core::icc::IccProfile;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use live_filter_support::*;
 use serde_json::Value;
 use std::{ffi::CString, ptr};

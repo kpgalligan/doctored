@@ -58,10 +58,9 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::blood;
 use crate::pattern_tile::PatternTile;
+use crate::pixels::RgbaImage;
 
 /// The edit a point is carried through. Every variant is a family a take
 /// measured, and every one ships.

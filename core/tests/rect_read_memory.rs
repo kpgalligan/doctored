@@ -91,11 +91,11 @@ use doctored_core::ffi_retouch_brush::{
 use doctored_core::icc::IccProfile;
 use doctored_core::layer_raster::LayerRaster;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use doctored_core::precision_clipboard::ClipboardRead;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 // ------------------------------------------------------------ allocator --

@@ -82,9 +82,9 @@ use crate::doc_group;
 use crate::job_control::JobContext;
 use crate::layer_raster::{LayerRaster, ALLOCATION};
 use crate::ops::CompositeMode;
+use crate::pixels::RgbaImage;
 use crate::poisson::COVERED_THRESHOLD;
 use crate::tile_store::TILE_EDGE;
-use image::RgbaImage;
 
 /// The name a retouch layer is created with when the host names none.
 pub const RETOUCH_LAYER_NAME: &str = "Retouch";

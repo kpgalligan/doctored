@@ -13,6 +13,7 @@ use crate::icc::IccProfile;
 use crate::icc_intent::{ColorPipeline, RenderingIntent};
 use crate::icc_transform::{PrecisionTransform, Transform};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::precision_image::{
     reserved_vec, PrecisionImage, PrecisionRun, PrecisionStorage, BOOKKEEPING_BYTES,
 };
@@ -21,7 +22,6 @@ use crate::retained_source::{RetainedSource16, RetainedSource8, SourceAsset, Sou
 use crate::sampling_linear::LinearCodes;
 use crate::source_asset::SourcePixels;
 use crate::source_transform::{self, SourceTransform};
-use image::RgbaImage;
 use std::sync::Arc;
 
 /// One decision shared by source execution and its work estimate. Exact source

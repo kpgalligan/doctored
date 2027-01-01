@@ -292,13 +292,12 @@ use std::borrow::Cow;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
-use image::RgbaImage;
-
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::contiguous_views::{self, PlaneKey, View};
 use crate::icc::IccProfile;
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::resources::Inventory;
 
 #[path = "precision_image_build.rs"]

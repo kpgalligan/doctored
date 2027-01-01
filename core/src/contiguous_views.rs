@@ -58,7 +58,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use image::RgbaImage;
+use crate::pixels::RgbaImage;
 
 use crate::resources::Inventory;
 use crate::tile_store::Tile;

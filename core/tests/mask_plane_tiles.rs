@@ -33,10 +33,10 @@ use doctored_core::ffi_precision::{
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::ffi_scope::dr_doc_layer_mask_storage_image;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{img_dims, img_pixels, take_err_string};

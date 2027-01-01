@@ -30,9 +30,9 @@ use doctored_core::ffi_precision_color::dr_precision_doc_add_adjustment;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

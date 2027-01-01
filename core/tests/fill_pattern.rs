@@ -141,9 +141,9 @@ fn byte_fill_repeats_the_tile_from_the_canvas_origin() {
 
 #[test]
 fn byte_fill_mixes_translucent_texels_through_the_mask_and_opacity() {
-    let base = image::RgbaImage::from_fn(8, 5, |x, y| {
+    let base = doctored_core::pixels::RgbaImage::from_fn(8, 5, |x, y| {
         let i = y * 8 + x;
-        image::Rgba([(i * 37 % 256) as u8, (i * 11 % 256) as u8, 180, 255])
+        doctored_core::pixels::Rgba([(i * 37 % 256) as u8, (i * 11 % 256) as u8, 180, 255])
     });
     let doc = DrDocument::from_pixels(base.clone());
     let mask: Vec<u8> = (0..40u32).map(|i| (i * 53 % 256) as u8).collect();
@@ -205,8 +205,8 @@ fn byte_fill_keeps_the_canvas_grid_on_an_offset_layer() {
 
 #[test]
 fn byte_fill_under_preserve_transparency_keeps_every_alpha() {
-    let layer = image::RgbaImage::from_fn(6, 4, |x, y| {
-        image::Rgba([90, 90, 90, [0u8, 255, 100, 30][((x + y) % 4) as usize]])
+    let layer = doctored_core::pixels::RgbaImage::from_fn(6, 4, |x, y| {
+        doctored_core::pixels::Rgba([90, 90, 90, [0u8, 255, 100, 30][((x + y) % 4) as usize]])
     });
     let doc = DrDocument::from_pixels(solid(6, 4, [255, 255, 255, 255]))
         .adding_image_layer(0, layer.clone(), "Layer")

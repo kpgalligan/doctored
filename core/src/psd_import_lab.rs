@@ -134,7 +134,7 @@ pub(crate) fn decode_lab(
         return Ok(samples);
     }
     let decoded = raw.decode(3)?;
-    let stored = decoded.as_flat_samples().samples.as_chunks().0;
+    let stored = decoded.as_raw().as_chunks().0;
     let mut samples = vec![[0; 4]; stored.len()];
     blood::import_lab_codes8(stored, &mut samples);
     Ok(samples)

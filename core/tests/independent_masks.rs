@@ -1,10 +1,12 @@
 //! Independent mask storage, nondestructive coverage and v10 migration.
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::RgbaImage;
 use std::ffi::CString;
 use std::ptr;
 use std::sync::Arc;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use crate::serial;
 use common::*;
 use doctored_core::doc::{DrDocument, LayerRaster, MaskKind};
@@ -13,7 +15,6 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_mask::*;
 use doctored_core::ffi_scope::*;
-use image::RgbaImage;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -271,8 +272,8 @@ fn raw_paint_and_scoped_filter_follow_mask_placement_and_apply_bakes_effective()
     let painted = owned(unsafe { dr_doc_painting_layer_mask(&*moved, 1, overlay.as_ptr(), 8, 4) });
     assert_eq!(mask_bytes(&painted, 1), [255, 0, 0, 0, 0, 0]);
     assert_eq!(properties(&painted, 1), properties(&moved, 1));
-    let result = RgbaImage::from_pixel(3, 2, image::Rgba([255; 4]));
-    let result = unsafe { dr_image_from_rgba(result.as_ptr(), 3, 2) };
+    let result = RgbaImage::from_pixel(3, 2, doctored_core::pixels::Rgba([255; 4]));
+    let result = unsafe { dr_image_from_rgba(result.as_raw().as_ptr(), 3, 2) };
     let mut selection = [0; 32];
     selection[2 * 8 + 5] = 255;
     let filtered =
@@ -497,7 +498,15 @@ fn fractional_mask_affine_is_bilinear_and_rerasterizing_content_preserves_mask()
     let configured = configured(&transformed, 1, true, 0.75, 1.0);
     let content = solid(4, 3, GREEN);
     let rendered = owned(unsafe {
-        dr_doc_set_layer_content_preserving_mask(&*configured, 1, content.as_ptr(), 4, 3, -1, 0)
+        dr_doc_set_layer_content_preserving_mask(
+            &*configured,
+            1,
+            content.as_raw().as_ptr(),
+            4,
+            3,
+            -1,
+            0,
+        )
     });
     assert_eq!(properties(&rendered, 1), properties(&configured, 1));
     assert_eq!(mask_bytes(&rendered, 1), mask_bytes(&configured, 1));
@@ -508,7 +517,15 @@ fn fractional_mask_affine_is_bilinear_and_rerasterizing_content_preserves_mask()
     assert_eq!(*rendered.layers[1].pixels.contiguous_image(), content);
     assert_eq!(rendered.layers[1].offset, (-1, 0));
     assert!(unsafe {
-        dr_doc_set_layer_content_preserving_mask(&*rendered, 1, content.as_ptr(), 4, 3, -1, 0)
+        dr_doc_set_layer_content_preserving_mask(
+            &*rendered,
+            1,
+            content.as_raw().as_ptr(),
+            4,
+            3,
+            -1,
+            0,
+        )
     }
     .is_null());
 }
@@ -533,7 +550,7 @@ fn independent_mask_capacity_is_checked_before_large_decode_and_duplicate() {
     //50MB actual raw bytes, referenced136times:6.8B serialized mask pixels,
     // the prior active-group6.4B + raster400M budgets. No gigabyte allocation
     // or encoding is needed to test framing independently of live heap usage.
-    let raw = GrayRaster::new(image::GrayImage::new(10000, 5000));
+    let raw = GrayRaster::new(doctored_core::pixels::GrayImage::new(10000, 5000));
     let mut large = DrDocument::from_pixels(solid(1, 1, BLUE));
     large.layers[0].mask = Some(raw);
     large.layers = vec![large.layers[0].clone(); 136];

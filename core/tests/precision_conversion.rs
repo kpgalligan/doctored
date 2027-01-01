@@ -13,11 +13,11 @@ use doctored_core::ffi_precision_conversion::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
 use group_roots::GroupRoots;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::Value;
 use std::ffi::{c_char, CStr};
 use std::ptr;
@@ -51,7 +51,7 @@ fn legacy_fixture(grouped: bool) -> DrDocument {
     }));
     foreground.opacity = 0.713;
     foreground.mask = Some(GrayRaster::new(GrayImage::from_fn(37, 19, |x, y| {
-        image::Luma([((x + y) * 7) as u8])
+        doctored_core::pixels::Luma([((x + y) * 7) as u8])
     })));
     doc.layers.push(foreground);
     if grouped {

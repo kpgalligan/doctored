@@ -2,7 +2,8 @@
 //! the frozen metrics/candidate settings but neither crops nor resizes inputs.
 //! A fixed2GiB harness envelope refuses before decoding/allocating full images;
 //! kernel unknown/boundary limits remain separate explicit refusals.
-use image::{GrayImage, Luma};
+use doctored_core::pixels::{GrayImage, Luma};
+use frozen::image_crate::Ours;
 use serde_json::{json, Value};
 use std::path::Path;
 #[allow(dead_code)]
@@ -66,7 +67,7 @@ pub(crate) fn run(
             }
             continue;
         }
-        let foreground = image::open(path).unwrap().to_rgba8();
+        let foreground = image::open(path).unwrap().to_rgba8().ours();
         let truth = GrayImage::from_fn(width, height, |x, y| Luma([foreground.get_pixel(x, y)[3]]));
         let colors = quality::colors(&foreground);
         for background in ["light", "dark", "checker"] {

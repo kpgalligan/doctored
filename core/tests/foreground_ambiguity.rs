@@ -2,13 +2,13 @@
 //! strict reference-opaque color gate: a consistent compositing fit is not
 //! evidence that a fractional alpha or an RGB change is physically correct.
 use crate::matting_quality as quality;
+use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
 use doctored_core::{
     ffi::*,
     ffi_doc::*,
     ffi_foreground::dr_image_estimate_foreground,
     sampled_matting::{estimate, MattingParams},
 };
-use image::{GrayImage, Luma, RgbaImage};
 use std::{ffi::CString, ptr};
 
 fn ramp() -> (RgbaImage, GrayImage, Vec<u8>) {
@@ -20,7 +20,7 @@ fn ramp() -> (RgbaImage, GrayImage, Vec<u8>) {
     // Exact byte-domain composition of white F and black B: RGB equals alpha.
     let source = RgbaImage::from_fn(97, 9, |x, y| {
         let a = alpha.get_pixel(x, y)[0];
-        image::Rgba([a, a, a, 255])
+        doctored_core::pixels::Rgba([a, a, a, 255])
     });
     let trimap = alpha
         .as_raw()
@@ -53,7 +53,7 @@ fn identical_composites_and_valid_constraints_admit_conflicting_foreground_truth
     // alpha=C and B=0. Both have the same observed RGB. At every *known*
     // trimap pixel the two worlds agree, so neither violates user constraints.
     let mut opaque_world_alpha = prior.clone();
-    opaque_world_alpha.as_mut()[i] = 255;
+    opaque_world_alpha.samples_mut()[i] = 255;
     let mut opaque_world_f = vec![[1.0; 3]; colors.len()];
     opaque_world_f[i] = [observed; 3];
     for j in 0..colors.len() {
@@ -87,7 +87,7 @@ fn foreground_color_stage_with_estimated_alpha_does_not_certify_opaque_preservat
         let result = dr_image_estimate_foreground(
             doc,
             image,
-            alpha.as_ptr(),
+            alpha.as_raw().as_ptr(),
             params.as_ptr(),
             ptr::null(),
             &mut error,
@@ -109,7 +109,7 @@ fn foreground_color_stage_with_estimated_alpha_does_not_certify_opaque_preservat
         assert!(translucent["fractional_foreground_mad"].as_f64().unwrap() < 0.05);
         let i = 4 * 97 + 48;
         let mut opaque_world = alpha.clone();
-        opaque_world.as_mut()[i] = 255;
+        opaque_world.samples_mut()[i] = 255;
         let mut opaque_f = correct_f;
         opaque_f[i] = quality::colors(&source)[i];
         let before = quality::color_metrics(

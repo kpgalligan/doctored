@@ -718,8 +718,12 @@ fn super_zoom_documents_carry_the_source_profile_and_resolution() {
     // 8 bits.
     let byte = codes(Depth::Byte, &pixels);
     let mut source = DrDocument::from_pixels(
-        image::RgbaImage::from_raw(w, h, byte.iter().flat_map(|p| p.map(|v| v as u8)).collect())
-            .unwrap(),
+        doctored_core::pixels::RgbaImage::from_raw(
+            w,
+            h,
+            byte.iter().flat_map(|p| p.map(|v| v as u8)).collect(),
+        )
+        .unwrap(),
     );
     source.profile = IccProfile::adobe_rgb();
     source.resolution = resolution;

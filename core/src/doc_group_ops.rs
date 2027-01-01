@@ -12,14 +12,13 @@
 
 use std::ops::Range;
 
-use image::RgbaImage;
-
 use crate::blend::BlendMode;
 use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
 use crate::doc_group::{
     composite_level_into, level_range, parent, relocated, subtree, units, validated,
     MAX_GROUP_DEPTH,
 };
+use crate::pixels::RgbaImage;
 
 impl DrDocument {
     /// Group `idx`'s RAW projection on a transparent canvas-sized buffer: its

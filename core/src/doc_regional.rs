@@ -23,8 +23,6 @@
 //! same tree over a cut stack. Since 13A-5c-3 each materialization's term
 //! carries the reference's uncharged per-unit buffers inside the nest.
 
-use image::RgbaImage;
-
 use crate::adjust_calibrated::{parse_scratch, validate_context_with_job};
 use crate::doc::DrDocument;
 use crate::doc_evaluation::ByteTransfer;
@@ -36,6 +34,7 @@ use crate::doc_regional_run::SampleRun;
 use crate::doc_regional_tree::Level;
 use crate::doc_regional_walk::Walk;
 use crate::job_control::{DrJobControl, JobContext, EVERY_INTERVAL};
+use crate::pixels::RgbaImage;
 use crate::regional::{RegionRequest, RegionalPlan};
 use crate::regional_guide::{input_halo, plan_levels, Enclosure, Last};
 use crate::regional_plan::area;

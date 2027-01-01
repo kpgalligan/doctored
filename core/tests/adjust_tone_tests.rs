@@ -14,8 +14,8 @@ use std::ptr;
 
 use doctored_core::ffi::*;
 use doctored_core::ffi_adjust::*;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

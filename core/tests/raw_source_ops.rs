@@ -11,11 +11,11 @@ use doctored_core::ffi_retained_source::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::raw_source::{RawDescriptor, MAX_RAW_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

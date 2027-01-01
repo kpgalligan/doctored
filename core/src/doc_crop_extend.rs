@@ -57,14 +57,13 @@
 //! ([`DrDocument::background_plan_input`]) and copies no pixels, so only
 //! the admitted edit pre-pass makes the pad.
 
-use image::RgbaImage;
-
 use crate::cmyk_image::{CmykImage, CmykSample};
 use crate::crop_background::{pad_rect, padded, window_fits};
 use crate::doc::{DrDocument, LayerKind, LayerRaster};
 use crate::doc_channel::Channel;
 use crate::doc_transform::Affine;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_geometry::{
     CropBackground, GeometryEdit, CANVAS_PAD_TOO_LARGE, CROP_BACKGROUND_SHAPE, CROP_PAD_TOO_LARGE,

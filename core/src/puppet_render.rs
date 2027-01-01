@@ -30,11 +30,11 @@
 //! The map's draw order, its buckets, the point location and the walks are
 //! `blood/puppet_render.blood`'s, so a render crosses for its samples alone. Rust holds the map, and the
 //! samples' closures are the callers'.
-use image::RgbaImage;
 
 use crate::blood;
 use crate::doc_warp::{accumulate_rgba8, finish_rgba8};
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::puppet_arap::PuppetPose;
 use crate::puppet_mesh::{Place, Rect};
 use crate::sampling::walk_into;

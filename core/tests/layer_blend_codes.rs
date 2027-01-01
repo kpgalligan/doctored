@@ -36,9 +36,9 @@ use doctored_core::ffi_evaluation::dr_doc_set_evaluation;
 use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common::{

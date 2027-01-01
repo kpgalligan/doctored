@@ -18,7 +18,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_fill_stroke::*;
 use doctored_core::ffi_group::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

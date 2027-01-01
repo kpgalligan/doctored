@@ -11,7 +11,7 @@ use image::codecs::bmp::BmpEncoder;
 use image::codecs::gif::GifEncoder;
 use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
 use image::codecs::webp::WebPEncoder;
-use image::{ExtendedColorType, ImageDecoder, ImageEncoder, RgbaImage};
+use image::{ExtendedColorType, ImageDecoder, ImageEncoder};
 
 use crate::cancel_io::{settle, Polled};
 use crate::doc::MAX_PIXELS;
@@ -19,6 +19,7 @@ use crate::job_control::JobContext;
 use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
 use crate::open_profile::{self, CmykContainer, OpenProfile, ProfileAction, SourceSamples};
+use crate::pixels::{Orientation, RgbaImage};
 
 /// Opaque image handle exposed through the FFI. Holds a non-premultiplied
 /// RGBA8 buffer (row-major, no row padding).
@@ -217,7 +218,7 @@ impl DrImage {
         let orientation = crate::metadata_tiff::orientation_of_file(bytes).unwrap_or_else(|| {
             decoder
                 .orientation()
-                .unwrap_or(image::metadata::Orientation::NoTransforms)
+                .map_or(Orientation::NoTransforms, Orientation::from)
         });
         let mut scan = metadata::scan(bytes);
         // The last questions the live decoder answers before it is consumed:
@@ -247,22 +248,22 @@ impl DrImage {
                     )?,
                 };
                 job.check()?;
-                let mut img = image::DynamicImage::ImageRgba8(rgba);
-                img.apply_orientation(orientation);
-                img.into_rgba8()
+                let mut img = image::DynamicImage::ImageRgba8(rgba.into());
+                img.apply_orientation(orientation.into());
+                img.into_rgba8().into()
             }
             ProfileAction::ConvertGray(curve) => {
                 let mut img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
                 job.check()?;
-                img.apply_orientation(orientation);
+                img.apply_orientation(orientation.into());
                 open_profile::gray_to_srgb8(&img, curve, path)?
             }
             ProfileAction::Keep | ProfileAction::Ignore => {
                 let img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
                 job.check()?;
                 let mut img = straightened(img, associated);
-                img.apply_orientation(orientation);
-                img.to_rgba8()
+                img.apply_orientation(orientation.into());
+                img.to_rgba8().into()
             }
         };
         // The file states its resolution for the picture as STORED; the
@@ -354,17 +355,17 @@ fn cmyk_tiff_flat(bytes: &[u8], path: &str) -> Result<(DrImage, Sidecar), String
     let ProfileAction::ConvertCmyk(profile, _) = &decision.action else {
         return Err(format!("failed to decode {path}: a CMYK TIFF with transparency, extra samples or planes is read here only through a CMYK profile it converts from"));
     };
-    let orientation = crate::metadata_tiff::orientation_of_file(bytes)
-        .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut img =
-        image::DynamicImage::ImageRgba8(open_profile::cmyk_tiff_to_srgb8(bytes, path, profile)?);
-    img.apply_orientation(orientation);
+    let orientation =
+        crate::metadata_tiff::orientation_of_file(bytes).unwrap_or(Orientation::NoTransforms);
+    let rgba = open_profile::cmyk_tiff_to_srgb8(bytes, path, profile)?;
+    let mut img = image::DynamicImage::ImageRgba8(rgba.into());
+    img.apply_orientation(orientation.into());
     let resolution = scan
         .resolution
         .map(|r| r.transposed_if(quarter_turned(orientation)));
     Ok((
         DrImage {
-            pixels: img.into_rgba8(),
+            pixels: img.into_rgba8().into(),
         },
         Sidecar {
             icc: None,
@@ -521,8 +522,8 @@ pub(crate) const HDR_FLOAT_OPEN: &str = "a Radiance HDR file opens only as a 32-
 
 /// True for the four EXIF orientations (5-8) that turn the picture a
 /// quarter of a turn, so the stored width becomes the displayed height.
-fn quarter_turned(orientation: image::metadata::Orientation) -> bool {
-    use image::metadata::Orientation::*;
+fn quarter_turned(orientation: Orientation) -> bool {
+    use Orientation::*;
     matches!(
         orientation,
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH

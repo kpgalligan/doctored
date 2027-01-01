@@ -42,9 +42,9 @@ use doctored_core::ffi_retouch_brush::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::PrecisionImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{layer_pixels, take_doc, take_err_string};

@@ -79,9 +79,9 @@ pub(crate) fn file_policy(
 pub(crate) fn oriented(
     samples: Vec<CmykSample>,
     (w, h): (u32, u32),
-    orientation: image::metadata::Orientation,
+    orientation: crate::pixels::Orientation,
 ) -> (Vec<CmykSample>, (u32, u32)) {
-    if orientation == image::metadata::Orientation::NoTransforms {
+    if orientation == crate::pixels::Orientation::NoTransforms {
         return (samples, (w, h));
     }
     let (w, h, orientation) = (w as usize, h as usize, orientation.to_exif());
@@ -221,13 +221,13 @@ impl PrecisionDocument {
                     .as_deref()
                     .and_then(crate::metadata_tiff::orientation)
             })
-            .unwrap_or(image::metadata::Orientation::NoTransforms);
+            .unwrap_or(crate::pixels::Orientation::NoTransforms);
         let quarter = matches!(
             orientation,
-            image::metadata::Orientation::Rotate90
-                | image::metadata::Orientation::Rotate270
-                | image::metadata::Orientation::Rotate90FlipH
-                | image::metadata::Orientation::Rotate270FlipH
+            crate::pixels::Orientation::Rotate90
+                | crate::pixels::Orientation::Rotate270
+                | crate::pixels::Orientation::Rotate90FlipH
+                | crate::pixels::Orientation::Rotate270FlipH
         );
         let (samples, dims) = oriented(samples, dims, orientation);
         let resolution = scan

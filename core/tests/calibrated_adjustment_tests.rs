@@ -18,8 +18,8 @@ use doctored_core::ffi_calibrated::dr_doc_adjust_image;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_insert::dr_doc_adding_layer_at;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

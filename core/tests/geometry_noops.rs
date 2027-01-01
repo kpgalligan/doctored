@@ -5,16 +5,16 @@ use doctored_core::doc::{DrDocument, MaskKind};
 use doctored_core::doc_guide::GuideOrientation;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::tiff_float::{encode_to_vec, FloatTiff};
-use image::{GrayImage, RgbaImage};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
 
 fn centered_byte(pixel: [u8; 4]) -> DrDocument {
-    let image = RgbaImage::from_pixel(3, 3, image::Rgba(pixel));
+    let image = RgbaImage::from_pixel(3, 3, doctored_core::pixels::Rgba(pixel));
     let doc = DrDocument::from_pixels(image);
     doc.set_ruler_origin(1.5, 1.5).unwrap()
 }
@@ -46,7 +46,7 @@ fn byte_every_independent_stored_state_control_is_observed() {
     assert_every_byte_exact_changes(&hidden, "hidden RGB is stored state");
 
     let mask = GrayImage::from_fn(3, 3, |x, y| {
-        image::Luma([if x == 0 && y == 0 { 1 } else { 0 }])
+        doctored_core::pixels::Luma([if x == 0 && y == 0 { 1 } else { 0 }])
     });
     let mut masked = centered_byte([20, 40, 60, 255])
         .add_mask(0, MaskKind::FromSelection(mask.as_raw()))
@@ -92,10 +92,13 @@ fn byte_every_independent_stored_state_control_is_observed() {
         .unwrap();
     assert_every_byte_exact_changes(&guided, "guide chrome");
 
-    let origin =
-        DrDocument::from_pixels(RgbaImage::from_pixel(3, 3, image::Rgba([20, 40, 60, 255])))
-            .set_ruler_origin(0.25, 0.75)
-            .unwrap();
+    let origin = DrDocument::from_pixels(RgbaImage::from_pixel(
+        3,
+        3,
+        doctored_core::pixels::Rgba([20, 40, 60, 255]),
+    ))
+    .set_ruler_origin(0.25, 0.75)
+    .unwrap();
     assert_every_byte_exact_changes(&origin, "ruler origin");
 
     // Descriptions are invariant input state for the raw core operation.

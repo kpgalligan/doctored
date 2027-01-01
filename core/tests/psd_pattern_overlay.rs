@@ -224,7 +224,7 @@ fn byte_doc() -> DrDocument {
     let doc = doc
         .adding_image_layer(
             1,
-            image::RgbaImage::from_pixel(30, 20, image::Rgba(BLUE)),
+            doctored_core::pixels::RgbaImage::from_pixel(30, 20, doctored_core::pixels::Rgba(BLUE)),
             "B",
         )
         .unwrap()
@@ -236,7 +236,11 @@ fn byte_doc() -> DrDocument {
     let doc = doc
         .adding_image_layer(
             2,
-            image::RgbaImage::from_pixel(40, 22, image::Rgba(GREEN)),
+            doctored_core::pixels::RgbaImage::from_pixel(
+                40,
+                22,
+                doctored_core::pixels::Rgba(GREEN),
+            ),
             "C",
         )
         .unwrap()

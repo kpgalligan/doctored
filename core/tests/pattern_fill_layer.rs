@@ -29,9 +29,9 @@ use doctored_core::ffi_precision::dr_precision_doc_info;
 use doctored_core::ffi_precision_edit::dr_precision_doc_edit;
 use doctored_core::ffi_style::dr_doc_layer_style;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, PrecisionStorage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::common::{layer_pixels, solid, styled};

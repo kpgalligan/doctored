@@ -18,7 +18,7 @@
 //! All of it is allocated with the map, as zeroed pages no tile has touched, since Blood cannot grow it.
 
 use crate::edge_trace::REFUSAL_CAP;
-use image::RgbaImage;
+use crate::pixels::RgbaImage;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A tile's side in pixels.

@@ -31,12 +31,12 @@
 #![allow(clippy::needless_range_loop)]
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma};
 use std::ptr;
 
 use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi_jobs::{dr_job_control_cancel, dr_job_control_create, dr_job_control_free};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{GrayImage, Luma};
 use serde_json::{json, Value};
 
 use crate::auto_blend_fixture::{

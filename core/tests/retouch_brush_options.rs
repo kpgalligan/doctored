@@ -27,11 +27,11 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_edit_plan};
 use doctored_core::ffi_retouch_brush::*;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::retouch_sampling::RetouchSampling;
 use doctored_core::{RegionRequest, SAMPLE_ALL_LAYERS};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common::{mask_fixture, solid, take_err_string};

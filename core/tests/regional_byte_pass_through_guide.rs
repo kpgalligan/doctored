@@ -15,6 +15,7 @@
 //! cancel with the worker parked.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::thread;
@@ -34,7 +35,6 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

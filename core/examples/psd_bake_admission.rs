@@ -28,9 +28,9 @@ use doctored_core::ffi_psd::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
-use image::RgbaImage;
 
 const GRADIENT: &str = r##"{"gradient":{"stops":[{"position":0.0,"color":"#102030","opacity":1.0},{"position":1.0,"color":"#f0c040","opacity":1.0}]}}"##;
 

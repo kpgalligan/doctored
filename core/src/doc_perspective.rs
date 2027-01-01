@@ -17,8 +17,6 @@
 //!
 //! The solve and the homography's inverse and determinant are `blood/doc_perspective.blood`'s.
 
-use image::imageops::FilterType;
-
 use crate::blood;
 use crate::doc::{DrDocument, LayerRaster};
 use crate::doc_lock::EditKind;
@@ -26,6 +24,7 @@ use crate::doc_transform::{
     bounds_of_corners, resample_mask_outside, resample_rgba, Affine, Sampler, SourceMap,
     EXACT_EPSILON,
 };
+use crate::pixels::FilterType;
 use crate::style::{quad_mean_scale, scaled_style};
 
 /// A row-major 3x3 projective matrix in canvas space: row 0 is the x

@@ -399,7 +399,7 @@ impl DrDocument {
             return None;
         }
         let mut restored = after.pixels.to_contiguous().ok()?;
-        let raw: &mut [u8] = &mut restored;
+        let raw: &mut [u8] = restored.samples_mut();
         let (w, h) = before.pixels.dimensions();
         for y in 0..h {
             for (x, run) in before.pixels.row_segments(y, 0, w) {

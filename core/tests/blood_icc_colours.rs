@@ -388,10 +388,10 @@ fn blood_moves_a_colour_through_a_model_as_rust_did() {
             same += usize::from(agree);
             let made = Transform::new(&got, got_last);
             let wants = transform::Transform::new(&want, want_last);
-            let mut image = image::RgbaImage::from_fn(64, 4, |x, y| {
+            let mut image = doctored_core::pixels::RgbaImage::from_fn(64, 4, |x, y| {
                 let v = (x + 64 * y) as u8;
                 let noise = (random.next() as u32).to_le_bytes();
-                image::Rgba(if y == 0 { [v, v, v, v] } else { noise })
+                doctored_core::pixels::Rgba(if y == 0 { [v, v, v, v] } else { noise })
             });
             let mut expected = image.clone();
             for pixel in image.pixels().take(8) {

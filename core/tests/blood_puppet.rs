@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use doctored_core::blood::probe::align::{self, PuppetMesh};
 use doctored_core::blood::probe_warp as live;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::align_projection_oracle;
 use crate::job_oracle::JobContext;

@@ -46,9 +46,8 @@
 
 use std::sync::{Arc, Weak};
 
-use image::GrayImage;
-
 use crate::job_control::JobContext;
+use crate::pixels::GrayImage;
 use crate::resources::Inventory;
 use crate::tile_store::{RowSegments, TilePlane};
 
@@ -192,7 +191,7 @@ impl GrayRaster {
             return Ok(None);
         }
         let mut copy = self.to_image_with_job(job)?;
-        let target: &mut [u8] = &mut copy;
+        let target: &mut [u8] = copy.samples_mut();
         for (row, line) in samples.chunks_exact(span).enumerate() {
             target[at(row)..at(row) + span].copy_from_slice(line);
         }
@@ -403,12 +402,12 @@ impl GrayRaster {
         self.to_image().expect(ALLOCATION).into_raw()
     }
 
-    /// `image::GrayImage::get_pixel`'s contract (panics outside the plane).
+    /// `crate::pixels::GrayImage::get_pixel`'s contract (panics outside the plane).
     /// Test oracle: a library reader uses `sample_at`.
     #[doc(hidden)]
-    pub fn get_pixel(&self, x: u32, y: u32) -> image::Luma<u8> {
+    pub fn get_pixel(&self, x: u32, y: u32) -> crate::pixels::Luma<u8> {
         let (width, height) = self.dimensions();
-        image::Luma([self
+        crate::pixels::Luma([self
             .sample_at(x, y)
             .unwrap_or_else(|| panic!("pixel ({x}, {y}) outside a {width}x{height} plane"))])
     }
@@ -455,7 +454,7 @@ impl GrayRaster {
         match &self.repr {
             Repr::Tiled(plane) => plane.record_resources(inventory, category, cache),
             Repr::Contiguous(image) => {
-                inventory.object(&**image, "shared_buffer_structure", cache);
+                inventory.counted(&**image, "shared_buffer_structure", cache);
                 inventory.vec(image.as_raw(), category, cache);
             }
         }
@@ -470,7 +469,7 @@ impl GrayRaster {
         match &self.repr {
             Repr::Tiled(plane) => plane.record_resources(inventory, "mask_cache_planes", true),
             Repr::Contiguous(image) => {
-                inventory.object(&**image, "mask_cache_structure", true);
+                inventory.counted(&**image, "mask_cache_structure", true);
                 inventory.vec(image.as_raw(), "mask_cache_planes", true);
             }
         }

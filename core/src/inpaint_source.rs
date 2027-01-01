@@ -106,6 +106,7 @@
 //! `DrDocument::retouch_plate_full_frame` (`retouch_sampling.rs`, `#[doc(hidden)]`) is the
 //! full-frame reference seam the cut-plate tests compare against.
 
+use crate::pixels::RgbaImage;
 use crate::{
     adjust::Adjustment,
     adjust_calibrated::{context_scratch, validate_context_with_job},
@@ -115,7 +116,6 @@ use crate::{
     retouch_sampling::{cut_of, RetouchSampling},
     style_composite::Cut,
 };
-use image::RgbaImage;
 
 /// The admission shared by both predicates: a depth-0 unstyled raster whose
 /// metadata `meta_admits`. No mask clause — every mask form tiles (module doc).
@@ -353,7 +353,7 @@ pub(crate) fn sampling_source(
             for row in 0..h as usize {
                 let dest = ((y as usize + row) * doc.width as usize + x as usize) * 4;
                 let src = row * w as usize * 4;
-                out.as_mut()[dest..dest + w as usize * 4]
+                out.samples_mut()[dest..dest + w as usize * 4]
                     .copy_from_slice(&tile.as_raw()[src..src + w as usize * 4]);
             }
         }
@@ -376,7 +376,7 @@ fn copy_layer(
     if let Some((x, y, w, h)) = crate::layer_rect::canvas_clip((doc.width, doc.height), layer) {
         let (ox, oy) = (i64::from(layer.offset.0), i64::from(layer.offset.1));
         let stride = doc.width as usize * 4;
-        let target: &mut [u8] = &mut out;
+        let target: &mut [u8] = out.samples_mut();
         for ly in y..y + h {
             control.check()?;
             let cy = (oy + i64::from(ly)) as usize;

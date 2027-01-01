@@ -17,11 +17,11 @@ use doctored_core::ffi_precision_conversion::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
 use doctored_core::spot_channel::SpotInk;
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;

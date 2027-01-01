@@ -13,6 +13,7 @@
 
 use crate::common;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, RgbaImage};
 
 use std::ffi::CString;
 use std::ptr;
@@ -26,7 +27,6 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::precision_capability::capability;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 const EMPTY: &str = "The selection holds no pixels to transform.";
@@ -635,10 +635,13 @@ fn a_group_mask_grows_to_hold_what_lands() {
 
 fn placed8(canvas: (u32, u32)) -> DrDocument {
     let base = DrDocument::from_pixels(RgbaImage::from_fn(canvas.0, canvas.1, |x, y| {
-        image::Rgba(pattern(x, y))
+        doctored_core::pixels::Rgba(pattern(x, y))
     }));
-    let source =
-        DrDocument::from_pixels(RgbaImage::from_pixel(6, 6, image::Rgba([9, 99, 199, 255])));
+    let source = DrDocument::from_pixels(RgbaImage::from_pixel(
+        6,
+        6,
+        doctored_core::pixels::Rgba([9, 99, 199, 255]),
+    ));
     let text = CString::new(
         json!({"op":"place","source_id":"asset","name":"Placed","x":2,"y":2}).to_string(),
     )

@@ -667,19 +667,17 @@ fn unknown_types_and_impossible_strokes_refuse() {
     );
 
     // Create Texture over pixels the sampled picture holds no colour for.
-    let doc = doctored_core::doc::DrDocument::from_pixels(image::RgbaImage::from_fn(
-        size.0,
-        size.1,
-        |x, y| {
+    let doc = doctored_core::doc::DrDocument::from_pixels(
+        doctored_core::pixels::RgbaImage::from_fn(size.0, size.1, |x, y| {
             let p = field[(y * size.0 + x) as usize];
             let alpha = if cover[(y * size.0 + x) as usize] {
                 0
             } else {
                 255
             };
-            image::Rgba([p[0], p[1], p[2], alpha])
-        },
-    ));
+            doctored_core::pixels::Rgba([p[0], p[1], p[2], alpha])
+        }),
+    );
     let handle = Box::into_raw(Box::new(doc));
     let control = unsafe { dr_job_control_create() };
     let mut err: *mut c_char = ptr::null_mut();

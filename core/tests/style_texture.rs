@@ -530,10 +530,10 @@ fn scale_effects_scales_a_carried_texture() {
 
 /// A 40 x 30 layer made at (-5, -3) whose off-canvas part is transparent.
 fn overhanging() -> DrDocument {
-    let mut pixels = image::RgbaImage::new(40, 30);
+    let mut pixels = doctored_core::pixels::RgbaImage::new(40, 30);
     for y in 8..24 {
         for x in 14..32 {
-            pixels.put_pixel(x, y, image::Rgba([0x30, 0xa0, 0x50, 255]));
+            pixels.put_pixel(x, y, doctored_core::pixels::Rgba([0x30, 0xa0, 0x50, 255]));
         }
     }
     let doc = DrDocument::from_pixels(solid(96, 64, [255; 4]))

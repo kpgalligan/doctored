@@ -33,9 +33,9 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_precision_edit::{dr_precision_doc_edit, dr_precision_doc_edit_plan};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 
 const SIDE: u32 = 2600;
 const BOX: (u32, u32, u32, u32) = (300, 300, 2000, 2000);

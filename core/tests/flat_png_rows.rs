@@ -18,8 +18,9 @@ use doctored_core::ffi_export::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder, Rgba, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder};
 use std::ffi::{c_char, CString};
 use std::ptr;
 use std::sync::Arc;
@@ -109,7 +110,9 @@ fn a_plain_png_is_png_encoder_s() {
             RgbaImage::from_pixel(90, 40, Rgba([12, 200, 4, 255])),
         ),
     ] {
-        let image = unsafe { dr_image_from_rgba(pixels.as_ptr(), pixels.width(), pixels.height()) };
+        let image = unsafe {
+            dr_image_from_rgba(pixels.as_raw().as_ptr(), pixels.width(), pixels.height())
+        };
         assert!(!image.is_null());
         let path = dir.path().join(format!("{name}.png"));
         let mut err: *mut c_char = ptr::null_mut();

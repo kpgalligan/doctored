@@ -42,8 +42,8 @@ use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_insert::InsertPosition;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

@@ -5,8 +5,8 @@ use common::*;
 use doctored_core::doc::GrayRaster;
 use doctored_core::doc::LayerRaster;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use doctored_core::{doc::DrDocument, ffi::*, ffi_cutout::*, ffi_jobs::*};
-use image::{GrayImage, Rgba, RgbaImage};
 use std::{ptr, sync::Arc};
 
 fn assemble(document: &DrDocument, foreground: &RgbaImage, alpha: &[u8]) -> DrDocument {
@@ -89,7 +89,11 @@ fn chunk_origins_wide_rows_grouped_originals_and_record_strings_remain_exact() {
     original.channels.push(doctored_core::doc_channel::Channel {
         id: 77,
         name: "Ch🧭".repeat(15_000),
-        data: GrayRaster::new(GrayImage::from_pixel(5003, 3, image::Luma([117]))),
+        data: GrayRaster::new(GrayImage::from_pixel(
+            5003,
+            3,
+            doctored_core::pixels::Luma([117]),
+        )),
         overlay_color: [3, 79, 211],
         overlay_opacity: 0.625,
         color_indicates_selected: true,

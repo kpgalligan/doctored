@@ -7,7 +7,8 @@
 //! fourteen of its per-event label-plane hashes here proves that the scorer
 //! rebuilds exactly what the app rendered, without the app.
 use doctored_core::assisted_replay::{self, Origin};
-use image::{GrayImage, Luma, RgbImage, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
+use image::RgbImage;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
@@ -15,6 +16,7 @@ use tempfile::TempDir;
 #[allow(dead_code)]
 #[path = "../examples/phase6_matting_quality.rs"]
 mod qualification;
+use crate::common::image_crate::ImageCrate;
 use crate::scoring;
 
 use scoring::{sha256_hex, ReplayInput};

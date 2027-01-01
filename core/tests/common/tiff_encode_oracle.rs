@@ -1,7 +1,7 @@
 //! `core/src/tiff_encode.rs` as it was before Blood took its layouts, strips and numbers (`blood/tiff_encode.blood`): the parity
 //! tests' oracle.
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use std::io::{Seek, Write};
 use tiff::encoder::{colortype, DirectoryEncoder, Rational, TiffEncoder, TiffKindStandard};
 use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};

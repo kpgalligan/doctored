@@ -25,10 +25,10 @@ use doctored_core::ffi_precision::{dr_precision_doc_info, dr_precision_doc_open}
 use doctored_core::ffi_preservation::dr_doc_flat_save_losses;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::spot_channel::{SpotInk, FLAT_LOSS, TIFF_REFUSAL};
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

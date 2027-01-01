@@ -11,10 +11,10 @@ use doctored_core::ffi_retained_source::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::SourceEdit;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -616,14 +616,14 @@ fn existing_affine_and_typed_geometry_entry_points_retain_sources() {
         .transform_layer(
             1,
             doctored_core::doc_transform::Affine::from_array([0.25, 0., 0., 0.25, 0., 0.]),
-            image::imageops::FilterType::Lanczos3,
+            doctored_core::pixels::FilterType::Lanczos3,
         )
         .unwrap();
     let restored = down
         .transform_layer(
             1,
             doctored_core::doc_transform::Affine::from_array([4., 0., 0., 4., 0., 0.]),
-            image::imageops::FilterType::Lanczos3,
+            doctored_core::pixels::FilterType::Lanczos3,
         )
         .unwrap();
     assert_eq!(
@@ -800,9 +800,11 @@ fn a_byte_canvas_size_carries_an_embedded_source_and_the_rerender_lands_at_the_n
     let source = byte(6, 4);
     let mut placed = edit8(&canvas, Some(&source), g5_place(6, 4));
     // A layer mask beside the source; it rides the canvas like any other.
-    placed.layers[1].mask = Some(GrayRaster::new(image::GrayImage::from_fn(6, 4, |x, y| {
-        image::Luma([((x * 5 + y * 3) % 251) as u8])
-    })));
+    placed.layers[1].mask = Some(GrayRaster::new(doctored_core::pixels::GrayImage::from_fn(
+        6,
+        4,
+        |x, y| doctored_core::pixels::Luma([((x * 5 + y * 3) % 251) as u8]),
+    )));
     placed.layers[1].mask_properties = doctored_core::doc_mask::MaskProperties::at((6, 4));
     let before = placed.source_info(1).unwrap();
     assert_eq!(before["valid"], true);

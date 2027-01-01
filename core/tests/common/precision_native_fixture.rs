@@ -1,7 +1,7 @@
 //! Independent old typed framing; never derive compatibility by relabeling a
 //! current-version file whose record layout may have changed.
 use doctored_core::icc::IccProfile;
-use image::{DynamicImage, ImageBuffer, Rgba};
+use image::{DynamicImage, ImageBuffer};
 use std::io::Cursor;
 fn blob(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend((bytes.len() as u32).to_le_bytes());
@@ -27,7 +27,7 @@ pub fn image_file(version: u32, pixels: &[[u16; 4]], adjustment: Option<&str>) -
     record(&mut out, 0);
     out.extend(width.to_le_bytes());
     out.extend(1_u32.to_le_bytes());
-    let image = ImageBuffer::<Rgba<u16>, Vec<u16>>::from_raw(
+    let image = ImageBuffer::<image::Rgba<u16>, Vec<u16>>::from_raw(
         width,
         1,
         pixels.iter().flatten().copied().collect(),

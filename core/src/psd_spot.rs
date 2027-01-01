@@ -29,12 +29,11 @@
 
 use std::sync::Arc;
 
-use image::GrayImage;
-
 use crate::blood;
 use crate::blood_host::{refusable, Lists};
 use crate::doc::DrDocument;
 use crate::doc_channel::{channels_fit_at, Channel};
+use crate::pixels::GrayImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::admit;
 use crate::precision_mask::{PrecisionChannel, PrecisionPlane};

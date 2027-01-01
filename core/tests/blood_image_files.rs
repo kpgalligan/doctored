@@ -3,8 +3,8 @@
 
 use doctored_core::blood::probe_files as live;
 use doctored_core::metadata::Resolution;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::{exr_float, radiance_hdr as live_hdr, tiff_float::FloatSampleType};
-use image::RgbaImage;
 
 use crate::bitmap_codec_oracle as bitmap;
 use crate::jxl_encode_oracle as jxl;

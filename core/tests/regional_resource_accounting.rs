@@ -12,6 +12,7 @@
 //! Load-independent assertions only (13A-5b-iii-b-1's load policy).
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::sync::Arc;
@@ -24,7 +25,6 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_jobs::*;
 use doctored_core::ffi_regional::*;
 use doctored_core::icc::IccProfile;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

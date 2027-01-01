@@ -70,9 +70,6 @@
 //! `doc_channel::placed_row`, codes by `nearest`, `box_reduced_rows` above the threshold — at
 //! `LAYER_THUMB_BOX_GUARD`, because the Channels guard 4 measured 3 codes on a moved noisy mask.
 
-use image::imageops::FilterType;
-use image::RgbaImage;
-
 use crate::doc_plane::gray_image;
 use crate::ffi_channel::thumb_box_factor;
 use crate::float_document::display_scratch;
@@ -80,6 +77,7 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_thumbnail::{
     box_arm_scratch, box_reduced_rgba, finish_box_arm, fitted_dims, LAYER_THUMB_BOX_GUARD,
 };
+use crate::pixels::{FilterType, RgbaImage};
 use crate::precision_document::{Content, PrecisionDocument};
 use crate::precision_image::{
     admit, pixel_count, reserved_vec, unit_to_u16, PrecisionImage, PrecisionRun, PrecisionStorage,

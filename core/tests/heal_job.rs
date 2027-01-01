@@ -51,7 +51,7 @@ use doctored_core::ffi_heal::{dr_doc_heal_layer, dr_doc_heal_to_new_layer, dr_do
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::{DrJobControl, Report};
 use doctored_core::layer_raster::LayerRaster;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::probe::*;

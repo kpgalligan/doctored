@@ -43,10 +43,10 @@ use doctored_core::ffi_psd::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
-use image::RgbaImage;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -515,13 +515,19 @@ fn a_crafted_group_open_table_refuses_the_open() {
 // --------------------------------------------------- (e) conversion --
 
 fn byte_group_document(open: bool) -> DrDocument {
-    let mut doc =
-        DrDocument::from_pixels(RgbaImage::from_pixel(3, 2, image::Rgba([9, 80, 200, 255])));
+    let mut doc = DrDocument::from_pixels(RgbaImage::from_pixel(
+        3,
+        2,
+        doctored_core::pixels::Rgba([9, 80, 200, 255]),
+    ));
     doc.layers[0].name = "Background".into();
-    let mut child =
-        DrDocument::from_pixels(RgbaImage::from_pixel(3, 2, image::Rgba([200, 10, 30, 180])))
-            .layers
-            .remove(0);
+    let mut child = DrDocument::from_pixels(RgbaImage::from_pixel(
+        3,
+        2,
+        doctored_core::pixels::Rgba([200, 10, 30, 180]),
+    ))
+    .layers
+    .remove(0);
     child.name = "Child".into();
     child.depth = 1;
     let mut group = DrDocument::from_pixels(RgbaImage::new(1, 1))

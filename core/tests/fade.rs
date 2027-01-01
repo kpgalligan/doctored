@@ -19,8 +19,8 @@ use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_fade::{dr_doc_fade, dr_precision_doc_fade, dr_precision_doc_fade_plan};
 use doctored_core::ffi_group::dr_doc_with_layer_locks;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::common::{
@@ -88,7 +88,7 @@ fn plate8(w: u32, h: u32, seed: u32) -> RgbaImage {
             5 => 120,
             _ => 255,
         };
-        image::Rgba([v(0), v(80), v(170), a])
+        doctored_core::pixels::Rgba([v(0), v(80), v(170), a])
     })
 }
 
@@ -251,14 +251,14 @@ fn byte_fade_weights_by_coverage_or_by_changed_pixels() {
     let before = DrDocument::from_pixels(RgbaImage::from_pixel(
         w,
         h,
-        image::Rgba([200, 100, 50, 255]),
+        doctored_core::pixels::Rgba([200, 100, 50, 255]),
     ));
     // The step changed only the left half.
     let after = DrDocument::from_pixels(RgbaImage::from_fn(w, h, |x, _| {
         if x < 4 {
-            image::Rgba([40, 220, 128, 255])
+            doctored_core::pixels::Rgba([40, 220, 128, 255])
         } else {
-            image::Rgba([200, 100, 50, 255])
+            doctored_core::pixels::Rgba([200, 100, 50, 255])
         }
     }));
     let (b, a) = (layer8(&before), layer8(&after));
@@ -310,7 +310,7 @@ fn byte_fade_over_transparent_pixels_keeps_the_result_and_no_ops_are_null() {
     // Every pixel transparent, carrying colour.
     let clear = |seed: u8| {
         DrDocument::from_pixels(RgbaImage::from_fn(w, h, |x, y| {
-            image::Rgba([seed.wrapping_add(x as u8 * 40), 90 + y as u8, 200, 0])
+            doctored_core::pixels::Rgba([seed.wrapping_add(x as u8 * 40), 90 + y as u8, 200, 0])
         }))
     };
     let (before, after) = (clear(10), clear(70));
@@ -322,10 +322,10 @@ fn byte_fade_over_transparent_pixels_keeps_the_result_and_no_ops_are_null() {
     }
     // A transparent pixel carrying colour inside an otherwise changed layer.
     let before = DrDocument::from_pixels(RgbaImage::from_fn(w, h, |x, _| {
-        image::Rgba([10, 20, 30, if x == 1 { 0 } else { 255 }])
+        doctored_core::pixels::Rgba([10, 20, 30, if x == 1 { 0 } else { 255 }])
     }));
     let after = DrDocument::from_pixels(RgbaImage::from_fn(w, h, |x, _| {
-        image::Rgba([250, 120, 60, if x == 1 { 0 } else { 255 }])
+        doctored_core::pixels::Rgba([250, 120, 60, if x == 1 { 0 } else { 255 }])
     }));
     let a = layer8(&after);
     for mode in [BLEND_MULTIPLY, BLEND_NORMAL] {

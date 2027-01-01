@@ -88,7 +88,7 @@ pub fn write_spots(
 ) -> Result<Vec<u8>, String> {
     let bytes = |plane: &Plane| {
         let samples = plane.samples.as_ref().ok()?;
-        let image = image::GrayImage::from_raw(plane.size.0, plane.size.1, samples.clone());
+        let image = crate::pixels::GrayImage::from_raw(plane.size.0, plane.size.1, samples.clone());
         Some(GrayRaster::new(image.expect("a whole plane")))
     };
     let words = |plane: &Plane| {

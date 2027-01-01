@@ -13,7 +13,7 @@ use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_export::*;
 use doctored_core::ffi_group::dr_doc_layer_bounds;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

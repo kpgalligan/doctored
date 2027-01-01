@@ -22,10 +22,10 @@ use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_conversion_structure::StructureConversionPlan;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{set_process_working_limit, PrecisionImage};
-use image::{Rgba, RgbaImage};
 
 /// The working limit the measurement planned at (a 16 GB Mac's).
 const LIMIT: u64 = 8_589_934_592;

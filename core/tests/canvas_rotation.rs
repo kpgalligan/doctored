@@ -25,6 +25,7 @@
 //! * masks and channels: ≤ 1 code everywhere.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::sync::Arc;
 
 use doctored_core::doc::DrDocument;
@@ -39,7 +40,6 @@ use doctored_core::metadata::Resolution;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::SourceEdit;
 use doctored_core::style::LayerStyle;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::inverse_mapping;

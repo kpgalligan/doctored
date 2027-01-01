@@ -16,7 +16,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use image::codecs::png::PngDecoder;
-use image::{GrayImage, ImageDecoder, RgbaImage};
+use image::ImageDecoder;
 
 use super::*;
 use crate::blend::BlendMode;
@@ -29,6 +29,7 @@ use crate::icc::IccProfile;
 use crate::metadata::Metadata;
 use crate::native_sources::{Master, PendingSources};
 use crate::native_stream::{NativeFile, Payload};
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::png_rows8_read::{decode_gray8, decode_rgba8, raw_gray8, writer_form};
 use crate::style::{GlobalLight, LayerStyle};
 
@@ -850,9 +851,10 @@ fn layer_pixels(
             .map(LayerRaster::from_tile_plane)
             .map_err(prefix);
     }
-    let pixels = decode_whole(png, job)
+    let pixels: RgbaImage = decode_whole(png, job)
         .map_err(|e| prefix(e.to_string()))?
-        .into_rgba8();
+        .into_rgba8()
+        .into();
     if pixels.dimensions() != dims {
         return Err("decoded layer dimensions changed after preflight".to_string());
     }
@@ -898,6 +900,7 @@ fn channel_plane(
     Ok(GrayRaster::new(
         decode_whole(png, job)
             .map_err(|e| e.to_string())?
-            .to_luma8(),
+            .to_luma8()
+            .into(),
     ))
 }

@@ -409,7 +409,7 @@ impl PrecisionDocument {
                 container.composite16()
             } else {
                 container.composite().map(|image| {
-                    let codes = image.as_flat_samples().samples.as_chunks().0;
+                    let codes = image.as_raw().as_chunks().0;
                     let mut pixels = vec![[0; 4]; codes.len()];
                     blood::import_widened(codes, &mut pixels);
                     pixels

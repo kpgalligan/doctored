@@ -3,15 +3,16 @@
 //! preflight ordering without inflating hundreds of millions of pixels.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 
 use doctored_core::doc::{DrDocument, LayerRaster};
 use doctored_core::ffi_doc::*;
-use image::{GrayImage, Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 fn save_error(doc: &DrDocument, path: &std::path::Path) -> String {
@@ -94,7 +95,7 @@ fn ordinary_duplicate_add_resize_and_transform_refuse_unsupported_growth() {
         .transform_layer(
             0,
             doctored_core::doc_transform::Affine::from_array([1.01, 0.0, 0.0, 1.0, 0.0, 0.0]),
-            image::imageops::FilterType::Nearest
+            doctored_core::pixels::FilterType::Nearest
         )
         .is_none());
     unsafe { dr_doc_free(boundary) };

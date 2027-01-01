@@ -45,9 +45,9 @@ use doctored_core::ffi_cmyk::dr_precision_doc_convert_to_cmyk;
 use doctored_core::ffi_group::dr_doc_layer_bounds;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -225,7 +225,7 @@ fn byte_doc(frames: &[Vec<[f64; 3]>]) -> DrDocument {
     let image = |samples: &Vec<[f64; 3]>| {
         RgbaImage::from_fn(SIZE.0, SIZE.1, |x, y| {
             let p = samples[(y * SIZE.0 + x) as usize];
-            image::Rgba([
+            doctored_core::pixels::Rgba([
                 (p[0] * 255.0).round() as u8,
                 (p[1] * 255.0).round() as u8,
                 (p[2] * 255.0).round() as u8,

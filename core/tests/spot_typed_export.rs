@@ -19,13 +19,14 @@ use doctored_core::ffi_spot_channel::{dr_doc_spot_overprint, dr_image_spot_overp
 use doctored_core::ffi_spot_merge::{dr_doc_spot_overprint_region, dr_image_spot_overprint_region};
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::spot_channel::SpotInk;
 use doctored_core::spot_cmyk::spot_ink_cmyk;
 use doctored_core::spot_view::ink_encoded;
 use doctored_core::DrImage;
-use image::{DynamicImage, Rgba, RgbaImage};
+use image::DynamicImage;
 use tiff::decoder::{Decoder, DecodingResult};
 use tiff::ColorType;
 

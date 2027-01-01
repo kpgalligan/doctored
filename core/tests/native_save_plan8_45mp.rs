@@ -38,9 +38,9 @@ use doctored_core::ffi_tile_pool::{
     dr_doc_tile_pool_write, dr_tile_pool_free, dr_tile_pool_open, dr_tile_pool_window_bytes,
 };
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::{set_process_working_limit, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::SourceEdit;
-use image::{Rgba, RgbaImage};
 use serde_json::json;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::{CStr, CString};
@@ -247,7 +247,7 @@ fn a_recovery_write_adds_rows_not_a_png_at_45_mp() {
 fn a_flat_png_save_adds_rows_not_the_stream_at_45_mp() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let pixels = noise8(W45, H45, 0x5EED);
-    let image = unsafe { dr_image_from_rgba(pixels.as_ptr(), W45, H45) };
+    let image = unsafe { dr_image_from_rgba(pixels.as_raw().as_ptr(), W45, H45) };
     assert!(!image.is_null());
     drop(pixels);
     let doc = unsafe { dr_doc_from_image(image) };

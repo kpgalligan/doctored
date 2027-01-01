@@ -32,6 +32,7 @@
 //! Misses are recorded, never widened.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::time::{Duration, Instant};
@@ -45,7 +46,6 @@ use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retouch_sampling::RetouchSampling;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::Value;
 
 use crate::common;

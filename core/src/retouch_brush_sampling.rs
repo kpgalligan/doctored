@@ -22,13 +22,13 @@
 //! canvas are never read or written. The write is the kernel's
 //! (`retouch_brush::mix_over`, `retouch_smudge`); this module only finds the
 //! samples.
-use image::RgbaImage;
 
 use crate::cmyk_passes::{pass_image, InkPass};
 use crate::doc::DrDocument;
 use crate::float_document::FLOAT_RANGE_MAX;
 use crate::float_filter_apply::PLAN_RANGE;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{pixel_count, reserved_vec, PrecisionImage, PrecisionStorage};
 use crate::regional_plan::RegionRequest;
@@ -125,7 +125,7 @@ impl DrDocument {
             JobContext::NONE,
         )?
         .ok_or("sample all layers requires a raster layer")?;
-        Ok(image::imageops::crop_imm(&plate, x, y, width, height).to_image())
+        Ok(crate::pixels::crop(&plate, x, y, width, height))
     }
 }
 

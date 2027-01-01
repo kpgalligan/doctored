@@ -19,8 +19,8 @@ use std::path::Path;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi::{dr_image_free, dr_image_pixels_rgba};
 use doctored_core::ffi_doc::dr_doc_layer_image;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::spot_heal_type::{SpotHealParams, SpotHealType, SHIPPED};
-use image::RgbaImage;
 
 fn params(band: usize, tile: usize, detrend: bool) -> SpotHealParams {
     SpotHealParams {

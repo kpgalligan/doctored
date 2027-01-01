@@ -18,7 +18,7 @@ use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_fill_stroke::dr_doc_fill_selection;
 use doctored_core::ffi_group::dr_doc_with_layer_locks;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

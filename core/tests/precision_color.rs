@@ -923,9 +923,9 @@ fn byte_and_typed_profile_edits_share_the_argument_sentences() {
     use doctored_core::ffi_doc::dr_doc_free;
     use doctored_core::ffi_output_color::dr_doc_assign_profile_rasterizing;
 
-    let byte = Box::into_raw(Box::new(DrDocument::from_pixels(image::RgbaImage::new(
-        2, 2,
-    ))));
+    let byte = Box::into_raw(Box::new(DrDocument::from_pixels(
+        doctored_core::pixels::RgbaImage::new(2, 2),
+    )));
     let typed = Doc::new(document(vec![[1, 2, 3, 65535]; 2], profile(512, 65536)));
     let over = vec![0u8; 16 * 1024 * 1024 + 1];
     let junk = [7u8; 132];

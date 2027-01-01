@@ -27,12 +27,11 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::blend::BlendMode;
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_group;
 use crate::job_control::JobContext;
+use crate::pixels::RgbaImage;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::PrecisionImage;
 use crate::precision_retouch_source::retouch_cut16;

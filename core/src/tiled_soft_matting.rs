@@ -12,6 +12,7 @@
 //!
 //! The tiles' places and their copies in and out are Blood's (`blood/tiled_soft_matting.blood`). The loop over
 //! them is here, since each solve reserves for itself.
+use crate::pixels::GrayImage;
 use crate::{
     blood,
     closed_form_matting::{
@@ -21,7 +22,6 @@ use crate::{
     job_control::{DrJobControl, JobContext},
     matting_input::{ConstraintInput, SoftPriorInput},
 };
-use image::GrayImage;
 
 pub struct TiledSoftMatte {
     pub alpha: GrayImage,

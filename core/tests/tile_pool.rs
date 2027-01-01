@@ -19,13 +19,13 @@ use doctored_core::ffi_raw_source::dr_doc_attach_raw_source;
 use doctored_core::ffi_tile_pool::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask_edit::MaskEdit;
 use doctored_core::retained_source::{SourceEdit, SourceInput};
 use doctored_core::sha256::{digest, Sha256};
 use doctored_core::tile_pool::{key, TAG_GRAY16, TAG_RGBA16, TAG_RGBA8};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -570,7 +570,7 @@ fn a_byte_mask_or_channel_dab_appends_only_the_tiles_it_meets() {
         .unwrap()
         .set_mask(
             1,
-            image::GrayImage::from_raw(w, h, mask.clone()).unwrap(),
+            doctored_core::pixels::GrayImage::from_raw(w, h, mask.clone()).unwrap(),
             (0, 0),
             true,
             255,

@@ -6,7 +6,7 @@ use doctored_core::blood::probe::matting::{
     self as live, CanvasSpan, ModelMaskRequest, PlaneRect, Values,
 };
 use doctored_core::foreground_protection::protect;
-use image::{GrayImage, RgbaImage};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::kernel_parity::{plane, plane_bits, same_run, size};

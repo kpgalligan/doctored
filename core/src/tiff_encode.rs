@@ -23,7 +23,6 @@
 //! The layout and the strips of a file with spot channels, a Bitmap's strip and the resolution's numbers are Blood's
 //! (`blood/tiff_encode.blood`); the colour types, the tags and every write are the `tiff` crate's, so they are here.
 
-use image::RgbaImage;
 use std::io::{Seek, Write};
 use tiff::encoder::{colortype, DirectoryEncoder, Rational, TiffEncoder, TiffKindStandard};
 use tiff::tags::{PhotometricInterpretation, SampleFormat, Tag};
@@ -32,6 +31,7 @@ use crate::blood;
 use crate::blood_host::refusable;
 use crate::metadata_tiff::{export_exif, write_children, write_values, Node};
 use crate::metadata_write::EncodeSidecar;
+use crate::pixels::RgbaImage;
 
 /// A flat TIFF's spot channels as the encoder writes them (#1 1c-2a,
 /// `tiff_spot`): the 8BIM resources describing them (after the inherited

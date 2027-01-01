@@ -4,10 +4,13 @@
 use serde_json::{json, Value};
 
 use doctored_core::adjust_precision::PrecisionAdjustment;
-use doctored_core::doc::DrDocument;
+use doctored_core::doc::{DrDocument, GrayRaster, LayerRaster};
+use doctored_core::ffi::{dr_image_free, dr_image_from_rgba};
 use doctored_core::ffi_resources::dr_mixed_resources_report_with_raw_masks;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use doctored_core::style::LayerStyle;
+use doctored_core::DrImage;
 
 #[test]
 fn an_adjustment_counts_the_bytes_it_counted() {
@@ -54,35 +57,57 @@ fn a_rendered_style_counts_the_bytes_it_counted() {
     ] {
         let style = json!({"effects":[{"type":effect}]}).to_string();
         let square = |x, y| (6..14).contains(&x) && y > 5;
-        let mut doc = DrDocument::from_pixels(image::RgbaImage::from_fn(20, 20, |x, y| {
-            image::Rgba([9, 9, 9, if square(x, y) { 255 } else { 0 }])
+        let mut doc = DrDocument::from_pixels(RgbaImage::from_fn(20, 20, |x, y| {
+            Rgba([9, 9, 9, if square(x, y) { 255 } else { 0 }])
         }));
         doc.layers[0].style = Some(LayerStyle::from_json(&style).unwrap().into());
         doc.flattened().unwrap();
-        let none = std::ptr::null();
-        let documents = [&doc as *const DrDocument];
-        // SAFETY: one live document, every other list empty; the text is freed below.
-        let report: Value = unsafe {
-            let text = dr_mixed_resources_report_with_raw_masks(
-                documents.as_ptr(),
-                1,
-                none,
-                0,
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-                std::ptr::null(),
-                0,
-                0,
-                1 << 40,
-                std::ptr::null_mut(),
-            );
-            let made = serde_json::from_slice(std::ffi::CStr::from_ptr(text).to_bytes()).unwrap();
-            doctored_core::ffi::dr_string_free(text);
-            made
-        };
+        let report = report(&doc, &[]);
         let structure = &report["categories"]["style_cache_structure"]["unique_bytes"];
         assert_eq!(structure, bytes, "{effect}");
+    }
+}
+
+/// A pixel buffer counts the 40 bytes the `image` crate's took, a flat picture's and each that no tile plane holds.
+#[test]
+fn a_pixel_buffer_counts_the_bytes_it_counted() {
+    // SAFETY: 5 by 3 pixels are lent; the image is freed once, below.
+    let flat = unsafe { dr_image_from_rgba([0; 60].as_ptr(), 5, 3) };
+    let mut doc = DrDocument::from_pixels(RgbaImage::new(5, 3));
+    let own = report(&doc, &[]);
+    assert_eq!(own["categories"]["shared_buffer_structure"], Value::Null);
+    doc.layers[0].mask = Some(GrayRaster::new(GrayImage::new(0, 3)));
+    let mask = report(&doc, &[flat]);
+    let bytes = |report: &Value, of: &str| report["categories"][of]["unique_bytes"].clone();
+    assert_eq!(bytes(&mask, "image_structure"), 40);
+    assert_eq!(bytes(&mask, "shared_buffer_structure"), 40);
+    doc.layers[0].pixels = LayerRaster::unseeded(RgbaImage::new(0, 3));
+    assert_eq!(bytes(&report(&doc, &[]), "shared_buffer_structure"), 80);
+    unsafe { dr_image_free(flat) };
+}
+
+fn report(document: &DrDocument, images: &[*const DrImage]) -> Value {
+    let documents = [document as *const DrDocument];
+    let none = std::ptr::null();
+    // SAFETY: one live document and the live images, every other list empty; the text is freed below.
+    unsafe {
+        let text = dr_mixed_resources_report_with_raw_masks(
+            documents.as_ptr(),
+            1,
+            images.as_ptr(),
+            images.len(),
+            none,
+            0,
+            std::ptr::null(),
+            0,
+            std::ptr::null(),
+            0,
+            0,
+            1 << 40,
+            std::ptr::null_mut(),
+        );
+        let made = serde_json::from_slice(std::ffi::CStr::from_ptr(text).to_bytes()).unwrap();
+        doctored_core::ffi::dr_string_free(text);
+        made
     }
 }

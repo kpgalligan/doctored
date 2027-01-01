@@ -343,19 +343,19 @@ pub const FIRST_IMAGE_ONLY: &str =
 /// Orientation is a scalar TIFF tag; this supplements the image adapter's
 /// optional orientation implementation without interpreting EXIF twice.
 /// For an EXIF blob, which is always classic.
-pub fn orientation(blob: &[u8]) -> Option<image::metadata::Orientation> {
+pub fn orientation(blob: &[u8]) -> Option<doctored_core::pixels::Orientation> {
     orientation_in(&Tiff::new(blob)?)
 }
 
 /// [`orientation`] for a whole TIFF file, classic or BigTIFF.
-pub fn orientation_of_file(bytes: &[u8]) -> Option<image::metadata::Orientation> {
+pub fn orientation_of_file(bytes: &[u8]) -> Option<doctored_core::pixels::Orientation> {
     orientation_in(&Tiff::file(bytes)?)
 }
 
-fn orientation_in(t: &Tiff<'_>) -> Option<image::metadata::Orientation> {
+fn orientation_in(t: &Tiff<'_>) -> Option<doctored_core::pixels::Orientation> {
     let (entries, _) = t.ifd(t.ifd0)?;
     let e = entries.iter().find(|e| e.tag == 274 && e.count == 1)?;
-    image::metadata::Orientation::from_exif(t.scalar(e)?.try_into().ok()?)
+    doctored_core::pixels::Orientation::from_exif(t.scalar(e)?.try_into().ok()?)
 }
 
 /// True when a whole TIFF file's IFD0 declares its first extra sample an

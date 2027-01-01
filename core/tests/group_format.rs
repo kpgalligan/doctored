@@ -20,6 +20,7 @@ use doctored_core::ffi_group::*;
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 /// DR_PLANE_MASK, mirrored from the header like the tables in `tests/common`.

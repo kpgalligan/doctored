@@ -5,9 +5,8 @@
 //!
 //! Byte alpha is rounded without dithering.
 
-use image::RgbaImage;
-
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::precision_image::{
     admit, reserved_vec, PrecisionImage, PrecisionRun, PrecisionStorage, BOOKKEEPING_BYTES,
 };

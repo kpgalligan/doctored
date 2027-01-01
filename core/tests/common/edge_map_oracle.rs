@@ -2,7 +2,7 @@
 
 use crate::edge_trace_cost_oracle::{gradients, Gradient};
 use crate::edge_trace_oracle::REFUSAL_CAP;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A tile's side in pixels.

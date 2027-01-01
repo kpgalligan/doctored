@@ -24,10 +24,9 @@
 //! Both prepare an `Adjustment` before entering `apply_to_image`, so this
 //! destructive loop and adjustment-layer compositing share the same kernel.
 
-use image::RgbaImage;
-
 use crate::adjust::Adjustment;
 use crate::blood;
+use crate::pixels::RgbaImage;
 
 /// Rec. 709 luma of a straight RGB triple in [0, 1] — the ONE luma in this
 /// crate, over `blend`'s shared coefficients.

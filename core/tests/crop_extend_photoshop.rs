@@ -24,10 +24,11 @@ use std::ptr;
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_delete_cropped::dr_doc_delete_cropped_pixels;
 use doctored_core::ffi_geometry::dr_doc_geometry_edit;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::RgbaImage;
 use serde_json::{json, Value};
 
+use crate::common::image_crate::Ours;
 use crate::common::take_err_string;
 use crate::inverse_mapping::{invert, reference_rgba};
 
@@ -48,6 +49,7 @@ fn load(name: &str) -> RgbaImage {
     image::open(folder().join(name))
         .unwrap_or_else(|e| panic!("{name}: {e}"))
         .to_rgba8()
+        .ours()
 }
 
 /// The Crop tool's matrix: rotate by `−angle` about the window's centre.

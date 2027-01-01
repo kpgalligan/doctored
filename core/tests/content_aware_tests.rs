@@ -17,7 +17,7 @@ use doctored_core::doc_heal::MAX_SOLVE_WINDOW_PIXELS;
 use doctored_core::doc_inpaint::{INPAINT_SEARCH_PIXELS, MAX_INPAINT_TARGET_PIXELS};
 use doctored_core::ffi_content_aware::dr_doc_content_aware_fill_edit;
 use doctored_core::ffi_doc::dr_doc_free;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

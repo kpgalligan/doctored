@@ -16,13 +16,13 @@
 //! (`blood/closed_form_matting.blood`, `blood/matting_laplacian.blood`); the refusals, the budgets and the
 //! reservations are here.
 
+use crate::pixels::GrayImage;
 use crate::{
     blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
     matting_input::{ConstraintInput, SoftPriorInput},
 };
-use image::GrayImage;
 
 pub const MAX_UNKNOWN_PIXELS: usize = 500_000;
 pub const MAX_ACTIVE_WINDOWS: usize = 1_000_000;

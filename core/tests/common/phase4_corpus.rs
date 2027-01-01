@@ -2,7 +2,7 @@
 //! measures storage/work rather than photographic quality. Dimensions are exact
 //! 24 and 48 megapixels; each channel varies deterministically across both axes.
 
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 pub const DIMENSIONS: [(u32, u32); 2] = [(6000, 4000), (8000, 6000)];
 

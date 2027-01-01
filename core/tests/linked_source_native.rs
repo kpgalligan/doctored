@@ -4,10 +4,10 @@
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput, SourceLink};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use std::ffi::CString;
 use std::ptr;

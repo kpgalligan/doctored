@@ -34,7 +34,7 @@ use doctored_core::ffi_heal::dr_doc_retouch_source;
 use doctored_core::ffi_jobs::{dr_doc_spot_heal_layer_job, dr_job_control_set_scratch_limit};
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::{DrJobControl, Report};
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common::{opaque_pattern, take_err_string};
 use crate::icc_lut_builders::{build, tag_desc, tag_mft2, tag_wtpt};

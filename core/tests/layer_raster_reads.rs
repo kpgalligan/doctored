@@ -14,6 +14,7 @@
 use crate::phase4_corpus;
 use crate::serial;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 
 use crate::common;
 
@@ -28,7 +29,6 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::layer_raster::contiguous_view_bytes;
 use doctored_core::tile_store::TilePlane;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::Value;
 
 use crate::resource_report;

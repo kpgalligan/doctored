@@ -350,9 +350,9 @@ pub(crate) fn expanded_raster(
         return Err("the grown extent must contain the layer".into());
     }
     let (dx, dy) = (dx as u32, dy as u32);
-    let mut pixels = image::RgbaImage::new(dimensions.0, dimensions.1);
+    let mut pixels = crate::pixels::RgbaImage::new(dimensions.0, dimensions.1);
     let stride = dimensions.0 as usize * 4;
-    let target: &mut [u8] = &mut pixels;
+    let target: &mut [u8] = pixels.samples_mut();
     for y in 0..lh {
         job.check()?;
         let row = (y + dy) as usize * stride;

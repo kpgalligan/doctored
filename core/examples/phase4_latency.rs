@@ -41,7 +41,7 @@ fn main() {
     let directory = tempfile::tempdir().expect("temporary probe directory");
     for (width, height) in phase4_corpus::DIMENSIONS {
         let pixels = phase4_corpus::image(width, height);
-        let image = unsafe { dr_image_from_rgba(pixels.as_ptr(), width, height) };
+        let image = unsafe { dr_image_from_rgba(pixels.as_raw().as_ptr(), width, height) };
         drop(pixels);
         assert!(!image.is_null());
         let document = unsafe { dr_doc_from_image(image) };

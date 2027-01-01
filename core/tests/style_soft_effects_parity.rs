@@ -28,12 +28,13 @@ use std::path::{Path, PathBuf};
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer as Layer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::style::LayerStyle;
-use image::RgbaImage;
 
 use crate::common;
+use crate::common::image_crate::Ours;
 
 const W: u32 = 64;
 const H: u32 = 64;
@@ -99,11 +100,12 @@ fn inside(x: u32, y: u32) -> bool {
 fn render8(name: &str) -> Vec<[f64; 3]> {
     let base = image::open(fixtures().join("base_8.png"))
         .expect("base")
-        .to_rgba8();
+        .to_rgba8()
+        .ours();
     let d = DrDocument::from_pixels(base);
     let rect = RgbaImage::from_fn(W, H, |x, y| {
         let a = if inside(x, y) { 255 } else { 0 };
-        image::Rgba([OVERLAY[0], OVERLAY[1], OVERLAY[2], a])
+        doctored_core::pixels::Rgba([OVERLAY[0], OVERLAY[1], OVERLAY[2], a])
     });
     // Inserted above layer 0 (the base), so the rect is layer 1.
     let d = d.adding_image_layer(0, rect, "rect").expect("add layer");
@@ -166,6 +168,7 @@ fn photoshop(name: &str, depth: u32) -> Vec<[f64; 3]> {
             .collect()
     } else {
         img.to_rgba8()
+            .ours()
             .pixels()
             .map(|p| [0, 1, 2].map(|k| f64::from(p[k]) / 255.0))
             .collect()

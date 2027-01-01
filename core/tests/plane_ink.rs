@@ -21,7 +21,7 @@ use doctored_core::ffi::{dr_image_free, dr_image_from_rgba};
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_scope::dr_doc_apply_layer_plane;
 use doctored_core::ffi_selection_u16::{dr_plane_ink_u16, dr_plane_ink_u8};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use native::{doc, error, scalar};
 use serde_json::json;
 

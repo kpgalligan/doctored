@@ -1,6 +1,6 @@
 //! The Rust loops `blood/ops_photographic.blood` replaced, kept as its oracle: the core's own code as it stood, but for the plans.
 
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::filter_kernels_oracle::{evaluated, FilterKind, SampleRange};
 use crate::filter_neighborhood_oracle::{neighborhood_plane_in, Neighborhood};

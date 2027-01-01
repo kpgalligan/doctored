@@ -13,6 +13,7 @@
 use crate::common;
 use crate::puppet_warp::{byte_doc_with, byte_layer, finish, resample, visible, Samples, TestDoc};
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::GrayImage;
 
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -27,7 +28,6 @@ use doctored_core::ffi_selected_pixels::dr_doc_selected_pixels_edit;
 use doctored_core::perspective_warp::probe;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::GrayImage;
 use serde_json::{json, Value};
 
 pub const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -562,7 +562,7 @@ fn a_linked_mask_warps_along_and_an_unlinked_mask_stays() {
     for linked in [true, false] {
         let mut doc = byte_doc();
         let mask = GrayRaster::new(GrayImage::from_fn(SIZE.0, SIZE.1, |x, y| {
-            image::Luma([gradient(x, y)])
+            doctored_core::pixels::Luma([gradient(x, y)])
         }));
         let mut properties = MaskProperties::at(OFFSET);
         properties.linked = linked;

@@ -14,10 +14,10 @@ use doctored_core::ffi_fill_stroke::{dr_doc_stroke_layer_edge, dr_selection_stro
 use doctored_core::ffi_precision_edit::*;
 use doctored_core::ffi_selection_u16::dr_selection_u16_plan;
 use doctored_core::icc::IccProfile;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::precision_selection_plane::reference_apply;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

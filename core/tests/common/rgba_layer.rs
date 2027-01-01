@@ -6,7 +6,7 @@
 #![allow(dead_code)]
 
 use doctored_core::doc::DrDocument;
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 /// `doc` with layer `idx`'s pixels replaced by `rgba` (`w * h * 4` bytes,
 /// row 0 top): a new owned handle (free with `dr_doc_free`), or NULL where

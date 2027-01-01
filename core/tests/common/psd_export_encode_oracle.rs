@@ -1,11 +1,10 @@
 //! What `core/src/psd_export_encode.rs` laid down itself before Blood took it (`blood/psd_export_{encode,file,planes}.blood`): the parity tests'
 //! oracle.
 
-use image::RgbaImage;
-
 use doctored_core::blood::probe_psd_export::{Record, ResourceBlock, SpotPlanes};
 use doctored_core::doc_sampler::ColorSampler;
 use doctored_core::metadata::Resolution;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_image::PrecisionImage;
 use doctored_core::style::GlobalLight;
 

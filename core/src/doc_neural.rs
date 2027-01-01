@@ -54,7 +54,10 @@ fn zoomed_size(width: u32, height: u32) -> Result<(), String> {
 
 impl DrDocument {
     /// Super Zoom's new 8-bit document (module doc).
-    pub fn super_zoom_document(&self, zoomed: &image::RgbaImage) -> Result<DrDocument, String> {
+    pub fn super_zoom_document(
+        &self,
+        zoomed: &crate::pixels::RgbaImage,
+    ) -> Result<DrDocument, String> {
         let (w, h) = zoomed.dimensions();
         zoomed_size(w, h)?;
         let mut doc = DrDocument::from_pixels(zoomed.clone());

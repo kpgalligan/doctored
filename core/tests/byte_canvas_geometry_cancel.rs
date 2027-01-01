@@ -14,10 +14,9 @@ use doctored_core::doc::{DrDocument, LayerKind, LayerRaster};
 use doctored_core::doc_transform::Affine;
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{FilterType, GrayImage, Rgba, RgbaImage};
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::imageops::FilterType;
-use image::{GrayImage, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;
@@ -59,7 +58,9 @@ fn pattern(w: u32, h: u32) -> RgbaImage {
 /// A canvas-sized coverage ramp for a saved channel.
 fn with_channel(doc: DrDocument) -> DrDocument {
     let (w, h) = (doc.width, doc.height);
-    let plane = GrayImage::from_fn(w, h, |x, y| image::Luma([((x * 3 + y * 5) % 256) as u8]));
+    let plane = GrayImage::from_fn(w, h, |x, y| {
+        doctored_core::pixels::Luma([((x * 3 + y * 5) % 256) as u8])
+    });
     doc.add_channel("Saved", plane.as_raw(), w, h, [255, 0, 0], 0.5)
         .unwrap()
 }

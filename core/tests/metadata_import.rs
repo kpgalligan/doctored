@@ -2,13 +2,13 @@
 //! density/profile, or dirty the document for identical metadata.
 
 use doctored_core::ffi::dr_string_free;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use std::ffi::{c_char, CStr};
 use std::ptr;
 
 use doctored_core::ffi_color::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_metadata_import::*;
-use image::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

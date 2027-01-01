@@ -12,10 +12,10 @@
 use doctored_core::doc::{DrDocument, LayerRaster, MaskKind};
 use doctored_core::ffi_jobs::*;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
 use doctored_core::retained_source::SourceEdit;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

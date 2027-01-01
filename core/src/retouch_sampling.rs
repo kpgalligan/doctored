@@ -61,8 +61,8 @@
 use crate::adjust::Adjustment;
 use crate::doc::{DrDocument, Layer, LayerKind};
 use crate::doc_group;
+use crate::pixels::RgbaImage;
 use crate::style_composite::Cut;
-use image::RgbaImage;
 
 /// Where a retouch gesture reads its source pixels from. The discriminants are
 /// ABI: they cross the FFI as `uint32_t` and are named in the C header.

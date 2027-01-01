@@ -1,7 +1,8 @@
 //! The flat files' small kernels against the Rust they replaced: which CMYK TIFFs the flat open reads, its gray and CMYK samples, a JPEG's pixels
 //! and density, kept CMYK's samples, what a flat save loses of its pixels, Quick Mask's strokes and a PSD record's label.
 
-use image::{DynamicImage, GrayAlphaImage, GrayImage, ImageBuffer, RgbaImage};
+use doctored_core::pixels::RgbaImage;
+use image::{DynamicImage, GrayAlphaImage, ImageBuffer};
 
 use doctored_core::blood::{probe_codecs, probe_flat_open as live};
 use doctored_core::icc_transform::Curve;
@@ -194,7 +195,9 @@ fn a_gray_file_opens_in_bytes_as_it_did() {
             .collect();
         let singles: Vec<u16> = wide.iter().step_by(2).copied().collect();
         let images = [
-            DynamicImage::ImageLuma8(GrayImage::from_raw(w, h, bytes[..n].to_vec()).unwrap()),
+            DynamicImage::ImageLuma8(
+                image::GrayImage::from_raw(w, h, bytes[..n].to_vec()).unwrap(),
+            ),
             DynamicImage::ImageLumaA8(GrayAlphaImage::from_raw(w, h, bytes).unwrap()),
             DynamicImage::ImageLuma16(ImageBuffer::from_raw(w, h, singles).unwrap()),
             DynamicImage::ImageLumaA16(ImageBuffer::from_raw(w, h, wide).unwrap()),
@@ -220,7 +223,7 @@ fn a_gray_file_opens_in_bytes_as_it_did() {
             }
         }
     }
-    let rgb = DynamicImage::ImageRgba8(RgbaImage::new(1, 1));
+    let rgb = DynamicImage::ImageRgba8(image::RgbaImage::new(1, 1));
     assert_eq!(
         live::gray_to_srgb8(&rgb, &Curve::Identity).err().as_deref(),
         Some("failed to decode a file: grayscale samples changed representation")

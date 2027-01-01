@@ -13,7 +13,7 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_jobs::*;
 use doctored_core::ffi_regional::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::Value;
 
 use crate::common;

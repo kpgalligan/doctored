@@ -28,9 +28,9 @@ use doctored_core::icc::IccProfile;
 use doctored_core::icc_transform::Transform;
 use doctored_core::layer_raster::contiguous_view_bytes;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::resource_report;

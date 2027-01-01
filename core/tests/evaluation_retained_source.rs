@@ -20,11 +20,11 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_evaluation::*;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 

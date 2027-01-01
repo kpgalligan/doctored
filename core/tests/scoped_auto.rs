@@ -9,7 +9,9 @@
 //! documented Tone rule written out HERE (`weighted_tone`). Every fixture is
 //! opaque, with a tonally distinct layer under the measured content.
 
+use crate::common::image_crate::{ImageCrate, Ours};
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{Rgba, RgbaImage};
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
 
@@ -30,7 +32,6 @@ use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::tiff_float::FloatTiff;
 use doctored_core::DrImage;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -420,14 +421,14 @@ fn render16(doc: &PrecisionDocument) -> Vec<[u16; 4]> {
 }
 
 fn photo_canvas() -> RgbaImage {
-    let mut canvas = clear();
+    let mut canvas = clear().theirs();
     image::imageops::overlay(
         &mut canvas,
-        &photo(PHOTO.2, PHOTO.3),
+        &photo(PHOTO.2, PHOTO.3).lent(),
         i64::from(PHOTO.0),
         i64::from(PHOTO.1),
     );
-    canvas
+    canvas.ours()
 }
 
 // ----------------------------------------------------------------- tests --
@@ -568,7 +569,7 @@ fn create_with_a_selection_equals_edit_with_that_mask_at_both_depths() {
         let mut masked = byte_two(&levels_meta());
         let plane: Vec<u8> = s.iter().map(|v| (v / 257) as u8).collect();
         masked.layers[1].mask = Some(GrayRaster::new(
-            image::GrayImage::from_raw(W, H, plane).unwrap(),
+            doctored_core::pixels::GrayImage::from_raw(W, H, plane).unwrap(),
         ));
         masked.layers[1].mask_enabled = true;
         let edited = byte(&masked, &request(1, json!({"mode":mode})), &[]).unwrap();
@@ -602,14 +603,12 @@ fn create_with_a_selection_equals_edit_with_that_mask_at_both_depths() {
 #[test]
 fn an_all_revealed_or_disabled_mask_keeps_parity() {
     let mut revealed = byte_two(&levels_meta());
-    revealed.layers[1].mask = Some(GrayRaster::new(image::GrayImage::from_pixel(
-        W,
-        H,
-        image::Luma([255]),
-    )));
+    revealed.layers[1].mask = Some(GrayRaster::new(
+        doctored_core::pixels::GrayImage::from_pixel(W, H, doctored_core::pixels::Luma([255])),
+    ));
     revealed.layers[1].mask_enabled = true;
     let mut disabled = byte_two(&levels_meta());
-    disabled.layers[1].mask = Some(GrayRaster::new(image::GrayImage::new(W, H)));
+    disabled.layers[1].mask = Some(GrayRaster::new(doctored_core::pixels::GrayImage::new(W, H)));
     disabled.layers[1].mask_enabled = false;
     for (mode, code) in [("tone", 0), ("color", 2)] {
         let expected = image_auto(&photo(W, H), code);
@@ -697,7 +696,7 @@ fn nothing_to_measure_answers_empty_identity() {
     check(&wide(&wide_hidden, &request(2, json!({"mode":"tone"})), &[]).unwrap());
     // A fully hiding mask.
     let mut hidden = byte_two(&levels_meta());
-    hidden.layers[1].mask = Some(GrayRaster::new(image::GrayImage::new(W, H)));
+    hidden.layers[1].mask = Some(GrayRaster::new(doctored_core::pixels::GrayImage::new(W, H)));
     hidden.layers[1].mask_enabled = true;
     check(&byte(&hidden, &request(1, json!({"mode":"tone"})), &[]).unwrap());
     let wide_hiding = typed(vec![
@@ -834,7 +833,7 @@ fn the_plan_adds_the_derivation_scratch_and_the_mask_crop() {
         base + byte_scratch
     );
     let mut masked = doc.clone();
-    masked.layers[1].mask = Some(GrayRaster::new(image::GrayImage::new(W, H)));
+    masked.layers[1].mask = Some(GrayRaster::new(doctored_core::pixels::GrayImage::new(W, H)));
     masked.layers[1].mask_enabled = true;
     assert_eq!(
         byte_plan(&masked, &request(1, json!({"mode":"tone"}))).unwrap(),

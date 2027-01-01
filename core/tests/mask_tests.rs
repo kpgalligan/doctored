@@ -8,10 +8,11 @@ use std::ptr;
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
 use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use crate::rgba_layer;
 use common::*;
 
@@ -340,7 +341,7 @@ fn masks_follow_layer_geometry_and_scaling() {
     );
     assert_eq!(
         rotated.flattened().unwrap().into_raw(),
-        image::imageops::rotate90(&masked.flattened().unwrap()).into_raw(),
+        image::imageops::rotate90(&masked.flattened().unwrap().lent()).into_raw(),
         "rotate90 must commute with the masked projection"
     );
     let flipped = masked.flip_horizontal().unwrap();
@@ -348,7 +349,7 @@ fn masks_follow_layer_geometry_and_scaling() {
 
     // Scaling scales the mask alongside the pixels.
     let resized = masked
-        .resize(8, 4, image::imageops::FilterType::Nearest)
+        .resize(8, 4, doctored_core::pixels::FilterType::Nearest)
         .unwrap();
     let mask = resized.layers[1].mask.as_ref().unwrap();
     assert_eq!(mask.dimensions(), (8, 4));
@@ -648,14 +649,14 @@ fn whole_document_transforms_preserve_meta_and_the_invariant() {
         ),
         (
             "resize",
-            doc.resize(12, 8, image::imageops::FilterType::Nearest)
+            doc.resize(12, 8, doctored_core::pixels::FilterType::Nearest)
                 .expect("resize"),
         ),
         (
             // A scale whose per-layer rounding is not exact: pixels and mask
             // must round to the SAME dimensions, not merely to close ones.
             "resize (fractional)",
-            doc.resize(7, 5, image::imageops::FilterType::Triangle)
+            doc.resize(7, 5, doctored_core::pixels::FilterType::Triangle)
                 .expect("fractional resize"),
         ),
     ];
@@ -679,14 +680,14 @@ fn whole_document_transforms_preserve_meta_and_the_invariant() {
         .unwrap()
         .crop(0, 1, 4, 4)
         .expect("crop the rotated canvas")
-        .resize(3, 3, image::imageops::FilterType::Nearest)
+        .resize(3, 3, doctored_core::pixels::FilterType::Nearest)
         .expect("resize the cropped canvas");
     assert_mask_invariant(&chained, "rotate90 -> crop -> resize");
 
     // A downscale that collapses the layer to a single pixel clamps pixels
     // and mask to the same 1x1, not to different sizes.
     let tiny = doc
-        .resize(1, 1, image::imageops::FilterType::Nearest)
+        .resize(1, 1, doctored_core::pixels::FilterType::Nearest)
         .expect("collapse");
     assert_mask_invariant(&tiny, "collapse to 1x1");
     assert_eq!(tiny.layers[1].pixels.dimensions(), (1, 1));

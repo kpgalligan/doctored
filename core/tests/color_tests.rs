@@ -24,7 +24,7 @@ use doctored_core::ffi_color::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::icc::{inspect, IccProfile, Inspect};
 use doctored_core::icc_transform::{MatrixTrc, Transform};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 use tempfile::TempDir;
 
 use crate::common;
@@ -351,7 +351,11 @@ fn model_of(bytes: &[u8]) -> MatrixTrc {
 
 /// Runs the FULL pipeline (no equivalence fast path) over one pixel.
 fn convert_pixel(src: &MatrixTrc, dst: &MatrixTrc, px: [u8; 3]) -> [u8; 3] {
-    let mut image = RgbaImage::from_pixel(1, 1, image::Rgba([px[0], px[1], px[2], 200]));
+    let mut image = RgbaImage::from_pixel(
+        1,
+        1,
+        doctored_core::pixels::Rgba([px[0], px[1], px[2], 200]),
+    );
     Transform::new(src, dst).apply(&mut image);
     let out = image.get_pixel(0, 0).0;
     assert_eq!(out[3], 200, "alpha is copied untouched");

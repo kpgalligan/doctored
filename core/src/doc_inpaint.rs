@@ -346,7 +346,7 @@
 //! `LIFTED_WINDOW_BYTES`, and the post-plan reserve passes the plan's own lift.
 
 use crate::job_control::JobContext;
-use image::RgbaImage;
+use crate::pixels::RgbaImage;
 
 use crate::doc::DrDocument;
 use crate::doc_heal::{Component, MAX_SOLVE_WINDOW_PIXELS};
@@ -918,7 +918,7 @@ fn inpaint(
     let plane = pixels.dimensions();
     let mut changed = fill.fill_transparent
         && crate::precision_inpaint::opaque_hole::<u8, 3>(
-            &mut pixels,
+            pixels.samples_mut(),
             plane,
             offset,
             (doc.width, doc.height),

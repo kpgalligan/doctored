@@ -18,8 +18,7 @@
 //!
 //! The alpha test and the three channels are Blood's (`blood/jxl_encode.blood`).
 
-use image::RgbaImage;
-
+use crate::pixels::RgbaImage;
 use crate::{blood, codecs};
 
 /// The refusal for an image the encoder cannot hold.

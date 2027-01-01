@@ -11,12 +11,12 @@ use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_doc::dr_doc_save_native;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_mask_edit::MaskEdit;
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::RgbaImage;
 use serde_json::{json, Value};
 use std::ffi::{CStr, CString};
 use std::ptr;
@@ -220,7 +220,7 @@ fn b16_doc() -> DrDocument {
     DrDocument::from_pixels(RgbaImage::from_pixel(
         96,
         64,
-        image::Rgba([17, 31, 47, 255]),
+        doctored_core::pixels::Rgba([17, 31, 47, 255]),
     ))
     .source_edit_input(
         Some(SourceInput::Typed(&source)),

@@ -14,8 +14,8 @@ use std::path::PathBuf;
 
 use doctored_core::doc::DrDocument;
 use doctored_core::doc_comps::{CompCaptures, CompRequest};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::style::LayerStyle;
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::common;

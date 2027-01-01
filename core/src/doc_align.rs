@@ -53,8 +53,6 @@
 //! the day someone teaches one of them to move an entry and the check is not
 //! there. See `doc_group`'s module doc for why it is a runtime check.
 
-use image::imageops::FilterType;
-
 use crate::align_math::{
     align_deltas, claim_deltas, content_boxes, distribute_deltas, AlignEdge, ContentBox,
 };
@@ -65,6 +63,7 @@ use crate::doc_lock::EditKind;
 use crate::doc_structure::independent_roots;
 use crate::doc_transform::Affine;
 use crate::job_control::JobContext;
+use crate::pixels::FilterType;
 
 impl DrDocument {
     /// Translates every given entry by `(dx, dy)` — the ONE move-a-set op, so

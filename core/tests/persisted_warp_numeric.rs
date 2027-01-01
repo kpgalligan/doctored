@@ -2,6 +2,7 @@
 use crate::warp_fixture as fixture;
 use crate::warp_oracle;
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::GrayImage;
 
 use doctored_core::doc::LayerRaster;
 use doctored_core::doc_mask::MaskProperties;
@@ -10,7 +11,6 @@ use doctored_core::precision_image::PrecisionImage;
 use doctored_core::precision_mask::{PrecisionMask, PrecisionPlane};
 use doctored_core::warp::{WarpEdit, WarpField};
 use fixture::{byte_document, edit, field, typed_document, LIMIT, OFFSET};
-use image::GrayImage;
 use serde_json::Value;
 use warp_oracle::{bounds, inverse, nodes, taps};
 

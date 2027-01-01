@@ -24,11 +24,11 @@ use std::sync::Arc;
 use doctored_core::doc::DrDocument;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_adjustment::PrecisionAdjustmentState;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::SourceEdit;
-use image::RgbaImage;
 use serde_json::json;
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -62,7 +62,7 @@ fn typed(adjustments: usize) -> PrecisionDocument {
 
 fn byte(levels: usize) -> DrDocument {
     let mut doc = DrDocument::from_pixels(RgbaImage::from_fn(8, 8, |x, y| {
-        image::Rgba([(x * 30) as u8, (y * 30) as u8, 90, 255])
+        doctored_core::pixels::Rgba([(x * 30) as u8, (y * 30) as u8, 90, 255])
     }));
     for k in 0..levels {
         let mut layer = DrDocument::from_pixels(RgbaImage::new(1, 1))

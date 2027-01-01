@@ -1,6 +1,6 @@
 //! Malformed or constraint-violating solver output must be a qualification
 //! refusal, never a metric panic or a pass beyond the reported feasible bound.
-use image::{GrayImage, RgbaImage};
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 #[allow(dead_code)]
 #[path = "../examples/phase6_matting_quality.rs"]
@@ -22,7 +22,7 @@ fn evaluate(candidate: qualification::Candidate) -> Value {
     let truth = GrayImage::from_raw(9, 1, vec![0, 0, 0, 0, 128, 255, 255, 255, 255]).unwrap();
     let source = RgbaImage::from_fn(9, 1, |x, _| {
         let a = truth.get_pixel(x, 0)[0];
-        image::Rgba([a, a, a, 255])
+        doctored_core::pixels::Rgba([a, a, a, 255])
     });
     qualification::evaluate_candidate(
         (std::path::Path::new("unused"), "contract"),
@@ -127,7 +127,10 @@ fn soft_policy_does_not_pass_automatic_labels_as_user_constraints() {
             assert!(user.iter().all(|&value| value == 128));
             assert_eq!(prior[0], 0);
             assert_eq!(prior[8], 255);
-            output(GrayImage::from_pixel(w, h, image::Luma([64])), None)
+            output(
+                GrayImage::from_pixel(w, h, doctored_core::pixels::Luma([64])),
+                None,
+            )
         },
     });
     assert!(report["alpha_candidate"].get("refusal").is_none());

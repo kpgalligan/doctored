@@ -1,8 +1,9 @@
 //! Reproducible analytic quality measurements and licensed-photo inspection
 //! artifacts. Run with an output root; optional second argument is the photo
 //! folder prepared by phase6_quality_fixtures.py + phase6_initial_masks.py.
+use doctored_core::pixels::{self, GrayImage, Rgba, RgbaImage};
 use doctored_core::{ffi::*, ffi_doc::dr_selection_feather, ffi_selection_tools::*};
-use image::{GrayImage, Rgba, RgbaImage};
+use image_crate::{ImageCrate, Ours};
 use serde_json::json;
 use std::{
     ffi::{CStr, CString},
@@ -12,6 +13,8 @@ use std::{
 };
 #[path = "../tests/common/selection_quality.rs"]
 mod corpus;
+#[path = "../tests/common/image_crate.rs"]
+mod image_crate;
 #[path = "../tests/common/matting_quality.rs"]
 mod qualification;
 use qualification::alpha_metrics as metrics;
@@ -97,11 +100,11 @@ fn artifacts(
         let before = panel(source, initial, bg);
         let after = panel(source, after, bg);
         let (x, y, w, h) = crop;
-        let before = image::imageops::crop_imm(&before, x, y, w, h).to_image();
-        let after = image::imageops::crop_imm(&after, x, y, w, h).to_image();
+        let before = pixels::crop(&before, x, y, w, h);
+        let after = pixels::crop(&after, x, y, w, h);
         let mut pair = RgbaImage::new(w * 2, h);
-        image::imageops::replace(&mut pair, &before, 0, 0);
-        image::imageops::replace(&mut pair, &after, i64::from(w), 0);
+        pixels::replace(&mut pair, &before, 0, 0);
+        pixels::replace(&mut pair, &after, i64::from(w), 0);
         pair.save(root.join(format!("{name}-{label}-100pct.png")))
             .unwrap();
     }
@@ -125,14 +128,14 @@ fn main() {
                 if start == "blurred" {
                     unsafe {
                         assert!(dr_selection_feather(
-                            initial.as_mut_ptr(),
+                            initial.samples_mut().as_mut_ptr(),
                             truth.width(),
                             truth.height(),
                             3.
                         ));
                     }
                 } else {
-                    for v in initial.as_mut() {
+                    for v in initial.samples_mut() {
                         *v = if *v >= 128 { 255 } else { 0 };
                     }
                 }
@@ -171,17 +174,21 @@ fn main() {
         ] {
             let source = image::open(directory.join(format!("{name}-source.png")))
                 .unwrap()
-                .to_rgba8();
+                .to_rgba8()
+                .ours();
             let initial_rgba = image::open(directory.join(format!("{name}-initial.png")))
                 .unwrap()
-                .to_rgba8();
+                .to_rgba8()
+                .ours();
             assert!(
                 initial_rgba
                     .pixels()
                     .all(|p| p[0] == p[1] && p[1] == p[2] && p[3] == 255),
                 "initial mask must be opaque grayscale"
             );
-            let initial = image::DynamicImage::ImageRgba8(initial_rgba).to_luma8();
+            let initial = image::DynamicImage::ImageRgba8(initial_rgba.theirs())
+                .to_luma8()
+                .ours();
             assert!(
                 initial.as_raw().contains(&0) && initial.as_raw().contains(&255),
                 "initial mask must contain background and subject"

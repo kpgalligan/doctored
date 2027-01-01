@@ -718,7 +718,7 @@ impl DrDocument {
                 layer.pixels = raster;
             }
             MovedSamples::Plane(origin, (w, h), samples) => {
-                let image = image::RgbaImage::from_raw(w, h, samples.into_flattened())
+                let image = crate::pixels::RgbaImage::from_raw(w, h, samples.into_flattened())
                     .ok_or("could not build the moved layer")?;
                 layer.pixels = LayerRaster::new(image);
                 layer.offset = origin;

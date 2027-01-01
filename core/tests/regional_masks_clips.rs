@@ -7,6 +7,7 @@
 //! top-left-cell sampled here in plain index arithmetic, byte for byte.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::thread;
@@ -19,7 +20,6 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_jobs::*;
 use doctored_core::ffi_regional::*;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::common;

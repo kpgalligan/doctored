@@ -26,11 +26,11 @@ use doctored_core::ffi_guide::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::precision_quantize::PrecisionDither;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -383,7 +383,7 @@ fn typed_canvas_geometry_moves_the_chrome_exactly_as_the_byte_ops_do() {
             "flip_horizontal" => base.flip_horizontal().unwrap(),
             "flip_vertical" => base.flip_vertical().unwrap(),
             "resize" => base
-                .resize(32, 96, image::imageops::FilterType::Triangle)
+                .resize(32, 96, doctored_core::pixels::FilterType::Triangle)
                 .expect("byte resize"),
             other => panic!("unhandled op {other}"),
         };

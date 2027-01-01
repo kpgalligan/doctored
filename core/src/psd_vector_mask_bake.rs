@@ -182,7 +182,7 @@ impl crate::doc::DrDocument {
         let mut bytes = vec![0; coverage.len()];
         blood::coverage_bytes(&coverage, &mut bytes);
         let (Some(plane), Some(layer)) = (
-            image::GrayImage::from_raw(w, h, bytes),
+            crate::pixels::GrayImage::from_raw(w, h, bytes),
             self.layers.get_mut(idx),
         ) else {
             return Ok(self);

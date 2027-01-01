@@ -14,8 +14,8 @@ use std::sync::Arc;
 use doctored_core::doc::{BlendMode, DrDocument, MaskKind};
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_style::*;
+use doctored_core::pixels::RgbaImage;
 use doctored_core::style::*;
-use image::RgbaImage;
 use tempfile::TempDir;
 
 use crate::common;

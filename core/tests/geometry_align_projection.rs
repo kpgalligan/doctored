@@ -19,6 +19,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, RgbaImage};
 use std::f64::consts::PI;
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
@@ -38,7 +39,6 @@ use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
-use image::{GrayImage, RgbaImage};
 use serde_json::{json, Value};
 
 const LIMIT: u64 = REFERENCE_WORKING_BYTES;
@@ -59,7 +59,7 @@ fn picture(u: f64, v: f64, channel: usize) -> f64 {
 fn byte_doc() -> DrDocument {
     let image = RgbaImage::from_fn(SIZE.0, SIZE.1, |x, y| {
         let (u, v) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
-        image::Rgba([
+        doctored_core::pixels::Rgba([
             (picture(u, v, 0) * 255.0).round() as u8,
             (picture(u, v, 1) * 255.0).round() as u8,
             (picture(u, v, 2) * 255.0).round() as u8,
@@ -499,7 +499,7 @@ fn take2_rows_from_the_takes_focal_and_yaw() {
         let mut doc = DrDocument::from_pixels(RgbaImage::from_pixel(
             TAKE.0,
             TAKE.1,
-            image::Rgba([128, 128, 128, 255]),
+            doctored_core::pixels::Rgba([128, 128, 128, 255]),
         ));
         let base = doc.layers[0].clone();
         doc.layers.push(base.clone());
@@ -548,7 +548,11 @@ fn take2_rows_from_the_takes_focal_and_yaw() {
 fn a_linked_mask_reprojects_along_and_an_unlinked_mask_stays() {
     for linked in [true, false] {
         let mut doc = byte_doc();
-        let mask = GrayRaster::new(GrayImage::from_pixel(SIZE.0, SIZE.1, image::Luma([200])));
+        let mask = GrayRaster::new(GrayImage::from_pixel(
+            SIZE.0,
+            SIZE.1,
+            doctored_core::pixels::Luma([200]),
+        ));
         let mut properties = MaskProperties::at(OFFSET);
         properties.linked = linked;
         properties.outside_coverage = 255;

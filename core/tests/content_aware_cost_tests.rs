@@ -37,7 +37,7 @@ use doctored_core::doc::DrDocument;
 use doctored_core::doc_inpaint::{
     INPAINT_SEARCH_PIXELS, MAX_INPAINT_PLAN_PIXELS, MAX_INPAINT_TARGET_PIXELS,
 };
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

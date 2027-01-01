@@ -15,12 +15,11 @@
 //! raw mask reads preserve translated group storage. RGBA fades use the shared premultiplied
 //! sampling math; scalar planes retain byte coverage.
 
-use image::{GrayImage, RgbaImage};
-
 use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
 use crate::doc_plane::{gray_image, image_plane, write_plane_byte, Plane};
 use crate::mask_grow::{settled, union_with_canvas};
+use crate::pixels::{GrayImage, RgbaImage};
 use crate::sampling;
 
 /// The offset mapping `doc_plane::LayerClip` uses, expressed as a coverage

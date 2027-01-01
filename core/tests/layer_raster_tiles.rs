@@ -20,8 +20,8 @@ use doctored_core::ffi_doc::*;
 use doctored_core::ffi_group::dr_doc_with_layer_locks;
 use doctored_core::ffi_retained_source::dr_doc_mixed_source_edit;
 use doctored_core::layer_raster::{contiguous_view_bytes, CONTIGUOUS_CACHE_BYTES};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 use crate::resource_report;

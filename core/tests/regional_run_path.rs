@@ -17,6 +17,7 @@
 //! per-sample loop's count.
 
 use doctored_core::doc::GrayRaster;
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use std::ffi::c_char;
 use std::ptr;
 use std::sync::Arc;
@@ -28,7 +29,6 @@ use doctored_core::ffi::*;
 use doctored_core::ffi_doc::*;
 use doctored_core::ffi_jobs::*;
 use doctored_core::ffi_regional::*;
-use image::{GrayImage, Luma, Rgba, RgbaImage};
 
 use crate::common;
 use common::{adjust_meta, img_dims, img_pixels, plasma, take_err_string};

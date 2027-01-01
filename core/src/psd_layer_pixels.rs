@@ -22,11 +22,10 @@
 //! What is admitted, the framing, the forecast and where each sample goes are `blood/psd_layer_pixels.blood`'s. The planes' memory,
 //! the inflate between them and the working limit are here.
 
-use image::{Rgba, RgbaImage};
-
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::cmyk_image::CmykSample;
+use crate::pixels::{Rgba, RgbaImage};
 use crate::precision_image::{gib_text, process_working_limit};
 
 pub struct Channel<'a> {
@@ -159,7 +158,7 @@ impl LayerPixels<'_> {
                 1,
                 self.large,
             )?;
-            let pixels = out.as_flat_samples_mut().samples.as_chunks_mut().0;
+            let pixels = out.samples_mut().as_chunks_mut().0;
             blood::plane_place8(&plane, channel.kind, color == 1, pixels);
         }
         Ok(out)

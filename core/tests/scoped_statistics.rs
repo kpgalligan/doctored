@@ -245,10 +245,10 @@ fn byte_raw_adjustment_analysis_refuses_placeholders_before_plan_or_read() {
     };
     use std::ffi::{CStr, CString};
     use std::ptr;
-    let mut doc = DrDocument::from_pixels(image::RgbaImage::from_pixel(
+    let mut doc = DrDocument::from_pixels(doctored_core::pixels::RgbaImage::from_pixel(
         1,
         1,
-        image::Rgba([41, 82, 123, 255]),
+        doctored_core::pixels::Rgba([41, 82, 123, 255]),
     ));
     doc.layers[0].meta = Some(r#"{"type":"adjust","op":"invert","params":{}}"#.into());
     for operation in ["sample", "histogram"] {
@@ -308,10 +308,10 @@ fn byte_raw_group_analysis_keeps_real_children_even_with_adjustment_shaped_group
     use doctored_core::ffi_scoped_statistics::dr_doc_scoped_analysis;
     use std::ffi::{CStr, CString};
     use std::ptr;
-    let source = DrDocument::from_pixels(image::RgbaImage::from_pixel(
+    let source = DrDocument::from_pixels(doctored_core::pixels::RgbaImage::from_pixel(
         1,
         1,
-        image::Rgba([41, 82, 123, 255]),
+        doctored_core::pixels::Rgba([41, 82, 123, 255]),
     ));
     let (mut doc, group, _, _) = source.group_layers(&[0], "Raw Group").unwrap();
     doc.layers[group].meta = Some(r#"{"type":"adjust","op":"invert","params":{}}"#.into());
@@ -658,9 +658,9 @@ mod byte_projection {
         dr_doc_projection_scoped_analysis, dr_doc_projection_scoped_analysis_plan,
         dr_doc_scoped_analysis, dr_doc_scoped_analysis_plan,
     };
+    use doctored_core::pixels::{Rgba, RgbaImage};
     use doctored_core::scoped_statistics::STATISTICS_SCRATCH;
     use doctored_core::DrImage;
-    use image::{Rgba, RgbaImage};
     use std::ffi::{c_char, CStr, CString};
     use std::ptr;
 

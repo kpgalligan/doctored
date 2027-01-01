@@ -84,8 +84,6 @@
 use std::io::Cursor;
 use std::sync::Arc;
 
-use image::imageops::FilterType;
-use image::RgbaImage;
 use serde_json::{json, Value};
 
 use crate::cancel_io::{settle, Polled};
@@ -100,6 +98,7 @@ use crate::icc::IccProfile;
 use crate::icc_intent::{ColorPipeline, RenderingIntent};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata_write::MetadataInjector;
+use crate::pixels::{FilterType, RgbaImage};
 use crate::precision_codec::{self, PrecisionFormat, MAX_ENCODED_BYTES};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_image::{admit, pixel_count, PrecisionImage, BOOKKEEPING_BYTES};

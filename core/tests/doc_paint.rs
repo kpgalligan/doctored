@@ -11,7 +11,7 @@ use std::ptr;
 
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

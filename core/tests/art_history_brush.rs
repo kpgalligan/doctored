@@ -33,9 +33,9 @@ use doctored_core::ffi_retouch_brush::{
 };
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::{PrecisionDocument, PrecisionDocumentLayer};
 use doctored_core::precision_image::PrecisionImage;
-use image::{Rgba, RgbaImage};
 
 use crate::cmyk_fixture::press_profile;
 use crate::cmyk_structure_fixture::then;

@@ -11,7 +11,7 @@ use doctored_core::doc::{DrDocument, LayerKind, LayerRaster};
 use doctored_core::doc_lock::LOCK_ALL;
 use doctored_core::doc_mask::MaskProperties;
 use doctored_core::ffi_mask::*;
-use image::{GrayImage, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 use std::ptr;
 
 const W: u32 = 9;

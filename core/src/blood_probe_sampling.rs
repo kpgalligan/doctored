@@ -300,11 +300,11 @@ pub fn map(
 
 /// Filters ▸ Blur ▸ Gaussian Blur's byte kernel, or with `fitted` off the legacy family's.
 pub fn blur8(
-    image: &image::RgbaImage,
+    image: &crate::pixels::RgbaImage,
     sigma: f32,
     fitted: bool,
     control: &DrJobControl,
-) -> Result<image::RgbaImage, String> {
+) -> Result<crate::pixels::RgbaImage, String> {
     let job = JobContext::new(control);
     if fitted {
         sampling::fitted_blur(image, sigma, job)

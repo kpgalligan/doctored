@@ -17,7 +17,7 @@ use doctored_core::ffi::{dr_image_free, dr_image_from_rgba};
 use doctored_core::ffi_doc::{dr_doc_adding_layer_mask, dr_doc_painting_layer_mask};
 use doctored_core::ffi_mask::dr_doc_invert_mask;
 use doctored_core::ffi_scope::{dr_doc_apply_layer_mask, dr_doc_layer_mask_canvas_image};
-use image::{GrayImage, Rgba, RgbaImage};
+use doctored_core::pixels::{GrayImage, Rgba, RgbaImage};
 
 const W: u32 = 13;
 const H: u32 = 9;

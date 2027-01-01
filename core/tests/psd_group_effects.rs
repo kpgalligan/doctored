@@ -18,9 +18,9 @@
 use std::path::Path;
 
 use doctored_core::doc::{BlendMode, DrDocument, Layer, LayerKind};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::REFERENCE_WORKING_BYTES;
-use image::{Rgba, RgbaImage};
 use serde_json::Value;
 use tempfile::TempDir;
 

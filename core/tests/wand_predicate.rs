@@ -13,10 +13,11 @@ use std::ptr;
 
 use doctored_core::doc::DrDocument;
 use doctored_core::ffi_doc::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::json;
 use tempfile::TempDir;
 
+use crate::common::image_crate::Ours;
 use crate::common::*;
 use crate::native_scalar;
 
@@ -289,11 +290,13 @@ fn wand_and_bucket_match_photoshops_masks() {
     for row in rows {
         let input = image::open(folder.join(row["input"].as_str().unwrap()))
             .unwrap()
-            .to_rgba8();
+            .to_rgba8()
+            .ours();
         assert!(input.pixels().all(|p| p.0 != fill));
         let photoshop: Vec<bool> = image::open(folder.join(row["mask"].as_str().unwrap()))
             .unwrap()
             .to_rgba8()
+            .ours()
             .pixels()
             .map(|p| p[0] == 255)
             .collect();

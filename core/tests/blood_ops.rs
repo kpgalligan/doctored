@@ -3,7 +3,7 @@
 //! values, refusals, checkpoints, reports and cancels.
 
 use doctored_core::blood::probe::ops::{self as live, Op, Photo, Spatial};
-use image::RgbaImage;
+use doctored_core::pixels::RgbaImage;
 
 use crate::blood_detail::{picture, range, range_of};
 use crate::filter_kernels_oracle::FilterKind;
@@ -37,7 +37,7 @@ pub fn image(random: &mut Random, (w, h): (u32, u32)) -> RgbaImage {
                 _ => {}
             }
         }
-        image::Rgba(last)
+        doctored_core::pixels::Rgba(last)
     })
 }
 
@@ -142,7 +142,7 @@ fn a_byte_operation_matches() {
 #[test]
 fn every_code_of_a_byte_operation_matches() {
     let codes = RgbaImage::from_fn(256, 256, |x, y| {
-        image::Rgba([x as u8, y as u8, (x ^ y) as u8, y as u8])
+        doctored_core::pixels::Rgba([x as u8, y as u8, (x ^ y) as u8, y as u8])
     });
     let masks: Vec<u8> = (0..256 * 256).map(|i| (i % 256) as u8).collect();
     let mut ops = vec![

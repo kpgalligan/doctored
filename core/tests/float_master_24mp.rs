@@ -32,12 +32,12 @@ use doctored_core::ffi_retained_source::{
 use doctored_core::icc::IccProfile;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use doctored_core::precision_conversion_narrow::NarrowTarget;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_geometry::GeometryEdit;
 use doctored_core::precision_image::{set_process_working_limit, PrecisionImage};
 use doctored_core::precision_native::open_native_observed;
-use image::{Rgba, RgbaImage};
 use serde_json::{json, Value};
 
 #[path = "common/float_fixture.rs"]

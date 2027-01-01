@@ -786,8 +786,8 @@ fn the_grouped_flag_evaluates_on_on_a_clip_base_with_visible_members() {
         let mut doc = scene(&dir, [128, 128, 128, 255]);
         doc = over_layer(&dir, "base.png", doc, 0, WHITE, "Base");
         doc = set_blend(doc, 1, MULTIPLY);
-        let half = image::RgbaImage::from_fn(W, H, |x, _| {
-            image::Rgba(if x < W / 2 { [255, 0, 0, 255] } else { [0; 4] })
+        let half = doctored_core::pixels::RgbaImage::from_fn(W, H, |x, _| {
+            doctored_core::pixels::Rgba(if x < W / 2 { [255, 0, 0, 255] } else { [0; 4] })
         });
         doc = add_layer(&dir, "m.png", doc, 1, &half, "M");
         doc = set_clipped(doc, 2);

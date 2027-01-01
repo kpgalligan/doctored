@@ -25,7 +25,6 @@
 //! result against the `.rz` writer's contract (`native_save_preflight`), so
 //! it never publishes a document the writer refuses.
 
-use image::{GrayImage, Luma, RgbaImage};
 use serde_json::json;
 
 use crate::blend::BlendMode;
@@ -34,6 +33,7 @@ use crate::doc_mask::MaskProperties;
 use crate::doc_sky_replace::{byte, named, not_raster};
 use crate::job_control::{DrJobControl, JobContext};
 use crate::layer_insert::InsertSlot;
+use crate::pixels::{GrayImage, Luma, RgbaImage};
 use crate::precision_document::{scalar_and_name, PrecisionDocument, PrecisionDocumentLayer};
 use crate::precision_image::{admit, reserved_vec, unit_to_u16, PrecisionImage};
 use crate::precision_mask::{PrecisionMask, PrecisionPlane};

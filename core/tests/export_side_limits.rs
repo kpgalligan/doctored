@@ -9,7 +9,7 @@ use std::ptr;
 use doctored_core::ffi::{dr_image_free, dr_string_free};
 use doctored_core::ffi_doc::dr_doc_free;
 use doctored_core::ffi_export::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use tempfile::TempDir;
 
 use crate::common;

@@ -19,6 +19,7 @@ use doctored_core::ffi_guide::*;
 use tempfile::TempDir;
 
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::*;
 
 /// `DrGuideOrientation`, mirrored from the header like the tables in

@@ -4,10 +4,10 @@ use doctored_core::ffi::dr_string_free;
 use doctored_core::ffi_doc::dr_doc_open;
 use doctored_core::icc::IccProfile;
 use doctored_core::metadata::{Metadata, Resolution};
+use doctored_core::pixels::RgbaImage;
 use doctored_core::precision_document::PrecisionDocument;
 use doctored_core::precision_image::{PrecisionImage, REFERENCE_WORKING_BYTES};
 use doctored_core::retained_source::{SourceEdit, SourceInput};
-use image::RgbaImage;
 use serde_json::{json, Value};
 use std::{
     ffi::{c_char, CStr, CString},
@@ -148,7 +148,11 @@ impl Doc {
                 .unwrap(),
             )
         } else {
-            let mut d = DrDocument::from_pixels(RgbaImage::from_pixel(w, h, image::Rgba([255; 4])));
+            let mut d = DrDocument::from_pixels(RgbaImage::from_pixel(
+                w,
+                h,
+                doctored_core::pixels::Rgba([255; 4]),
+            ));
             d.profile = working;
             Self::Byte(d)
         }

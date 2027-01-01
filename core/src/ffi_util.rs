@@ -13,10 +13,9 @@ use std::ffi::{c_char, c_int, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
-use image::imageops::FilterType;
-
 use crate::doc::DrDocument;
 use crate::drdc::MAX_DRDC_LAYERS;
+use crate::pixels::FilterType;
 use crate::precision_document::PrecisionDocument;
 use crate::DrImage;
 

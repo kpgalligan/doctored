@@ -34,13 +34,12 @@
 
 use std::sync::Arc;
 
-use image::RgbaImage;
-
 use crate::authored_color::AuthoredColors;
 use crate::blend::BlendMode;
 use crate::blood;
 use crate::blood_host::Lists;
 use crate::doc::{composite_layer_into, DrDocument, Layer, MAX_PIXELS};
+use crate::pixels::RgbaImage;
 use crate::psd_export_preflight::{layer_refusal, mask_bake_reason, ExportStyle, LayerRefusal};
 use crate::psd_layer_effects::{
     bake_reason, effect_block_bytes, encode_fill, encode_ranges, knockout_blocks,

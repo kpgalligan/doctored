@@ -230,7 +230,7 @@ impl DrDocument {
                 let rendered = asset
                     .rgba8()
                     .cloned()
-                    .unwrap_or_else(|| LayerRaster::unseeded(image::RgbaImage::new(1, 1)));
+                    .unwrap_or_else(|| LayerRaster::unseeded(crate::pixels::RgbaImage::new(1, 1)));
                 Ok(Prepared {
                     source: RetainedSource8 {
                         asset,
@@ -518,7 +518,7 @@ impl DrDocument {
         // asset depths are supplied to the shared native capacity checks.
         let mut hypothetical = self.source_capacity_view();
         if let Some(name) = prepared.name {
-            let mut layer = Layer::new(image::RgbaImage::new(1, 1), name);
+            let mut layer = Layer::new(crate::pixels::RgbaImage::new(1, 1), name);
             layer.pixels = source.rendered.clone();
             layer.offset = source.rendered_offset;
             layer.retained_source = Some(source.clone());
@@ -674,7 +674,7 @@ impl DrDocument {
         )?;
         let mut next = self.clone();
         if let Some(name) = prepared.name {
-            let mut layer = Layer::new(image::RgbaImage::new(1, 1), name);
+            let mut layer = Layer::new(crate::pixels::RgbaImage::new(1, 1), name);
             layer.pixels = source.rendered.clone();
             layer.offset = source.rendered_offset;
             layer.retained_source = Some(source);

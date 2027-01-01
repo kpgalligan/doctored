@@ -4,8 +4,6 @@
 
 use std::cell::RefCell;
 
-use image::RgbaImage;
-
 use crate::adjust_calibrated::{precision_model, Encoder};
 use crate::art_history_stroke::{self, ArtHistoryRequest, ArtStroke, Gate, Pair, Part};
 use crate::blend::{BlendKind, BlendMode};
@@ -17,6 +15,7 @@ use crate::edge_trace::{self, TraceEnd, TraceParams};
 use crate::icc::IccProfile;
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, ToneEncoder};
 use crate::job_control::{DrJobControl, JobContext};
+use crate::pixels::RgbaImage;
 use crate::{neural_colorize, neural_tiling};
 
 pub use crate::art_history_stroke::Luma;

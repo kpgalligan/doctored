@@ -210,10 +210,9 @@
 
 use std::sync::{Arc, OnceLock, Weak};
 
-use image::{Rgba, RgbaImage};
-
 use crate::contiguous_views::{self, PlaneKey, View};
 use crate::job_control::JobContext;
+use crate::pixels::{Rgba, RgbaImage};
 use crate::resources::Inventory;
 use crate::tile_store::{RowSegments, TilePlane};
 
@@ -398,7 +397,7 @@ impl LayerRaster {
             return Ok(None);
         }
         let mut copy = self.to_contiguous_with_job(job)?;
-        let target: &mut [u8] = &mut copy;
+        let target: &mut [u8] = copy.samples_mut();
         for (row, line) in rows.enumerate() {
             job.check()?;
             target[at(row)..at(row) + span].copy_from_slice(line.as_flattened());
@@ -691,7 +690,7 @@ impl LayerRaster {
         match &self.repr {
             Repr::Tiled(plane) => plane.record_resources(inventory, category, cache),
             Repr::Contiguous(image) => {
-                inventory.object(&**image, "shared_buffer_structure", cache);
+                inventory.counted(&**image, "shared_buffer_structure", cache);
                 inventory.vec(image.as_raw(), category, cache);
             }
         }

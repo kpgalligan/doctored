@@ -19,7 +19,7 @@ use std::ffi::c_int;
 
 use doctored_core::doc::{BlendMode, DrDocument};
 use doctored_core::ffi_doc::*;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 
 use crate::common;
 use common::*;

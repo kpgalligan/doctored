@@ -7,6 +7,7 @@
 //! `spatial_filters.rs`. Mid-run cancels PARK the worker at a checkpoint taken
 //! from a fresh twin's own report log, so nothing here depends on timing.
 use crate::common;
+use crate::common::image_crate::ImageCrate;
 use common::probe::{cancelled_parked_at, reports};
 use doctored_core::ffi::{dr_image_free, dr_image_from_rgba, dr_image_pixels_rgba, dr_string_free};
 use doctored_core::ffi_filters::dr_image_filter_op;
@@ -225,7 +226,7 @@ fn selection_resize_is_the_document_plane_kernel() {
             }
         })
         .collect();
-    let gray = image::GrayImage::from_raw(w, h, mask.clone()).unwrap();
+    let gray = doctored_core::pixels::GrayImage::from_raw(w, h, mask.clone()).unwrap();
     for (filter, kind) in [
         (0, image::imageops::FilterType::Nearest),
         (1, image::imageops::FilterType::Triangle),
@@ -235,7 +236,7 @@ fn selection_resize_is_the_document_plane_kernel() {
         for (ow, oh) in [(6, 4), (61, 43), (122, 86), (17, 40)] {
             let (out, message) = resize(&mask, w, h, ow, oh, filter);
             assert!(message.is_empty(), "{message}");
-            let expected = image::imageops::resize(&gray, ow, oh, kind).into_raw();
+            let expected = image::imageops::resize(&gray.lent(), ow, oh, kind).into_raw();
             assert_eq!(out.unwrap(), expected, "filter {filter} to {ow}x{oh}");
         }
     }

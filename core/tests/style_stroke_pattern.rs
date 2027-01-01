@@ -228,10 +228,10 @@ fn delete_cropped_pixels_rebases_the_strokes_anchor_and_keeps_the_picture() {
     // A 40 x 30 layer made at (-5, -3) whose off-canvas part is transparent:
     // the trim moves its offset and leaves its shape, so the band is the
     // same and only the anchor tells the tile where it was.
-    let mut pixels = image::RgbaImage::new(40, 30);
+    let mut pixels = doctored_core::pixels::RgbaImage::new(40, 30);
     for y in 8..24 {
         for x in 14..32 {
-            pixels.put_pixel(x, y, image::Rgba(GREEN));
+            pixels.put_pixel(x, y, doctored_core::pixels::Rgba(GREEN));
         }
     }
     let doc = DrDocument::from_pixels(solid(CANVAS.0, CANVAS.1, WHITE))

@@ -15,13 +15,13 @@
 //!
 //! The passes over the picture are Blood's (`blood/bayesian_matting.blood`, `blood/matting_samples.blood`); the
 //! refusals, the caps and the reservation are here.
+use crate::pixels::GrayImage;
 use crate::{
     bayesian_color, blood,
     doc::MAX_PIXELS,
     job_control::{DrJobControl, JobContext},
     sampled_matting::{MAX_BOUNDARY_SAMPLES, VISITS_EXCEEDED},
 };
-use image::GrayImage;
 
 /// Objective evaluations only; spatial lookup has its own measured cap.
 pub const MAX_JOINT_EVALUATIONS: u64 = 200_000_000;

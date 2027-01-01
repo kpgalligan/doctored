@@ -21,7 +21,7 @@
 #![allow(clippy::needless_range_loop)]
 
 use doctored_core::ffi_sky::dr_sky_clamp_offset;
-use image::{Rgba, RgbaImage};
+use doctored_core::pixels::{Rgba, RgbaImage};
 use serde_json::json;
 
 use crate::sky_replacement::{build, replace, two_band, unit_layer, Depth, FORE, H, OLD, W};

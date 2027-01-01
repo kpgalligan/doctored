@@ -52,13 +52,12 @@
 //! sRGB document, so a host can reduce a file to its cell as it opens and hold only the cell: the
 //! compose places a reduced cell unconverted and unresampled, so the sheet is the same bytes.
 
-use image::imageops::FilterType;
-use image::RgbaImage;
 use serde_json::Value;
 
 use crate::doc::{DrDocument, MAX_PIXELS};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
+use crate::pixels::{FilterType, RgbaImage};
 use crate::DrImage;
 
 /// The most cells one sheet may hold. A contact sheet is read at a glance;
@@ -278,7 +277,7 @@ pub(crate) fn compose(
 ) -> Result<DrImage, String> {
     let (width, height, _) = request.dimensions(sources.len())?;
     job.check()?;
-    let mut sheet = RgbaImage::from_pixel(width, height, image::Rgba(request.background));
+    let mut sheet = RgbaImage::from_pixel(width, height, crate::pixels::Rgba(request.background));
 
     for (k, document) in sources.iter().enumerate() {
         let thumbnail = thumbnail(request, document, job)?;
