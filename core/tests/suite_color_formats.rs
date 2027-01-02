@@ -263,6 +263,8 @@ mod export_side_limits;
 mod export_smart_sharpen;
 #[path = "fill_pattern.rs"]
 mod fill_pattern;
+#[path = "flat_open_bound.rs"]
+mod flat_open_bound;
 #[path = "flat_png_rows.rs"]
 mod flat_png_rows;
 #[path = "float_adjust_apply.rs"]

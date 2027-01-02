@@ -62,13 +62,38 @@ fn straighten(picture: u64) needs { doctored.codecs.Codecs } {
     }
 }
 
+/// The library's own words for a picture past a limit of bytes (`core/tests/blood_codec_picture.rs` holds the two equal).
+const PAST_LIMIT: str = "Memory limit exceeded"
+
+/// The bytes of the samples the file's header states and of the RGBA8 picture every flat open makes of them, which is counted
+/// because one-byte samples become four.
+fn stated_bytes(picture: u64) -> u64 needs { doctored.codecs.Codecs } {
+    let info = doctored.codecs.picture_info(picture)
+    // Two u32s' product fits.
+    let rgba8 = std.u64.saturating_mul(info.width.to_u64() * info.height.to_u64(), 4)
+    std.u64.saturating_add(info.bytes, rgba8)
+}
+
 /// Decodes an opened file's picture, in the file's own kind of samples, makes it straight and turns it upright, and answers its size.
 ///
-/// The decoder's buffer is made whole for whatever size the header states (issue #525): a limit here would refuse a file that opens today.
-fn decode(picture: u64, associated: bool, orientation: u32, path: [u8], job: doctored.job.JobContext) -> (u32, u32)
+/// The picture is refused before anything is allocated for it when its `stated_bytes` are over `most`, the process working limit.
+/// The library allocates what the header states, and an allocation the system refuses aborts the process; the limits a file is
+/// opened under leave that buffer out, so a few hundred bytes could ask for terabytes. The bound is the working limit and not
+/// `MAX_PIXELS` because a larger picture does open, and can be cropped and exported.
+///
+/// The decode itself is given no limit: one would replace those the file was opened under, a TIFF's 512 MiB among them.
+fn decode(
+    picture: u64,
+    associated: bool,
+    orientation: u32,
+    most: u64,
+    path: [u8],
+    job: doctored.job.JobContext,
+) -> (u32, u32)
     needs { doctored.codecs.Codecs, doctored.job.Host }
     fails { doctored.refusal.Refused, doctored.job.Cancelled }
 {
+    if stated_bytes(picture) > most { fail undecoded(path, PAST_LIMIT) }
     try { doctored.codecs.picture_decode(picture, doctored.codecs.NO_LIMIT)? } catch {
         doctored.codecs.Unread { why } => fail undecoded(path, why),
     }
@@ -136,19 +161,21 @@ pub fn export_open(picture: u64, tiff: bool, limits: [doctored.codecs.PictureLim
     doctored.refusal.checked(try { .Ok(open(picture, tiff, limits[0], path)?) } catch { e => .Err(e) }, refusal)
 }
 
-/// `size` is the turned picture's width and height.
+/// `most` is the process working limit, and `size` the turned picture's width and height.
 @export("drb_flat_decode")
 pub fn export_decode(
     picture: u64,
     associated: bool,
     orientation: u32,
+    most: u64,
     path: [u8],
     mut size: [u32],
     job: u64,
     refusal: u64,
 ) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs, doctored.job.Host } {
     try {
-        let (width, height) = decode(picture, associated, orientation, path, doctored.job.JobContext { host: job })?
+        let host = doctored.job.JobContext { host: job }
+        let (width, height) = decode(picture, associated, orientation, most, path, host)?
         size[0] = width
         size[1] = height
         1

@@ -20,6 +20,7 @@ use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
 use crate::open_profile::{self, CmykContainer, OpenProfile, ProfileAction, SourceSamples};
 use crate::pixels::{oriented, Orientation, RgbaImage};
+use crate::precision_image::process_working_limit;
 
 /// Opaque image handle exposed through the FFI. Holds a non-premultiplied
 /// RGBA8 buffer (row-major, no row padding).
@@ -149,6 +150,10 @@ impl DrImage {
     /// float containers that open only through `open_preserving`, and
     /// `image`'s own decoders would hand them over clamped to 8 bits.
     ///
+    /// A picture whose stated size cannot be held within the process working
+    /// limit is refused before its pixels are allocated (`decode` of
+    /// `blood/dr_image.blood`).
+    ///
     /// The `image` decoder reads through `cancel_io::Polled`, so `job` is
     /// polled as the encoded bytes move, and checked after the decode and
     /// around a CMYK file's second read; a cancel answers exactly
@@ -232,6 +237,7 @@ impl DrImage {
             open_profile::cmyk_gate(bytes, path, container)?;
         }
         let associated = crate::metadata_tiff::associated_alpha_of_file(bytes);
+        let most = process_working_limit();
         let pixels = match &decision.action {
             ProfileAction::ConvertCmyk(profile, container) => {
                 // `image` has already turned CMYK into RGB naively by the
@@ -253,11 +259,11 @@ impl DrImage {
                 oriented(rgba, orientation)
             }
             ProfileAction::ConvertGray(curve) => {
-                let size = decoded(&mut picture, associated, orientation, path, job)?;
+                let size = decoded(&mut picture, associated, orientation, most, path, job)?;
                 open_profile::gray_to_srgb8(&mut picture, size, curve, path)?
             }
             ProfileAction::Keep | ProfileAction::Ignore => {
-                let size = decoded(&mut picture, associated, orientation, path, job)?;
+                let size = decoded(&mut picture, associated, orientation, most, path, job)?;
                 rgba8(&mut picture, size, false)?
             }
         };
@@ -311,11 +317,13 @@ impl DrImage {
     }
 }
 
-/// Decodes an opened picture, makes it straight and turns it upright (`blood/dr_image.blood`), and answers its size.
+/// Decodes an opened picture, makes it straight and turns it upright (`blood/dr_image.blood`), and answers its size. One that takes
+/// more than `most` bytes, decoded and as RGBA8, is refused before its buffer is made.
 pub(crate) fn decoded(
     picture: &mut Picture<'_>,
     associated: bool,
     orientation: Orientation,
+    most: u64,
     path: &str,
     job: JobContext<'_>,
 ) -> Result<(u32, u32), String> {
@@ -323,7 +331,9 @@ pub(crate) fn decoded(
     let answer = picture.walked(|picture| {
         refusable(|refusal| {
             let (path, job) = (path.as_bytes(), blood::host(&job));
-            blood::flat_decode(picture, associated, turn, path, &mut size, job, refusal)
+            blood::flat_decode(
+                picture, associated, turn, most, path, &mut size, job, refusal,
+            )
         })
     })?;
     blood::finished(answer)?;

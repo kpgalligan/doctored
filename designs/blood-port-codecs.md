@@ -45,8 +45,8 @@ holds the core to both. What each batch shipped and how it was tested: `blood-po
   an address.
 - **Cancel** is the writer's or the reader's: `cancel_io::Polled` is lent as it was, so the polls and their count do not change.
   The codecs take no job of their own.
-- **Limits** are arguments, in the library's own units. The flat open's decode is given none (`NO_LIMIT` in `blood/dr_image.blood`), so that a header
-  that states a vast size still ends the process ([#525](https://github.com/kpgalligan/doctored/issues/525)); the fix is that one number.
+- **Limits** are arguments, in the library's own units. The flat open's decode is given none (`NO_LIMIT` in `blood/dr_image.blood`), since one would
+  replace the limits the file was opened under; the kernel itself refuses, before the decode, a picture whose stated bytes are over the working limit.
 - **Callers.** Rust calls the crate only through `core/src/codecs.rs` and its three siblings (`codecs_png.rs`, `codecs_picture.rs`,
   `codecs_float.rs`), Blood only through the service in `blood/codecs.blood`. Blood's tests are not linked with the crate, so a kernel that calls
   it is tested from `core/tests`.

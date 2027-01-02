@@ -266,38 +266,27 @@ fn expected<'a>(
     let turn = Orientation::from_exif(asked.orientation.unwrap_or(stated));
     let turn = turn.unwrap_or(Orientation::NoTransforms);
     let mut samples = Vec::new();
-    out.push(caught(|| match DynamicImage::from_decoder(decoder) {
-        Ok(image) => {
-            let mut image = old::straightened(image, asked.associated);
-            image.apply_orientation(old::theirs(turn));
-            let made = image.to_rgba8();
-            let (w, h) = made.dimensions();
-            samples = made.into_raw();
-            format!("{w} {h} room {}", samples.capacity())
+    out.push(caught(|| {
+        match old::decoded(decoder, asked.most, "a file") {
+            Ok(image) => {
+                let mut image = old::straightened(image, asked.associated);
+                image.apply_orientation(old::theirs(turn));
+                let made = image.to_rgba8();
+                let (w, h) = made.dimensions();
+                samples = made.into_raw();
+                format!("{w} {h} room {}", samples.capacity())
+            }
+            Err(why) => why,
         }
-        Err(why) => format!("failed to decode a file: {why}"),
     }));
     (out, samples)
 }
 
-/// The largest picture a test has decoded: a spoilt header may state any size, and the flat open makes room for it.
-const MOST_PIXELS: u64 = 1 << 22;
-
-fn states_too_much(bytes: &[u8], tiff: bool) -> bool {
-    let opened = catch_unwind(AssertUnwindSafe(|| {
-        old::flat_decoder(Cursor::new(bytes), tiff, Limits::default(), "")
-    }));
-    matches!(opened, Ok(Ok(decoder)) if {
-        let (w, h) = decoder.dimensions();
-        u64::from(w) * u64::from(h) > MOST_PIXELS
-    })
-}
+/// The working limit of these opens: a spoilt header may state any size, and one past this is refused.
+const WORKING: u64 = 32 << 20;
 
 /// Both of a file read so much at a time; whether it opened. Each call of the reader is the same one.
 fn same(name: &str, bytes: &[u8], most: usize, limits: Limited, asked: Asked) -> bool {
-    if states_too_much(bytes, asked.tiff) {
-        return false;
-    }
     let (mut ours, mut theirs) = (Vec::new(), Vec::new());
     let noted = |calls| Noted {
         file: Cursor::new(bytes),
@@ -318,6 +307,7 @@ fn plain(tiff: bool) -> Asked {
         associated: false,
         orientation: None,
         keep: false,
+        most: WORKING,
     }
 }
 
@@ -337,6 +327,7 @@ fn every_form_opens_the_same() {
                     associated,
                     orientation: Some(turn),
                     keep: turn % 2 == 0,
+                    most: WORKING,
                 };
                 same(name, &bytes, usize::MAX, OWN, asked);
             }
@@ -377,6 +368,49 @@ fn each_limit_refuses_from_the_same_number_on() {
         }
     });
     assert!(refused.iter().all(|n| *n > 250), "{refused:?}");
+}
+
+/// The working limit refuses a picture whose samples and RGBA8 ones are past it, in the crate's words and with nothing more read, and opens
+/// it from the byte on that holds both.
+#[test]
+fn the_working_limit_refuses_from_the_same_byte_on() {
+    const PAST: &str = "failed to decode a file: Memory limit exceeded";
+    let mut random = Random(4708);
+    let mut opened = 0;
+    forms(&mut random, (23, 9), |name, tiff, bytes| {
+        let open = old::flat_decoder(Cursor::new(&bytes), tiff, Limits::default(), "");
+        let Ok(decoder) = open else { return };
+        let (w, h) = decoder.dimensions();
+        let need = decoder.total_bytes() + 4 * u64::from(w) * u64::from(h);
+        for most in [0, need / 2, need - 1, need, need + 1] {
+            let asked = Asked {
+                most,
+                ..plain(tiff)
+            };
+            let fits = same(name, &bytes, 999, OWN, asked);
+            let said = live::flat_told(Cursor::new(&bytes), OWN, asked).0;
+            assert_eq!(said[3] == PAST, most < need, "{name} {most}: {said:?}");
+            opened += usize::from(fits);
+        }
+    });
+    assert!(opened > 80, "{opened}");
+    // Sums that stop at the largest number: what no limit refuses, the crate does, since no buffer is that long.
+    let farbfeld = |w: u32, h: u32| {
+        let side = [w.to_be_bytes(), h.to_be_bytes()].concat();
+        [b"farbfeld".to_vec(), side, vec![0; 8]].concat()
+    };
+    for (w, h) in [(1 << 31, 3 << 28), (1 << 30, 1 << 30)] {
+        for most in [WORKING, 1 << 62, u64::MAX - 1, u64::MAX] {
+            let asked = Asked {
+                most,
+                ..plain(false)
+            };
+            let file = farbfeld(w, h);
+            assert!(!same("farbfeld", &file, 999, OWN, asked));
+            let said = live::flat_told(Cursor::new(&file), OWN, asked).0;
+            assert_eq!(said.last().unwrap(), PAST, "{w} {h} {most}");
+        }
+    }
 }
 
 #[test]
@@ -446,6 +480,7 @@ fn spoilt_files_are_read_the_same() {
                     associated: chosen.below(3) == 0,
                     orientation: None,
                     keep: chosen.below(2) == 0,
+                    most: [WORKING, chosen.below(4000) as u64][usize::from(chosen.below(5) == 0)],
                 };
                 let most = [usize::MAX, 33][chosen.below(2)];
                 let name = format!("{name} {round}");

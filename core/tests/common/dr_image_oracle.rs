@@ -33,6 +33,18 @@ pub fn flat_decoder<'a>(
         .map_err(|e| format!("failed to decode {path}: {e}"))
 }
 
+/// The picture, refused first when it and the RGBA8 one made of it are over `most` bytes, by the crate's own count and words.
+pub fn decoded(decoder: impl ImageDecoder, most: u64, path: &str) -> Result<DynamicImage, String> {
+    let (width, height) = decoder.dimensions();
+    let rgba8 = (u64::from(width) * u64::from(height)).saturating_mul(4);
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(most);
+    limits
+        .reserve(decoder.total_bytes().saturating_add(rgba8))
+        .and_then(|()| DynamicImage::from_decoder(decoder))
+        .map_err(|e| format!("failed to decode {path}: {e}"))
+}
+
 /// `round(v · max / a)`, at most `max`, and 0 where nothing shows.
 fn straight(v: u64, a: u64, max: u64) -> u64 {
     (v * max + a / 2).checked_div(a).unwrap_or(0).min(max)

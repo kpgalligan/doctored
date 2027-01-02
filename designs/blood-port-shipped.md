@@ -192,7 +192,6 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     most of them, as the all-Rust core: 1,500 forms and fixtures, 208,000 cut or with a byte spoilt, 122,000 spoilt at random, 100,000
     native files with a PNG replaced, every export, cancels, limits. No difference.
   - Peak memory: as before, and about 1 KB of decoder on the heap.
-  - Found and left: the flat open aborts on a PNG whose header states a vast size, since it makes the whole picture's buffer with no limit.
 
 - 5-2, rasters (`raster.rs`, `raster.blood`): `LayerRaster` and `GrayRaster` are one generic handle of 8 bytes (they were 40 and 32) over a plane
   or, for a picture in one piece, a foreign block that lends Blood its samples. Identity, keys and alpha facts are the block's.
@@ -247,7 +246,8 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Still Rust: the order of an open's steps, the sinks, a converted profile's memo, the blur's bands.
   - Tested: `blood_codec_picture.rs` against `image`: every format and orientation, every call of readers and writers, cuts, spoilings, limits; resizes and blurs. As
     the commit before and the all-Rust core: 6,300 whole opens with cancels, 760,000 files cut or spoilt, 400 documents saved and exported in each format.
-  - Peak memory of 24 MP opens, resizes and blurs, and of 12 MP saves: level. A vast header still aborts (#525).
+  - Peak memory of 24 MP opens, resizes and blurs, and of 12 MP saves: level. A flat file whose stated size is over the working limit
+    is refused in Blood before its pixels are allocated (`decode`, from main; `flat_open_bound.rs`).
 
 - 5-4a, what is in the byte stack (`document_stack.blood`): group, ungroup, move, arrange, remove and duplicate, block to block, and the depths' rules
   (`doc_group.blood`) for Rust's readers too.

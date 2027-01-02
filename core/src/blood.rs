@@ -3103,7 +3103,8 @@ exports! {
     fn flat_open = drb_flat_open(
         val picture: u64, val tiff: bool, slice limits: PictureLimits, slice path: u8, val refusal: u64);
     fn flat_decode = drb_flat_decode(
-        val picture: u64, val associated: bool, val orientation: u32, slice path: u8, edit size: u32, val job: u64, val refusal: u64);
+        val picture: u64, val associated: bool, val orientation: u32, val most: u64, slice path: u8, edit size: u32, val job: u64,
+        val refusal: u64);
     fn flat_rgba8 = drb_flat_rgba8(val picture: u64, val keep: bool, out out: DrcBytes);
     fn flat_jpeg = drb_flat_jpeg(
         slice size: u32, slice pixels: [u8; 4], val quality: u32, slice icc: u8, slice exif: u8, slice dpi: f32, val stated: u32,

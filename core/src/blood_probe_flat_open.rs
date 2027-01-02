@@ -9,6 +9,7 @@ use crate::codecs_picture::{Picture, PictureLimits, PNG};
 use crate::icc_transform::Curve;
 use crate::job_control::{DrJobControl, JobContext};
 use crate::pixels::{Orientation, RgbaImage};
+use crate::precision_image::process_working_limit;
 use crate::raw_local_coverage::Command;
 use crate::{develop_filter_masks, dr_image, open_profile, selection_paint};
 
@@ -58,7 +59,8 @@ pub fn gray_to_srgb8(png: &[u8], curve: &Curve) -> Result<RgbaImage, String> {
     let mut picture = Picture::open(PNG, png, PictureLimits::NONE)?;
     let size = picture.info().size();
     let (upright, job) = (Orientation::NoTransforms, JobContext::NONE);
-    dr_image::decoded(&mut picture, false, upright, "a file", job)?;
+    let most = process_working_limit();
+    dr_image::decoded(&mut picture, false, upright, most, "a file", job)?;
     open_profile::gray_to_srgb8(&mut picture, size, curve, "a file")
 }
 

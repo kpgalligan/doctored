@@ -22,6 +22,8 @@ pub struct Asked {
     pub orientation: Option<u8>,
     /// The picture keeps its own samples beside the RGBA8 ones.
     pub keep: bool,
+    /// The bytes the decoded picture and the RGBA8 one may take together.
+    pub most: u64,
 }
 
 fn caught(run: impl FnOnce() -> String) -> String {
@@ -72,6 +74,7 @@ pub fn flat_told<'a>(
             &mut picture,
             asked.associated,
             turn,
+            asked.most,
             "a file",
             JobContext::NONE,
         );
