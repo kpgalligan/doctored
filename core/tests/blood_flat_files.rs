@@ -160,6 +160,13 @@ fn a_cmyk_tiff_is_gated_as_it_was() {
 
 // ------------------------------------------------------------- the samples --
 
+/// A file whose decoded samples are `image`'s.
+fn png(image: &DynamicImage) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
 #[test]
 fn a_gray_file_opens_in_bytes_as_it_did() {
     let encoder = probe_codecs::srgb_encoder();
@@ -208,7 +215,7 @@ fn a_gray_file_opens_in_bytes_as_it_did() {
                 .collect::<Vec<u8>>()
         });
         for image in images {
-            let got = live::gray_to_srgb8(&image, &curve).unwrap();
+            let got = live::gray_to_srgb8(&png(&image), &curve).unwrap();
             let plain = image.to_rgba8();
             let place = |i: usize| match &image {
                 DynamicImage::ImageLuma8(g) => tables[0][usize::from(g.as_raw()[i])],
@@ -225,7 +232,9 @@ fn a_gray_file_opens_in_bytes_as_it_did() {
     }
     let rgb = DynamicImage::ImageRgba8(image::RgbaImage::new(1, 1));
     assert_eq!(
-        live::gray_to_srgb8(&rgb, &Curve::Identity).err().as_deref(),
+        live::gray_to_srgb8(&png(&rgb), &Curve::Identity)
+            .err()
+            .as_deref(),
         Some("failed to decode a file: grayscale samples changed representation")
     );
 }
@@ -320,18 +329,12 @@ fn a_jpegs_pixels_and_density_are_what_they_were() {
     densities.extend((0..200_000).map(|_| f32::from_bits(r.next() as u32)));
     densities.extend((0..200_000).map(|_| r.unit() * 70_000.0));
     for ppi in densities {
+        let other = r.unit() * 3000.0;
         assert_eq!(
-            live::jfif_density(ppi),
-            old::clamp_jfif_density(ppi),
+            live::jfif_header([ppi, other]),
+            old::jfif_header([ppi, other]),
             "{ppi}"
         );
-        if r.below(50) == 0 {
-            let other = r.unit() * 3000.0;
-            assert_eq!(
-                live::jfif_header([ppi, other]),
-                old::jfif_header([ppi, other])
-            );
-        }
     }
 }
 

@@ -120,7 +120,7 @@ impl PrecisionDocument {
             if format == Format::Jpeg {
                 let flat = crate::dr_image::composite_over_white(&reduced);
                 drop(reduced);
-                let samples = gray8_samples(flat.as_raw(), 3, false, job)?;
+                let samples = gray8_samples(&flat, 3, false, job)?;
                 drop(flat);
                 job.report(0.9, 1)?;
                 crate::gray_encode::encode_gray8(

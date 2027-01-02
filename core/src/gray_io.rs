@@ -48,7 +48,7 @@ use std::sync::Arc;
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::codecs::{Samples, Tiff, TiffLimits, GRAY, GRAY_ALPHA};
-use crate::codecs_png::{Picture, JPEG, PNG, U16, U8};
+use crate::codecs_picture::{Picture, JPEG, PNG, U16, U8};
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};

@@ -27,7 +27,7 @@ pub fn render(
     mut plane: [u8],
     mut field: [u16],
     job: doctored.job.JobContext,
-) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     let range: Option<f32> = .None
@@ -204,7 +204,7 @@ pub fn export_render(
     mut field: [u16],
     mut found: bool,
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     let host = doctored.job.JobContext { host: job }
     let from = doctored.style_model.GlowSource.from_code(source)
     let ramp = Ramp { gradient: gradient == 1, stops }

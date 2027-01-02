@@ -377,96 +377,84 @@ fn the_calls_only_blood_makes_and_the_next_image() {
             return;
         };
         let t = held.0;
-        for _ in 0..3 {
-            // SAFETY of every call here: a handle not freed, live slices and values to fill.
-            let info = asked(c::DrcTiffInfo::default(), |info, e| unsafe {
-                c::drc_tiff_info(t, info, e)
-            })
-            .unwrap();
-            let tiled = library.get_chunk_type() == ChunkType::Tile;
-            let found = (info.width, info.height);
-            assert_eq!(found, library.dimensions().unwrap(), "{name}");
-            let found = (info.tiled != 0, info.more != 0);
-            assert_eq!(found, (tiled, library.more_images()), "{name}");
-            let blank = (c::DrcTiffColour::default(), c::DrcBytes::default());
-            let colour = asked(blank, |(colour, called), e| unsafe {
-                c::drc_tiff_colour(t, colour, called, e)
-            });
-            let colour = colour.map(|(colour, called)| {
-                let bits = (colour.bits as u8, colour.samples as u16);
-                (colour.kind, bits, text(called))
-            });
-            let whole = library.colortype().map(|c| {
-                let bits = (c.bit_depth(), c.num_samples());
-                (kind(c), bits, format!("{c:?}"))
-            });
-            assert_eq!(colour, whole.map_err(|e| e.to_string()), "{name}");
-            for tag in TAGS {
-                let number = Tag::from_u16_exhaustive(tag);
-                for at in [1, 5, 30] {
-                    let mut into = [0xA5; 7];
-                    let read = asked(0, |read, e| unsafe {
-                        let (data, len) = (into.as_mut_ptr(), into.len());
-                        c::drc_tiff_bytes(t, tag, at, data, len, read, e)
-                    });
-                    let mut whole = [0xA5; 7];
-                    let found = library.image_ifd().find_tag_bytes(number, &mut whole, at);
-                    let found = found.map(|n| n.unwrap_or(0)).map_err(|e| e.to_string());
-                    assert_eq!((read, into), (found, whole), "{name} {tag} {at}");
-                }
-                let counted = |bits, all| {
-                    asked(0, |count, e| unsafe {
-                        c::drc_tiff_numbers(t, tag, bits, all, count, e)
-                    })
-                    .map(|count| {
-                        let mut out = vec![7; count as usize];
-                        // In two parts, as a walk takes them.
-                        let (first, rest) = out.split_at_mut(count as usize / 2);
-                        let at = first.len();
-                        unsafe {
-                            let first = (first.as_mut_ptr(), first.len());
-                            assert_eq!(c::drc_tiff_kept(t, 0, first.0, first.1), c::DONE);
-                            let rest = (rest.as_mut_ptr(), rest.len());
-                            assert_eq!(c::drc_tiff_kept(t, at, rest.0, rest.1), c::DONE);
-                        }
-                        out
-                    })
-                };
-                macro_rules! library {
-                    ($find:ident, $of:ty) => {
-                        library
-                            .$find::<$of>(number)
-                            .map(|v| v.into_iter().collect::<Vec<_>>())
-                            .map_err(|e| e.to_string())
-                    };
-                }
-                let wide = |v: Result<Vec<u32>, String>| {
-                    v.map(|v| v.into_iter().map(u64::from).collect::<Vec<_>>())
-                };
-                assert_eq!(
-                    counted(32, 0),
-                    wide(library!(find_tag_unsigned, u32)),
-                    "{name}"
-                );
-                let all = library!(find_tag_unsigned_vec, u32).map(|v| v.concat());
-                assert_eq!(counted(32, 1), wide(all), "{name}");
-                assert_eq!(counted(64, 0), library!(find_tag_unsigned, u64), "{name}");
-                let all = library!(find_tag_unsigned_vec, u64).map(|v| v.concat());
-                more_than_16 +=
-                    usize::from(all.as_ref().is_ok_and(|v| v.iter().any(|n| *n > 65535)));
-                assert_eq!(counted(64, 1), all, "{name}");
+        // SAFETY of every call here: a handle not freed, live slices and values to fill.
+        let info = asked(c::DrcTiffInfo::default(), |info, e| unsafe {
+            c::drc_tiff_info(t, info, e)
+        })
+        .unwrap();
+        let tiled = library.get_chunk_type() == ChunkType::Tile;
+        let found = (info.width, info.height);
+        assert_eq!(found, library.dimensions().unwrap(), "{name}");
+        let found = (info.tiled != 0, info.more != 0);
+        assert_eq!(found, (tiled, library.more_images()), "{name}");
+        let blank = (c::DrcTiffColour::default(), c::DrcBytes::default());
+        let colour = asked(blank, |(colour, called), e| unsafe {
+            c::drc_tiff_colour(t, colour, called, e)
+        });
+        let colour = colour.map(|(colour, called)| {
+            let bits = (colour.bits as u8, colour.samples as u16);
+            (colour.kind, bits, text(called))
+        });
+        let whole = library.colortype().map(|c| {
+            let bits = (c.bit_depth(), c.num_samples());
+            (kind(c), bits, format!("{c:?}"))
+        });
+        assert_eq!(colour, whole.map_err(|e| e.to_string()), "{name}");
+        for tag in TAGS {
+            let number = Tag::from_u16_exhaustive(tag);
+            for at in [1, 5, 30] {
+                let mut into = [0xA5; 7];
+                let read = asked(0, |read, e| unsafe {
+                    let (data, len) = (into.as_mut_ptr(), into.len());
+                    c::drc_tiff_bytes(t, tag, at, data, len, read, e)
+                });
+                let mut whole = [0xA5; 7];
+                let found = library.image_ifd().find_tag_bytes(number, &mut whole, at);
+                let found = found.map(|n| n.unwrap_or(0)).map_err(|e| e.to_string());
+                assert_eq!((read, into), (found, whole), "{name} {tag} {at}");
             }
-            let next = asked((), |(), e| unsafe { c::drc_tiff_next(t, e) });
+            let counted = |bits, all| {
+                asked(0, |count, e| unsafe {
+                    c::drc_tiff_numbers(t, tag, bits, all, count, e)
+                })
+                .map(|count| {
+                    let mut out = vec![7; count as usize];
+                    // In two parts, as a walk takes them.
+                    let (first, rest) = out.split_at_mut(count as usize / 2);
+                    let at = first.len();
+                    unsafe {
+                        let first = (first.as_mut_ptr(), first.len());
+                        assert_eq!(c::drc_tiff_kept(t, 0, first.0, first.1), c::DONE);
+                        let rest = (rest.as_mut_ptr(), rest.len());
+                        assert_eq!(c::drc_tiff_kept(t, at, rest.0, rest.1), c::DONE);
+                    }
+                    out
+                })
+            };
+            macro_rules! library {
+                ($find:ident, $of:ty) => {
+                    library
+                        .$find::<$of>(number)
+                        .map(|v| v.into_iter().collect::<Vec<_>>())
+                        .map_err(|e| e.to_string())
+                };
+            }
+            let wide = |v: Result<Vec<u32>, String>| {
+                v.map(|v| v.into_iter().map(u64::from).collect::<Vec<_>>())
+            };
             assert_eq!(
-                next,
-                library.next_image().map_err(|e| e.to_string()),
+                counted(32, 0),
+                wide(library!(find_tag_unsigned, u32)),
                 "{name}"
             );
-            if next.is_err() {
-                break;
-            }
-            many += 1;
+            let all = library!(find_tag_unsigned_vec, u32).map(|v| v.concat());
+            assert_eq!(counted(32, 1), wide(all), "{name}");
+            assert_eq!(counted(64, 0), library!(find_tag_unsigned, u64), "{name}");
+            let all = library!(find_tag_unsigned_vec, u64).map(|v| v.concat());
+            more_than_16 += usize::from(all.as_ref().is_ok_and(|v| v.iter().any(|n| *n > 65535)));
+            assert_eq!(counted(64, 1), all, "{name}");
         }
+        many += 1;
     });
     assert!(many > 300 && more_than_16 > 0, "{many} {more_than_16}");
 }

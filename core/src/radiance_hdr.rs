@@ -39,8 +39,8 @@ use std::io::Write;
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
-use crate::codecs::{bytes_of, bytes_of_mut};
-use crate::codecs_float::{radiance_written, Radiance};
+use crate::codecs::{bytes_of, bytes_of_mut, written};
+use crate::codecs_float::Radiance;
 use crate::exr_float::Chromaticities;
 use crate::job_control::JobContext;
 use crate::precision_image::filled;
@@ -226,7 +226,7 @@ pub(crate) fn encode_into(
     height: u32,
     rgb: &[f32],
 ) -> Result<(), String> {
-    radiance_written(out, |sink| {
+    written(out, |sink| {
         refusable(|refusal| blood::radiance_encode(width, height, bytes_of(rgb), sink, refusal))
     })
     .map(drop)

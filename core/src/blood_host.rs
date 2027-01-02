@@ -191,7 +191,7 @@ impl Lists {
     pub(crate) fn each_text(out: &mut Vec<String>, kernel: impl FnOnce(u64) -> i32) -> i32 {
         let out = RefCell::new(out);
         let take = |given: Lists| {
-            out.borrow_mut().push(worded(given.bytes));
+            out.borrow_mut().push(worded(given.bytes, ""));
         };
         let host = Hosted::<TakeLists>::new(&take);
         let answer = kernel(host.context());
@@ -201,21 +201,28 @@ impl Lists {
 
     /// The text such a kernel hands over (`blood/refusal.blood`'s `handed`).
     pub(crate) fn text(kernel: impl FnOnce(u64) -> i32) -> String {
-        worded(Lists::bytes(kernel))
+        worded(Lists::bytes(kernel), "")
+    }
+
+    /// The same with `name` where a piece is `open_profile.blood`'s `NAME`: a name that may be as long as its file never crosses.
+    pub(crate) fn naming(name: &str, kernel: impl FnOnce(u64) -> i32) -> String {
+        worded(Lists::bytes(kernel), name)
     }
 }
 
 /// A text a kernel hands over, whole or in pieces (`blood/psd_paths.blood`'s `pieced`): a sentence's own words and what stands between them by
 /// turns. A document keeps some of these and counts the room they have, so one in pieces is laid down as `format!` lays it: twice the
 /// words first, or nothing for a few of them after an opening value, and each piece in its turn.
-fn worded(bytes: Vec<u8>) -> String {
+fn worded(bytes: Vec<u8>, name: &str) -> String {
     const BETWEEN: u8 = 0xFF;
+    const NAME: &str = "{name}";
     if !bytes.contains(&BETWEEN) {
         return String::from_utf8(bytes).unwrap_or_default();
     }
     let pieces: Vec<&str> = bytes
         .split(|&b| b == BETWEEN)
         .map(|piece| std::str::from_utf8(piece).unwrap_or_default())
+        .map(|piece| if piece == NAME { name } else { piece })
         .collect();
     let words: usize = pieces.iter().step_by(2).map(|piece| piece.len()).sum();
     let few = pieces[0].is_empty() && words < 16;
@@ -806,26 +813,4 @@ extern "C" fn drb_host_sort_extents(extents: *mut Extent, len: usize) -> i32 {
     let extents = unsafe { lent_mut(extents, len) };
     extents.sort_unstable_by(|a, b| a.lo.total_cmp(&b.lo));
     1
-}
-
-/// The `image` crate's Triangle resize of 8-bit samples, for `blood/plane_blur.blood`: `sizes` are
-/// the source's width and height, then `out`'s. Answers 0 when a size does not fit its samples.
-#[no_mangle]
-extern "C" fn drb_host_resize8(
-    source: *const u8,
-    count: usize,
-    sizes: *const u32,
-    four: usize,
-    out: *mut u8,
-    len: usize,
-) -> i32 {
-    let (source, sizes) = unsafe { (lent(source, count), lent(sizes, four)) };
-    let out = unsafe { lent_mut(out, len) };
-    let resized = catch_unwind(AssertUnwindSafe(|| {
-        let image = image::ImageBuffer::<image::Luma<u8>, _>::from_raw(sizes[0], sizes[1], source)?;
-        let triangle = image::imageops::FilterType::Triangle;
-        let small = image::imageops::resize(&image, sizes[2], sizes[3], triangle).into_raw();
-        (small.len() == out.len()).then(|| out.copy_from_slice(&small))
-    }));
-    i32::from(matches!(resized, Ok(Some(()))))
 }

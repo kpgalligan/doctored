@@ -125,8 +125,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
   out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
   (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
-- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered.
-  One that `codecs/` does wrap is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
+- **A crate's call in the middle of a walk** is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
   inside `codecs::Tiff::walked`; a PNG's rows, `png_rows8_read.next_row`, inside `Png::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
   between is a span of the host's (`precision_codec.stated`). The crate's text is a `codecs.Unread`.
 - **A file a library lays out is written by one Blood walk** (`tiff_encode.write_image`, inside `codecs::tiff_written`, which owns the handle:
@@ -207,7 +206,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A module that owns files keeps every file call, flush and their order in Rust** (`tile_pool`): Blood has the layout and the sums. Its
   test runs the live module and the oracle over a folder each and compares the files.
 - **What a sentence quotes may be as long as the file** (a `.cube`'s field): the kernel answers its place and why, and Rust words it, since a
-  sentence made in Blood is held three times on its way out. Of a list the file may not have that long, only the count is kept
+  sentence made in Blood is held three times on its way out; a profile's name is put in by the host where the sentence has `{name}` (`Lists::naming`). Of a list the file may not have that long, only the count is kept
   (`cube_file.MAX_ENTRIES`).
 - **`std.num.parse_f64_bytes` is Rust's `parse::<f64>()`** (60 million spellings, halfway cases among them); **`std.text.lower` is not Rust's
   `to_lowercase`** (`İ`, a last `Σ`), so a set of names is the host's, asked as a file whose spans are found while new (`zip_store.asked`).
@@ -221,7 +220,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **A third-party codec** is called through `codecs.blood`, the crate `codecs/`'s `drc_*` calls (`designs/blood-port-codecs.md`), by a kernel
   itself: `known` turns the crate's 0, a library's panic, into a trap, and a buffer it hands over (`Handed`) is freed with `bytes_free` or goes
-  out through a `mut` argument to the host (`metadata_scan`, `iccp_profile`). Neither the interpreter nor `blood test` is linked with it.
+  out through a `mut` argument to the host (`metadata_scan`, `iccp_profile`, `flat_rgba8`). Samples a handle keeps are read and overwritten in batches
+  (`dr_image.straighten`). Neither the interpreter nor `blood test` is linked with it.
 - **Halves** are `std.f16`'s, the `half` crate's for every value there is, a NaN's bits too (`tiff_float.export_halves`, by runs).
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
   starts from −0.

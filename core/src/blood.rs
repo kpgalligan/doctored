@@ -10,7 +10,7 @@
 use std::ffi::{c_char, CStr};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use doctored_codecs::DrcBytes;
+use doctored_codecs::{DrcBytes, DrcPictureLimits as PictureLimits};
 
 use crate::adjust_color::Vibrance;
 use crate::adjust_color_balance::{ColorBalance, Toe};
@@ -3067,10 +3067,13 @@ exports! {
     fn gray_open_table = drb_gray_open_table(
         slice curve: CurveRecord, slice samples: u16, slice r: f64, slice g: f64, slice b: f64,
         slice r_starts: u32, slice g_starts: u32, slice b_starts: u32, edit out: u8);
-    fn gray_open_u8 = drb_gray_open_u8(
-        slice samples: u8, val channels: usize, slice table: u8, edit out: [u8; 4]);
-    fn gray_open_u16 = drb_gray_open_u16(
-        slice samples: u16, val channels: usize, slice table: u8, edit out: [u8; 4]);
+    fn gray_open = drb_gray_open(val picture: u64, slice table: u8, edit out: [u8; 4]);
+    fn profile_decided = drb_profile_decided(
+        val kind: u32, slice space: u8, val length: usize, val device: u32, val able: bool, val source: u32, out action: u32,
+        val context: u64);
+    fn profile_converted = drb_profile_converted(slice kind: u8, val context: u64);
+    fn untagged_cmyk = drb_untagged_cmyk(val set: bool, val context: u64);
+    fn platform_sentence = drb_platform_sentence(val model: u32, val context: u64);
     fn cmyk_open_inks = drb_cmyk_open_inks(
         slice samples: [u16; 5], val eight: bool, edit keys: u64, edit device: [f64; 4],
         edit alpha: u8);
@@ -3078,8 +3081,22 @@ exports! {
         slice ink: [u8; 4], edit keys: u64, edit device: [f64; 4]);
 
     // `blood/dr_image.blood`, `blood/cmyk_export_ink.blood` and `blood/flat_scan.blood`, whose facts are `doc_preservation`'s bits.
-    fn over_white = drb_over_white(slice pixels: [u8; 4], edit out: [u8; 3]);
-    fn jfif_density = drb_jfif_density(val ppi: f32, out out: u16);
+    // `picture` is a `codecs_picture::Picture`'s handle and `sink` a `codecs::written`'s. Three may refuse.
+    fn flat_open = drb_flat_open(
+        val picture: u64, val tiff: bool, slice limits: PictureLimits, slice path: u8, val refusal: u64);
+    fn flat_decode = drb_flat_decode(
+        val picture: u64, val associated: bool, val orientation: u32, slice path: u8, edit size: u32, val job: u64, val refusal: u64);
+    fn flat_rgba8 = drb_flat_rgba8(val picture: u64, val keep: bool, out out: DrcBytes);
+    fn flat_jpeg = drb_flat_jpeg(
+        slice size: u32, slice pixels: [u8; 4], val quality: u32, slice icc: u8, slice exif: u8, slice dpi: f32, val stated: u32,
+        val sink: u64, val refusal: u64);
+    fn gray_jpeg = drb_gray_jpeg(
+        slice size: u32, slice samples: u8, val quality: u32, slice icc: u8, slice exif: u8, slice dpi: f32, val stated: u32,
+        val sink: u64, val refusal: u64);
+    fn flat_encode = drb_flat_encode(
+        val format: u32, slice size: u32, slice samples: u8, slice icc: u8, slice exif: u8, val stated: u32, val sink: u64,
+        val refusal: u64);
+    fn over_white = drb_over_white(slice pixels: [u8; 4], edit out: u8);
     fn jfif_header = drb_jfif_header(slice ppi: f32, val context: u64);
     fn cmyk_interleaved = drb_cmyk_interleaved(slice run: [u16; 5], val eight: bool, edit out: u16);
     fn ink_split = drb_ink_split(slice run: [u16; 5], edit inks: [u16; 4], edit black: [u16; 4]);
@@ -4300,6 +4317,10 @@ pub mod probe_adjustments;
 pub mod probe_small_files;
 
 /// The RAW locals' shapes, the flat opens and saves and Quick Mask's strokes, for their tests.
+#[doc(hidden)]
+#[path = "blood_probe_picture.rs"]
+pub mod probe_picture;
+
 #[doc(hidden)]
 #[path = "blood_probe_flat_open.rs"]
 pub mod probe_flat_open;

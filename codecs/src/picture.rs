@@ -1,24 +1,58 @@
-//! A picture file by the `image` crate's decoders: its samples at 8 or 16 bits, a palette and smaller samples widened, and
-//! its conversion to 8-bit RGBA or gray. And a PNG by its encoder.
+//! A picture file by the `image` crate's decoders, of every format it reads here: what its first bytes say it is, its samples
+//! at 8 or 16 bits or as floats, a palette and smaller samples widened, turned as they are, and their conversion to 8-bit RGBA or
+//! gray. `picture_write.rs` has its encoders.
 
 use ::image::codecs::jpeg::JpegDecoder;
-use ::image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
+use ::image::codecs::png::PngDecoder;
+use ::image::metadata::Orientation;
 use ::image::{
-    ColorType, DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageError,
-    ImageResult, Limits,
+    ColorType, DynamicImage, ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
 };
 
 use crate::source::From;
 use crate::{
-    bytes, freed, guarded, handle, lent, lent_mut, refused, DrcBytes, DrcPngForm, DrcSink,
-    DrcSource, DONE, F32, GRAY, GRAY_ALPHA, RGB, RGB_ALPHA, U16, U8,
+    bytes, freed, guarded, handle, lent, lent_mut, refused, DrcBytes, DrcSource, DONE, F32, GRAY,
+    GRAY_ALPHA, RGB, RGB_ALPHA, U16, U8,
 };
 
-/// A file's format.
+/// A file's format. [`UNKNOWN`] is one whose first bytes say nothing, which the library refuses to open.
+pub const UNKNOWN: u32 = 0;
 pub const PNG: u32 = 1;
 pub const JPEG: u32 = 2;
+pub const GIF: u32 = 3;
+pub const WEBP: u32 = 4;
+pub const TIFF: u32 = 5;
+pub const BMP: u32 = 6;
+pub const ICO: u32 = 7;
+pub const DDS: u32 = 8;
+pub const TGA: u32 = 9;
+pub const PNM: u32 = 10;
+pub const QOI: u32 = 11;
+pub const FARBFELD: u32 = 12;
+pub const RADIANCE: u32 = 13;
+pub const OPEN_EXR: u32 = 14;
+/// Known by its first bytes, and refused.
+pub const AVIF: u32 = 15;
 
-/// A picture whose header is read, then its samples.
+const FORMATS: [(u32, ImageFormat); 15] = [
+    (PNG, ImageFormat::Png),
+    (JPEG, ImageFormat::Jpeg),
+    (GIF, ImageFormat::Gif),
+    (WEBP, ImageFormat::WebP),
+    (TIFF, ImageFormat::Tiff),
+    (BMP, ImageFormat::Bmp),
+    (ICO, ImageFormat::Ico),
+    (DDS, ImageFormat::Dds),
+    (TGA, ImageFormat::Tga),
+    (PNM, ImageFormat::Pnm),
+    (QOI, ImageFormat::Qoi),
+    (FARBFELD, ImageFormat::Farbfeld),
+    (RADIANCE, ImageFormat::Hdr),
+    (OPEN_EXR, ImageFormat::OpenExr),
+    (AVIF, ImageFormat::Avif),
+];
+
+/// A picture file, then its decoder once its header is read, then its samples.
 pub struct DrcPicture {
     state: State,
     limits: Limits,
@@ -26,10 +60,19 @@ pub struct DrcPicture {
 }
 
 enum State {
+    Closed(From),
     Opened(Box<dyn ImageDecoder>),
     Decoded(DynamicImage),
     /// Its samples are with the caller, or a call has failed.
     Spent,
+}
+
+/// A decoded picture's samples, where they lie.
+enum Samples<'a> {
+    U8(&'a mut [u8]),
+    U16(&'a mut [u16]),
+    /// Floats, which no caller reads.
+    Other,
 }
 
 impl DrcPicture {
@@ -46,6 +89,28 @@ impl DrcPicture {
             panic!("a picture is decoded once")
         };
         decoder
+    }
+
+    fn decoded(&mut self) -> &mut DynamicImage {
+        let State::Decoded(image) = &mut self.state else {
+            panic!("no picture is decoded")
+        };
+        image
+    }
+
+    fn samples(&mut self) -> Samples<'_> {
+        use DynamicImage::*;
+        match self.decoded() {
+            ImageLuma8(image) => Samples::U8(image),
+            ImageLumaA8(image) => Samples::U8(image),
+            ImageRgb8(image) => Samples::U8(image),
+            ImageRgba8(image) => Samples::U8(image),
+            ImageLuma16(image) => Samples::U16(image),
+            ImageLumaA16(image) => Samples::U16(image),
+            ImageRgb16(image) => Samples::U16(image),
+            ImageRgba16(image) => Samples::U16(image),
+            _ => Samples::Other,
+        }
     }
 }
 
@@ -109,9 +174,20 @@ fn opened(
             animated = png.is_apng()?;
             Box::new(png)
         }
-        // The JPEG decoder takes its limits after its header is read, and nobody here asks it for any.
-        JPEG => Box::new(JpegDecoder::new(from)?),
-        other => panic!("no picture of format {other} is read here"),
+        // It takes its limits after its header is read, and has none but the size's.
+        JPEG => {
+            let mut jpeg = JpegDecoder::new(from)?;
+            jpeg.set_limits(limits)?;
+            Box::new(jpeg)
+        }
+        _ => {
+            let mut reader = ImageReader::new(from);
+            if let Some((_, format)) = FORMATS.iter().find(|(number, _)| *number == format) {
+                reader.set_format(*format);
+            }
+            reader.limits(limits);
+            Box::new(reader.into_decoder()?)
+        }
     };
     let (kind, sample) = match decoder.color_type() {
         ColorType::L8 => (GRAY, U8),
@@ -138,37 +214,65 @@ fn opened(
     Ok((decoder, info))
 }
 
-/// Opens the file `data`, or where `source` is not NULL what it reads from where it is; the handle keeps either until its
-/// samples are decoded or it is freed.
+/// The file `data`, or where `source` is not NULL what it reads from where it is; the handle keeps either until its samples are
+/// decoded or it is freed. Nothing is read yet.
 #[no_mangle]
-pub unsafe extern "C" fn drc_picture_open(
-    format: u32,
+pub unsafe extern "C" fn drc_picture_new(
     data: *const u8,
     len: usize,
     source: *const DrcSource,
-    limits: *const DrcPictureLimits,
-    out: *mut *mut DrcPicture,
+) -> *mut DrcPicture {
+    handle(DrcPicture {
+        state: State::Closed(unsafe { From::new(data, len, source) }),
+        limits: Limits::no_limits(),
+        info: DrcPictureInfo::default(),
+    })
+}
+
+/// The format the file's first 16 bytes say it has, [`UNKNOWN`] when they say none. The reader is where it was after it. A refusal is
+/// the reader's own.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_sniff(
+    picture: *mut DrcPicture,
+    out: *mut u32,
     error: *mut DrcBytes,
 ) -> u32 {
-    guarded(|| {
-        let (from, given) = unsafe { (From::new(data, len, source), *limits) };
-        let mut limits = Limits::no_limits();
-        limits.max_image_width = Some(given.width);
-        limits.max_image_height = Some(given.height);
-        limits.max_alloc = Some(given.bytes);
-        match opened(format, from, limits.clone()) {
-            Ok((decoder, info)) => {
-                let picture = DrcPicture {
-                    state: State::Opened(decoder),
-                    limits,
-                    info,
-                };
-                unsafe { out.write(handle(picture)) };
-                DONE
-            }
-            Err(e) => unsafe { refused(error, e) },
-        }
-    })
+    unsafe {
+        told(picture, error, |picture| {
+            let State::Closed(from) = &mut picture.state else {
+                panic!("a picture is opened once")
+            };
+            let found = ImageReader::new(from).with_guessed_format()?.format();
+            let known = FORMATS.iter().find(|(_, format)| Some(*format) == found);
+            assert!(known.is_some() || found.is_none(), "a new format");
+            out.write(known.map_or(UNKNOWN, |(number, _)| *number));
+            Ok(())
+        })
+    }
+}
+
+/// Reads the header of the file as one of `format`, under `limits`.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_open(
+    picture: *mut DrcPicture,
+    format: u32,
+    limits: *const DrcPictureLimits,
+    error: *mut DrcBytes,
+) -> u32 {
+    unsafe {
+        told(picture, error, |picture| {
+            let given = *limits;
+            picture.limits.max_image_width = Some(given.width);
+            picture.limits.max_image_height = Some(given.height);
+            picture.limits.max_alloc = Some(given.bytes);
+            let State::Closed(from) = std::mem::replace(&mut picture.state, State::Spent) else {
+                panic!("a picture is opened once")
+            };
+            let (decoder, info) = opened(format, from, picture.limits.clone())?;
+            (picture.state, picture.info) = (State::Opened(decoder), info);
+            Ok(())
+        })
+    }
 }
 
 #[no_mangle]
@@ -244,20 +348,134 @@ pub unsafe extern "C" fn drc_picture_samples(
     }
 }
 
-/// Decodes the samples into a buffer of the library's, refused where it is past the limit, for [`drc_picture_as`]. The decoder
-/// is gone, and the file is not read again.
+/// Decodes the samples into a buffer of the library's, for the calls below. `limit` is the most bytes the picture and its decoder
+/// may take together, and a picture past it is refused before its buffer is made. A limit of the largest number is none, and leaves
+/// the decoder what it was opened with. The decoder is gone, and the file is not read again.
 #[no_mangle]
-pub unsafe extern "C" fn drc_picture_decode(picture: *mut DrcPicture, error: *mut DrcBytes) -> u32 {
+pub unsafe extern "C" fn drc_picture_decode(
+    picture: *mut DrcPicture,
+    limit: u64,
+    error: *mut DrcBytes,
+) -> u32 {
     unsafe {
         told(picture, error, |picture| {
             let mut decoder = picture.take();
-            let mut limits = picture.limits.clone();
-            limits.reserve(decoder.total_bytes())?;
-            decoder.set_limits(limits)?;
+            if limit != u64::MAX {
+                let mut limits = picture.limits.clone();
+                limits.max_alloc = Some(limit);
+                limits.reserve(decoder.total_bytes())?;
+                decoder.set_limits(limits)?;
+            }
             picture.state = State::Decoded(DynamicImage::from_decoder(decoder)?);
             Ok(())
         })
     }
+}
+
+/// Copies `len` of the decoded picture's 8-bit samples, from the one at `at`, into `into`. They are all in it.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_get8(
+    picture: *mut DrcPicture,
+    at: usize,
+    into: *mut u8,
+    len: usize,
+) -> u32 {
+    guarded(|| {
+        let (picture, into) = unsafe { (&mut *picture, lent_mut(into, len)) };
+        let Samples::U8(samples) = picture.samples() else {
+            panic!("the samples are not bytes")
+        };
+        into.copy_from_slice(&samples[at..][..len]);
+        DONE
+    })
+}
+
+/// [`drc_picture_get8`] of 16-bit samples.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_get16(
+    picture: *mut DrcPicture,
+    at: usize,
+    into: *mut u16,
+    len: usize,
+) -> u32 {
+    guarded(|| {
+        let Samples::U16(samples) = (unsafe { (*picture).samples() }) else {
+            panic!("the samples are not 16-bit")
+        };
+        let samples = &samples[at..][..len];
+        // SAFETY: room for `len` samples, lent for the call.
+        unsafe { std::ptr::copy_nonoverlapping(samples.as_ptr(), into, len) };
+        DONE
+    })
+}
+
+/// Puts `from` over as many of the decoded picture's 8-bit samples, from the one at `at`.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_put8(
+    picture: *mut DrcPicture,
+    at: usize,
+    from: *const u8,
+    len: usize,
+) -> u32 {
+    guarded(|| {
+        let (picture, from) = unsafe { (&mut *picture, lent(from, len)) };
+        let Samples::U8(samples) = picture.samples() else {
+            panic!("the samples are not bytes")
+        };
+        samples[at..][..len].copy_from_slice(from);
+        DONE
+    })
+}
+
+/// [`drc_picture_put8`] of 16-bit samples.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_put16(
+    picture: *mut DrcPicture,
+    at: usize,
+    from: *const u16,
+    len: usize,
+) -> u32 {
+    guarded(|| {
+        let Samples::U16(samples) = (unsafe { (*picture).samples() }) else {
+            panic!("the samples are not 16-bit")
+        };
+        let samples = &mut samples[at..][..len];
+        // SAFETY: `len` samples, lent for the call.
+        unsafe { std::ptr::copy_nonoverlapping(from, samples.as_mut_ptr(), len) };
+        DONE
+    })
+}
+
+/// Turns the decoded picture, as it is, by an EXIF orientation from 1 to 8: a quarter turn into a second buffer, after which the first
+/// is gone, anything else in place. `width` and `height` are then the picture's.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_turn(
+    picture: *mut DrcPicture,
+    orientation: u32,
+    width: *mut u32,
+    height: *mut u32,
+) -> u32 {
+    guarded(|| {
+        let image = unsafe { (*picture).decoded() };
+        let turn = u8::try_from(orientation)
+            .ok()
+            .and_then(Orientation::from_exif);
+        image.apply_orientation(turn.expect("an EXIF orientation"));
+        unsafe {
+            width.write(image.width());
+            height.write(image.height());
+        }
+        DONE
+    })
+}
+
+/// A copy of the decoded picture as 8-bit RGBA, by the library's conversion, handed over. The picture stays as it is.
+#[no_mangle]
+pub unsafe extern "C" fn drc_picture_copied(picture: *mut DrcPicture, out: *mut DrcBytes) -> u32 {
+    guarded(|| {
+        unsafe { bytes::give(out, (*picture).decoded().to_rgba8().into_raw()) };
+        DONE
+    })
 }
 
 /// Hands over the picture [`drc_picture_decode`] decoded as 8-bit samples of `kind`, [`RGB_ALPHA`] or [`GRAY`]: the decoded
@@ -280,58 +498,5 @@ pub unsafe extern "C" fn drc_picture_as(
         };
         unsafe { bytes::give(out, samples) };
         DONE
-    })
-}
-
-/// Writes `data`, 8-bit samples or 16-bit ones in the machine's byte order, as a PNG into `sink`: at the library's own
-/// compression and filter, or with `stored` not 0 neither compressed nor filtered. `form`'s palette and alphas stay unread,
-/// and an empty profile or EXIF packet is none. The library looks at no failure in writing the last chunk, nor flushes.
-#[no_mangle]
-pub unsafe extern "C" fn drc_png_write(
-    form: *const DrcPngForm,
-    stored: u32,
-    data: *const u8,
-    len: usize,
-    sink: *const DrcSink,
-    error: *mut DrcBytes,
-) -> u32 {
-    guarded(|| {
-        let (form, data, sink) = unsafe { (*form, lent(data, len), *sink) };
-        let colour = match (form.kind, form.bits) {
-            (GRAY, 8) => ExtendedColorType::L8,
-            (GRAY_ALPHA, 8) => ExtendedColorType::La8,
-            (RGB, 8) => ExtendedColorType::Rgb8,
-            (RGB_ALPHA, 8) => ExtendedColorType::Rgba8,
-            (GRAY, 16) => ExtendedColorType::L16,
-            (GRAY_ALPHA, 16) => ExtendedColorType::La16,
-            (RGB, 16) => ExtendedColorType::Rgb16,
-            (RGB_ALPHA, 16) => ExtendedColorType::Rgba16,
-            (kind, bits) => panic!("no PNG is written here of {bits}-bit samples of kind {kind}"),
-        };
-        let write = || -> ImageResult<()> {
-            let mut encoder = if stored == 0 {
-                PngEncoder::new(sink)
-            } else {
-                let (none, plain) = (CompressionType::Uncompressed, FilterType::NoFilter);
-                PngEncoder::new_with_quality(sink, none, plain)
-            };
-            // SAFETY: the caller's buffers, lent for the call.
-            let (icc, exif) = unsafe { (form.icc.get(), form.exif.get()) };
-            if let Some(icc) = icc {
-                encoder
-                    .set_icc_profile(icc.to_vec())
-                    .map_err(ImageError::Unsupported)?;
-            }
-            if let Some(exif) = exif {
-                encoder
-                    .set_exif_metadata(exif.to_vec())
-                    .map_err(ImageError::Unsupported)?;
-            }
-            encoder.write_image(data, form.width, form.height, colour)
-        };
-        match write() {
-            Ok(()) => DONE,
-            Err(e) => unsafe { refused(error, e) },
-        }
     })
 }

@@ -199,7 +199,7 @@ pub fn Matte.blur(
     sigma: f32,
     mut field: [f32],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     if !m.maps() {
@@ -353,7 +353,7 @@ pub fn export_blur(
     sigma: f32,
     mut field: [f32],
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     let host = doctored.job.JobContext { host: job }
     try {
         matte_of(ratio, scaled, gamma).blur(mut plane, w, h, sigma, mut field, host)?

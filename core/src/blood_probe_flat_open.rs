@@ -2,14 +2,13 @@
 //! the flat save's scans and Quick Mask's strokes, for `core/tests/blood_local_shapes.rs` and `blood_flat_files.rs`: each through the core's
 //! own adapter under plain types.
 
-use image::DynamicImage;
-
 use crate::blood;
 use crate::blood_host::Lists;
 use crate::cmyk_tiff_read::AlphaKind;
+use crate::codecs_picture::{Picture, PictureLimits, PNG};
 use crate::icc_transform::Curve;
 use crate::job_control::{DrJobControl, JobContext};
-use crate::pixels::RgbaImage;
+use crate::pixels::{Orientation, RgbaImage};
 use crate::raw_local_coverage::Command;
 use crate::{develop_filter_masks, dr_image, open_profile, selection_paint};
 
@@ -54,8 +53,13 @@ pub fn tiff_limits(bytes: u64) -> [usize; 3] {
     [limits.decoding, limits.intermediate, limits.value]
 }
 
-pub fn gray_to_srgb8(image: &DynamicImage, curve: &Curve) -> Result<RgbaImage, String> {
-    open_profile::gray_to_srgb8(image, curve, "a file")
+/// Of a PNG's picture.
+pub fn gray_to_srgb8(png: &[u8], curve: &Curve) -> Result<RgbaImage, String> {
+    let mut picture = Picture::open(PNG, png, PictureLimits::NONE)?;
+    let size = picture.info().size();
+    let (upright, job) = (Orientation::NoTransforms, JobContext::NONE);
+    dr_image::decoded(&mut picture, false, upright, "a file", job)?;
+    open_profile::gray_to_srgb8(&mut picture, size, curve, "a file")
 }
 
 /// The keys, device values and alphas of a batch of samples.
@@ -75,11 +79,7 @@ pub fn jpeg_inks(ink: &[[u8; 4]]) -> Inks {
 }
 
 pub fn over_white(image: &RgbaImage) -> Vec<u8> {
-    dr_image::composite_over_white(image).into_raw()
-}
-
-pub fn jfif_density(ppi: f32) -> u16 {
-    dr_image::clamp_jfif_density(ppi)
+    dr_image::composite_over_white(image)
 }
 
 pub fn jfif_header(ppi: [f32; 2]) -> Vec<u8> {

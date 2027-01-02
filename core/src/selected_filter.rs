@@ -921,7 +921,7 @@ fn legacy_rows_scratch(
         + u64::from(tw) * u64::from(th) * 96
         + 4 * BOOKKEEPING_BYTES)
 }
-fn legacy_blur(
+pub(crate) fn legacy_blur(
     image: &PrecisionImage,
     sigma: f32,
     sharpen: bool,
@@ -997,23 +997,35 @@ fn legacy_band(
             let top = y.saturating_sub(halo);
             let right = (x + 128 + halo).min(w);
             let bottom = (y + 128 + halo).min(h);
-            let input = image::Rgba32FImage::from_fn(right - left, bottom - top, |px, py| {
-                let p = image.pixel((top + py) as usize * w as usize + (left + px) as usize);
-                image::Rgba([p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]])
-            });
-            let low = image::imageops::blur(&input, sigma);
-            job.check()?;
-            for py in y..(y + 128).min(rows.end) {
-                for px in x..(x + 128).min(w) {
-                    let p = low.get_pixel(px - left, py - top).0;
-                    out[(py - rows.start) as usize * w as usize + px as usize] =
-                        if (p[3] * 65535.).round() > 0. {
-                            [p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3]]
-                        } else {
-                            [0.; 4]
-                        };
+            let premultiplied = |py: usize, row: &mut [f32]| {
+                let start = (top as usize + py) * w as usize + left as usize;
+                for (i, out) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let p = image.pixel(start + i);
+                    *out = [p[0] * p[3], p[1] * p[3], p[2] * p[3], p[3]];
                 }
-            }
+            };
+            let (across, down) = (x..(x + 128).min(w), y..(y + 128).min(rows.end));
+            crate::codecs_float::blurred(
+                (right - left, bottom - top),
+                sigma,
+                premultiplied,
+                |py, low| {
+                    let py = top + py as u32;
+                    if !down.contains(&py) {
+                        return;
+                    }
+                    for px in across.clone() {
+                        let p = low[(px - left) as usize];
+                        out[(py - rows.start) as usize * w as usize + px as usize] =
+                            if (p[3] * 65535.).round() > 0. {
+                                [p[0] / p[3], p[1] / p[3], p[2] / p[3], p[3]]
+                            } else {
+                                [0.; 4]
+                            };
+                    }
+                },
+            );
+            job.check()?;
             job.report(
                 ((y - rows.start) as f64 * w as f64 + x as f64) / (len as f64 * w as f64),
                 6,

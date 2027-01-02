@@ -49,6 +49,11 @@ impl DrcRuns {
         // SAFETY: the caller's own call, with its context and a buffer of `count` pixels.
         unsafe { (self.run)(self.context, at.x(), at.y(), count, samples) == DONE }
     }
+
+    /// A whole row.
+    pub(crate) fn row(&self, y: usize, count: usize, samples: *mut c_void) -> bool {
+        self.run(Vec2(0, y), count, samples)
+    }
 }
 
 // ---- read -------------------------------------------------------------------

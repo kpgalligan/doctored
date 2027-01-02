@@ -325,24 +325,6 @@ macro_rules! parity {
                 }
                 assert!(changed > 2000, "{changed}");
             }
-
-            #[test]
-            fn handed_to_image_and_back_without_a_copy() {
-                let r = &mut Random(91 + $n);
-                for _ in 0..500 {
-                    let (ours, theirs) = pair(r);
-                    let (at, room) = (ours.as_raw().as_ptr(), ours.as_raw().capacity());
-                    let handed = Theirs::from(ours);
-                    assert_eq!(handed, theirs);
-                    assert_eq!(
-                        (handed.as_raw().as_ptr(), handed.as_raw().capacity()),
-                        (at, room)
-                    );
-                    let back = $ours::from(handed);
-                    same(&back, &theirs, "back");
-                    assert_eq!(back.as_raw().as_ptr(), at);
-                }
-            }
         }
     };
 }
@@ -382,8 +364,6 @@ fn orientations() {
             continue;
         };
         assert_eq!((ours.to_exif(), theirs.to_exif()), (value, value));
-        assert_eq!(Orientation::from(theirs), ours);
-        assert_eq!(image::metadata::Orientation::from(ours), theirs);
         let r = &mut Random(u64::from(value));
         for _ in 0..400 {
             let (w, h) = size(r);
@@ -399,14 +379,19 @@ fn orientations() {
                 Orientation::Rotate90FlipH => pixels::flip_horizontal(&pixels::rotate90(&source)),
                 Orientation::Rotate270FlipH => pixels::flip_horizontal(&pixels::rotate270(&source)),
             };
+            let before = data.clone();
             let want = image::RgbaImage::from_raw(w, h, data).unwrap();
             let mut want = image::DynamicImage::ImageRgba8(want);
             want.apply_orientation(theirs);
-            assert_eq!(
-                RgbaImage::from(want.into_rgba8()),
-                turned,
-                "{ours:?} {w}x{h}"
-            );
+            let want = want.into_rgba8().into_raw();
+            assert_eq!(turned.as_raw(), &want, "{ours:?} {w}x{h}");
+            // In one call, and in place where it can be.
+            let source = RgbaImage::from_raw(w, h, before).unwrap();
+            let at = source.as_raw().as_ptr();
+            let whole = pixels::oriented(source, ours);
+            assert_eq!(whole, turned, "{ours:?} {w}x{h}");
+            assert_eq!(whole.as_raw().capacity(), want.capacity());
+            assert!(ours.to_exif() > 4 || whole.as_raw().as_ptr() == at);
         }
     }
 }
@@ -420,7 +405,6 @@ fn filters() {
         (FilterType::Gaussian, imageops::FilterType::Gaussian),
         (FilterType::Lanczos3, imageops::FilterType::Lanczos3),
     ] {
-        assert_eq!(imageops::FilterType::from(ours), theirs);
         assert_eq!(format!("{ours:?}"), format!("{theirs:?}"));
     }
 }

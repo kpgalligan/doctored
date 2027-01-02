@@ -559,7 +559,7 @@ impl Layer {
             return None;
         }
         let image = raw.to_image().ok()?;
-        self.mask = Some(GrayRaster::new(crate::pixels_image::resize(
+        self.mask = Some(GrayRaster::new(crate::codecs_picture::resize(
             &image, dims.0, dims.1, filter,
         )));
         self.mask_properties.offset = (

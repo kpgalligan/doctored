@@ -15,12 +15,8 @@ doctest = false
 test = false
 
 [dependencies]
-# Explicit features: image 0.25's `default` minus `avif`, which is only
-# `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF are written and
-# read by the host's ImageIO). Every decoder stays.
-image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
-# Deflate, CRC-32, PNG, GIF, TIFF, OpenEXR, Radiance, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
-# time every other codec here (`designs/blood-port-codecs.md`).
+# Every third-party codec, with the resize and the blur of `image`, behind one C interface (`../codecs`, `designs/blood-port-codecs.md`).
+# Nothing else here is one; what the tests call themselves is under [dev-dependencies].
 doctored-codecs = { path = "../codecs" }
 serde = { version = "1", features = ["derive"] }
 # Opaque RAW recipes retain host-authored IEEE-754 values exactly. The default
@@ -46,6 +42,7 @@ tiff = "0.11.3"
 zune-jpeg = "0.5"
 zune-jpegxl = "0.5.2"
 exr = { version = "1.74.2", default-features = false, features = ["rayon"] }
+image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 # The half-float conversions, the oracle of Blood's.
 half = "2"
 

@@ -6,7 +6,7 @@
 //!
 //! The sidecar is written exactly as `doc_export::encode_bytes` writes an
 //! RGB deliverable's: the ICC and EXIF through the `image` encoder's own
-//! setters, the JFIF density on a JPEG (`dr_image::clamp_jfif_density`), and
+//! setters, the JFIF density on a JPEG (`blood/dr_image.blood`), and
 //! the remaining packets (XMP, pHYs, IPTC) spliced by `MetadataInjector`
 //! from `EncodeSidecar::png_chunks` / `jpeg_segments`.
 //!
@@ -14,31 +14,21 @@
 //! the encoded bytes move (`cancel_io`'s module doc says what that buys per
 //! format) and a cancel answers exactly `operation cancelled`.
 //!
-//! A 16-bit PNG's samples become the encoder's bytes in Blood (`blood/gray_encode.blood`); the rest is calls to
-//! the encoders, so it stays here.
+//! A 16-bit PNG's samples become the encoder's bytes in Blood (`blood/gray_encode.blood`), and a JPEG is Blood's call
+//! (`blood/dr_image.blood`).
 
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 
-use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
-use image::{ExtendedColorType, ImageEncoder};
-
+use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
-use crate::codecs::{GRAY, GRAY_ALPHA};
+use crate::codecs::{written, GRAY, GRAY_ALPHA};
 use crate::codecs_png::{png_write, PngForm};
-use crate::dr_image::{clamp_jfif_density, Format};
+use crate::dr_image::{Format, Stated};
 use crate::job_control::JobContext;
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
 
 /// The polled sink every encoder here writes to.
 type Sink<'a, 'j> = Polled<'j, &'a mut MetadataInjector<Cursor<Vec<u8>>>>;
-
-fn err(e: image::ImageError) -> String {
-    format!("encoding failed: {e}")
-}
-
-fn unsupported(e: image::error::UnsupportedError) -> String {
-    format!("encoding failed: {e}")
-}
 
 /// The injector `doc_export::encode_bytes` selects for `format`.
 pub(crate) fn injector(
@@ -87,6 +77,32 @@ fn png(
     })
 }
 
+/// A baseline JPEG of 8-bit gray samples into `sink`.
+pub(crate) fn gray_jpeg(
+    samples: &[u8],
+    dims: (u32, u32),
+    quality: u8,
+    side: &EncodeSidecar<'_>,
+    sink: &mut impl Write,
+) -> Result<(), String> {
+    let (size, side) = ([dims.0, dims.1], Stated::of(side));
+    let Stated {
+        icc,
+        exif,
+        dpi,
+        stated,
+    } = side;
+    written(sink, |sink| {
+        refusable(|refusal| {
+            let quality = quality.into();
+            crate::blood::gray_jpeg(
+                &size, samples, quality, icc, exif, &dpi, stated, sink, refusal,
+            )
+        })
+    })
+    .map(|_| ())
+}
+
 /// `samples`, interleaved 8-bit gray (and straight alpha when `alpha`), as
 /// a PNG (L8 / LA8), a TIFF or a JPEG (L8 at `quality`; `alpha` must be
 /// false — the caller flattens first). Any other format answers `Err`.
@@ -105,21 +121,7 @@ pub(crate) fn encode_gray8(
             crate::tiff_encode::encode_gray8(samples, alpha, dims, sink, side)
         }),
         Format::Jpeg if !alpha => encoded(Format::Jpeg, side, job, |sink| {
-            let mut enc = JpegEncoder::new_with_quality(sink, quality.clamp(1, 100));
-            if let Some(icc) = side.icc {
-                enc.set_icc_profile(icc.to_vec()).map_err(unsupported)?;
-            }
-            if let Some(exif) = &side.exif {
-                enc.set_exif_metadata(exif.clone()).map_err(unsupported)?;
-            }
-            if let Some(dpi) = side.dpi {
-                enc.set_pixel_density(PixelDensity {
-                    density: (clamp_jfif_density(dpi.x), clamp_jfif_density(dpi.y)),
-                    unit: PixelDensityUnit::Inches,
-                });
-            }
-            enc.write_image(samples, dims.0, dims.1, ExtendedColorType::L8)
-                .map_err(err)
+            gray_jpeg(samples, dims, quality, side, sink)
         }),
         Format::Jpeg => Err("a gray JPEG has no alpha; flatten it first".into()),
         _ => Err("a one-channel export is PNG, TIFF or JPEG".into()),

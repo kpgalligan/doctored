@@ -110,14 +110,13 @@ use std::collections::HashMap;
 use std::ffi::c_int;
 use std::sync::Arc;
 
-use image::{DynamicImage, ImageDecoder};
-
 use crate::blood;
-use crate::blood_host::refusable;
+use crate::blood_host::{refusable, Lists};
 use crate::cmyk_color::{CmykToRgb, ConversionOptions};
 use crate::cmyk_jpeg;
 use crate::cmyk_tiff_read::{AlphaKind, CmykTiffLayout};
-use crate::codecs::{self, Tiff, TiffLimits};
+use crate::codecs::{self, Tiff, TiffLimits, GRAY, GRAY_ALPHA};
+use crate::codecs_picture::{Picture, PictureLimits, U8};
 use crate::doc::MAX_PIXELS;
 use crate::gray16_import;
 use crate::icc::{self, IccBytes, IccProfile, Inspect};
@@ -148,11 +147,10 @@ impl SourceSamples {
     /// FIRST: `image`'s JPEG decoder has already turned CMYK into RGB, and
     /// a CMYK+alpha TIFF never reaches it); Gray when the decoder's colour
     /// type is L8, La8, L16 or La16; else Rgb.
-    pub(crate) fn of(decoder: &impl ImageDecoder, bytes: &[u8]) -> SourceSamples {
-        use image::ColorType::{La16, La8, L16, L8};
+    pub(crate) fn of(picture: &Picture<'_>, bytes: &[u8]) -> SourceSamples {
         if let Some(container) = cmyk_container(bytes) {
             SourceSamples::Cmyk(container)
-        } else if matches!(decoder.color_type(), L8 | La8 | L16 | La16) {
+        } else if matches!(picture.info().kind, GRAY | GRAY_ALPHA) {
             SourceSamples::Gray
         } else {
             SourceSamples::Rgb
@@ -193,8 +191,6 @@ pub(crate) struct OpenProfile {
     pub(crate) sentence: Option<String>,
 }
 
-const READ_AS_SRGB: &str = "so it was ignored and the image's colour numbers were read as sRGB.";
-
 /// The module doc's decision, from the embedded bytes and the decoder's
 /// sample kind. Header work only — nothing here touches pixels.
 pub(crate) fn decide(icc: Option<&[u8]>, source: SourceSamples) -> OpenProfile {
@@ -210,53 +206,58 @@ pub(crate) fn decide(icc: Option<&[u8]>, source: SourceSamples) -> OpenProfile {
     // The view exists exactly when `inspect` does not answer NotIcc (both
     // are `header_end`); the sentences read the view.
     let kind = icc::inspect(icc, &mut String::new());
-    let Some(view) = IccBytes::new(icc) else {
-        return not_icc();
+    let view = IccBytes::new(icc);
+    let (name, space, length) = view.map_or_else(Default::default, |view| {
+        (view.name(), view.space_name(), view.declared_len())
+    });
+    // What a Gray or a CMYK profile says as one a proof converts through: its
+    // device, and whether it has what its conversion needs.
+    let profile = match kind {
+        Inspect::NotRgb => ProofProfile::parse(icc).ok(),
+        _ => None,
     };
-    let name = view.name();
-    match kind {
-        Inspect::NotIcc => not_icc(),
-        Inspect::NotImageProfile => ignore(format!(
-            "The embedded colour profile “{name}” is a device link, an abstract profile or a \
-             named-colour list, not a colour space, {READ_AS_SRGB}"
-        )),
-        Inspect::RgbMatrix | Inspect::RgbLut | Inspect::RgbUnconvertible => ignore(format!(
-            "The embedded colour profile “{name}” is {} bytes, over the 16 MiB a Doctored \
-             document can carry, {READ_AS_SRGB}",
-            view.declared_len()
-        )),
-        Inspect::NotRgb => {
-            let converted = |kind: &str| Some(converted_sentence(&name, kind));
-            match ProofProfile::parse(icc) {
-                Ok(profile)
-                    if profile.device() == DeviceSpace::Gray && source == SourceSamples::Gray =>
-                {
-                    match profile.gray_curve() {
-                        Some(curve) => OpenProfile {
-                            action: ProfileAction::ConvertGray(curve.clone()),
-                            sentence: converted("Gray"),
-                        },
-                        None => cannot_convert(&view, &name),
-                    }
-                }
-                Ok(profile)
-                    if profile.device() == DeviceSpace::Cmyk
-                        && profile
-                            .to_pcs(RenderingIntent::RelativeColorimetric)
-                            .is_some() =>
-                {
-                    match source {
-                        SourceSamples::Cmyk(container) => OpenProfile {
-                            action: ProfileAction::ConvertCmyk(Arc::new(profile), container),
-                            sentence: converted("CMYK"),
-                        },
-                        _ => cannot_convert(&view, &name),
-                    }
-                }
-                _ => cannot_convert(&view, &name),
-            }
+    let (device, able) = match &profile {
+        Some(p) if p.device() == DeviceSpace::Gray => (1, p.gray_curve().is_some()),
+        Some(p) if p.device() == DeviceSpace::Cmyk => {
+            (2, p.to_pcs(RenderingIntent::RelativeColorimetric).is_some())
         }
+        _ => (0, false),
+    };
+    let from = match source {
+        SourceSamples::Rgb => 0,
+        SourceSamples::Gray => 1,
+        SourceSamples::Cmyk(_) => 2,
+    };
+    let (action, sentence) = decided(kind as u32, (&name, &space, length), (device, able), from);
+    let curve = profile.as_ref().and_then(|p| p.gray_curve().cloned());
+    let action = match (action, source, profile, curve) {
+        (1, _, _, Some(curve)) => ProfileAction::ConvertGray(curve),
+        (2, SourceSamples::Cmyk(container), Some(profile), _) => {
+            ProfileAction::ConvertCmyk(Arc::new(profile), container)
+        }
+        _ => ProfileAction::Ignore,
+    };
+    OpenProfile {
+        action,
+        sentence: Some(sentence),
     }
+}
+
+/// The action by `blood/open_profile.blood`'s number and its sentence: of a profile's kind, its name, its space and its
+/// stated length, its device (1 Gray, 2 CMYK) and whether it has what its conversion needs, for samples `from` one of those devices or
+/// neither.
+pub(crate) fn decided(
+    kind: u32,
+    (name, space, length): (&str, &str, usize),
+    (device, able): (u32, bool),
+    from: u32,
+) -> (u32, String) {
+    let (space, mut action) = (space.as_bytes(), 0);
+    let out = &mut action;
+    let sentence = Lists::naming(name, |context| {
+        blood::profile_decided(kind, space, length, device, able, from, out, context)
+    });
+    (action, sentence)
 }
 
 /// S1/S2: the sentence for a profile the image was converted FROM. The typed
@@ -264,26 +265,18 @@ pub(crate) fn decide(icc: Option<&[u8]>, source: SourceSamples) -> OpenProfile {
 /// words its warning through this too, so both opens of one file say the same
 /// thing and the Assign Profile sheet can show it verbatim.
 pub(crate) fn converted_sentence(name: &str, kind: &str) -> String {
-    format!(
-        "The embedded colour profile “{name}” is a {kind} profile, so the image was converted \
-         from it to sRGB as it was read."
-    )
+    Lists::naming(name, |context| {
+        blood::profile_converted(kind.as_bytes(), context)
+    })
 }
 
 /// The sentence for an untagged CMYK image — converted from the
 /// working CMYK profile named `working`, or, with none set, read without
 /// colour management.
 pub(crate) fn untagged_cmyk_sentence(working: Option<&str>) -> String {
-    match working {
-        Some(name) => format!(
-            "The image is CMYK with no embedded colour profile, so it was converted to sRGB from \
-             the working CMYK profile “{name}” as it was read."
-        ),
-        None => "The image is CMYK with no embedded colour profile and no working CMYK profile \
-                 is set, so its colours were converted to sRGB without colour management as it \
-                 was read."
-            .to_string(),
-    }
+    Lists::naming(working.unwrap_or_default(), |context| {
+        blood::untagged_cmyk(working.is_some(), context)
+    })
 }
 
 /// [`decide`] for CMYK samples with no embedded profile: through the
@@ -316,14 +309,6 @@ impl PlatformSource {
             _ => None,
         }
     }
-
-    fn name(self) -> &'static str {
-        match self {
-            PlatformSource::Gray => "Gray",
-            PlatformSource::Cmyk => "CMYK",
-            PlatformSource::Lab => "Lab",
-        }
-    }
 }
 
 /// The sentence for a platform decode of `source` samples carrying `icc`:
@@ -353,11 +338,7 @@ pub(crate) fn platform_conversion_sentence(icc: Option<&[u8]>, source: PlatformS
 }
 
 fn plain_platform_sentence(source: PlatformSource) -> String {
-    format!(
-        "The image is {}, with no embedded colour profile Doctored can convert from, so it was \
-         converted to sRGB as it was read.",
-        source.name()
-    )
+    Lists::text(|context| blood::platform_sentence(source as u32, context))
 }
 
 /// A PNG whose bare `gAMA`/`cHRM` `png_declared` cannot use, `clause` its
@@ -369,13 +350,9 @@ pub(crate) fn declaration_ignored(clause: &str) -> OpenProfile {
         .next()
         .map(|c| c.to_uppercase().collect())
         .unwrap_or_default();
-    ignore(format!("{opening}{}, {READ_AS_SRGB}", letters.as_str()))
-}
-
-/// S6.
-fn not_icc() -> OpenProfile {
     ignore(format!(
-        "The embedded colour profile is not an ICC profile Doctored can read, {READ_AS_SRGB}"
+        "{opening}{}, so it was ignored and the image's colour numbers were read as sRGB.",
+        letters.as_str()
     ))
 }
 
@@ -393,26 +370,16 @@ fn ignore(sentence: String) -> OpenProfile {
     }
 }
 
-/// S3: a profile of a space this open cannot convert THIS image from.
-fn cannot_convert(view: &IccBytes, name: &str) -> OpenProfile {
-    let space = match view.data_space() {
-        b"GRAY" => "Gray".to_string(),
-        _ => view.space_name(),
-    };
-    ignore(format!(
-        "The embedded colour profile “{name}” is a {space} profile that Doctored cannot convert \
-         this image from, {READ_AS_SRGB}"
-    ))
-}
-
 /// Converts a decoded (and already oriented) grayscale image through a Gray
 /// profile's `curve` to sRGB RGBA8. Alpha is `to_rgba8`'s, exactly today's;
 /// R = G = B is overwritten from the ORIGINAL luma sample — 8-bit through a
 /// 256-entry table, 16-bit through a 65536-entry one, so a 16-bit file opened
 /// in 8 bits converts from its 16-bit samples — each entry
-/// `round(255 · clamp(encoded_gray(x)))`, the typed import's rule.
+/// `round(255 · clamp(encoded_gray(x)))`, the typed import's rule. `size` is
+/// the picture's as it is turned.
 pub(crate) fn gray_to_srgb8(
-    image: &DynamicImage,
+    picture: &mut Picture<'_>,
+    size: (u32, u32),
     curve: &Curve,
     path: &str,
 ) -> Result<RgbaImage, String> {
@@ -428,19 +395,18 @@ pub(crate) fn gray_to_srgb8(
         );
         out
     };
-    let mut out = RgbaImage::from(image.to_rgba8());
-    let pixels = out.samples_mut().as_chunks_mut::<4>().0;
-    match image {
-        DynamicImage::ImageLuma8(g) => blood::gray_open_u8(g, 1, &table(256), pixels),
-        DynamicImage::ImageLumaA8(g) => blood::gray_open_u8(g, 2, &table(256), pixels),
-        DynamicImage::ImageLuma16(g) => blood::gray_open_u16(g, 1, &table(65536), pixels),
-        DynamicImage::ImageLumaA16(g) => blood::gray_open_u16(g, 2, &table(65536), pixels),
-        _ => {
-            return Err(format!(
-                "failed to decode {path}: grayscale samples changed representation"
-            ))
-        }
+    let mut out = crate::dr_image::rgba8(picture, size, true)?;
+    let levels = if picture.info().sample == U8 {
+        256
+    } else {
+        65536
     };
+    let pixels = out.samples_mut().as_chunks_mut().0;
+    if picture.walked(|picture| blood::gray_open(picture, &table(levels), pixels)) != blood::DONE {
+        return Err(format!(
+            "failed to decode {path}: grayscale samples changed representation"
+        ));
+    }
     Ok(out)
 }
 
@@ -465,7 +431,7 @@ pub(crate) fn image_tiff_limits(output_bytes: u64) -> TiffLimits {
 
 /// What `image`'s own decode may allocate.
 fn image_allowance() -> u64 {
-    image::Limits::default().max_alloc.unwrap_or(u64::MAX)
+    PictureLimits::default().bytes
 }
 
 /// A [`CmykTiffLayout`] as Blood answers it: `alpha` is 0 for none, 1 associated and 2 unassociated.

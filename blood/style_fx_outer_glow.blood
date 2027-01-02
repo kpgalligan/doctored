@@ -26,7 +26,7 @@ pub fn render(
     mut plane: [u8],
     mut field: [u16],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     let law = doctored.style_matte.law_applies(fx.size, fx.spread)
@@ -141,7 +141,7 @@ pub fn export_render(
     mut plane: [u8],
     mut field: [u16],
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     let host = doctored.job.JobContext { host: job }
     try {
         render(fx[0], contour[0], gradient, stops, coverage, m, mut plane, mut field, host)?

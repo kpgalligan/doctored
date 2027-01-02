@@ -222,6 +222,13 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
 - 4b-6, OpenEXR, Radiance and half floats (`codecs/src/{exr,radiance}.rs`, `codecs_float.rs`, `exr_float.blood`, `radiance_hdr.blood`): Blood picks the part,
   plans, words the refusals and calls the codec; pixels cross as runs of a row. Halves are Blood's. `exr` and `half` have left the core's dependencies.
   - Still Rust: the planes, the sink, `PRIMARIES=`'s eight numbers as text, the sentences that quote a Radiance header.
-  - Tested: `blood_codec_float.rs` against the Rust that called the libraries, by sample, sentence, write and seek; 300,000 spoilt files and every byte of 23;
-    all 2^32 floats to halves; 30,000 whole opens with exports, previews and cancels as the commit before and the all-Rust core.
+  - Tested: `blood_codec_float.rs` against the Rust that called the libraries, by sample, sentence, write and seek; 225,000 spoilt files and every byte of 23;
+    all 2^32 floats to halves; 19,500 whole opens out of 62,000 tried, with exports, previews and cancels as the commit before and the all-Rust core.
   - 24 MP peaks level; a Radiance open or export 288 MB less (no second plane).
+
+- 4b-7, the flat open and save, `image`'s resize and blur (`codecs/src/{picture,picture_write,resample}.rs`, `codecs_picture.rs`), and the close of Phase 4b:
+  the core names no codec. Blood opens, decodes, straightens, turns, writes each file, and words the refusals and what is done with a profile.
+  - Still Rust: the order of an open's steps, the sinks, a converted profile's memo, the blur's bands.
+  - Tested: `blood_codec_picture.rs` against `image`: every format and orientation, every call of readers and writers, cuts, spoilings, limits; resizes and blurs. As
+    the commit before and the all-Rust core: 6,300 whole opens with cancels, 760,000 files cut or spoilt, 400 documents saved and exported in each format.
+  - Peak memory of 24 MP opens, resizes and blurs, and of 12 MP saves: level. A vast header still aborts (#525).

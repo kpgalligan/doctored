@@ -148,12 +148,6 @@ pub unsafe extern "C" fn drc_tiff_info(
     }
 }
 
-/// Goes on to the next image and reads its directory.
-#[no_mangle]
-pub unsafe extern "C" fn drc_tiff_next(tiff: *mut DrcTiff, error: *mut DrcBytes) -> u32 {
-    unsafe { told(tiff, error, |tiff| tiff.decoder().next_image()) }
-}
-
 /// What a pixel is: [`GRAY`] and its like, the bits of a sample, and how many samples.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -18,12 +18,12 @@ use crate::png_forms::{self as forms, exif, spoil};
 use crate::random_bits::Random;
 
 /// A panic of the library's, or of the reader's or writer's, as a line.
-fn caught(run: impl FnOnce() -> String) -> String {
+pub fn caught(run: impl FnOnce() -> String) -> String {
     catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| "panicked".into())
 }
 
 /// `run` with no panic printed.
-fn quiet(run: impl FnOnce()) {
+pub fn quiet(run: impl FnOnce()) {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let ran = catch_unwind(AssertUnwindSafe(run));
@@ -350,13 +350,13 @@ fn spoilt_files_are_read_the_same() {
 
 /// How a reader or a writer ends.
 #[derive(Clone, Copy, Debug)]
-enum End {
+pub enum End {
     Whole,
     Fails(ErrorKind),
     Panics,
 }
 
-const ENDS: [End; 3] = [
+pub const ENDS: [End; 3] = [
     End::Fails(ErrorKind::Other),
     End::Fails(ErrorKind::UnexpectedEof),
     End::Fails(ErrorKind::Interrupted),
@@ -364,14 +364,14 @@ const ENDS: [End; 3] = [
 
 /// When a reader's or a writer's calls stop: at the `at`th, and from then on. An interrupted one fails once.
 #[derive(Clone, Copy)]
-struct Calls {
+pub struct Calls {
     made: usize,
     at: usize,
     end: End,
 }
 
 impl Calls {
-    fn until(at: usize, end: End) -> Self {
+    pub fn until(at: usize, end: End) -> Self {
         Self { made: 0, at, end }
     }
 
@@ -387,10 +387,10 @@ impl Calls {
 }
 
 /// A reader of at most `most` bytes at a time.
-struct Halting<'a> {
-    file: Cursor<&'a [u8]>,
-    most: usize,
-    calls: Calls,
+pub struct Halting<'a> {
+    pub file: Cursor<&'a [u8]>,
+    pub most: usize,
+    pub calls: Calls,
 }
 
 impl std::io::Read for Halting<'_> {
@@ -706,18 +706,17 @@ fn no_file_is_no_fault() {
         let answer = c::drc_png_open(file, 0, none, 1 << 20, &mut held, &mut error);
         assert_eq!((answer, held.is_null()), (c::REFUSED, true));
         c::drc_bytes_free(&mut error);
-        let (mut held, limits) = (std::ptr::null_mut(), c::DrcPictureLimits::NONE);
-        for format in [c::PNG, c::JPEG] {
-            let answer = c::drc_picture_open(
-                format,
-                file,
-                0,
-                none,
-                &limits,
-                &mut held,
-                std::ptr::null_mut(),
-            );
-            assert_eq!((answer, held.is_null()), (c::REFUSED, true));
+        let limits = c::DrcPictureLimits::NONE;
+        for format in [c::PNG, c::JPEG, c::UNKNOWN] {
+            let held = c::drc_picture_new(file, 0, none);
+            let answer = c::drc_picture_open(held, format, &limits, std::ptr::null_mut());
+            assert_eq!(answer, c::REFUSED);
+            // A file that was refused is not opened again, nor one that is closed decoded.
+            let again = c::drc_picture_open(held, format, &limits, std::ptr::null_mut());
+            assert_eq!(again, c::PANICKED);
+            let decoded = c::drc_picture_decode(held, u64::MAX, std::ptr::null_mut());
+            assert_eq!(decoded, c::PANICKED);
+            c::drc_picture_free(held);
         }
     }
 }

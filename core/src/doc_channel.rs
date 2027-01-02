@@ -196,7 +196,7 @@ impl DrDocument {
         let data = if (w, h) == (self.width, self.height) {
             source
         } else {
-            crate::pixels_image::resize(&source, self.width, self.height, FilterType::Triangle)
+            crate::codecs_picture::resize(&source, self.width, self.height, FilterType::Triangle)
         };
         let mut doc = self.clone();
         doc.channels.push(Channel {
@@ -580,7 +580,7 @@ pub(crate) fn placed_row<'a, T: 'a, R: Iterator<Item = (u32, &'a [T])> + 'a>(
 /// per-layer size — a canvas plane has no layer), with the same filter the
 /// layer pixels take.
 pub(crate) fn resized_plane(plane: &GrayImage, w: u32, h: u32, filter: FilterType) -> GrayImage {
-    crate::pixels_image::resize(plane, w, h, filter)
+    crate::codecs_picture::resize(plane, w, h, filter)
 }
 
 /// `plane` applied to one transient copy of each channel, tiled again; `None`

@@ -1,6 +1,81 @@
-// What a JPEG holds of an RGBA image and of its density, ported from `core/src/dr_image.rs`, and the header its reopening reads the density
-// back from (`core/src/doc_preservation.rs`).
+// The flat open's picture and the flat save's, ported from `core/src/dr_image.rs` and `gray_encode.rs`: a file opened and decoded as the
+// codec has it, its associated alpha divided out, turned upright; what a JPEG holds of an RGBA image and of its density; each file
+// written. And the header a JPEG's reopening reads the density back from (`core/src/doc_preservation.rs`).
+//
+// The profiles, the packets, the order of an open's questions about them and the sink with its splices are there.
 namespace doctored.dr_image
+
+fn undecoded(path: [u8], why: str) -> doctored.refusal.Refused { doctored.flat_open.undecoded(path, why) }
+
+/// Opens the file by its first bytes. A TIFF (classic or BigTIFF) is named
+/// explicitly: `image`'s own sniffing does not recognise the BigTIFF magic.
+fn open(picture: u64, tiff: bool, limits: doctored.codecs.PictureLimits, path: [u8])
+    needs { doctored.codecs.Codecs }
+    fails { doctored.refusal.Refused }
+{
+    let format = if tiff { doctored.codecs.TIFF } else {
+        try { doctored.codecs.picture_sniff(picture)? } catch {
+            doctored.codecs.Unread { why } => {
+                let name = std.text.from_utf8_lossy(path)
+                fail doctored.refusal.Refused { why: "failed to read $name: $why" }
+            },
+        }
+    }
+    try { doctored.codecs.picture_open(picture, format, limits)? } catch {
+        doctored.codecs.Unread { why } => fail undecoded(path, why),
+    }
+}
+
+/// The samples that cross at once, whole pixels of four.
+const BATCH: u64 = 4096
+
+/// A decoded picture's colour divided out when the file declared its alpha
+/// associated (a TIFF's ExtraSamples 1, the colour stored multiplied by alpha), at the decoded
+/// depth through `unpremultiply`, so the 8-bit and 16-bit opens read the
+/// same straight colour the typed open does. Only an RGBA image has an alpha
+/// to divide by: `image` decodes no gray + alpha TIFF (a Grayscale document
+/// opens one, `gray_io`), and any other image is left as decoded.
+fn straighten(picture: u64) needs { doctored.codecs.Codecs } {
+    let info = doctored.codecs.picture_info(picture)
+    if info.kind != doctored.codecs.RGB_ALPHA { return }
+    let count = info.width.to_u64() * info.height.to_u64() * 4
+    if info.sample == doctored.codecs.U8 {
+        let held = [0u8; 4096]
+        let at: u64 = 0
+        while at < count {
+            let n = std.num.min(count - at, BATCH)
+            doctored.codecs.picture_get8(picture, at, mut held[0..n])
+            for i in 0..n / 4 { doctored.unpremultiply.straighten_u8(mut held[i * 4..i * 4 + 4]) }
+            doctored.codecs.picture_put8(picture, at, held[0..n])
+            at += n
+        }
+    } else if info.sample == doctored.codecs.U16 {
+        let held = [0u16; 4096]
+        let at: u64 = 0
+        while at < count {
+            let n = std.num.min(count - at, BATCH)
+            doctored.codecs.picture_get16(picture, at, mut held[0..n])
+            for i in 0..n / 4 { doctored.unpremultiply.straighten_u16(mut held[i * 4..i * 4 + 4]) }
+            doctored.codecs.picture_put16(picture, at, held[0..n])
+            at += n
+        }
+    }
+}
+
+/// Decodes an opened file's picture, in the file's own kind of samples, makes it straight and turns it upright, and answers its size.
+///
+/// The decoder's buffer is made whole for whatever size the header states (issue #525): a limit here would refuse a file that opens today.
+fn decode(picture: u64, associated: bool, orientation: u32, path: [u8], job: doctored.job.JobContext) -> (u32, u32)
+    needs { doctored.codecs.Codecs, doctored.job.Host }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    try { doctored.codecs.picture_decode(picture, doctored.codecs.NO_LIMIT)? } catch {
+        doctored.codecs.Unread { why } => fail undecoded(path, why),
+    }
+    job.check()?
+    if associated { straighten(picture) }
+    doctored.codecs.picture_turn(picture, orientation)
+}
 
 /// A density in ppi as a JFIF header's whole number.
 fn jfif_density(ppi: f32) -> u16 { std.f64.clamp(ppi.to_f64().round(), 1.0, 65535.0).to_u16() }
@@ -8,24 +83,146 @@ fn jfif_density(ppi: f32) -> u16 { std.f64.clamp(ppi.to_f64().round(), 1.0, 6553
 /// A sample over opaque white.
 fn over_white(s: u8, alpha: f32) -> u8 { (s.to_f32() * alpha + 255.0 * (1.0 - alpha)).round().to_u8() }
 
-// ------------------------------------------------------------- the exports --
-// Each answers 1; a trap answers 0.
-
 /// Alpha-composites the image over an opaque white background, producing RGB8
 /// (used for JPEG output, which has no alpha channel).
-@export("drb_over_white")
-pub fn export_over_white(pixels: [[u8; 4]], mut out: [[u8; 3]]) -> i32 {
+fn flatten(pixels: [[u8; 4]], mut out: [u8]) {
     for i in 0..pixels.len() {
         let p = pixels[i]
         let alpha = p[3].to_f32() / 255.0
-        out[i] = [over_white(p[0], alpha), over_white(p[1], alpha), over_white(p[2], alpha)]
+        for c in 0..3 { out[3 * i + c] = over_white(p[c], alpha) }
     }
+}
+
+/// What a save attaches, as `codecs.PictureForm` has it: the density of `dpi` and a JPEG's quality.
+fn form(size: [u32], kind: u32, quality: u32, dpi: [f32], stated: u32) -> doctored.codecs.PictureForm {
+    doctored.codecs.PictureForm {
+        width: size[0],
+        height: size[1],
+        kind,
+        quality,
+        // Per axis: a 300 x 150 ppi document has two.
+        density: [jfif_density(dpi[0]).to_u32(), jfif_density(dpi[1]).to_u32()],
+        stated,
+    }
+}
+
+/// A GIF's palette is chosen at this speed.
+const GIF_SPEED: u32 = 10
+
+fn written(
+    format: u32,
+    form: doctored.codecs.PictureForm,
+    samples: [u8],
+    icc: [u8],
+    exif: [u8],
+    sink: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    try {
+        doctored.codecs.picture_write(format, form, samples, icc, exif, sink)?
+        1
+    } catch { doctored.codecs.Unread { why } => doctored.refusal.told(refusal, "encoding failed: $why") }
+}
+
+// ------------------------------------------------------------- the exports --
+// Each answers 1; 2 when the host stopped it, 3 a refusal told; a trap answers 0. `picture` is a `codecs_picture::Picture`'s handle, `path` the
+// file's name in a sentence, `sink` a `codecs::written`'s. `stated` is `codecs.PictureForm`'s.
+
+/// `limits` is one.
+@export("drb_flat_open")
+pub fn export_open(picture: u64, tiff: bool, limits: [doctored.codecs.PictureLimits], path: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    doctored.refusal.checked(try { .Ok(open(picture, tiff, limits[0], path)?) } catch { e => .Err(e) }, refusal)
+}
+
+/// `size` is the turned picture's width and height.
+@export("drb_flat_decode")
+pub fn export_decode(
+    picture: u64,
+    associated: bool,
+    orientation: u32,
+    path: [u8],
+    mut size: [u32],
+    job: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs, doctored.job.Host } {
+    try {
+        let (width, height) = decode(picture, associated, orientation, path, doctored.job.JobContext { host: job })?
+        size[0] = width
+        size[1] = height
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled => 2,
+    }
+}
+
+/// The decoded picture as RGBA8 for the host to take: itself or its conversion, or with `keep` a copy that leaves it its own samples.
+@export("drb_flat_rgba8")
+pub fn export_rgba8(picture: u64, keep: bool, mut out: doctored.codecs.Handed) -> i32 needs { doctored.codecs.Codecs } {
+    out = if keep { doctored.codecs.picture_copied(picture) } else { doctored.codecs.picture_rgba8(picture) }
     1
 }
 
-@export("drb_jfif_density")
-pub fn export_density(ppi: f32, mut out: u16) -> i32 {
-    out = jfif_density(ppi)
+/// Alpha is flattened over white BEFORE encoding, on the
+/// document's own pixels, and the profile is embedded unchanged:
+/// white is white in every RGB space this crate supports, so no
+/// conversion belongs around this and adding one would be wrong.
+@export("drb_flat_jpeg")
+pub fn export_jpeg(
+    size: [u32],
+    pixels: [[u8; 4]],
+    quality: u32,
+    icc: [u8],
+    exif: [u8],
+    dpi: [f32],
+    stated: u32,
+    sink: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let rgb: Vec<u8> = Vec.filled(size[0].to_u64() * size[1].to_u64() * 3, 0)
+    flatten(pixels, mut rgb)
+    let form = form(size, doctored.codecs.RGB, std.num.clamp(quality, 1, 100), dpi, stated)
+    written(doctored.codecs.JPEG, form, rgb, icc, exif, sink, refusal)
+}
+
+/// A JPEG of gray samples.
+@export("drb_gray_jpeg")
+pub fn export_gray_jpeg(
+    size: [u32],
+    samples: [u8],
+    quality: u32,
+    icc: [u8],
+    exif: [u8],
+    dpi: [f32],
+    stated: u32,
+    sink: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let form = form(size, doctored.codecs.GRAY, std.num.clamp(quality, 1, 100), dpi, stated)
+    written(doctored.codecs.JPEG, form, samples, icc, exif, sink, refusal)
+}
+
+/// A BMP, a GIF or a lossless WebP (`codecs.GIF` and its like) of RGBA8 samples. Only the WebP has the profile and the EXIF packet.
+@export("drb_flat_encode")
+pub fn export_encode(
+    format: u32,
+    size: [u32],
+    samples: [u8],
+    icc: [u8],
+    exif: [u8],
+    stated: u32,
+    sink: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let form = form(size, doctored.codecs.RGB_ALPHA, GIF_SPEED, [0.0f32, 0.0], stated)
+    written(format, form, samples, icc, exif, sink, refusal)
+}
+
+@export("drb_over_white")
+pub fn export_over_white(pixels: [[u8; 4]], mut out: [u8]) -> i32 {
+    flatten(pixels, mut out)
     1
 }
 

@@ -32,7 +32,21 @@ pub extern service Codecs {
     fn tiff_write_end(tiff: u64, mut at: u32, mut error: Handed) -> u32 = "drc_tiff_write_end";
     fn png_info(png: u64, mut out: PngInfo) -> u32 = "drc_png_info";
     fn png_row(png: u64, mut into: [u8], mut found: u32, mut count: u64, mut error: Handed) -> u32 = "drc_png_row";
+    fn picture_sniff(picture: u64, mut out: u32, mut error: Handed) -> u32 = "drc_picture_sniff";
+    fn picture_open(picture: u64, format: u32, mut limits: PictureLimits, mut error: Handed) -> u32 = "drc_picture_open";
     fn picture_info(picture: u64, mut out: PictureInfo) = "drc_picture_info";
+    fn picture_decode(picture: u64, limit: u64, mut error: Handed) -> u32 = "drc_picture_decode";
+    fn picture_get8(picture: u64, at: u64, mut into: [u8]) -> u32 = "drc_picture_get8";
+    fn picture_get16(picture: u64, at: u64, mut into: [u16]) -> u32 = "drc_picture_get16";
+    fn picture_put8(picture: u64, at: u64, from: [u8]) -> u32 = "drc_picture_put8";
+    fn picture_put16(picture: u64, at: u64, from: [u16]) -> u32 = "drc_picture_put16";
+    fn picture_turn(picture: u64, orientation: u32, mut width: u32, mut height: u32) -> u32 = "drc_picture_turn";
+    fn picture_as(picture: u64, kind: u32, mut out: Handed) -> u32 = "drc_picture_as";
+    fn picture_copied(picture: u64, mut out: Handed) -> u32 = "drc_picture_copied";
+    fn picture_write(format: u32, mut form: PictureForm, samples: [u8], icc: [u8], exif: [u8], sink: u64, mut error: Handed) -> u32
+        = "drc_picture_write";
+    fn resize8(kind: u32, samples: [u8], width: u32, height: u32, to_width: u32, to_height: u32, filter: u32, mut out: Handed) -> u32
+        = "drc_resize8";
     fn exr_headers(exr: u64, mut parts: u64, mut error: Handed) -> u32 = "drc_exr_headers";
     fn exr_check(exr: u64, mut error: Handed) -> u32 = "drc_exr_check";
     fn exr_part(exr: u64, part: u64, mut out: ExrPart) -> u32 = "drc_exr_part";
@@ -119,7 +133,9 @@ pub struct TiffColour {
 }
 
 pub const GRAY: u32 = 1
+pub const RGB: u32 = 3
 pub const CMYK: u32 = 4
+pub const GRAY_ALPHA: u32 = 6
 pub const RGB_ALPHA: u32 = 7
 pub const CMYK_ALPHA: u32 = 8
 
@@ -281,6 +297,117 @@ pub fn picture_info(picture: u64) -> PictureInfo needs { Codecs } {
     let out = PictureInfo {}
     Codecs.picture_info(picture, mut out)
     out
+}
+
+/// A file's format.
+pub const JPEG: u32 = 2
+pub const GIF: u32 = 3
+pub const TIFF: u32 = 5
+
+/// The widest and the highest picture that is opened, and the bytes its decoder may hold.
+@repr(C) @derive(Copy)
+pub struct PictureLimits {
+    pub width: u32
+    pub height: u32
+    pub bytes: u64
+}
+
+/// The format a picture file's first bytes say it has, 0 when they say none, which the library then refuses to open.
+pub fn picture_sniff(picture: u64) -> u32 needs { Codecs } fails { Unread } {
+    let format: u32 = 0
+    let error = Handed {}
+    read_or(Codecs.picture_sniff(picture, mut format, mut error), mut error)?
+    format
+}
+
+/// Reads the file's header.
+pub fn picture_open(picture: u64, format: u32, limits: PictureLimits) needs { Codecs } fails { Unread } {
+    let given = limits
+    let error = Handed {}
+    read_or(Codecs.picture_open(picture, format, mut given, mut error), mut error)?
+}
+
+/// Decodes the samples, which the handle then has, refused past `limit` bytes, where `NO_LIMIT` is none.
+pub fn picture_decode(picture: u64, limit: u64) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.picture_decode(picture, limit, mut error), mut error)?
+}
+
+pub const NO_LIMIT: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+/// The decoded samples from the one at `at`, bytes or, with the 16, 16-bit ones, as many as `into` has room for.
+pub fn picture_get8(picture: u64, at: u64, mut into: [u8]) needs { Codecs } {
+    let _ = known(Codecs.picture_get8(picture, at, mut into))
+}
+
+pub fn picture_get16(picture: u64, at: u64, mut into: [u16]) needs { Codecs } {
+    let _ = known(Codecs.picture_get16(picture, at, mut into))
+}
+
+/// Puts `from` over the decoded samples from the one at `at`.
+pub fn picture_put8(picture: u64, at: u64, from: [u8]) needs { Codecs } {
+    let _ = known(Codecs.picture_put8(picture, at, from))
+}
+
+pub fn picture_put16(picture: u64, at: u64, from: [u16]) needs { Codecs } {
+    let _ = known(Codecs.picture_put16(picture, at, from))
+}
+
+/// Turns the decoded picture by an EXIF orientation, 1 to 8, and answers its size.
+pub fn picture_turn(picture: u64, orientation: u32) -> (u32, u32) needs { Codecs } {
+    let width: u32 = 0
+    let height: u32 = 0
+    let _ = known(Codecs.picture_turn(picture, orientation, mut width, mut height))
+    (width, height)
+}
+
+/// The decoded picture as 8-bit RGBA, for the host: itself where it is that, after which the handle has none.
+pub fn picture_rgba8(picture: u64) -> Handed needs { Codecs } {
+    let out = Handed {}
+    let _ = known(Codecs.picture_as(picture, RGB_ALPHA, mut out))
+    out
+}
+
+/// A copy of it, the handle keeping its own.
+pub fn picture_copied(picture: u64) -> Handed needs { Codecs } {
+    let out = Handed {}
+    let _ = known(Codecs.picture_copied(picture, mut out))
+    out
+}
+
+/// What a picture file to write is: its size, what a pixel of it is (`GRAY` and its like), a JPEG's quality of 1 to 100 or the speed a GIF's
+/// palette is chosen at, 1 to 30, and a JPEG's pixels to the inch across and down. `stated` has bit 0 for a profile, bit 1 for an EXIF
+/// packet and bit 2 for the density.
+@repr(C) @derive(Copy)
+pub struct PictureForm {
+    pub width: u32
+    pub height: u32
+    pub kind: u32
+    pub quality: u32 = 0
+    pub density: [u32; 2] = [0, 0]
+    pub stated: u32 = 0
+}
+
+/// Writes 8-bit samples as a file of `format` into `sink`, an address the core lends.
+pub fn picture_write(format: u32, form: PictureForm, samples: [u8], icc: [u8], exif: [u8], sink: u64)
+    needs { Codecs }
+    fails { Unread }
+{
+    let given = form
+    let error = Handed {}
+    read_or(Codecs.picture_write(format, mut given, samples, icc, exif, sink, mut error), mut error)?
+}
+
+/// The Triangle filter's number.
+const TRIANGLE: u32 = 1
+
+/// A plane of bytes resized by the library's Triangle filter into `out`, the size `to`.
+pub fn resize_plane(plane: [u8], size: [u32; 2], to: [u32; 2], mut out: [u8]) needs { Codecs } {
+    let made = Handed {}
+    let _ = known(Codecs.resize8(GRAY, plane, size[0], size[1], to[0], to[1], TRIANGLE, mut made))
+    assert made.len == out.len()
+    Codecs.bytes_get(mut made, 0, mut out)
+    Codecs.bytes_free(mut made)
 }
 
 // ------------------------------------------------------- OpenEXR, both ways --

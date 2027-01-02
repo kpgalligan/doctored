@@ -11,8 +11,8 @@ workspace = "../core"
 test = false
 doctest = false
 
-# Every third-party codec the core uses, pure Rust all of them. They move here from `core/Cargo.toml` group by group
-# (`designs/blood-port-codecs.md`), with the same features, so `core/Cargo.lock` keeps its versions.
+# Every third-party codec the core uses, pure Rust all of them. The core names none of them but for its tests
+# (`designs/blood-port-codecs.md`), with the same features, so that the tests' build is the app's.
 [dependencies]
 # Inflate and deflate, zlib and raw: PSD ZIP planes, compressed PNG XMP and profiles, a 32-bit layered TIFF's channels,
 # the tile pool's payloads, a zipped Action bundle.
@@ -30,8 +30,9 @@ zune-jpegxl = "0.5.2"
 tiff = "0.11.3"
 # PNG both ways: a file's own samples by rows or whole, and samples of 1 to 16 bits written.
 png = "0.18.1"
-# Its PNG and JPEG decoders and its conversions, for a picture wanted at 8 or 16 bits, and its PNG encoder; Radiance RGBE
-# both ways.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+# Every picture format it reads, with its conversions and turns, PNG, JPEG, BMP, GIF, WebP and Radiance RGBE written, its resize and its
+# blur. Explicit features: its `default` minus `avif`, which is only `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF
+# are written and read by the host's ImageIO).
+image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
 # OpenEXR both ways.
 exr = { version = "1.74.2", default-features = false, features = ["rayon"] }
