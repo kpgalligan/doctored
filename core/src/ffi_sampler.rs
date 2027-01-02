@@ -10,6 +10,8 @@
 //! before it reads the buffer.
 
 use crate::doc::DrDocument;
+use crate::doc_block::SamplerRecord;
+use crate::doc_sampler::told;
 use crate::doc_sampler::{ColorSampler, MAX_COLOR_SAMPLERS};
 use crate::ffi_util::{doc_get, doc_op, handle_get, precision_op};
 use crate::precision_document::PrecisionDocument;
@@ -51,14 +53,11 @@ unsafe fn triples(xys: *const u32, count: usize) -> Option<Vec<ColorSampler>> {
 ///
 /// # Safety
 /// `out` must be NULL or writable for 3 `uint32_t`.
-unsafe fn write_triple(list: &[ColorSampler], i: usize, out: *mut u32) -> bool {
-    let Some(s) = list.get(i) else {
+unsafe fn write_triple(sampler: Option<&SamplerRecord>, out: *mut u32) -> bool {
+    let Some(s) = sampler.filter(|_| !out.is_null()) else {
         return false;
     };
-    if out.is_null() {
-        return false;
-    }
-    let triple = [s.x, s.y, u32::from(s.sample_size)];
+    let triple = [s.x, s.y, s.sample_size];
     unsafe { std::ptr::copy_nonoverlapping(triple.as_ptr(), out, 3) };
     true
 }
@@ -69,7 +68,7 @@ unsafe fn write_triple(list: &[ColorSampler], i: usize, out: *mut u32) -> bool {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_color_sampler_count(doc: *const DrDocument) -> usize {
-    unsafe { doc_get(doc, 0, |d| Some(d.color_samplers().len())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.samplers_told().len())) }
 }
 
 /// Sampler `i` as `x, y, sample_size` into `out_xys`; false on a NULL doc, a
@@ -86,7 +85,7 @@ pub unsafe extern "C" fn dr_doc_color_sampler(
 ) -> bool {
     unsafe {
         doc_get(doc, false, |d| {
-            Some(write_triple(d.color_samplers(), i, out_xys))
+            Some(write_triple(d.samplers_told().get(i), out_xys))
         })
     }
 }
@@ -135,7 +134,11 @@ pub unsafe extern "C" fn dr_precision_doc_color_sampler(
     i: usize,
     out_xys: *mut u32,
 ) -> bool {
-    unsafe { handle_get(doc, false, |d| write_triple(d.color_samplers(), i, out_xys)) }
+    unsafe {
+        handle_get(doc, false, |d| {
+            write_triple(told(d.color_samplers()).get(i), out_xys)
+        })
+    }
 }
 
 /// `dr_doc_with_color_samplers` at high depth, refusing exactly where it

@@ -1,0 +1,76 @@
+// Which of a layer's locks would block an edit, and whose, ported from `core/src/doc_lock.rs`, whose module doc has what each lock protects.
+//
+// An entry's own bits and its depth (`doc_group.blood`) are read through closures, the one table of what a bit blocks by every depth.
+namespace doctored.doc_lock
+
+pub const LOCK_TRANSPARENCY: u32 = 1
+pub const LOCK_PIXELS: u32 = 2
+pub const LOCK_POSITION: u32 = 4
+pub const LOCK_ALL: u32 = 7
+
+// `doc_lock::EditKind`.
+pub const PIXELS: u32 = 0
+pub const POSITION: u32 = 1
+pub const MASK: u32 = 2
+const MASK_APPLY: u32 = 3
+
+/// Which of ONE entry's own `locks` would block an edit of `kind`, with no
+/// ancestor and no descendant consulted — the per-entry table both depths'
+/// `lock_block` OR over the entry and its enclosing groups.
+///
+/// A MASK edit is blocked only by Lock All, which is the one extra meaning
+/// that spelling carries; a MASK APPLY — the one mask op that writes the
+/// layer's alpha — is blocked by Lock Transparency too, as is a MERGE that
+/// would replace the entry's picture.
+pub fn entry_block(locks: u32, kind: u32) -> u32 {
+    let all = locks & LOCK_ALL == LOCK_ALL
+    if kind == PIXELS { return locks & LOCK_PIXELS }
+    if kind == POSITION { return locks & LOCK_POSITION }
+    if kind == MASK { return if all { LOCK_ALL } else { 0 } }
+    if kind == MASK_APPLY { return if all { LOCK_ALL } else { locks & LOCK_TRANSPARENCY } }
+    locks & (LOCK_PIXELS | LOCK_TRANSPARENCY)
+}
+
+/// Which of entry `idx`'s EFFECTIVE lock bits would block an edit of
+/// `kind` in a stack of `n` (0 = allowed): `entry_block` of its own bits OR'd with
+/// that of every enclosing group's. 0 for an
+/// out-of-range index — there is no entry to be locked, and the op
+/// refuses on the index alone.
+///
+/// A POSITION edit on a group also answers with its descendants' position
+/// bits, because moving a group moves them.
+pub fn lock_block(n: u64, idx: u64, kind: u32, locks: (u64) -> u32, entry: (u64) -> u32) -> u32 {
+    if idx >= n { return 0 }
+    let blocked = entry_block(locks(idx), kind)
+    if kind == POSITION && entry(idx) & doctored.doc_group.GROUP != 0 {
+        for i in doctored.doc_group.subtree(idx, entry)..idx + 1 { blocked |= locks(i) & LOCK_POSITION }
+    }
+    let at = idx
+    while doctored.doc_group.parent(n, at, entry) is .Some(group) {
+        blocked |= entry_block(locks(group), kind)
+        at = group
+    }
+    blocked
+}
+
+/// The entry whose OWN bits hold every bit of `wanted` (masked to
+/// `LOCK_ALL`): `idx` itself first, then its enclosing groups outward,
+/// nearest first. `.None` when the mask is empty, `idx` is out of range,
+/// or no entry in the chain holds all of them.
+pub fn lock_owner(n: u64, idx: u64, wanted: u32, locks: (u64) -> u32, entry: (u64) -> u32) -> Option<u64> {
+    let bits = wanted & LOCK_ALL
+    if bits == 0 || idx >= n { return .None }
+    let at = idx
+    while locks(at) & bits != bits {
+        let .Some(group) = doctored.doc_group.parent(n, at, entry) else { return .None }
+        at = group
+    }
+    .Some(at)
+}
+
+/// For `core/src/doc_lock.rs`. Answers 1.
+@export("drb_lock_entry_block")
+pub fn export_entry_block(locks: u32, kind: u32, mut blocked: u32) -> i32 {
+    blocked = entry_block(locks, kind)
+    1
+}

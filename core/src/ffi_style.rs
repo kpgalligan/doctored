@@ -93,7 +93,7 @@ pub unsafe extern "C" fn dr_doc_set_layer_style(
 pub unsafe extern "C" fn dr_doc_layer_style(doc: *const DrDocument, idx: usize) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let style = d.layers.get(idx)?.style.as_deref()?;
+            let style = d.entry(idx)?.style()?;
             Some(CString::new(style.to_json()).ok()?.into_raw())
         })
     }
@@ -107,7 +107,7 @@ pub unsafe extern "C" fn dr_doc_layer_style(doc: *const DrDocument, idx: usize) 
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_has_style(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.layers.get(idx)?.style.is_some())) }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.parts.style.is_some())) }
 }
 
 /// Pure setter for the document's global light (degrees); NULL on NULL doc,
@@ -133,7 +133,7 @@ pub unsafe extern "C" fn dr_doc_set_global_light(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_global_light_angle(doc: *const DrDocument) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.global_light.angle)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.record().light[0])) }
 }
 
 /// The global light's altitude in degrees; 0.0 on NULL doc.
@@ -142,7 +142,7 @@ pub unsafe extern "C" fn dr_doc_global_light_angle(doc: *const DrDocument) -> f3
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_global_light_altitude(doc: *const DrDocument) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.global_light.altitude)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.record().light[1])) }
 }
 
 /// The four frozen Pattern Overlay presets as JSON, in popup order:

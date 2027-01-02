@@ -17,6 +17,7 @@
 //! optional job once per row; the per-layer export trim, the typed masked
 //! content box and the stroke's band call it too.
 
+use crate::blood;
 use std::sync::{Mutex, OnceLock};
 
 use crate::adjust::Adjustment;
@@ -85,26 +86,9 @@ impl DrDocument {
     /// in". The CONTENT box, which has to look at the pixels, stays behind
     /// `layer_bounds`, which every caller that needs it asks for by name.
     pub fn layer_pixel_rect(&self, idx: usize) -> Option<(i32, i32, u32, u32)> {
-        let entry = self.layers.get(idx)?;
-        let mut box_ = None;
-        match entry.kind {
-            LayerKind::Raster => union(&mut box_, Some(pixel_rect(entry))),
-            LayerKind::Group => {
-                for i in subtree(&self.layers, idx) {
-                    let descendant = &self.layers[i];
-                    if descendant.kind == LayerKind::Raster {
-                        union(&mut box_, Some(pixel_rect(descendant)));
-                    }
-                }
-            }
-        }
-        let (x0, y0, x1, y1) = box_?;
-        Some((
-            clamp_i32(x0),
-            clamp_i32(y0),
-            (x1 - x0).clamp(0, i64::from(u32::MAX)) as u32,
-            (y1 - y0).clamp(0, i64::from(u32::MAX)) as u32,
-        ))
+        let (mut at, mut size) = ([0; 2], [0; 2]);
+        let found = blood::document_rect(self.block().number(), idx, &mut at, &mut size);
+        (found == blood::DONE).then_some((at[0], at[1], size[0], size[1]))
     }
 
     /// The entry a click at canvas position `(x, y)` activates: the TOPMOST
@@ -132,76 +116,13 @@ impl DrDocument {
     }
 }
 
-/// The smallest unused non-zero link id in `layers`. Deterministic — unlike an
+/// The smallest unused non-zero link id of a list with one for each entry, 0 for none, at both depths. Deterministic — unlike an
 /// atomic counter, which is right for `Channel::id` precisely because that one
 /// is never persisted — so a `.rz` round trip is byte-identical.
-pub fn next_link_id(layers: &[Layer]) -> u32 {
-    let mut used: Vec<u32> = layers.iter().map(|l| l.link).filter(|&v| v != 0).collect();
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate.saturating_add(1);
-        } else if value > candidate {
-            break;
-        }
-    }
-    candidate
-}
-
-/// The given entries expanded the way every "move this" op expands them: by
-/// SUBTREE (moving a group moves its children) and then by LINK GROUP (every
-/// entry carrying a member's non-zero `link`, with its own subtree), to a
-/// fixed point, deduplicated and ascending. Out-of-range indices are dropped.
-///
-/// A fixed point rather than one pass, because a linked entry's subtree can
-/// contain an entry that is itself linked into a further group; the loop is
-/// bounded by the entry count, which no growth step can exceed.
-pub fn expanded_set(layers: &[Layer], idx: &[usize]) -> Vec<usize> {
-    let mut included = vec![false; layers.len()];
-    for &i in idx {
-        if i >= layers.len() {
-            continue;
-        }
-        for member in subtree(layers, i) {
-            included[member] = true;
-        }
-    }
-    for _ in 0..layers.len() {
-        let links: Vec<u32> = layers
-            .iter()
-            .enumerate()
-            .filter(|(i, l)| included[*i] && l.link != 0)
-            .map(|(_, l)| l.link)
-            .collect();
-        let mut grew = false;
-        for (i, layer) in layers.iter().enumerate() {
-            if layer.link == 0 || included[i] || !links.contains(&layer.link) {
-                continue;
-            }
-            for member in subtree(layers, i) {
-                grew |= !included[member];
-                included[member] = true;
-            }
-        }
-        if !grew {
-            break;
-        }
-    }
-    included
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &keep)| keep.then_some(i))
-        .collect()
-}
-
-/// The box `(x0, y0, x1, y1)` (exclusive, canvas coordinates) a raster
-/// entry's pixel BUFFER occupies, whatever is in it.
-fn pixel_rect(layer: &Layer) -> (i64, i64, i64, i64) {
-    let (lw, lh) = layer.pixels.dimensions();
-    let (ox, oy) = (i64::from(layer.offset.0), i64::from(layer.offset.1));
-    (ox, oy, ox + i64::from(lw), oy + i64::from(lh))
+pub fn next_link_id(links: &[u32]) -> u32 {
+    let mut id = 0;
+    blood::link_next(links, &mut id);
+    id
 }
 
 /// The box `(x0, y0, x1, y1)` (exclusive, canvas coordinates) of a raster

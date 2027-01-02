@@ -267,32 +267,10 @@ impl DrDocument {
     }
 
     /// Final safety net for the shared document-edit FFI path. Expensive
-    /// growth paths also call the dimensions check before allocating pixels.
+    /// growth paths also call the dimensions check before allocating pixels. The walk is `blood/document_checks.blood`'s.
     pub(crate) fn native_edit_fits(&self, next: &Self) -> bool {
-        let mask_total = |d: &DrDocument| {
-            let masks = d.layers.iter().filter_map(|l| l.mask.as_ref());
-            total_pixels(masks.map(|m| m.dimensions()))
-                .saturating_add(total_pixels(d.vector_mask_raster_dimensions()))
-        };
-        let grouped = |d: &DrDocument| isolated_group_pixels(&d.layers, d.width, d.height);
-        let counted = |d: &DrDocument| [d.channels.len() as u32, d.width, d.height];
-        let within = || {
-            let mut fit = false;
-            blood::native_edit_fits(
-                &[mask_total(self), mask_total(next)],
-                &[grouped(self), grouped(next)],
-                [counted(self), counted(next)].as_flattened(),
-                &mut fit,
-            );
-            fit
-        };
-        self.native_source_layers_fit_dimensions(
-            next,
-            next.layers.iter().map(|l| l.pixels.dimensions()),
-        ) && next.layers.iter().all(|l| {
-            l.mask
-                .as_ref()
-                .is_none_or(|m| l.mask_properties.valid(m.dimensions()))
-        }) && within()
+        let (before, next, mut fits) = (self.block().number(), next.block().number(), false);
+        blood::document_fits(before, next, decoder_cap(), &mut fits);
+        fits
     }
 }

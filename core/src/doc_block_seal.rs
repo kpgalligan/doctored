@@ -11,12 +11,12 @@ use crate::blood;
 use crate::composite_walk::{Facts, CLIPPED, GROUP, VISIBLE};
 use crate::doc::{DocumentView, GrayRaster, Layer, LayerKind, LayerRaster};
 use crate::doc_background::BackgroundMark;
+use crate::doc_bindings::{Tells, Told};
 use crate::doc_block::*;
 use crate::doc_channel::Channel;
 use crate::doc_guide::Guide;
 use crate::doc_mask::MaskCaches;
 use crate::doc_path::DocPaths;
-use crate::doc_sampler::ColorSampler;
 use crate::metadata::{Metadata, Resolution};
 use crate::pixels::RgbaImage;
 use crate::spot_channel::SpotInk;
@@ -45,9 +45,9 @@ impl Lent {
         object.as_ref().map_or(0, |object| self.object(object))
     }
 
-    /// A value whose parts are `Arc`s, in an `Arc` of its own.
-    fn value<T: Clone + Send + Sync + 'static>(&mut self, value: &Option<T>) -> u64 {
-        let held = |value: &T| self.object(&Arc::new(value.clone()));
+    /// A value whose parts are `Arc`s, with what it tells Blood of itself.
+    fn told<T: Tells + Clone + Send + Sync + 'static>(&mut self, value: &Option<T>) -> u64 {
+        let held = |value: &T| self.keep(Told::block(value.clone()));
         value.as_ref().map_or(0, held)
     }
 
@@ -76,22 +76,23 @@ fn flag(on: bool, bit: u32) -> u32 {
     }
 }
 
-fn told_layer(at: usize, layer: &Layer, lent: &mut Lent) -> LayerTold {
+/// A layer's plain data.
+pub(crate) fn record_of(layer: &Layer) -> LayerRecord {
     let Layer {
         id,
-        retained_source,
-        warp,
-        generated,
-        pixels,
+        retained_source: _,
+        warp: _,
+        generated: _,
+        pixels: _,
         offset,
-        name,
+        name: _,
         opacity,
         blend,
         visible,
-        mask,
+        mask: _,
         mask_enabled,
         mask_properties,
-        meta,
+        meta: _,
         clipped,
         style,
         kind,
@@ -102,8 +103,48 @@ fn told_layer(at: usize, layer: &Layer, lent: &mut Lent) -> LayerTold {
         label,
         reference,
     } = layer;
-    let (values, mask_caches) = mask_properties.told();
-    let (mask_offset, linked, mask_density, mask_feather, outside) = values;
+    let ((mask_offset, linked, mask_density, mask_feather, outside), _) = mask_properties.told();
+    LayerRecord {
+        facts: Facts {
+            offset: (*offset).into(),
+            opacity: *opacity,
+            blend: blend.to_c(),
+            depth: (*depth).into(),
+            flags: flag(*visible, VISIBLE)
+                | flag(*clipped, CLIPPED)
+                | flag(*kind == LayerKind::Group, GROUP)
+                | flag(*mask_enabled, MASK_ENABLED)
+                | flag(linked, MASK_LINKED)
+                | flag(*open, OPEN)
+                | flag(style.is_some() && layer.renders_style().is_some(), RENDERS),
+        },
+        id: *id,
+        reference: (*reference).into(),
+        locks: *locks,
+        link: *link,
+        label: (*label).into(),
+        mask_offset: mask_offset.into(),
+        mask_density,
+        mask_feather,
+        mask_outside: outside.into(),
+    }
+}
+
+/// The layer with what it shares; its plain data are [`record_of`]'s.
+fn told_layer(at: usize, layer: &Layer, lent: &mut Lent) -> LayerTold {
+    let Layer {
+        retained_source,
+        warp,
+        generated,
+        pixels,
+        name,
+        mask,
+        mask_properties,
+        meta,
+        style,
+        ..
+    } = layer;
+    let (_, mask_caches) = mask_properties.told();
     LayerBody {
         parts: LayerParts {
             pixels: pixels.number(),
@@ -111,35 +152,12 @@ fn told_layer(at: usize, layer: &Layer, lent: &mut Lent) -> LayerTold {
             name: lent.name(at, name),
             meta: lent.packet(meta.clone().map(Arc::from)),
             style: lent.perhaps(style),
-            retained_source: lent.value(retained_source),
-            warp: lent.value(warp),
-            generated: lent.value(generated),
+            retained_source: lent.told(retained_source),
+            warp: lent.told(warp),
+            generated: lent.told(generated),
             mask_caches: lent.object(mask_caches),
         },
-        record: LayerRecord {
-            facts: Facts {
-                offset: (*offset).into(),
-                opacity: *opacity,
-                blend: blend.to_c(),
-                depth: (*depth).into(),
-                flags: flag(*visible, VISIBLE)
-                    | flag(*clipped, CLIPPED)
-                    | flag(*kind == LayerKind::Group, GROUP)
-                    | flag(*mask_enabled, MASK_ENABLED)
-                    | flag(linked, MASK_LINKED)
-                    | flag(*open, OPEN)
-                    | flag(style.is_some() && layer.renders_style().is_some(), RENDERS),
-            },
-            id: *id,
-            reference: (*reference).into(),
-            locks: *locks,
-            link: *link,
-            label: (*label).into(),
-            mask_offset: mask_offset.into(),
-            mask_density,
-            mask_feather,
-            mask_outside: outside.into(),
-        },
+        record: record_of(layer),
     }
 }
 
@@ -195,37 +213,18 @@ pub(crate) fn sealed(document: &DocumentView) -> Block {
     let layers_told: Vec<LayerTold> = layers.iter().enumerate().map(layer).collect();
     let channel = |(i, channel)| told_channel(layers.len() + i, channel, &mut lent);
     let channels_told: Vec<ChannelTold> = channels.iter().enumerate().map(channel).collect();
-    let guide = |guide: &Guide| {
-        let Guide {
-            id,
-            orientation,
-            position,
-        } = *guide;
-        GuideRecord {
-            id,
-            position,
-            orientation: orientation.to_c() as u32,
-            unused: 0,
-        }
-    };
-    let guides_told: Vec<GuideRecord> = guides.iter().map(guide).collect();
-    let sampler = |sampler: &ColorSampler| {
-        let ColorSampler { x, y, sample_size } = *sampler;
-        SamplerRecord {
-            x,
-            y,
-            sample_size: sample_size.into(),
-            unused: 0,
-        }
-    };
-    let samplers_told: Vec<SamplerRecord> = color_samplers.iter().map(sampler).collect();
+    let guides_told: Vec<GuideRecord> = guides.iter().map(Guide::told).collect();
+    let samplers_told = crate::doc_sampler::told(color_samplers);
     let listed = (!comps.is_empty()).then(|| Arc::new(comps.clone()));
     let parts = DocumentParts {
-        profile: lent.object(profile),
-        linear_light: lent.perhaps(linear_light),
+        // It lends its bytes, by which two profiles are compared.
+        profile: lent.keep(Block::telling(Arc::clone(profile), |profile| {
+            profile.bytes()
+        })),
+        linear_light: lent.told(linear_light),
         comps: lent.perhaps(&listed),
         paths: lent.object(entries),
-        vector_masks: lent.object(vector_masks),
+        vector_masks: lent.keep(Told::block(Arc::clone(vector_masks))),
         exif: lent.packet(exif.clone()),
         xmp: lent.packet(xmp.clone()),
         iptc: lent.packet(iptc.clone()),

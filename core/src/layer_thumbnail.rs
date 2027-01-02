@@ -57,9 +57,10 @@
 //! `padded_plane_with_coverage`) and `gray_resized`; byte-identical to `dr_doc_layer_mask_image` +
 //! `dr_image_resize` below the threshold, within 2 codes above it.
 
+use crate::composite_walk::GROUP;
 use std::sync::Arc;
 
-use crate::doc::{DrDocument, LayerKind};
+use crate::doc::DrDocument;
 use crate::doc_channel::{padded_plane_with_coverage, placed_row};
 use crate::doc_plane::gray_image;
 use crate::ffi_channel::thumb_box_factor;
@@ -284,11 +285,11 @@ impl DrDocument {
     /// `None` without the layer or a mask, for a zero-size mask and on an
     /// allocation failure.
     pub fn layer_mask_thumbnail(&self, idx: usize, max_side: u32) -> Option<RgbaImage> {
-        let layer = self.layers.get(idx)?;
-        let mask = layer.mask.as_ref()?;
-        let group = layer.kind == LayerKind::Group;
+        let layer = self.entry(idx)?;
+        let mask = &layer.mask()?;
+        let group = layer.has(GROUP);
         let (w, h) = if group {
-            (self.width, self.height)
+            self.record().size.into()
         } else {
             mask.dimensions()
         };
@@ -302,20 +303,14 @@ impl DrDocument {
         } else {
             1
         };
-        let properties = &layer.mask_properties;
+        let offset = layer.record.mask_offset.into();
+        let outside = layer.record.mask_outside as u8;
         if k < 2 {
             // Below the box threshold: one transient copy of the plane.
             let raw = mask.to_image().ok()?;
             let raw = &raw;
             let plane = if group {
-                padded_plane_with_coverage(
-                    raw,
-                    w,
-                    h,
-                    properties.offset,
-                    properties.outside_coverage,
-                )
-                .into_raw()
+                padded_plane_with_coverage(raw, w, h, offset, outside).into_raw()
             } else if resizing {
                 raw.as_raw().clone()
             } else {
@@ -331,20 +326,15 @@ impl DrDocument {
             // The mask's own rows placed on the canvas, read in place: no
             // copy of the plane.
             let mut fill = reserved_vec(w as usize).ok()?;
-            fill.resize(w as usize, properties.outside_coverage);
+            fill.resize(w as usize, outside);
             box_reduced_rows(
                 w,
                 h,
                 k,
                 |y| {
-                    placed_row(
-                        mask.dimensions(),
-                        properties.offset,
-                        &fill,
-                        w,
-                        y,
-                        |r, a, b| mask.row_segments(r, a, b),
-                    )
+                    placed_row(mask.dimensions(), offset, &fill, w, y, |r, a, b| {
+                        mask.row_segments(r, a, b)
+                    })
                 },
                 |v| v,
                 JobContext::NONE,

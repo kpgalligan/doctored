@@ -32,8 +32,7 @@
 //! position only and the reader mints, exactly as `drdc_read` does.
 //!
 //! **Every rule is `doc_guide.rs`'s**, and `precision_guide` states none of its own: the five byte
-//! mutator BODIES were hoisted out of `impl DrDocument` into list-level free functions (`added`,
-//! `moved`, `removed`, `cleared`, `origin_set`) and both depths are one-line wrappers, so the
+//! mutator BODIES are `blood/doc_guide.blood`'s, over a list (`edited`, `origin_set`), and both depths are wrappers, so the
 //! refusals, the four-decimal quantization, the duplicate test, `MAX_GUIDES` and the `[0, extent]`
 //! range are each written once; `guide_tests.rs` is the byte regression. The ONE genuinely typed
 //! piece is `geometry_chrome`: the byte depth decides per op inside four struct literals
@@ -47,7 +46,7 @@
 //! reached at either depth and no rule is written twice. The chrome also crosses
 //! `precision_conversion` (both directions), `float_to_u16` and the three profile-edit sites.
 
-use crate::doc_guide::{self, Guide, GuideOrientation};
+use crate::doc_guide::{self, edited, origin_set, Edit, Guide, GuideOrientation};
 use crate::precision_document::PrecisionDocument;
 use crate::precision_geometry::GeometryEdit;
 
@@ -62,38 +61,47 @@ impl PrecisionDocument {
         self.ruler_origin
     }
 
-    /// Adds a guide (`doc_guide::added`, whose doc comment owns the four
+    /// Adds a guide (`doc_guide::edited`, whose doc comment owns the four
     /// refusals this `None` carries).
     pub fn add_guide(&self, orientation: GuideOrientation, position: f64) -> Option<Self> {
-        let guides =
-            doc_guide::added(&self.guides, orientation, position, self.width, self.height)?;
+        let guides = edited(
+            &self.guides,
+            Edit::add(orientation, position),
+            self.width,
+            self.height,
+        )?;
         Some(Self {
             guides,
             ..self.clone()
         })
     }
 
-    /// Moves guide `i` along its own axis (`doc_guide::moved`).
+    /// Moves guide `i` along its own axis (`doc_guide::edited`).
     pub fn move_guide(&self, i: usize, position: f64) -> Option<Self> {
-        let guides = doc_guide::moved(&self.guides, i, position, self.width, self.height)?;
+        let guides = edited(
+            &self.guides,
+            Edit::shift(i, position),
+            self.width,
+            self.height,
+        )?;
         Some(Self {
             guides,
             ..self.clone()
         })
     }
 
-    /// Drops guide `i` (`doc_guide::removed`).
+    /// Drops guide `i` (`doc_guide::edited`).
     pub fn remove_guide(&self, i: usize) -> Option<Self> {
-        let guides = doc_guide::removed(&self.guides, i)?;
+        let guides = edited(&self.guides, Edit::remove(i), self.width, self.height)?;
         Some(Self {
             guides,
             ..self.clone()
         })
     }
 
-    /// Drops every guide (`doc_guide::cleared`); `None` on an empty list.
+    /// Drops every guide (`doc_guide::edited`); `None` on an empty list.
     pub fn clear_guides(&self) -> Option<Self> {
-        let guides = doc_guide::cleared(&self.guides)?;
+        let guides = edited(&self.guides, Edit::clear(), self.width, self.height)?;
         Some(Self {
             guides,
             ..self.clone()
@@ -102,7 +110,7 @@ impl PrecisionDocument {
 
     /// Moves the ruler zero point (`doc_guide::origin_set`).
     pub fn set_ruler_origin(&self, x: f64, y: f64) -> Option<Self> {
-        let ruler_origin = doc_guide::origin_set(self.ruler_origin, x, y, self.width, self.height)?;
+        let ruler_origin = origin_set(self.ruler_origin, x, y, self.width, self.height)?;
         Some(Self {
             ruler_origin,
             ..self.clone()

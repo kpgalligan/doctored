@@ -33,6 +33,7 @@ use crate::blood;
 use crate::composite_walk::Facts;
 use crate::doc_block_seal::sealed;
 use crate::doc_block_view::view_of;
+use crate::doc_lock::AroundVector;
 
 pub use crate::doc::DocumentView;
 
@@ -70,6 +71,11 @@ impl DrDocument {
         self.block.get_or_init(|| sealed(self))
     }
 
+    /// The view of a document that has no block yet, for a question about one layer that should not make one: a plan may not allocate to ask.
+    pub(crate) fn unsealed(&self) -> Option<&DocumentView> {
+        self.view.get().filter(|_| self.block.get().is_none())
+    }
+
     /// What a Blood operation makes of the document; `None` where it changes nothing or refuses.
     pub(crate) fn made(&self, make: impl FnOnce(u64, u64, &mut u64) -> i32) -> Option<Self> {
         /// `document.NO_MEMORY`.
@@ -80,6 +86,25 @@ impl DrDocument {
         let answer = make(nursery.number(), document.number(), &mut out);
         assert!(answer != NO_MEMORY, "{NO_BLOCK}");
         (answer == blood::DONE).then(|| Self::of_block(nursery.take(out, Kind::Document)))
+    }
+
+    /// [`Self::made`] of a mask's edit, which may be one to make around a vector mask.
+    pub(crate) fn made_around(
+        &self,
+        make: impl FnOnce(u64, u64, &mut u64) -> i32,
+    ) -> Result<Option<Self>, AroundVector> {
+        /// `document.VECTOR`.
+        const VECTOR: i32 = 5;
+        let mut around = false;
+        let made = self.made(|nursery, document, out| {
+            let answer = make(nursery, document, out);
+            around = answer == VECTOR;
+            answer
+        });
+        if around {
+            return Err(AroundVector);
+        }
+        Ok(made)
     }
 
     /// How many entries its stack has, by the block.
@@ -206,8 +231,9 @@ pub(crate) struct LayerParts<H = Held, P = Perhaps> {
     pub name: P,
     /// An `Arc<str>` as a packet.
     pub meta: P,
-    /// An `Arc<LayerStyle>`, `Arc<RetainedSource8>` and so on.
+    /// An `Arc<LayerStyle>`.
     pub style: P,
+    /// A value in a `Told`, so the next two.
     pub retained_source: P,
     pub warp: P,
     pub generated: P,
@@ -268,8 +294,9 @@ pub(crate) const SPOT: u32 = 2;
 /// The handles a document's body starts with (`block.DOCUMENT_PLACES`), its layers' and its channels' behind them.
 #[repr(C)]
 pub(crate) struct DocumentParts<H = Held, P = Perhaps> {
-    /// An `Arc<IccProfile>`.
+    /// An `Arc<IccProfile>` that lends its bytes.
     pub profile: H,
+    /// A `Told`, so `vector_masks`.
     pub linear_light: P,
     /// An `Arc` of the list; none for an empty one.
     pub comps: P,

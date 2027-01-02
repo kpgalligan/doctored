@@ -10,6 +10,7 @@
 //! export has no use for, and materializing an enum from an out-of-range
 //! discriminant would be undefined behaviour.
 
+use crate::doc_block::INDICATES_SELECTED;
 use std::ffi::{c_char, c_int, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
@@ -50,7 +51,7 @@ pub extern "C" fn dr_max_channels_at(w: u32, h: u32) -> usize {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_channel_count(doc: *const DrDocument) -> usize {
-    unsafe { doc_get(doc, 0, |d| Some(d.channels.len())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.record().channels as usize)) }
 }
 
 /// Channel `i`'s stable identity — unique among every channel this process
@@ -63,7 +64,7 @@ pub unsafe extern "C" fn dr_doc_channel_count(doc: *const DrDocument) -> usize {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_channel_id(doc: *const DrDocument, i: usize) -> u64 {
-    unsafe { doc_get(doc, 0, |d| Some(d.channels.get(i)?.id)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.channel(i)?.id)) }
 }
 
 /// Heap copy of channel `i`'s name (free with `dr_string_free`); NULL on a
@@ -75,7 +76,7 @@ pub unsafe extern "C" fn dr_doc_channel_id(doc: *const DrDocument, i: usize) -> 
 pub unsafe extern "C" fn dr_doc_channel_name(doc: *const DrDocument, i: usize) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let name = &d.channels.get(i)?.name;
+            let name = d.channel(i)?.name();
             let sanitized = name.replace('\0', " ");
             let cstring = CString::new(sanitized)
                 .unwrap_or_else(|_| CString::new("Channel").expect("static string"));
@@ -101,7 +102,7 @@ pub unsafe extern "C" fn dr_doc_channel_overlay_color(
     }
     unsafe {
         doc_get(doc, false, |d| {
-            let color = d.channels.get(i)?.overlay_color;
+            let color = d.channel(i)?.overlay_color;
             ptr::copy_nonoverlapping(color.as_ptr(), rgb_out, color.len());
             Some(true)
         })
@@ -115,7 +116,7 @@ pub unsafe extern "C" fn dr_doc_channel_overlay_color(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_channel_overlay_opacity(doc: *const DrDocument, i: usize) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.channels.get(i)?.overlay_opacity)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.channel(i)?.overlay_opacity)) }
 }
 
 /// Channel `i`'s rubylith polarity: true = "Color Indicates: Selected Areas",
@@ -131,7 +132,7 @@ pub unsafe extern "C" fn dr_doc_channel_color_indicates_selected(
 ) -> bool {
     unsafe {
         doc_get(doc, false, |d| {
-            Some(d.channels.get(i)?.color_indicates_selected)
+            Some(d.channel(i)?.flags & INDICATES_SELECTED != 0)
         })
     }
 }

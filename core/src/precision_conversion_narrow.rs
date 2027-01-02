@@ -40,7 +40,7 @@
 //! capacity (`native_layers_fit_dimensions` / `native_masks_fit_dimensions` / `channels_fit_at`, or
 //! `native_fits_geometry`). A carried byte binding's `rendered_pixels` / `rendered_mask` are the
 //! landed `Layer.pixels` / `Layer.mask` Arcs and its `profile` the assembled document's, so
-//! `detach_invalid_sources` drops nothing. A MASKED adjustment lands on a canvas-sized transparent
+//! `detaching_invalid_sources` drops nothing. A MASKED adjustment lands on a canvas-sized transparent
 //! plane, because a byte adjustment's mask covers only its pixel extent
 //! (`composite_layer.blood`'s `adjustment_into`); an unmasked one keeps 1×1. Every float raster carries a
 //! rendering-difference row (tone-mapped BEFORE compositing); `extended_range` is discarded; the
@@ -938,7 +938,7 @@ impl PrecisionDocument {
             .seeding_vector_masks(self.vector_mask_seeds(Clone::clone));
         result.native_save_preflight()?;
         // Every carried binding answers its effective query on the result,
-        // so the next mutation's `detach_invalid_sources` drops nothing.
+        // so the next mutation's `detaching_invalid_sources` drops nothing.
         debug_assert!(result.layers.iter().all(|layer| {
             (layer.retained_source.is_none() || layer.effective_source(&result.profile).is_some())
                 && (layer.warp.is_none() || layer.effective_warp(&result.profile).is_some())

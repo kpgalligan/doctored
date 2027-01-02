@@ -29,7 +29,9 @@ use std::sync::{Arc, Mutex};
 
 use doctored_core::block::live;
 use doctored_core::block::probe::{faulty, forget_keys, tile_of, PlaneProbe};
-use doctored_core::doc::{DrDocument, LayerKind};
+use doctored_core::blood::probe_setters::settled;
+use doctored_core::doc::{BlendMode, DrDocument, LayerKind};
+use doctored_core::doc_guide::GuideOrientation;
 use doctored_core::doc_structure::Arrange;
 use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::gray_raster::GrayRaster;
@@ -37,6 +39,7 @@ use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_raster::LayerRaster;
 use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::raster::probe::RasterProbe;
+use doctored_core::style::GlobalLight;
 use doctored_core::tile_store::{Sample, TilePlane};
 use job_oracle::{controlled, Job, JobContext};
 use random_stacks::document;
@@ -915,7 +918,7 @@ fn a_region_stopped_anywhere_leaves_no_block() {
 type Form = fn(&DrDocument) -> DrDocument;
 
 /// What makes blocks of a document: a seal, and the operations that are whole in Blood, on one that is sealed and one that is not.
-const FORMS: [(&str, Form); 11] = [
+const FORMS: [(&str, Form); 25] = [
     ("sealed", |d| d.p_through()),
     ("made again", |d| d.p_copied()),
     ("renamed", |d| d.with_layer_name(0, "another").unwrap()),
@@ -934,6 +937,43 @@ const FORMS: [(&str, Form); 11] = [
     ("removed", |d| told(d, d.removing_layer(top(d)))),
     ("two removed", |d| told(d, d.remove_layers(&[0, top(d)]))),
     ("duplicated", |d| told(d, d.duplicating_layer(top(d)))),
+    ("blended", |d| {
+        told(d, d.with_layer_blend_mode(top(d), BlendMode::Exclusion))
+    }),
+    ("hidden", |d| {
+        told(d, d.with_layer_visible(0, !d.layers[0].visible))
+    }),
+    ("clipped", |d| told(d, d.with_layer_clipped(0, true))),
+    ("locked", |d| told(d, d.with_layer_locks(0, 5))),
+    ("labelled", |d| told(d, d.with_layer_label(top(d), 7))),
+    ("offset", |d| told(d, d.with_layer_offset(top(d), 31, -7))),
+    ("moved together", |d| {
+        told(d, d.move_layers(&[0, top(d)], 3, 4))
+    }),
+    ("linked", |d| told(d, d.link_layers(&[0, top(d)]))),
+    ("a guide", |d| {
+        let mut made = told(d, d.add_guide(GuideOrientation::Vertical, 0.1234));
+        // Its id is the process's next.
+        made.guides.iter_mut().for_each(|guide| guide.id %= 1);
+        made
+    }),
+    ("the origin", |d| told(d, d.set_ruler_origin(0.5, 0.25))),
+    ("samplers", |d| told(d, d.with_color_samplers(&[]))),
+    ("the light", |d| {
+        let (angle, altitude) = (12.5, 61.0);
+        told(d, d.set_global_light(GlobalLight { angle, altitude }))
+    }),
+    ("the resolution", |d| {
+        told(d, d.set_resolution(11.0, 12.0).unwrap())
+    }),
+    // Every source follows its layer, every warp and every table goes.
+    ("settled", |d| {
+        let mut moved = d.p_through();
+        for layer in &mut moved.layers {
+            (layer.offset.0, layer.offset.1) = (layer.offset.0 ^ 5, layer.offset.1 ^ 9);
+        }
+        settled(moved)
+    }),
 ];
 
 /// Its new group is made by a raster's constructor, which a nursery's plan stops too: what it says is then the refusal's.

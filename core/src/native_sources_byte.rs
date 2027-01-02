@@ -3,13 +3,14 @@ use super::{validate_binding, Binding, PendingSources, SourceTable};
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::doc::{DrDocument, LayerKind};
+use crate::doc_bindings::{lent, Told};
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::retained_source::RetainedSource8;
 use std::sync::Arc;
 
 pub(crate) fn byte_sources(doc: &DrDocument) -> Result<SourceTable, String> {
-    let mut table = SourceTable::new(8);
+    let mut live = Vec::new();
     for (index, layer) in doc.layers.iter().enumerate() {
         if let Some(source) = layer.effective_source(&doc.profile) {
             if layer.kind != LayerKind::Raster || layer.meta.is_some() {
@@ -18,20 +19,65 @@ pub(crate) fn byte_sources(doc: &DrDocument) -> Result<SourceTable, String> {
                         .into(),
                 );
             }
-            table.push(
-                source.asset,
-                Binding {
-                    layer: index,
-                    asset: 0,
-                    transform: source.transform,
-                    filter: source.filter,
-                    link: source.link,
-                    dropped: false,
-                },
-            )?;
+            live.push((index, source));
         }
     }
+    table_of(live)
+}
+
+/// The table of live sources, each with its layer's index.
+fn table_of(
+    live: impl IntoIterator<Item = (usize, RetainedSource8)>,
+) -> Result<SourceTable, String> {
+    let mut table = SourceTable::new(8);
+    for (index, source) in live {
+        table.push(
+            source.asset,
+            Binding {
+                layer: index,
+                asset: 0,
+                transform: source.transform,
+                filter: source.filter,
+                link: source.link,
+                dropped: false,
+            },
+        )?;
+    }
     Ok(table)
+}
+
+/// The pixels of the masters of live sources; `None` where they make no table, or when `capped` one past the byte format's cap.
+pub(crate) fn byte_table_pixels(
+    live: impl IntoIterator<Item = (usize, RetainedSource8)>,
+    capped: bool,
+) -> Option<u64> {
+    let table = table_of(live).ok()?;
+    let fits = !capped || table.preflight(0).is_ok();
+    fits.then(|| table.pixel_count())
+}
+
+/// `document_checks.blood`'s `Bound.sources`, `held` the blocks of the live sources: their masters' pixels and 1, or 4 where they make
+/// no table, or when `capped` one past the byte format's cap.
+#[no_mangle]
+extern "C" fn drb_host_sources(held: *const u64, count: u64, capped: u32, pixels: &mut u64) -> i32 {
+    let found = std::panic::catch_unwind(|| {
+        // SAFETY: Blood passes a list of its own, each the number of a block that a layer of the document it was given holds.
+        let held = unsafe { std::slice::from_raw_parts(held, count as usize) };
+        let source = |number: &u64| {
+            // SAFETY: as the list.
+            let block = unsafe { lent(number) };
+            block.value::<Told<RetainedSource8>>().value.clone()
+        };
+        byte_table_pixels(held.iter().map(source).enumerate(), capped != 0)
+    });
+    match found {
+        Ok(Some(found)) => {
+            *pixels = found;
+            1
+        }
+        Ok(None) => 4,
+        Err(_) => 0,
+    }
 }
 impl PendingSources<'_> {
     pub fn preflight_byte(

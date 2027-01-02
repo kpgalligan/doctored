@@ -1,0 +1,81 @@
+// What a stack's link ids may be, ported from `core/src/doc_group_query.rs` and `doc_align.rs`, whose module docs have what a link is. An id is
+// told for every entry of the stack, 0 for one that is not linked.
+namespace doctored.doc_link
+
+/// The smallest unused non-zero link id in `links`. Deterministic — unlike an
+/// atomic counter, which is right for a channel's id precisely because that one
+/// is never persisted — so a round trip through a file is byte-identical.
+pub fn next_id(links: [u32]) -> u32 {
+    let used: Vec<u32> = Vec.with_capacity(links.len())
+    for link in links { if link != 0 { used.push(link) } }
+    used.sort_unstable()
+    used.dedup()
+    let candidate: u32 = 1
+    for value in used {
+        if value == candidate {
+            candidate = candidate.saturating_add(1)
+        } else if value > candidate {
+            break
+        }
+    }
+    candidate
+}
+
+/// Clears every link id carried by exactly one entry: a link group of one is
+/// not a link, and leaving it would make the next `next_id` skip a value
+/// for no reason.
+pub fn prune_lone(mut links: [u32]) {
+    let ids = links.to_vec()
+    for i in 0..ids.len() {
+        let id = ids[i]
+        if id == 0 { continue }
+        let carried: u64 = 0
+        for other in ids { if other == id { carried += 1 } }
+        if carried < 2 { links[i] = 0 }
+    }
+}
+
+/// The given entries expanded the way every "move this" op expands them: by
+/// SUBTREE (moving a group moves its children) and then by LINK GROUP (every
+/// entry carrying a member's non-zero `link`, with its own subtree), to a
+/// fixed point: whether each entry is in the set. Out-of-range indices are dropped.
+///
+/// A fixed point rather than one pass, because a linked entry's subtree can
+/// contain an entry that is itself linked into a further group; the loop is
+/// bounded by the entry count, which no growth step can exceed.
+pub fn expanded(links: [u32], idx: [u64], entry: (u64) -> u32) -> Vec<bool> {
+    let n = links.len()
+    let included: Vec<bool> = Vec.filled(n, false)
+    for i in idx {
+        if i >= n { continue }
+        for member in doctored.doc_group.subtree(i, entry)..i + 1 { included[member] = true }
+    }
+    for _ in 0..n {
+        let held: Vec<u32> = Vec.new()
+        for i in 0..n { if included[i] && links[i] != 0 { held.push(links[i]) } }
+        let grew = false
+        for i in 0..n {
+            if links[i] == 0 || included[i] || !std.slice.any(held, { link => link == links[i] }) { continue }
+            for member in doctored.doc_group.subtree(i, entry)..i + 1 {
+                grew = grew || !included[member]
+                included[member] = true
+            }
+        }
+        if !grew { break }
+    }
+    included
+}
+
+// For `core/src/doc_group_query.rs` and `doc_align.rs`, and the typed records' (`precision_lock.rs`). Each answers 1.
+
+@export("drb_link_next")
+pub fn export_next(links: [u32], mut id: u32) -> i32 {
+    id = next_id(links)
+    1
+}
+
+@export("drb_link_prune")
+pub fn export_prune(mut links: [u32]) -> i32 {
+    prune_lone(mut links)
+    1
+}

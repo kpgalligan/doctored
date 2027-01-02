@@ -324,7 +324,7 @@ fn removed(nursery: doctored.block.Nursery, of: doctored.block.Document, idx: [u
 }
 
 /// The room a list of `len` without any to spare has once `more` were pushed onto it, `least` where it had none: Rust's growth.
-fn grown(len: u64, more: u64, least: u64) -> u64 { std.num.max(std.num.max(len * 2, len + more), least) }
+pub fn grown(len: u64, more: u64, least: u64) -> u64 { std.num.max(std.num.max(len * 2, len + more), least) }
 
 /// `DrDocument::duplicating_layer`, of an entry the host has found room for in a file.
 fn duplicated(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64) -> Option<doctored.block.Document>

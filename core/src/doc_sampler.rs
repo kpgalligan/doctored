@@ -49,7 +49,9 @@
 //! document start empty). `flat_save_losses` names `"color samplers"`. Tests:
 //! `tests/color_samplers.rs`.
 
+use crate::blood;
 use crate::doc::{DrDocument, Geometry};
+use crate::doc_block::SamplerRecord;
 use crate::doc_transform::Affine;
 use crate::precision_geometry::GeometryEdit;
 
@@ -66,9 +68,18 @@ pub struct ColorSampler {
     pub sample_size: u8,
 }
 
-/// Whether `size` is a sample size a sampler may carry.
-pub(crate) fn valid_size(size: u8) -> bool {
-    matches!(size, 1 | 3 | 5)
+/// `list` as Blood takes it.
+pub(crate) fn told(list: &[ColorSampler]) -> Vec<SamplerRecord> {
+    let record = |sampler: &ColorSampler| {
+        let ColorSampler { x, y, sample_size } = *sampler;
+        SamplerRecord {
+            x,
+            y,
+            sample_size: sample_size.into(),
+            unused: 0,
+        }
+    };
+    list.iter().map(record).collect()
 }
 
 /// `list` as a document may hold it on a `w × h` canvas, or `None` for more
@@ -76,12 +87,9 @@ pub(crate) fn valid_size(size: u8) -> bool {
 /// size other than 1, 3 or 5. Never a repair: a caller asked for a specific
 /// list and is told no.
 pub(crate) fn validated(list: &[ColorSampler], w: u32, h: u32) -> Option<Vec<ColorSampler>> {
-    if list.len() > MAX_COLOR_SAMPLERS {
-        return None;
-    }
-    list.iter()
-        .all(|s| s.x < w && s.y < h && valid_size(s.sample_size))
-        .then(|| list.to_vec())
+    let mut valid = false;
+    blood::samplers_valid(&told(list), w, h, &mut valid);
+    valid.then(|| list.to_vec())
 }
 
 /// The shared body of every DROPPING helper: maps each pixel centre through
@@ -280,12 +288,7 @@ impl DrDocument {
     /// copy — when [`validated`] refuses the list or it equals the current
     /// one.
     pub fn with_color_samplers(&self, list: &[ColorSampler]) -> Option<Self> {
-        let list = validated(list, self.width, self.height)?;
-        if list == self.color_samplers {
-            return None;
-        }
-        let mut next = self.clone();
-        next.color_samplers = list;
-        Some(next)
+        let list = told(list);
+        self.made(|nursery, document, out| blood::document_samplers(nursery, document, &list, out))
     }
 }

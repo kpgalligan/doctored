@@ -138,8 +138,8 @@
 //! Lock Pixels and Lock All refuse up front and Transparency / Position do not
 //! gate it at all; the typed twin asks `lock_refusal` the same way.
 
-use crate::doc::{DrDocument, Layer, LayerKind};
-use crate::doc_group::{parent, subtree};
+use crate::blood;
+use crate::doc::{DrDocument, Layer};
 use crate::job_control::JobContext;
 
 /// The layer's alpha channel is frozen; colour may change, coverage may not.
@@ -195,27 +195,13 @@ impl EditKind {
 /// layer's alpha — is blocked by Lock Transparency too, as is a MERGE that
 /// would replace the entry's picture.
 pub(crate) fn entry_block(locks: u32, kind: EditKind) -> u32 {
-    let locks = locks & LOCK_ALL;
-    match kind {
-        EditKind::Pixels => locks & LOCK_PIXELS,
-        EditKind::Position => locks & LOCK_POSITION,
-        EditKind::Mask => {
-            if locks == LOCK_ALL {
-                LOCK_ALL
-            } else {
-                0
-            }
-        }
-        EditKind::MaskApply => {
-            if locks == LOCK_ALL {
-                LOCK_ALL
-            } else {
-                locks & LOCK_TRANSPARENCY
-            }
-        }
-        EditKind::Merge => locks & (LOCK_PIXELS | LOCK_TRANSPARENCY),
-    }
+    let mut blocked = 0;
+    blood::lock_entry_block(locks, kind as u32, &mut blocked);
+    blocked
 }
+
+/// A mask edit's layer has a live vector mask, around which the edit is made ([`DrDocument::editing_mask`]).
+pub(crate) struct AroundVector;
 
 impl DrDocument {
     /// Which of entry `idx`'s EFFECTIVE lock bits would block an edit of
@@ -229,20 +215,8 @@ impl DrDocument {
     /// A POSITION edit on a group also answers with its descendants' position
     /// bits, because moving a group moves them.
     pub fn lock_block(&self, idx: usize, kind: EditKind) -> u32 {
-        let Some(entry) = self.layers.get(idx) else {
-            return 0;
-        };
-        let mut blocked = entry_block(entry.locks, kind);
-        if kind == EditKind::Position && entry.kind == LayerKind::Group {
-            for i in subtree(&self.layers, idx) {
-                blocked |= self.layers[i].locks & LOCK_POSITION;
-            }
-        }
-        let mut at = idx;
-        while let Some(group) = parent(&self.layers, at) {
-            blocked |= entry_block(self.layers[group].locks, kind);
-            at = group;
-        }
+        let mut blocked = 0;
+        blood::document_lock_block(self.block().number(), idx, kind as u32, &mut blocked);
         blocked
     }
 
@@ -252,17 +226,9 @@ impl DrDocument {
     /// or no entry in the chain holds all of them. The host names this entry
     /// in a refusal, so a child of a locked group reads "inside group G".
     pub fn lock_owner(&self, idx: usize, locks: u32) -> Option<usize> {
-        let wanted = locks & LOCK_ALL;
-        if wanted == 0 {
-            return None;
-        }
-        let mut at = idx;
-        loop {
-            if self.layers.get(at)?.locks & wanted == wanted {
-                return Some(at);
-            }
-            at = parent(&self.layers, at)?;
-        }
+        let mut owner = 0;
+        let found = blood::document_lock_owner(self.block().number(), idx, locks, &mut owner);
+        (found == blood::DONE).then_some(owner)
     }
 
     /// Whether entry `idx`'s alpha channel is frozen by a transparency lock —
@@ -281,13 +247,9 @@ impl DrDocument {
     /// document for every non-nil answer, so an identical copy would put a
     /// phantom step between the user and their last real edit.
     pub fn with_layer_locks(&self, idx: usize, locks: u32) -> Option<Self> {
-        let locks = locks & LOCK_ALL;
-        if self.layers.get(idx)?.locks == locks {
-            return None;
-        }
-        let mut doc = self.clone();
-        doc.layers[idx].locks = locks;
-        Some(doc)
+        self.made(|nursery, document, out| {
+            blood::document_locks(nursery, document, idx, locks, out)
+        })
     }
 
     /// Runs `op` under entry `idx`'s locks — the ONE place locks are enforced.
@@ -330,6 +292,23 @@ impl DrDocument {
             }
         }
         self.freezing_alpha(idx, kind, op(self)?)
+    }
+
+    /// [`Self::under_locks`] of a mask edit that Blood makes whole, its gate included, of any layer but one with a live vector mask: `edit`
+    /// takes the document and its `form`, 1 for one whose slot holds the raster part alone, which asks no gate again.
+    pub(crate) fn editing_mask(
+        &self,
+        idx: usize,
+        edit: impl Fn(&Self, u32) -> Result<Option<Self>, AroundVector>,
+    ) -> Option<Self> {
+        match edit(self, 0) {
+            Ok(made) => made,
+            Err(AroundVector) => {
+                let (exposed, record) = self.exposing_vector_mask(idx)?;
+                let edited = edit(&exposed, 1).ok().flatten()?;
+                Self::rebaking_vector_mask(edited, record, JobContext::NONE).ok()
+            }
+        }
     }
 
     /// The `Result`-returning mirror of [`Self::under_locks`], for the healing

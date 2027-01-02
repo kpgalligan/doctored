@@ -48,6 +48,7 @@
 //! opaque value; any other private EXIF field refuses the TIFF EXIF packet
 //! as a whole so loss reports stay true.
 
+use crate::blood;
 use std::ffi::c_int;
 use std::io::Read;
 use std::sync::Arc;
@@ -324,13 +325,10 @@ impl DrDocument {
     /// the global light, so a host echoing a reported value back is refused
     /// instead of registering a phantom edit).
     pub fn set_resolution(&self, x: f32, y: f32) -> Result<Option<Self>, String> {
-        let next = Resolution::checked(x, y)?;
-        if next == self.resolution {
-            return Ok(None);
-        }
-        let mut out = self.clone();
-        out.resolution = next;
-        Ok(Some(out))
+        let Resolution { x, y } = Resolution::checked(x, y)?;
+        Ok(self.made(|nursery, document, out| {
+            blood::document_resolution(nursery, document, x, y, out)
+        }))
     }
 
     /// Stores one metadata packet verbatim, or clears it with `None`.

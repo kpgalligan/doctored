@@ -76,7 +76,7 @@ pub const CLIPPED: u32 = 8
 pub const GROUP: u32 = 16
 pub const OPEN: u32 = 32
 pub const MASK_LINKED: u32 = 64
-const STYLED: u32 = 128
+pub const STYLED: u32 = 128
 
 /// The lock bits that mean anything (`doc_lock::LOCK_ALL`).
 pub const LOCK_ALL: u32 = 7
@@ -301,24 +301,24 @@ fn guides(origin: [f64], orientations: [u8], positions: [f64], canvas: [u32]) ->
 fn isolated_group_pixels(layers: [LayerRecord], width: u32, height: u32) -> u64 {
     let canvas = width.to_u64() * height.to_u64()
     let sum: u64 = 0
-    for l in layers {
-        // A mask or a sub-1 opacity no longer ISOLATES a pass-through
-        // group (`doc_group::is_isolated`), but it still makes it allocate
-        // a full accumulator-sized f32 buffer — `composite_gated_pass`'s
-        // copy — so it is still counted here: what this estimates is the
-        // canvas area a file's groups can ask the compositor for, not
-        // which of them take the isolated path.
-        if l.has(GROUP)
-            && (doctored.blend.BlendMode.from_c(l.blend.to_i32()) != .Some(.PassThrough)
-                || doctored.opacity_byte.sane(l.opacity) < 1.0
-                || (l.has(MASKED) && l.has(MASK_ENABLED))
-                || l.has(STYLED)
-                || l.has(CLIPPED))
-        {
-            sum = sum.saturating_add(canvas)
-        }
-    }
+    for l in layers { if asks_for_a_canvas(l) { sum = sum.saturating_add(canvas) } }
     sum
+}
+
+/// Whether an entry is a group that is counted there.
+pub fn asks_for_a_canvas(l: LayerRecord) -> bool {
+    // A mask or a sub-1 opacity no longer ISOLATES a pass-through
+    // group (`doc_group::is_isolated`), but it still makes it allocate
+    // a full accumulator-sized f32 buffer — `composite_gated_pass`'s
+    // copy — so it is still counted here: what this estimates is the
+    // canvas area a file's groups can ask the compositor for, not
+    // which of them take the isolated path.
+    l.has(GROUP)
+        && (doctored.blend.BlendMode.from_c(l.blend.to_i32()) != .Some(.PassThrough)
+            || doctored.opacity_byte.sane(l.opacity) < 1.0
+            || (l.has(MASKED) && l.has(MASK_ENABLED))
+            || l.has(STYLED)
+            || l.has(CLIPPED))
 }
 
 // ------------------------------------------------------------- the exports --

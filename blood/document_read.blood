@@ -1,0 +1,116 @@
+// What is asked of a byte document about its stack, by the block: where an entry's pixels are, what locks it, where its subtree starts, which
+// it is by its id, and its background's role. Ported from `core/src/doc_group_query.rs`, `doc_lock.rs`, `doc_identity.rs` and `doc_background.rs`.
+// A number that stands in a record is read there (`core/src/doc_block.rs`).
+namespace doctored.document
+
+/// An entry as `doc_group.blood`'s rules take it.
+fn entry_of(of: doctored.block.Document, index: u64) -> u32 needs { doctored.block.Blocks } {
+    let facts = of.layer(index).record().facts
+    facts.depth | if facts.flags & doctored.composite.GROUP != 0 { doctored.doc_group.GROUP } else { 0 }
+}
+
+/// `DrDocument::lock_block`.
+fn lock_block(of: doctored.block.Document, index: u64, kind: u32) -> u32 needs { doctored.block.Blocks } {
+    doctored.doc_lock.lock_block(of.layers(), index, kind, { i => of.layer(i).record().locks }, { i => entry_of(of, i) })
+}
+
+/// A rectangle of the canvas.
+@derive(Copy)
+struct Rect { at: [i32; 2], size: [u32; 2] }
+
+/// The canvas box of entry `index`'s PIXEL BUFFER:
+/// a raster entry's offset plus its dimensions, and for a group the
+/// UNION of its raster descendants' same rects. `.None` for an
+/// out-of-range index and for a group with no raster descendant.
+fn pixel_rect(of: doctored.block.Document, index: u64) -> Option<Rect> needs { doctored.block.Blocks } {
+    if index >= of.layers() { return .None }
+    let group = entry_of(of, index) & doctored.doc_group.GROUP != 0
+    let first = if group { doctored.doc_group.subtree(index, { i => entry_of(of, i) }) } else { index }
+    // Left, top, right and bottom, exclusive.
+    let union: Option<[i64; 4]> = .None
+    for i in first..index + 1 {
+        let layer = of.layer(i)
+        let facts = layer.record().facts
+        if facts.flags & doctored.composite.GROUP != 0 { continue }
+        let raster = layer.pixels()
+        let (x, y) = (facts.offset[0].to_i64(), facts.offset[1].to_i64())
+        let own = [x, y, x + raster.width().to_i64(), y + raster.height().to_i64()]
+        union = match union {
+            .None => .Some(own),
+            .Some(u) => .Some([
+                std.num.min(u[0], own[0]), std.num.min(u[1], own[1]), std.num.max(u[2], own[2]), std.num.max(u[3], own[3]),
+            ]),
+        }
+    }
+    let .Some(box) = union else { return .None }
+    let most = std.u32.MAX.to_i64()
+    let extent = [std.num.clamp(box[2] - box[0], 0, most).to_u32(), std.num.clamp(box[3] - box[1], 0, most).to_u32()]
+    .Some(Rect { at: [saturated(box[0]), saturated(box[1])], size: extent })
+}
+
+/// Where the entry with this identity stands; `.None` when
+/// no entry carries it (it was deleted, merged away, or the id came from
+/// another session). 0 is never a live id and answers `.None`.
+fn index_by_id(of: doctored.block.Document, id: u64) -> Option<u64> needs { doctored.block.Blocks } {
+    if id == 0 { return .None }
+    for i in 0..of.layers() { if of.layer(i).record().id == id { return .Some(i) } }
+    .None
+}
+
+// ---- Exports --------------------------------------------------------------
+// Each answers 1, and 4 where there is no answer.
+
+@export("drb_document_lock_block")
+pub fn export_lock_block(document: doctored.block.Document, index: u64, kind: u32, mut blocked: u32) -> i32 needs { doctored.block.Blocks } {
+    blocked = lock_block(document, index, kind)
+    1
+}
+
+@export("drb_document_lock_owner")
+pub fn export_lock_owner(document: doctored.block.Document, index: u64, locks: u32, mut owner: u64) -> i32 needs { doctored.block.Blocks } {
+    let n = document.layers()
+    let found = doctored.doc_lock.lock_owner(n, index, locks, { i => document.layer(i).record().locks }, { i => entry_of(document, i) })
+    let .Some(found) = found else { return NOTHING }
+    owner = found
+    1
+}
+
+@export("drb_document_rect")
+pub fn export_rect(document: doctored.block.Document, index: u64, mut at: [i32], mut size: [u32]) -> i32 needs { doctored.block.Blocks } {
+    let .Some(rect) = pixel_rect(document, index) else { return NOTHING }
+    for k in 0..2 {
+        at[k] = rect.at[k]
+        size[k] = rect.size[k]
+    }
+    1
+}
+
+@export("drb_document_subtree")
+pub fn export_document_subtree(document: doctored.block.Document, index: u64, mut start: u64) -> i32 needs { doctored.block.Blocks } {
+    if index >= document.layers() { return NOTHING }
+    start = doctored.doc_group.subtree(index, { i => entry_of(document, i) })
+    1
+}
+
+@export("drb_document_index_by_id")
+pub fn export_index_by_id(document: doctored.block.Document, id: u64, mut index: u64) -> i32 needs { doctored.block.Blocks } {
+    let .Some(found) = index_by_id(document, id) else { return NOTHING }
+    index = found
+    1
+}
+
+/// Whether each entry is in the given set expanded by subtree and link group (`doc_link.blood`); 4 for one the host may not move, where
+/// `movable` asks that.
+@export("drb_document_expanded")
+pub fn export_expanded(document: doctored.block.Document, idx: [u64], movable: bool, mut included: [bool]) -> i32
+    needs { doctored.block.Blocks }
+{
+    let found = if movable {
+        let .Some(set) = movable_set(document, idx) else { return NOTHING }
+        set
+    } else {
+        doctored.doc_link.expanded(links_of(document), idx, { i => entry_of(document, i) })
+    }
+    for i in 0..included.len() { included[i] = found[i] }
+    1
+}

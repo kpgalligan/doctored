@@ -12,12 +12,14 @@
 //! refuses a NULL pointer, an empty or over-long list, an out-of-range index
 //! and a repeat.
 
+use crate::blood;
+use crate::composite_walk::GROUP;
+use crate::doc_block::OPEN;
 use std::ffi::{c_char, c_int};
 use std::ptr;
 
 use crate::align_math::AlignEdge;
-use crate::doc::{DrDocument, LayerKind};
-use crate::doc_group::subtree;
+use crate::doc::DrDocument;
 use crate::doc_lock::EditKind;
 use crate::doc_structure::Arrange;
 use crate::ffi_util::{doc_get, doc_op, index_slice, mask_slice, read_cstr, write_indices};
@@ -29,11 +31,7 @@ use crate::ffi_util::{doc_get, doc_op, index_slice, mask_slice, read_cstr, write
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_is_group(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe {
-        doc_get(doc, false, |d| {
-            Some(d.layers.get(idx)?.kind == LayerKind::Group)
-        })
-    }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.has(GROUP))) }
 }
 
 /// Entry `idx`'s nesting depth (0 at the top level); 0 on NULL doc or an
@@ -43,7 +41,7 @@ pub unsafe extern "C" fn dr_doc_layer_is_group(doc: *const DrDocument, idx: usiz
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_depth(doc: *const DrDocument, idx: usize) -> u32 {
-    unsafe { doc_get(doc, 0, |d| Some(u32::from(d.layers.get(idx)?.depth))) }
+    unsafe { doc_get(doc, 0, |d| Some(d.entry(idx)?.record.facts.depth)) }
 }
 
 /// Entry `idx`'s subtree as the half-open range `[*out_start, *out_end)`;
@@ -62,8 +60,9 @@ pub unsafe extern "C" fn dr_doc_layer_subtree(
 ) -> bool {
     let range = unsafe {
         doc_get(doc, None, |d| {
-            d.layers.get(idx)?;
-            Some(Some(subtree(&d.layers, idx)))
+            let mut start = 0;
+            let found = blood::document_subtree(d.block().number(), idx, &mut start);
+            Some((found == blood::DONE).then_some(start..idx + 1))
         })
     };
     let Some(range) = range else {
@@ -87,7 +86,7 @@ pub unsafe extern "C" fn dr_doc_layer_subtree(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_locks(doc: *const DrDocument, idx: usize) -> u32 {
-    unsafe { doc_get(doc, 0, |d| Some(d.layers.get(idx)?.locks)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.entry(idx)?.record.locks)) }
 }
 
 /// Pure setter: returns a new document with entry `idx`'s lock flags replaced
@@ -148,7 +147,7 @@ pub unsafe extern "C" fn dr_doc_lock_owner(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_link(doc: *const DrDocument, idx: usize) -> u32 {
-    unsafe { doc_get(doc, 0, |d| Some(d.layers.get(idx)?.link)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.entry(idx)?.record.link)) }
 }
 
 /// Whether GROUP `idx` is shown expanded in the panel; false on NULL doc or an
@@ -158,7 +157,7 @@ pub unsafe extern "C" fn dr_doc_layer_link(doc: *const DrDocument, idx: usize) -
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_open(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.layers.get(idx)?.open)) }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.has(OPEN))) }
 }
 
 /// Pure setter: returns a new document with GROUP `idx` expanded or

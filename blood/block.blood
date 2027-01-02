@@ -28,6 +28,8 @@ pub extern service Blocks {
     priv fn discard(nursery: Nursery, tile: Tile) -> i32 = "drb_block_discard";
     /// What a new group has of its own, held by `nursery`; 0 when memory is refused.
     priv fn blank(nursery: Nursery, mut own: Blank) -> i32 = "drb_block_blank";
+    /// The `Source` of `layer` with the map and the offset of `moved`, held by `nursery`; `None` when memory is refused.
+    priv fn moved(nursery: Nursery, source: Child, moved: doctored.doc_bindings.Moved) -> Option<Made> = "drb_block_moved";
 
     // The system's copies and comparisons, between a block and a value or slice here, or between two blocks.
     priv fn facts(mut to: Facts, from: u64, n: u64) -> u64 = "memcpy";
@@ -47,6 +49,12 @@ pub extern service Blocks {
     priv fn sampler(mut to: doctored.document.SamplerRecord, from: u64, n: u64) -> u64 = "memcpy";
     priv fn set_samplers(to: u64, @ptr from: [doctored.document.SamplerRecord], n: u64) -> u64 = "memcpy";
     priv fn set_rooms(to: u64, @ptr from: [doctored.document.Room], n: u64) -> u64 = "memcpy";
+    priv fn room(mut to: doctored.document.Room, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn profile(mut to: Profile, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn source(mut to: doctored.doc_bindings.Source, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn warp(mut to: doctored.doc_bindings.Warp, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn variations(mut to: doctored.doc_bindings.Variations, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn vector(mut to: doctored.doc_bindings.Vector, from: u64, n: u64) -> u64 = "memcpy";
     priv fn put(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy";
     priv fn take(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
     priv fn across(to: u64, from: u64, n: u64) -> u64 = "memcpy";
@@ -66,7 +74,7 @@ const RASTER: u32 = 3
 const LAYER: u32 = 4
 const DOCUMENT: u32 = 5
 const TEXT: u32 = 6
-/// A Rust object. One that lends samples (`Lent`) is a `Picture` or a `Text`; nothing here reads another.
+/// A Rust object. One that lends samples (`Lent`) is a `Picture` or a `Text`; of another, what Rust tells is all that is read (`told`).
 const FOREIGN: u32 = 7
 const CHANNEL: u32 = 8
 
@@ -78,11 +86,17 @@ const MASK: u64 = 1
 const NAME: u64 = 2
 const META: u64 = 3
 const STYLE: u64 = 4
+const SOURCE: u64 = 5
+const WARP: u64 = 6
+const VARIATIONS: u64 = 7
 const MEMOS: u64 = 8
 /// Of a channel (`doc_block::ChannelBody`): its plane and its name.
 const CHANNEL_PLACES: [u32; 2] = [RASTER, TEXT]
 /// Of a document before its layers and its channels (`doc_block::DocumentParts`): all of them Rust's.
 const DOCUMENT_PLACES: u64 = 8
+const PROFILE: u64 = 0
+const TRANSFER: u64 = 1
+const VECTOR_MASKS: u64 = 4
 
 /// What a raster holds (`block::Form`).
 const TILED: u32 = 1
@@ -181,6 +195,13 @@ pub struct Child { priv raw: u64 }
 /// UTF-8 in a block of its own, or what a Rust object lends. Borrowed like a `Tile`.
 @repr(transparent) @derive(Copy)
 pub struct Text { priv raw: u64 }
+
+/// A profile of Rust's (`doc_block::ProfileFacts`): which object it is, and where its bytes lie, which are never asked for but to compare.
+@repr(C) @derive(Copy)
+pub struct Profile { priv object: u64 = 0, priv at: u64 = 0, priv bytes: u64 = 0 }
+
+/// None, for a record that is about to be read.
+pub const NO_PROFILE: Profile = Profile {}
 
 /// An entry of a stack, a saved channel, and a document (`document.blood`). Borrowed like a `Tile`.
 @repr(transparent) @derive(Copy)
@@ -441,6 +462,20 @@ fn let_go(parent: Facts, place: u64) needs { Blocks } {
     }
 }
 
+/// Takes a binding away: one that no longer describes the layer.
+pub fn NewLayer.unbind(layer: NewLayer, which: doctored.doc_bindings.Binding) needs { Blocks } {
+    let_go(facts(layer.layer.raw, LAYER), match which { .Source => SOURCE, .Warp => WARP, .Variations => VARIATIONS })
+}
+
+/// Gives the layer its own retained source under another map.
+pub fn NewLayer.move_source(layer: NewLayer, moved: doctored.doc_bindings.Moved) needs { Blocks } fails { NoMemory } {
+    let source = layer.layer.child(SOURCE)
+    let _ = facts(source.raw, FOREIGN)
+    let .Some(block) = Blocks.moved(layer.nursery, source, moved) else { fail NoMemory {} }
+    let _ = facts(block.raw, FOREIGN)
+    hold(layer.nursery, facts(layer.layer.raw, LAYER), SOURCE, block.raw)
+}
+
 /// The layer, for good.
 pub fn NewLayer.done(layer: NewLayer) -> Layer { layer.layer }
 
@@ -526,6 +561,30 @@ fn Facts.child(parent: Facts, place: u64) -> Child needs { Blocks } {
     Child { raw }
 }
 
+/// Where `n` bytes lie that Rust tells of an object of its own, `n` being all of them.
+fn told(object: Child, n: u64) -> u64 needs { Blocks } {
+    let (at, bytes) = all_told(object)
+    assert bytes == n
+    at
+}
+
+fn all_told(object: Child) -> (u64, u64) needs { Blocks } {
+    let f = facts(object.raw, FOREIGN)
+    assert f.bytes >= std.mem.size_of<Lent>()
+    let found = Lent {}
+    let _ = Blocks.lent(mut found, f.body, std.mem.size_of<Lent>())
+    assert found.at != 0 || found.bytes == 0
+    (found.at, found.bytes)
+}
+
+/// Whether the two are one object: Rust's `Arc::ptr_eq`.
+pub fn Profile.is(profile: Profile, other: Profile) -> bool { profile.object == other.object }
+
+pub fn Profile.same_bytes(profile: Profile, other: Profile) -> bool needs { Blocks } {
+    let n = profile.bytes
+    n == other.bytes && (profile.at == other.at || n == 0 || Blocks.compare(profile.at, other.at, n) == 0)
+}
+
 /// Where a text's bytes are, and how many: its own, or a Rust object's.
 fn words(text: Text) -> (u64, u64) needs { Blocks } {
     let f = Facts {}
@@ -565,6 +624,45 @@ pub fn Layer.parts(layer: Layer) -> [Child; 9] needs { Blocks } {
 pub fn Layer.pixels(layer: Layer) -> Raster needs { Blocks } { Raster { raw: layer.child(PIXELS).raw } }
 
 pub fn Layer.has_mask(layer: Layer) -> bool needs { Blocks } { layer.child(MASK).raw != 0 }
+
+pub fn Layer.mask(layer: Layer) -> Option<Raster> needs { Blocks } {
+    let raw = layer.child(MASK).raw
+    if raw == 0 { .None } else { .Some(Raster { raw }) }
+}
+
+/// What the layer's retained source says of itself, if it has one; so the next two.
+pub fn Layer.source(layer: Layer) -> Option<doctored.doc_bindings.Source> needs { Blocks } {
+    let held = layer.child(SOURCE)
+    if held.raw == 0 { return .None }
+    let found = doctored.doc_bindings.Source {}
+    let n = std.mem.size_of<doctored.doc_bindings.Source>()
+    let _ = Blocks.source(mut found, told(held, n), n)
+    .Some(found)
+}
+
+pub fn Layer.warp(layer: Layer) -> Option<doctored.doc_bindings.Warp> needs { Blocks } {
+    let held = layer.child(WARP)
+    if held.raw == 0 { return .None }
+    let found = doctored.doc_bindings.Warp {}
+    let n = std.mem.size_of<doctored.doc_bindings.Warp>()
+    let _ = Blocks.warp(mut found, told(held, n), n)
+    .Some(found)
+}
+
+pub fn Layer.variations(layer: Layer) -> Option<doctored.doc_bindings.Variations> needs { Blocks } {
+    let held = layer.child(VARIATIONS)
+    if held.raw == 0 { return .None }
+    let found = doctored.doc_bindings.Variations {}
+    let n = std.mem.size_of<doctored.doc_bindings.Variations>()
+    let _ = Blocks.variations(mut found, told(held, n), n)
+    .Some(found)
+}
+
+/// The layer's retained source itself, for the host alone.
+pub fn Layer.source_held(layer: Layer) -> Child needs { Blocks } { layer.child(SOURCE) }
+
+/// The layer's description as the host has it, for the host alone.
+pub fn Layer.meta_held(layer: Layer) -> Child needs { Blocks } { layer.child(META) }
 
 pub fn Layer.has_style(layer: Layer) -> bool needs { Blocks } { layer.child(STYLE).raw != 0 }
 
@@ -637,6 +735,50 @@ pub fn Document.sampler(document: Document, index: u64) -> doctored.document.Sam
     let (guides, _, _) = listed(record)
     let _ = Blocks.sampler(mut found, lists_at(facts(document.raw, DOCUMENT)) + guides + index * n, n)
     found
+}
+
+pub fn Document.room(document: Document, index: u64) -> doctored.document.Room needs { Blocks } {
+    let record = document.record()
+    assert index < record.rooms.to_u64()
+    let found = doctored.document.Room {}
+    let n = std.mem.size_of<doctored.document.Room>()
+    let (guides, samplers, _) = listed(record)
+    let _ = Blocks.room(mut found, lists_at(facts(document.raw, DOCUMENT)) + guides + samplers + index * n, n)
+    found
+}
+
+/// The profile of its colours.
+pub fn Document.profile(document: Document) -> Profile needs { Blocks } {
+    let held = facts(document.raw, DOCUMENT).child(PROFILE)
+    let found = Lent {}
+    let f = facts(held.raw, FOREIGN)
+    assert f.bytes >= std.mem.size_of<Lent>()
+    let _ = Blocks.lent(mut found, f.body, std.mem.size_of<Lent>())
+    Profile { object: found.object, at: found.at, bytes: found.bytes }
+}
+
+/// The profile its linear-light tables were made of; `.None` for a document that is evaluated as it is encoded.
+pub fn Document.transfer(document: Document) -> Option<Profile> needs { Blocks } {
+    let held = facts(document.raw, DOCUMENT).child(TRANSFER)
+    if held.raw == 0 { return .None }
+    let found = Profile {}
+    let n = std.mem.size_of<Profile>()
+    let _ = Blocks.profile(mut found, told(held, n), n)
+    .Some(found)
+}
+
+/// Its vector masks' records, live or not, as Rust tells them.
+pub fn Document.vector_masks(document: Document) -> Vec<doctored.doc_bindings.Vector> needs { Blocks } {
+    let (at, bytes) = all_told(facts(document.raw, DOCUMENT).child(VECTOR_MASKS))
+    let n = std.mem.size_of<doctored.doc_bindings.Vector>()
+    assert bytes % n == 0
+    let out: Vec<doctored.doc_bindings.Vector> = Vec.with_capacity(bytes / n)
+    for i in 0..bytes / n {
+        let found = doctored.doc_bindings.Vector {}
+        let _ = Blocks.vector(mut found, at + i * n, n)
+        out.push(found)
+    }
+    out
 }
 
 /// The document as the number its caller takes it over by (`block::Nursery::take`).

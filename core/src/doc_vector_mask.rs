@@ -136,11 +136,7 @@ fn narrowed(sample: u16) -> u8 {
 
 /// Whether `layer`'s slot still holds the plane `record` baked.
 fn slot_matches(layer: &Layer, record: &VectorMaskRecord) -> bool {
-    match (&layer.mask, &record.baked) {
-        (None, None) => true,
-        (Some(slot), Some(baked)) => GrayRaster::ptr_eq(slot, baked),
-        _ => false,
-    }
+    crate::doc_bindings::vector_stands(layer.mask.as_ref(), record)
 }
 
 /// `properties`' semantic fields on a value with caches of its own, so a

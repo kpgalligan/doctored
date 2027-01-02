@@ -83,6 +83,7 @@
 //! a layer's settings ride in its own record, so an imported entry binds to the layer built from
 //! that record.
 
+use crate::composite_walk::GROUP;
 use serde::Deserialize;
 
 use crate::blend::BlendMode;
@@ -496,7 +497,7 @@ impl DrDocument {
 
     /// What applying comp `comp` would do; `None` for an out-of-range index.
     pub fn layer_comp_report(&self, comp: usize) -> Option<CompReport> {
-        let comp = self.comps.get(comp)?;
+        let comp = self.comps_held().get(comp)?;
         let mut report = CompReport::default();
         for entry in &comp.entries {
             match self.layer_index_by_id(entry.layer_id) {
@@ -513,11 +514,11 @@ impl DrDocument {
             .unrecorded_positions(comp)
             .into_iter()
             .filter_map(|index| {
-                let layer = self.layers.get(index)?;
+                let layer = self.entry(index)?;
                 Some(UnrecordedLayer {
                     index,
-                    id: layer.id,
-                    name: layer.name.clone(),
+                    id: layer.record.id,
+                    name: layer.name().to_owned(),
                 })
             })
             .collect();
@@ -526,10 +527,9 @@ impl DrDocument {
 
     /// The layer indices applying `comp` hides (`comps_unrecorded`'s rule).
     fn unrecorded_positions(&self, comp: &LayerComp) -> Vec<usize> {
-        let layers: Vec<(u64, bool)> = self
-            .layers
-            .iter()
-            .map(|layer| (layer.id, layer.kind == LayerKind::Group))
+        let layers: Vec<(u64, bool)> = (0..self.entries())
+            .filter_map(|i| self.entry(i))
+            .map(|layer| (layer.record.id, layer.has(GROUP)))
             .collect();
         crate::comps_unrecorded::unrecorded_positions(comp, &layers)
     }
@@ -547,18 +547,18 @@ impl DrDocument {
         let Some(index) = self.layer_index_by_id(entry.layer_id) else {
             return false;
         };
-        let Some(layer) = self.layers.get(index) else {
+        let Some(layer) = self.entry(index) else {
             return false;
         };
-        layer.kind == LayerKind::Raster
-            && layer.offset != offset
+        !layer.has(GROUP)
+            && layer.record.facts.offset != <[i32; 2]>::from(offset)
             && self.lock_block(index, EditKind::Position) != 0
     }
 
     /// Every comp in the REPORT form, as JSON. The host's one read.
     pub fn layer_comps_json(&self) -> Result<String, String> {
         let comps: Vec<serde_json::Value> = self
-            .comps
+            .comps_held()
             .iter()
             .enumerate()
             .map(|(index, comp)| {

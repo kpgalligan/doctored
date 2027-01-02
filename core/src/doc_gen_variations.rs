@@ -15,7 +15,7 @@
 //! live, deleting or moving the mask detaches it, and more-input reads its
 //! coverage there; and `ink` matches the document's model. Every reader,
 //! op and writer asks the rule, so a non-live entry is absent everywhere,
-//! and `retained_source::detach_invalid_sources` / `clean_typed_layers`
+//! and `retained_source::detaching_invalid_sources` / `clean_typed_layers`
 //! drop one so it pins no stale pixels. Only the depth conversions rebind
 //! (`precision_conversion_structure`, `precision_conversion_narrow`).
 //!
@@ -30,7 +30,8 @@
 use std::sync::Arc;
 
 use crate::cmyk_image::CmykImage;
-use crate::doc::{DrDocument, Layer, LayerKind, LayerRaster};
+use crate::doc::{DrDocument, Layer, LayerRaster};
+use crate::doc_bindings::lent;
 use crate::doc_gen_fill::{
     begin, check_items, check_results, check_tag, encode_results, out_of_range, rect, render_byte,
     render_rgb16, GenResult,
@@ -100,8 +101,22 @@ fn info(table: &GeneratedVariations) -> [u32; 8] {
     ]
 }
 
-fn generated_tag(tag: Option<&str>) -> bool {
+pub(crate) fn generated_tag(tag: Option<&str>) -> bool {
     tag.is_some_and(|t| check_tag(t).is_ok())
+}
+
+/// `document_checks.blood`'s `Bound.is_generated` of a description's block: 1, or 4 for another kind's.
+#[no_mangle]
+extern "C" fn drb_host_generated_tag(meta: u64) -> i32 {
+    // SAFETY: Blood has the number from a layer that holds the block.
+    let bytes = unsafe { lent(&meta) }.shared_bytes();
+    let of_kind = std::panic::catch_unwind(|| generated_tag(std::str::from_utf8(&bytes).ok()))
+        .unwrap_or(false);
+    if of_kind {
+        1
+    } else {
+        4
+    }
 }
 
 /// What a select holds: the kernel's own terms with no stored picture, plus
@@ -158,19 +173,9 @@ impl Layer {
         profile: &Arc<IccProfile>,
     ) -> Option<GeneratedBinding8> {
         let binding = self.generated.as_ref()?;
-        let mask = self.mask.as_ref()?;
-        if self.kind != LayerKind::Raster
-            || binding.table.ink
-            || !LayerRaster::ptr_eq(&self.pixels, &binding.rendered)
-            || self.offset != binding.rendered_offset
-            || profile.bytes() != binding.profile.bytes()
-            || mask.dimensions() != binding.table.raster
-            || self.mask_properties.offset != (0, 0)
-            || !generated_tag(self.meta.as_deref())
-        {
-            return None;
-        }
-        Some(binding.clone())
+        let holds = crate::doc_bindings::variations_hold(self, binding, profile)
+            && generated_tag(self.meta.as_deref());
+        holds.then(|| binding.clone())
     }
 }
 

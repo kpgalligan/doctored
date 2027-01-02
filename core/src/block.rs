@@ -238,6 +238,17 @@ impl Block {
         Self::standing_for(object, (a, b, 0), (std::ptr::null(), 0))
     }
 
+    /// [`Self::foreign`] of an object that tells Blood what it asks of it: `told` are the records it keeps, `#[repr(C)]` as Blood has them.
+    pub(crate) fn telling<T: Send + Sync + 'static, R>(
+        object: Arc<T>,
+        told: impl FnOnce(&T) -> &[R],
+    ) -> Option<Block> {
+        let (a, b) = name_of::<T>();
+        let records = told(&object);
+        let told = (records.as_ptr().cast(), size_of_val(records) as u64);
+        Self::standing_for(object, (a, b, 0), told)
+    }
+
     /// The object of a [`Self::foreign`] where it lies.
     pub(crate) fn value<T: Send + Sync + 'static>(&self) -> &T {
         self.check(Kind::Foreign);
@@ -319,8 +330,8 @@ impl Block {
         made
     }
 
-    /// The bytes of a [`Self::packet`], with a count of their own.
-    pub(crate) fn shared_bytes(&self) -> Arc<[u8]> {
+    /// The bytes of a [`Self::packet`] where they lie.
+    pub(crate) fn lent_bytes(&self) -> &[u8] {
         self.check(Kind::Foreign);
         let head = self.head();
         // No picture is so small.
@@ -329,8 +340,14 @@ impl Block {
             "not a packet"
         );
         // SAFETY: a foreign body is a `Foreign`, and the block holds the count that keeps its bytes.
+        unsafe { &*packet(&*head.body.cast::<Foreign>()) }
+    }
+
+    /// The bytes of a [`Self::packet`], with a count of their own.
+    pub(crate) fn shared_bytes(&self) -> Arc<[u8]> {
+        let object = std::ptr::from_ref(self.lent_bytes());
+        // SAFETY: the bytes are those `into_raw` answered (`packet`), and the block holds a count of them.
         unsafe {
-            let object = packet(&*self.head().body.cast::<Foreign>());
             Arc::increment_strong_count(object);
             Arc::from_raw(object)
         }

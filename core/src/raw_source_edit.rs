@@ -69,9 +69,7 @@ impl RawDocument for DrDocument {
             .clone()
     }
     fn raw_asset(&self, layer: usize) -> Result<Arc<SourceAsset>, String> {
-        self.layers
-            .get(layer)
-            .and_then(|l| l.effective_source(&self.profile))
+        self.live_source(layer)
             .map(|s| s.asset)
             .ok_or_else(|| "layer has no retained source".into())
     }
@@ -99,8 +97,7 @@ impl RawDocument for DrDocument {
         if !self.native_edit_fits(&next) {
             return Err("RAW attachment exceeds native capacity".into());
         }
-        next.detach_invalid_sources();
-        Ok(next)
+        Ok(next.detaching_invalid_sources())
     }
 }
 impl RawDocument for PrecisionDocument {

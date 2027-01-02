@@ -667,20 +667,11 @@ impl DrDocument {
         density: f32,
         feather: f32,
     ) -> Option<Self> {
-        self.under_locks(idx, EditKind::Mask, |doc| {
-            let layer = doc.layers.get(idx)?;
-            let mut properties = layer.mask_properties.clone();
-            properties.linked = linked;
-            properties.density = density;
-            properties.feather = feather;
-            if properties == layer.mask_properties
-                || !properties.valid(layer.mask.as_ref()?.dimensions())
-            {
-                return None;
-            }
-            let mut out = doc.clone();
-            out.layers[idx].mask_properties = properties;
-            Some(out)
+        self.editing_mask(idx, |doc, form| {
+            doc.made_around(|nursery, document, out| {
+                let form = form | u32::from(linked) << 1;
+                blood::document_mask_properties(nursery, document, idx, form, density, feather, out)
+            })
         })
     }
 

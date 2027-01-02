@@ -190,11 +190,12 @@ where
         return ptr::null_mut();
     }
     let document = unsafe { &*doc };
-    match catch_unwind(AssertUnwindSafe(|| op(document))) {
-        Ok(Some(mut result)) if document.native_edit_fits(&result) => {
-            result.detach_invalid_sources();
-            Box::into_raw(Box::new(result))
-        }
+    let settled = || {
+        let result = op(document).filter(|result| document.native_edit_fits(result));
+        result.map(DrDocument::detaching_invalid_sources)
+    };
+    match catch_unwind(AssertUnwindSafe(settled)) {
+        Ok(Some(result)) => boxed(result),
         _ => ptr::null_mut(),
     }
 }
@@ -233,11 +234,7 @@ where
                 Some(result) if !document.native_edit_fits(&result) => {
                     Err("the edited document exceeds native capacity".into())
                 }
-                Some(mut result) => {
-                    result.detach_invalid_sources();
-                    Ok(Some(result))
-                }
-                None => Ok(None),
+                result => Ok(result.map(DrDocument::detaching_invalid_sources)),
             },
             |result| result.map_or(ptr::null_mut(), boxed),
         )

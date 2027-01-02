@@ -256,7 +256,7 @@ impl PrecisionDocument {
         if set.len() < 2 {
             return Err("high-depth linking requires at least two layers".into());
         }
-        let before: Vec<u32> = flat.iter().map(|r| r.layer.link).collect();
+        let before = links_of(&flat);
         for &i in &set {
             flat[i].layer.link = 0;
         }
@@ -274,7 +274,7 @@ impl PrecisionDocument {
     pub fn unlink_layers(&self, indices: &[usize]) -> Result<Option<Self>, String> {
         let mut flat = flatten(&self.layers);
         let set = index_set(&flat, indices)?;
-        let before: Vec<u32> = flat.iter().map(|r| r.layer.link).collect();
+        let before = links_of(&flat);
         for &i in &set {
             flat[i].layer.link = 0;
         }
@@ -518,32 +518,18 @@ fn index_set(flat: &[FlatRecord], indices: &[usize]) -> Result<Vec<usize>, Strin
 
 /// The SMALLEST unused non-zero link id (`doc_group_query::next_link_id`).
 pub(crate) fn next_link_id(flat: &[FlatRecord]) -> u32 {
-    let mut used: Vec<u32> = flat
-        .iter()
-        .map(|r| r.layer.link)
-        .filter(|&v| v != 0)
-        .collect();
-    used.sort_unstable();
-    used.dedup();
-    let mut candidate = 1u32;
-    for value in used {
-        if value == candidate {
-            candidate = candidate.saturating_add(1);
-        } else if value > candidate {
-            break;
-        }
-    }
-    candidate
+    crate::doc_group_query::next_link_id(&links_of(flat))
 }
 
-/// Clears every link id carried by exactly one record: a link group of one is
-/// not a link, and leaving it would make the next [`next_link_id`] skip a
-/// value for no reason (`doc_align::prune_lone_links`).
+fn links_of(flat: &[FlatRecord]) -> Vec<u32> {
+    flat.iter().map(|r| r.layer.link).collect()
+}
+
+/// `doc_align::prune_lone_links` of the records.
 fn prune_lone_links(flat: &mut [FlatRecord]) {
-    let ids: Vec<u32> = flat.iter().map(|r| r.layer.link).collect();
-    for record in flat.iter_mut() {
-        if record.layer.link != 0 && ids.iter().filter(|&&id| id == record.layer.link).count() < 2 {
-            record.layer.link = 0;
-        }
+    let mut links = links_of(flat);
+    crate::doc_align::prune_lone_links(&mut links);
+    for (record, link) in flat.iter_mut().zip(links) {
+        record.layer.link = link;
     }
 }

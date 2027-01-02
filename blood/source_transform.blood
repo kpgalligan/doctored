@@ -1,5 +1,5 @@
-// Where a retained master lands on the canvas, ported from `bounds` of `core/src/source_transform.rs`, whose module doc has the two
-// kinds of map. Composing them is there.
+// A retained master's map onto the canvas: where it puts the master, and one map after another. Ported from
+// `core/src/source_transform.rs`, whose module doc has the two kinds of map.
 namespace doctored.source_transform
 
 /// A master's map onto the canvas: six numbers for an affine one, or a row-major homography.
@@ -45,6 +45,78 @@ pub fn of(matrix: [f64]) -> Transform {
     let nine: [f64; 9] = [0.0; 9]
     for k in 0..9 { nine[k] = matrix[k] }
     .Projective { matrix: nine }
+}
+
+/// The map's numbers, six for an affine one and then zeros, and whether it is a homography.
+pub fn Transform.numbers(transform: Transform) -> ([f64; 9], bool) {
+    match transform {
+        .Affine { matrix } => {
+            let out: [f64; 9] = [0.0; 9]
+            for k in 0..6 { out[k] = matrix[k] }
+            (out, false)
+        },
+        .Projective { matrix } => (matrix, true),
+    }
+}
+
+/// The map as a row-major homography.
+fn Transform.matrix(transform: Transform) -> [f64; 9] {
+    match transform {
+        .Affine { matrix: m } => [m[0], m[2], m[4], m[1], m[3], m[5], 0.0, 0.0, 1.0],
+        .Projective { matrix } => matrix,
+    }
+}
+
+/// `before`, then `after`.
+pub fn compose(after: Transform, before: Transform) -> Transform fails { doctored.refusal.Refused } {
+    if after is .Affine { matrix: a } && before is .Affine { matrix: b } {
+        let m: [f64; 6] = [
+            a[0] * b[0] + a[2] * b[1],
+            a[1] * b[0] + a[3] * b[1],
+            a[0] * b[2] + a[2] * b[3],
+            a[1] * b[2] + a[3] * b[3],
+            a[0] * b[4] + a[2] * b[5] + a[4],
+            a[1] * b[4] + a[3] * b[5] + a[5],
+        ]
+        let affine = doctored.doc_transform.Affine.from_array(m)
+        if !affine.is_finite() || affine.inverse().is_none() { fail doctored.refusal.Refused { why: SINGULAR.clone() } }
+        return .Affine { matrix: m }
+    }
+    let (a, b) = (after.matrix(), before.matrix())
+    let result: [f64; 9] = [0.0; 9]
+    for row in 0..3 {
+        for col in 0..3 {
+            // As Rust's `sum` starts.
+            let sum: f64 = -0.0
+            for i in 0..3 { sum += a[row * 3 + i] * b[i * 3 + col] }
+            result[row * 3 + col] = sum
+        }
+    }
+    if !doctored.align_vignette.finite(result) || result[8].abs() < 1e-12 {
+        fail doctored.refusal.Refused { why: "composed source transform is nonfinite or singular" }
+    }
+    let scale = result[8]
+    for k in 0..9 { result[k] /= scale }
+    invertible(result)?
+    .Projective { matrix: result }
+}
+
+/// `transform` of a master whose layer was moved.
+pub fn translated(transform: Transform, dx: f64, dy: f64) -> Transform fails { doctored.refusal.Refused } {
+    compose(.Affine { matrix: [1.0, 0.0, 0.0, 1.0, dx, dy] }, transform)?
+}
+
+/// For `core/src/source_transform.rs`. `out` has places for nine numbers, and the map is a homography when `projective`.
+@export("drb_source_compose")
+pub fn export_compose(after: [f64], before: [f64], mut out: [f64], mut projective: bool, refusal: u64) -> i32
+    needs { doctored.source.Source }
+{
+    try {
+        let (numbers, homography) = compose(of(after), of(before))?.numbers()
+        for k in 0..9 { out[k] = numbers[k] }
+        projective = homography
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }
 
 /// For `core/src/source_transform.rs`. Answers 1, or 3 for a refusal; a trap answers 0. `place` is the left and the top, `size` the
