@@ -158,6 +158,20 @@ pub fn tiff(
     }
 }
 
+/// An opaque gray TIFF and a Bitmap's, of samples too many to copy.
+pub fn gray8(s: &[u8], size: (u32, u32), to: &mut impl Stream, side: &Side) -> Result<(), String> {
+    tiff::encode_gray8(s, false, size, to, &side.sidecar())
+}
+
+pub fn bilevel(
+    s: &[u8],
+    size: (u32, u32),
+    to: &mut impl Stream,
+    side: &Side,
+) -> Result<(), String> {
+    tiff::encode_bilevel(s, size, to, &side.sidecar())
+}
+
 /// Writes a float TIFF.
 pub fn float_tiff(
     image: &FloatTiff,

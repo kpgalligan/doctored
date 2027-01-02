@@ -22,6 +22,14 @@ pub extern service Codecs {
     fn tiff_colour(tiff: u64, mut out: TiffColour, mut name: Handed, mut error: Handed) -> u32 = "drc_tiff_colour";
     fn tiff_numbers(tiff: u64, tag: u16, bits: u32, all: u32, mut count: u64, mut error: Handed) -> u32 = "drc_tiff_numbers";
     fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) -> u32 = "drc_tiff_kept";
+    fn tiff_write_header(tiff: u64, mut error: Handed) -> u32 = "drc_tiff_write_header";
+    fn tiff_write_directory(tiff: u64, image: u32, mut error: Handed) -> u32 = "drc_tiff_write_directory";
+    fn tiff_write_picture(tiff: u64, width: u32, height: u32, photometric: u32, sample: u32, samples: u32, mut error: Handed) -> u32
+        = "drc_tiff_write_picture";
+    fn tiff_write_fields(tiff: u64, fields: [TiffField], values: [u8], mut error: Handed) -> u32 = "drc_tiff_write_fields";
+    fn tiff_write_data(tiff: u64, data: [u8], mut at: u32, mut error: Handed) -> u32 = "drc_tiff_write_data";
+    fn tiff_write_samples(tiff: u64, data: [u8], mut error: Handed) -> u32 = "drc_tiff_write_samples";
+    fn tiff_write_end(tiff: u64, mut at: u32, mut error: Handed) -> u32 = "drc_tiff_write_end";
     fn png_info(png: u64, mut out: PngInfo) -> u32 = "drc_png_info";
     fn png_row(png: u64, mut into: [u8], mut found: u32, mut count: u64, mut error: Handed) -> u32 = "drc_png_row";
     fn picture_info(picture: u64, mut out: PictureInfo) = "drc_picture_info";
@@ -104,7 +112,13 @@ pub const CMYK: u32 = 4
 pub const RGB_ALPHA: u32 = 7
 pub const CMYK_ALPHA: u32 = 8
 
-/// Why the library could not read what was asked of it, in its own words.
+/// A sample's type.
+pub const U8: u32 = 1
+pub const U16: u32 = 2
+pub const F16: u32 = 5
+pub const F32: u32 = 6
+
+/// Why the library could not read what was asked of it, or write it, in its own words.
 pub struct Unread {
     pub why: str
 }
@@ -142,6 +156,70 @@ pub fn tiff_count(tiff: u64, tag: u16, bits: u32, all: bool) -> u64 needs { Code
 /// The numbers last counted, from the one at `at`.
 pub fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) needs { Codecs } {
     let _ = known(Codecs.tiff_kept(tiff, at, mut out))
+}
+
+// ---------------------------------------------------------- a TIFF written --
+// Through the handle of a `codecs::TiffWriter` of the Rust core, which lends it (`written`) and frees it: a directory that a refusal
+// leaves open is ended then, as far as the writer lets it. Each refuses with what its host's writer said, or the library.
+
+/// A field to put in a directory: its tag, its type by number and how many bytes its values are.
+@repr(C) @derive(Copy)
+pub struct TiffField {
+    pub tag: u16
+    pub kind: u16
+    pub len: u64
+}
+
+/// Writes the header, which comes before everything else.
+pub fn tiff_header(tiff: u64) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.tiff_write_header(tiff, mut error), mut error)?
+}
+
+/// Opens a directory: the file's next image, or one that only a field points at.
+pub fn tiff_directory(tiff: u64, image: bool) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.tiff_write_directory(tiff, if image { 1 } else { 0 }, mut error), mut error)?
+}
+
+/// Opens the file's next image with the fields that lay out a picture of `samples` samples a pixel of the type `sample` (`U8` and its
+/// like), `photometric` being the number a TIFF has for what they are. What is put in it afterwards goes over them.
+pub fn tiff_picture(tiff: u64, size: (u32, u32), photometric: u32, sample: u32, samples: u32)
+    needs { Codecs }
+    fails { Unread }
+{
+    let error = Handed {}
+    let status = Codecs.tiff_write_picture(tiff, size.0, size.1, photometric, sample, samples, mut error)
+    read_or(status, mut error)?
+}
+
+/// Writes the values of `fields`, which lie in `values` one after another in this machine's order, and then puts them in the open
+/// directory, all or, when a write fails, none.
+pub fn tiff_fields(tiff: u64, fields: [TiffField], values: [u8]) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.tiff_write_fields(tiff, fields, values, mut error), mut error)?
+}
+
+/// Writes data no field holds while a directory is open, and answers where it lies, which a classic TIFF's offsets have to reach.
+pub fn tiff_data(tiff: u64, data: [u8]) -> u32 needs { Codecs } fails { Unread } {
+    let at: u32 = 0
+    let error = Handed {}
+    read_or(Codecs.tiff_write_data(tiff, data, mut at, mut error), mut error)?
+    at
+}
+
+/// Writes the open picture's samples, in this machine's order, and ends its directory.
+pub fn tiff_samples(tiff: u64, data: [u8]) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.tiff_write_samples(tiff, data, mut error), mut error)?
+}
+
+/// Writes the open directory out, and answers where it lies.
+pub fn tiff_end(tiff: u64) -> u32 needs { Codecs } fails { Unread } {
+    let at: u32 = 0
+    let error = Handed {}
+    read_or(Codecs.tiff_write_end(tiff, mut at, mut error), mut error)?
+    at
 }
 
 // -------------------------------------------------------------- a PNG read --
@@ -187,8 +265,6 @@ pub struct PictureInfo {
     pub animated: u32 = 0
     pub bytes: u64 = 0
 }
-
-pub const U8: u32 = 1
 
 pub fn picture_info(picture: u64) -> PictureInfo needs { Codecs } {
     let out = PictureInfo {}

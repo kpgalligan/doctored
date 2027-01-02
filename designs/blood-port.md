@@ -85,8 +85,8 @@ What stays Rust in them, and why, beside the decisions above:
 
 - **ICC:** the types, their memory and what is built once; a description and a look's params as JSON, a look file's reads, `rebake_meta`;
   which profile is asked for which refusal. `ColorPipeline` holds its fast path's two transforms, each colour through them one call.
-- **Metadata:** the sidecar with the order of its blocks, the injector's stream and its writes; a deflated packet's inflate; the `tiff` crate's
-  encoder and tree, `pixels.rs`'s `Orientation`; File Info's JSON.
+- **Metadata:** the sidecar with the order of its blocks, the injector's stream and its writes; a deflated packet's inflate;
+  `pixels.rs`'s `Orientation`; File Info's JSON.
 - **Codecs:** every call of a crate's decoder or encoder and the refusals of its answers; files, sinks, tiles, admissions; a Gray profile's
   check; the IDAT window's buffer and CRC; the clipboard's editable section. `extended_pixel` is in both languages.
   `precision_io`, `gray_raster` and `gray_encode` are Rust alone: a choice of reader, tiles, a crate's calls.

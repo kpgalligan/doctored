@@ -21,6 +21,18 @@ pub(crate) use doctored_codecs::{
     GRAY_ALPHA, PALETTE, RAW, RGB, RGB_ALPHA, YCCK, ZLIB,
 };
 
+/// A number a file holds, any bits of which are one.
+pub(crate) trait Number: Copy {}
+impl Number for u8 {}
+impl Number for u16 {}
+impl Number for f32 {}
+
+/// Samples as a codec takes them, in the machine's byte order.
+pub(crate) fn bytes_of<T: Number>(samples: &[T]) -> &[u8] {
+    // SAFETY: numbers with no byte between them that is not written.
+    unsafe { std::slice::from_raw_parts(samples.as_ptr().cast(), size_of_val(samples)) }
+}
+
 /// A call's status; a library's panic is one here too.
 pub(crate) fn status(answer: u32) -> u32 {
     assert!(answer != c::PANICKED, "a codec library panicked");
@@ -444,6 +456,36 @@ impl Drop for Tiff<'_> {
     fn drop(&mut self) {
         // SAFETY: made by `open` or `read`, freed once, and before its reader.
         unsafe { c::drc_tiff_free(self.held) };
+    }
+}
+
+// ---- TIFF, written -----------------------------------------------------------
+
+/// Hands `walk` a TIFF to be written into `to`, its header not written yet: the walk is Blood's (`tiff_*` of `blood/codecs.blood`), as is
+/// every word of its answer. A directory it leaves open is ended after it, as far as `to` lets it. With `deflate` a picture's
+/// samples are compressed.
+pub(crate) fn tiff_written<T>(
+    to: &mut (impl Write + Seek),
+    deflate: bool,
+    walk: impl FnOnce(u64) -> T,
+) -> T {
+    let lent = Lent::new(to);
+    // SAFETY: a sink whose context is freed after the handle.
+    let writer = unsafe { c::drc_tiff_write_new(&lent.seeking(), if deflate { 8 } else { 1 }) };
+    let writer = TiffWriter(writer);
+    let answer = walk(writer.0 as u64);
+    if let Some(panic) = lent.panic() {
+        resume_unwind(panic);
+    }
+    answer
+}
+
+struct TiffWriter(*mut c::DrcTiffWriter);
+
+impl Drop for TiffWriter {
+    fn drop(&mut self) {
+        // SAFETY: made by `tiff_written`, freed once, and before its sink's context.
+        unsafe { c::drc_tiff_write_free(self.0) };
     }
 }
 

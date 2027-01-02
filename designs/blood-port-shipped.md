@@ -201,3 +201,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     Nine suites and 97,000 whole files and buffers as the original Rust's, but for layer ids.
   - Peak memory of 24 MP, tiled and contiguous, edited, flattened, exported, saved: within 0.1 %.
   - Slower: adopting a picture 0.09 µs for 0.01. Reads as 5-1's.
+
+- 4b-5, writing a TIFF behind the codec crate (`codecs/src/tiff_write.rs`): every flat TIFF and the packet a TIFF's EXIF is relocated to. The
+  fields, their order, the strips and the sentences are Blood's, which calls the writer. `tiff` has left the core's dependencies.
+  - Still Rust: the sink, the halves' buffer, and the spot planes laid into a strip when Blood asks for one.
+  - Tested: `blood_codec_tiff_write.rs`, `blood_tiff_write.rs`, against `tiff` and the old writers: each write, seek and sentence, sinks
+    that fail for good or once at any call, 4 GiB, 400,000 EXIF blobs. 41,000 whole saves and exports, with
+    cancels, as the commit before and the all-Rust core; 400,000 cut or spoilt TIFFs as the commit before, a sixth also as that core.
+  - Peak memory of 12 MP saves in each mode: level; 8 MB less with 25 MB of packets. 368 bytes of encoder on the heap.

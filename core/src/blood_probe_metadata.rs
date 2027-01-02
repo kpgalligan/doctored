@@ -114,23 +114,9 @@ pub fn is_tiff(bytes: &[u8]) -> bool {
     tiff::is_tiff(bytes)
 }
 
-/// A relocated directory: each field's tag, type and payload, and its child directories.
-#[derive(Debug, PartialEq)]
-pub struct Relocated {
-    pub values: Vec<(u16, u16, Vec<u8>)>,
-    pub children: Vec<(u16, Relocated)>,
-}
-
-fn relocated(node: tiff::Node) -> Relocated {
-    let children = node.children.into_iter();
-    Relocated {
-        values: node.values,
-        children: children.map(|(tag, node)| (tag, relocated(node))).collect(),
-    }
-}
-
-pub fn export_exif(blob: &[u8]) -> Option<Relocated> {
-    tiff::export_exif(blob).map(relocated)
+/// Whether a TIFF export writes an EXIF blob.
+pub fn exports_exif(blob: &[u8]) -> bool {
+    tiff::exports_exif(blob)
 }
 
 pub fn orientation(blob: &[u8]) -> Option<u8> {

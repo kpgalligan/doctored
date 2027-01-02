@@ -132,7 +132,6 @@ use crate::style_fx_gradient_overlay::Visited;
 use crate::style_gradient::{Numbers as SamplerNumbers, Placement, Stop};
 use crate::style_matte::Soft;
 use crate::tiff_directory::Entry as DirectoryEntry;
-use crate::tiff_encode::SpotLayout;
 use crate::tiff_float::PlanRecord as FloatPlanRecord;
 use crate::tiff_layers::Located;
 use crate::tiff_layers_write::FileRecord as LayeredTiffRecord;
@@ -3159,29 +3158,36 @@ exports! {
     fn metadata_sane_ppi = drb_metadata_sane_ppi(val v: f32, out out: f32);
     fn metadata_crc32 = drb_metadata_crc32(slice bytes: u8, out out: u32);
     fn tiff_scan = drb_tiff_scan(
-        slice bytes: u8, edit out: PacketRecord, out state: u32, val run: u64, val tree: u64, val warnings: u64);
-    fn tiff_scan_closing = drb_tiff_scan_closing(val state: u32, val warnings: u64);
+        slice bytes: u8, edit out: PacketRecord, out laid: bool, val tiff: u64, val run: u64, val warnings: u64);
     fn tiff_first_image_only = drb_tiff_first_image_only(val context: u64);
-    fn tiff_export_exif = drb_tiff_export_exif(slice blob: u8, out found: bool, val tree: u64);
-    fn tiff_datum = drb_tiff_datum(slice bytes: u8, val kind: u16, slice payload: u8, edit out: u8);
+    fn tiff_relocates = drb_tiff_relocates(slice blob: u8, out out: bool);
     fn tiff_orientation = drb_tiff_orientation(slice bytes: u8, val whole: u32, out out: u8, out found: bool);
     fn tiff_associated_alpha = drb_tiff_associated_alpha(slice bytes: u8, out out: bool);
     fn tiff_exif_resolution = drb_tiff_exif_resolution(slice blob: u8, edit out: f32, out found: bool);
     fn tiff_lens_identity = drb_tiff_lens_identity(slice blob: u8, edit numbers: f64, val context: u64);
 
     // `blood/tiff_encode.blood` and `blood/tiff_float.blood`.
-    fn tiff_spot_layout = drb_tiff_spot_layout(
-        val held: usize, slice size: u32, val colour: usize, val sample_bytes: usize, val extras: usize,
-        slice planes: usize, val strip_bytes: u64, edit out: SpotLayout, val refusal: u64);
-    fn tiff_spot_samples8 = drb_tiff_spot_samples8(
-        slice samples: u8, val colour: usize, val alpha: bool, val count: usize, edit out: u8);
-    fn tiff_spot_samples16 = drb_tiff_spot_samples16(
-        slice samples: u16, val colour: usize, val alpha: bool, val count: usize, edit out: u16);
-    fn tiff_spot_plane8 = drb_tiff_spot_plane8(slice plane: u16, val at: usize, val count: usize, edit out: u8);
-    fn tiff_spot_plane16 = drb_tiff_spot_plane16(slice plane: u16, val at: usize, val count: usize, edit out: u16);
-    fn tiff_bilevel_strip = drb_tiff_bilevel_strip(
-        val held: usize, val width: u32, val height: u32, out count: u32, val refusal: u64);
-    fn tiff_rationals = drb_tiff_rationals(slice dpi: f32, edit out: [u32; 2]);
+    // `tiff` is a `codecs::tiff_written`'s, and what stands before it from `icc` on a `tiff_encode::Packets`.
+    fn tiff_encode = drb_tiff_encode(
+        slice size: u32, val kind: u32, val alpha: bool, val sample: u32, slice samples: u8, slice color_map: u16,
+        slice icc: u8, slice exif: u8, slice xmp: u8, slice iptc: u8,
+        slice paths: u8, slice resources: u8, slice dpi: f32, val present: u32, val tiff: u64, val refusal: u64);
+    fn tiff_encode_spots = drb_tiff_encode_spots(
+        slice size: u32, val held: usize, val colour: usize, val sample_bytes: usize, slice extras: u16,
+        slice planes: usize, val strip_bytes: u64, val strips: u64,
+        slice icc: u8, slice exif: u8, slice xmp: u8, slice iptc: u8,
+        slice paths: u8, slice resources: u8, slice dpi: f32, val present: u32, val tiff: u64, val refusal: u64);
+    fn tiff_encode_bilevel = drb_tiff_encode_bilevel(
+        slice size: u32, slice packed: u8, slice icc: u8, slice exif: u8, slice xmp: u8,
+        slice iptc: u8, slice paths: u8, slice resources: u8, slice dpi: f32, val present: u32, val tiff: u64, val refusal: u64);
+    fn tiff_spot_samples = drb_tiff_spot_samples(
+        slice samples: u8, val colour: usize, val alpha: bool, val count: usize, val sample_bytes: usize, edit out: u8);
+    fn tiff_spot_plane = drb_tiff_spot_plane(
+        slice plane: u16, val at: usize, val count: usize, val sample_bytes: usize, edit out: u8);
+    fn float_tiff_encode = drb_float_tiff_encode(
+        slice size: u32, val half: bool, val premultiplied: u32, slice samples: u8,
+        slice icc: u8, slice exif: u8, slice xmp: u8, slice iptc: u8,
+        slice paths: u8, slice resources: u8, slice dpi: f32, val present: u32, val tiff: u64, val refusal: u64);
     fn float_tiff_admitted = drb_float_tiff_admitted(slice bytes: u8, slice label: u8, val refusal: u64);
     fn float_tiff_plan = drb_float_tiff_plan(
         val count: u64, slice label: u8, edit out: FloatPlanRecord, val tiff: u64, val refusal: u64);

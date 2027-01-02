@@ -2,7 +2,7 @@
 //! (`common/{metadata,metadata_xmp_extended,metadata_tiff,tiff_view_replaced}_oracle.rs`): whole files, the merge of ExtendedXMP
 //! among them, and what an EXIF block says of its orientation, its resolution and its lens.
 
-use doctored_core::blood::probe_metadata::{self as live, deflate_zlib, Relocated, Scanned};
+use doctored_core::blood::probe_metadata::{self as live, deflate_zlib, Scanned};
 use doctored_core::metadata::Resolution;
 
 use crate::capture_inputs::{capture, capture_file};
@@ -493,19 +493,12 @@ fn a_pngs_limits_are_the_same_from_both_sides() {
 
 // ------------------------------------------------------------------- TIFF --
 
-fn relocated(node: tiff::Node) -> Relocated {
-    let children = node.children.into_iter();
-    Relocated {
-        values: node.values,
-        children: children.map(|(tag, node)| (tag, relocated(node))).collect(),
-    }
-}
-
 /// Everything read from a TIFF stream that is not its scan; whether an export would carry it, and what it named.
 fn same_stream(bytes: &[u8]) -> [bool; 5] {
     assert_eq!(live::is_tiff(bytes), tiff::is_tiff(bytes));
-    let strict = live::export_exif(bytes);
-    assert_eq!(strict, tiff::export_exif(bytes).map(relocated), "{bytes:?}");
+    // What of it is written is `blood_tiff_write`'s to compare.
+    let strict = live::exports_exif(bytes);
+    assert_eq!(strict, tiff::export_exif(bytes).is_some(), "{bytes:?}");
     let code = |o: Option<doctored_core::pixels::Orientation>| o.map(|o| o.to_exif());
     let turned = live::orientation(bytes);
     assert_eq!(turned, code(tiff::orientation(bytes)), "{bytes:?}");
@@ -534,13 +527,7 @@ fn same_stream(bytes: &[u8]) -> [bool; 5] {
     );
     assert_eq!(lens, want, "{bytes:?}");
     let told = lens.0[2].is_some() || lens.1.iter().any(Option::is_some) || lens.2[0].is_some();
-    [
-        strict.is_some(),
-        turned.is_some(),
-        alpha,
-        ppi.is_some(),
-        told,
-    ]
+    [strict, turned.is_some(), alpha, ppi.is_some(), told]
 }
 
 #[test]
@@ -664,6 +651,6 @@ fn a_tiffs_limits_are_the_same_from_both_sides() {
 
 /// [`same_stream`]'s strict walk alone, whose bytes are not shown.
 fn same_stream_large(bytes: &[u8]) {
-    let want = tiff::export_exif(bytes).map(relocated);
-    assert!(live::export_exif(bytes) == want, "{} bytes", bytes.len());
+    let want = tiff::export_exif(bytes).is_some();
+    assert!(live::exports_exif(bytes) == want, "{} bytes", bytes.len());
 }

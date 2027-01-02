@@ -120,11 +120,13 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
   out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
   (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
-- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered
-  (`metadata_tiff.closing`).
+- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered.
   One that `codecs/` does wrap is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
   inside `codecs::Tiff::walked`; a PNG's rows, `png_rows8_read.next_row`, inside `Png::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
   between is a span of the host's (`precision_codec.stated`). The crate's text is a `codecs.Unread`.
+- **A file a library lays out is written by one Blood walk** (`tiff_encode.write_image`, inside `codecs::tiff_written`, which owns the handle:
+  freed after a refusal, it ends the open directory as the library's own drop does). Buffers of the host's that a strip is
+  gathered from are laid into it by a closure of the host's, asked for a strip (`write_spots`).
 - **A stream Rust writes asks what comes next** (`metadata_write.Step`): Blood looks at the bytes held back and answers a step, Rust
   makes it, and state changes only once the write has succeeded, so what follows a failed write is as it was.
 - **A native table is read by a `native_stream.Reader`** (`native_sources.parse`), handed on by `Reader::lend` of the Rust reader and handed

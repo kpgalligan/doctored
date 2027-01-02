@@ -36,6 +36,7 @@ mod png_stream;
 mod sink;
 mod source;
 mod tiff;
+mod tiff_write;
 
 pub use bytes::{drc_bytes_free, drc_bytes_get, drc_bytes_put, DrcBytes};
 pub use flate::{drc_crc32, drc_deflate, drc_inflate, drc_inflate_grown, RAW, ZLIB};
@@ -65,6 +66,11 @@ pub use tiff::{
     drc_tiff_entry, drc_tiff_free, drc_tiff_image, drc_tiff_image_layout, drc_tiff_info,
     drc_tiff_kept, drc_tiff_limit, drc_tiff_next, drc_tiff_numbers, drc_tiff_octets, drc_tiff_open,
     drc_tiff_open_from, DrcTiff, DrcTiffColour, DrcTiffInfo, DrcTiffLayout, DrcTiffLimits,
+};
+pub use tiff_write::{
+    drc_tiff_write_data, drc_tiff_write_directory, drc_tiff_write_end, drc_tiff_write_fields,
+    drc_tiff_write_free, drc_tiff_write_header, drc_tiff_write_new, drc_tiff_write_picture,
+    drc_tiff_write_samples, DrcTiffField, DrcTiffWriter,
 };
 
 pub const PANICKED: u32 = 0;

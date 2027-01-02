@@ -10,7 +10,7 @@ Detail belongs in the source file's own header comment.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
 - `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
-- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`).
+- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`), a TIFF to write (`tiff_written`).
 - `codecs_png.rs` — the same for a PNG read by rows or whole and written (`png`), and a picture file as `image` decodes, converts or writes it (`Picture`, `png_write`).
 - `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `codecs.rs` (`zune-jpeg`, set as `image` sets it); the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.

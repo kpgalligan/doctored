@@ -9,7 +9,7 @@ use crate::blood_tiff_write::states_its_size;
 use crate::random_bits::{bit, Random, EDGES};
 use crate::tiff_float_oracle as oracle;
 use crate::tiff_inputs::{self, Field, Form};
-use crate::writing_sink::Sink;
+use crate::writing_sink::{Odd, Sink};
 
 const LIMIT: u64 = 1 << 30;
 const LABEL: &str = "~/a file é.tiff";
@@ -268,6 +268,13 @@ fn float_files_are_written_the_same() {
         if round % 100 == 0 {
             for good in 0..whole.calls.len() {
                 let _ = written(&image, deflate, width, &side, &Sink::failing(good));
+                for odd in [Odd::Refuses, Odd::Interrupted, Odd::Full] {
+                    let sink = Sink {
+                        odd: Some((good + 1, odd)),
+                        ..Sink::default()
+                    };
+                    let _ = written(&image, deflate, width, &side, &sink);
+                }
             }
         }
     }
