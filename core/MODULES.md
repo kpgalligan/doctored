@@ -10,8 +10,9 @@ Detail belongs in the source file's own header comment.
 - `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
 - `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
-- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`).
+- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`), a TIFF to write (`tiff_written`).
 - `codecs_png.rs` — the same for a PNG read by rows or whole and written (`png`), and a picture file as `image` decodes, converts or writes it (`Picture`, `png_write`).
+- `codecs_float.rs` — the same for OpenEXR and Radiance: the files' handles, and the pixels taken and given a run of a row at a time (`Exr`, `exr_written`, `radiance_written`).
 - `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `codecs.rs` (`zune-jpeg`, set as `image` sets it); the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
@@ -568,8 +569,8 @@ Detail belongs in the source file's own header comment.
 - `contiguous_views.rs` — the ONE process-wide bounded cache of disposable whole-plane contiguous views (13B-2b's, generalized in 13B-3b-1), shared by both depths.
 - `tiff_float.rs` — the Phase 11D floating-point TIFF SEAM, pure and with no policy of its own; `float_io.rs` is its only in-crate caller and owns what a value above 1.0 MEANS.
 - `float_document.rs` / `float_io.rs` / `float_native.rs` / `float_stats.rs` / `ffi_float.rs` — the 11F 32-BIT FLOAT MODE; `build(.., float)` is the ONE storage gate; words 67/72 float masters.
-- `exr_float.rs` — the OpenEXR SEAM: inspect, decode and encode over the `exr` crate, pure and with no policy; `float_io.rs` owns alpha, primaries and the finite rule.
-- `radiance_hdr.rs` — the Radiance RGBE SEAM over `image::codecs::hdr`: inspect, decode, encode, the `PRIMARIES=` line; the header's walk is Blood's; no policy of its own.
+- `exr_float.rs` — the OpenEXR SEAM: inspect, decode, encode, pure and with no policy; the part, plan and words are Blood's. `float_io.rs` owns alpha, primaries and the finite rule.
+- `radiance_hdr.rs` — the Radiance RGBE SEAM: inspect, decode, encode, the `PRIMARIES=` line's numbers; the header's walk, the plan and the codec's calls are Blood's; no policy of its own.
 - `float_primaries.rs` — xy chromaticities: Rec.709, Display P3 and BT.2020 constants, the 0.002 match, `conversion` between primaries and `luminance_row` (arithmetic in `blood/`).
 - `hdr_transfer.rs` — kernel: BT.2100 PQ and HLG signal↔linear and the one reference-white rule (1.0 = 203 cd/m², an SDR base's white for a gain map); in `blood/`.
 - `float_host_intake.rs` — a host-decoded HDR still (f32 linear, or PQ/HLG codes) into a float document through `float_io::document_of`.

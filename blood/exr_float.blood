@@ -1,6 +1,146 @@
-// The count of samples an OpenEXR part holds that are no number, ported from `core/src/exr_float.rs`. The headers, the
-// decode and the encode are the `exr` crate's, and what is asked of it is there.
+// What an OpenEXR file's headers say of the part this app opens, what is refused and the sentence of each refusal, ported from
+// `core/src/exr_float.rs`, whose module doc has the rules. The `exr` crate reads and writes the container (`codecs.exr_rgba`,
+// `codecs.exr_write`); the pixels' two ends are there.
 namespace doctored.exr_float
+
+/// The four bytes every OpenEXR file starts with.
+const MAGIC: [u8; 4] = [0x76, 0x2F, 0x31, 0x01]
+
+fn is_exr(bytes: [u8]) -> bool { bytes.len() >= 4 && std.bytes.eq(bytes[0..4], MAGIC[0..4]) }
+
+/// `core/src/exr_float.rs`'s `ExrPlan`: `part_name` is the library's own buffer, which the host takes, where `named`.
+@repr(C)
+pub struct Plan {
+    width: u32
+    height: u32
+    canvas: [u32; 2]
+    offset: [i32; 2]
+    chromaticities: [f32; 8]
+    pixel_aspect: f32
+    chromatic: u32
+    alpha: u32
+    named: u32
+    part: u64
+    parts: u64
+    scratch_bytes: u64
+    part_name: doctored.codecs.Handed
+}
+
+fn problem(category: str, label: str, error: str) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "OpenEXR $category for $label: $error" }
+}
+
+/// The part that is opened, and how many the file has: the first with channels named exactly `R`, `G` and `B`.
+fn part_of(exr: u64, label: str) -> (u64, u64) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let parts = try { doctored.codecs.exr_headers(exr)? } catch { doctored.codecs.Unread { why } => fail problem("decode", label, why) }
+    if parts == 0 { fail problem("format", label, "the file has no part") }
+    let deep: u64 = 0
+    for part in 0..parts { if doctored.codecs.exr_part(exr, part).deep != 0 { deep += 1 } }
+    if deep == parts { fail problem("format", label, "the file holds only deep data, which is unavailable") }
+    if deep > 0 { fail problem("format", label, "the file mixes deep parts with flat ones, which is unavailable") }
+    try { doctored.codecs.exr_check(exr)? } catch { doctored.codecs.Unread { why } => fail problem("decode", label, why) }
+    for part in 0..parts {
+        if ["R", "G", "B"].all({ name => doctored.codecs.exr_channel(exr, part, name) }) { return (part, parts) }
+    }
+    fail problem(
+        "format",
+        label,
+        "no part has R, G and B channels; grayscale and luminance-chroma files are unavailable",
+    )
+}
+
+fn side(value: u64, label: str) -> u32 fails { doctored.refusal.Refused } {
+    if value > std.u32.MAX.to_u64() { fail problem("capacity", label, "a window side exceeds 32 bits") }
+    value.to_u32()
+}
+
+fn pixels(width: u32, height: u32, label: str) -> u64 fails { doctored.refusal.Refused } {
+    try { doctored.precision_image.pixel_count(width, height)? } catch {
+        doctored.refusal.Refused { why } => fail problem("capacity", label, why),
+    }
+}
+
+/// The data window's place in the display window, along one axis.
+fn place(data: i32, display: i32, label: str) -> i32 fails { doctored.refusal.Refused } {
+    try { data.checked_sub(display)? } catch {
+        std.Overflow { .. } => fail problem("format", label, "the data window lies outside 32 bits"),
+    }
+}
+
+/// The plan of a decode, which the headers alone make, and the refusal of one that needs more than `limit` bytes.
+fn plan_of(exr: u64, label: str, limit: u64) -> Plan needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let (part, parts) = part_of(exr, label)?
+    let head = doctored.codecs.exr_part(exr, part)
+    let width = side(head.size[0], label)?
+    let height = side(head.size[1], label)?
+    let canvas = [side(head.display_size[0], label)?, side(head.display_size[1], label)?]
+    let count = pixels(width, height, label)?
+    let _ = pixels(canvas[0], canvas[1], label)?
+    let offset = [place(head.at[0], head.display_at[0], label)?, place(head.at[1], head.display_at[1], label)?]
+    // The RGBA f32 plane a decode returns plus the codec's working copies.
+    let scratch_bytes = count * 32 + 1024 * 1024
+    if scratch_bytes > limit {
+        fail problem(
+            "capacity",
+            label,
+            "decoding this OpenEXR file needs more working memory than the caller allowed",
+        )
+    }
+    Plan {
+        width,
+        height,
+        canvas,
+        offset,
+        chromaticities: head.chromaticities,
+        pixel_aspect: head.pixel_aspect,
+        chromatic: head.chromatic,
+        alpha: if doctored.codecs.exr_channel(exr, part, "A") { 1 } else { 0 },
+        named: head.named,
+        part,
+        parts,
+        scratch_bytes,
+        // Last, so that nothing can fail while it is held.
+        part_name: doctored.codecs.exr_name(exr, part),
+    }
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/exr_float.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `label` is the file's name in a sentence, `exr` the
+// handle, and `runs` and `sink` are as `codecs.exr_rgba` has them.
+
+@export("drb_is_exr")
+pub fn export_is_exr(bytes: [u8], mut out: bool) -> i32 {
+    out = is_exr(bytes)
+    1
+}
+
+/// `out` is one.
+@export("drb_exr_plan")
+pub fn export_plan(exr: u64, bytes: [u8], label: [u8], limit: u64, mut out: [Plan], refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    try {
+        let name = std.text.from_utf8_lossy(label)
+        if !is_exr(bytes) { fail problem("format", name, "input is not an OpenEXR file") }
+        out[0] = plan_of(exr, name, limit)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// Decodes the part the plan is of into `runs`.
+@export("drb_exr_decode")
+pub fn export_decode(exr: u64, width: u32, height: u32, label: [u8], runs: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    let size = (width.to_u64(), height.to_u64())
+    try {
+        let found = doctored.codecs.exr_rgba(exr, size, runs)?
+        if found.0 != size.0 || found.1 != size.1 {
+            fail doctored.codecs.Unread { why: "sample count differs from the declared dimensions" }
+        }
+        1
+    } catch { doctored.codecs.Unread { why } => doctored.refusal.told(refusal, problem("decode", std.text.from_utf8_lossy(label), why).why) }
+}
 
 /// How many samples are NaN or infinite. Answers 1.
 @export("drb_non_finite")
@@ -9,4 +149,31 @@ pub fn export_non_finite(samples: [f32], mut out: u64) -> i32 {
     for v in samples { if !v.is_finite() { count += 1 } }
     out = count
     1
+}
+
+/// Refuses to write an image that has no pixels, or whose `held` samples are not four for each.
+@export("drb_exr_encodes")
+pub fn export_encodes(width: u32, height: u32, held: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    // Two u32s and a 4 can pass 64 bits, which Rust's release build wrapped; the codec refuses such sides.
+    let expected = (width.to_u64() * height.to_u64()).wrapping_mul(4)
+    if width != 0 && height != 0 && held == expected { return 1 }
+    doctored.refusal.told(refusal, "OpenEXR encode: sample count differs from the declared dimensions")
+}
+
+/// Writes such an image from `runs`, whose samples are floats, or with `half` halves.
+@export("drb_exr_encode")
+pub fn export_encode(
+    width: u32,
+    height: u32,
+    half: bool,
+    chromaticities: [f32],
+    runs: u64,
+    sink: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let sample = if half { doctored.codecs.F16 } else { doctored.codecs.F32 }
+    try {
+        doctored.codecs.exr_write((width.to_u64(), height.to_u64()), sample, chromaticities, runs, sink)?
+        1
+    } catch { doctored.codecs.Unread { why } => doctored.refusal.told(refusal, "OpenEXR encode failed: $why") }
 }

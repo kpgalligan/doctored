@@ -522,9 +522,7 @@ pub(crate) fn image_sidecar_with_policy<'a>(
         .flatten()
         .and_then(|blob| exif_normalized(blob, w, h, resolution.sane(), profile.describes_srgb()))
         .filter(|e| !is_jpeg || e.bytes.len() + JPEG_EXIF_PREFIX <= JPEG_MAX_PAYLOAD)
-        .filter(|e| {
-            format != Format::Tiff || crate::metadata_tiff::export_exif(&e.bytes).is_some()
-        });
+        .filter(|e| format != Format::Tiff || crate::metadata_tiff::exports_exif(&e.bytes));
     if exif.is_some() {
         carried |= CARRIES_EXIF;
     }

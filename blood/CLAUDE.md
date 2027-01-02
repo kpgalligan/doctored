@@ -125,11 +125,13 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A packet that lies in the file crosses as where it lies** (`metadata.Record`), so the host copies it once; one a walk made goes
   out through a context of its own (`Lists::taken_by`). Sentences that are no refusal go out with `refusal.texts_handed`
   (`Lists::texts`), or one at a time where a file may earn a million (`psd_paths.say`, `Lists::each_text`), and pieces of a large file one at a time (`metadata_xmp_split`), so no second copy of the whole is held.
-- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered
-  (`metadata_tiff.closing`).
+- **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered.
   One that `codecs/` does wrap is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
   inside `codecs::Tiff::walked`; a PNG's rows, `png_rows8_read.next_row`, inside `Png::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
   between is a span of the host's (`precision_codec.stated`). The crate's text is a `codecs.Unread`.
+- **A file a library lays out is written by one Blood walk** (`tiff_encode.write_image`, inside `codecs::tiff_written`, which owns the handle:
+  freed after a refusal, it ends the open directory as the library's own drop does). Buffers of the host's that a strip is
+  gathered from are laid into it by a closure of the host's, asked for a strip (`write_spots`).
 - **A stream Rust writes asks what comes next** (`metadata_write.Step`): Blood looks at the bytes held back and answers a step, Rust
   makes it, and state changes only once the write has succeeded, so what follows a failed write is as it was.
 - **A native table is read by a `native_stream.Reader`** (`native_sources.parse`), handed on by `Reader::lend` of the Rust reader and handed
@@ -217,13 +219,14 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (4b-1, 4b-2). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (Phase 4b). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.
 - **A third-party codec** is called through `codecs.blood`, the crate `codecs/`'s `drc_*` calls (`designs/blood-port-codecs.md`), by a kernel
   itself: `known` turns the crate's 0, a library's panic, into a trap, and a buffer it hands over (`Handed`) is freed with `bytes_free` or goes
   out through a `mut` argument to the host (`metadata_scan`, `iccp_profile`). Neither the interpreter nor `blood test` is linked with it.
+- **Halves** are `std.f16`'s, the `half` crate's for every value there is, a NaN's bits too (`tiff_float.export_halves`, by runs).
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
   starts from −0.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust

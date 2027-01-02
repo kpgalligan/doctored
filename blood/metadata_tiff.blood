@@ -1,6 +1,6 @@
 // TIFF capture metadata (classic or BigTIFF), separated from image layout, ported from `core/src/metadata_tiff.rs`, whose
-// module doc has which fields relocate and why a MakerNote is one opaque value. The `tiff` crate lays the relocated packet
-// out, so its encoder's calls are there.
+// module doc has which fields relocate and why a MakerNote is one opaque value. The codec crate's TIFF writer lays the relocated
+// packet out, whose handle that module lends.
 namespace doctored.metadata_tiff
 
 const ICC: u16 = 34675
@@ -114,72 +114,146 @@ fn turned(kind: u16, mut out: [u8]) {
     }
 }
 
+/// A field that relocates: its type and where its payload lies in the stream.
+@derive(Copy)
+struct Value {
+    tag: u16
+    kind: u16
+    at: doctored.xmp_rdf.Span
+}
+
+/// A directory whose fields relocate, and its child directories.
+pub struct Node {
+    values: Vec<Value>
+    children: Vec<Child>
+}
+
+struct Child {
+    tag: u16
+    node: Node
+}
+
 struct Walk {
     seen: Vec<u64>
     bytes: u64
     dropped: bool
     /// A strict walk refuses what the other drops.
     strict: bool
-    /// The relocated tree, a directory's fields in their order, `STEP` numbers each: `VALUE`, its tag, its type and where its
-    /// payload starts and how long it is; or `CHILD` and its tag, then the child's own fields, then `END`.
-    tree: Vec<u64>
 }
 
-const VALUE: u64 = 0
-const CHILD: u64 = 1
-const END: u64 = 2
+fn Walk.new(strict: bool) -> Walk { Walk { seen: [], bytes: 8, dropped: false, strict } }
 
-fn Walk.new(strict: bool) -> Walk { Walk { seen: [], bytes: 8, dropped: false, strict, tree: [] } }
-
-fn Walk.step(mut w: Walk, what: u64, tag: u16, kind: u16, at: doctored.xmp_rdf.Span) {
-    w.tree.push(what)
-    w.tree.push(tag.to_u64())
-    w.tree.push(kind.to_u64())
-    w.tree.push(at.start)
-    w.tree.push(at.len())
-}
-
-/// The directory at `at` and its children, onto the walk's tree; false when it is malformed or past a limit, and the tree is
-/// then nothing.
-fn node(t: doctored.tiff_view.Tiff, bytes: [u8], at: u64, kind: Kind, mut walk: Walk) -> bool {
+/// The directory at `at` and its children; none when it is malformed or past a limit.
+fn node(t: doctored.tiff_view.Tiff, bytes: [u8], at: u64, kind: Kind, mut walk: Walk) -> Option<Node> {
     // Only four kinds of directory are supported. Eight admits independent
     // standard children while bounding cycles and aliasing before recursion.
-    if walk.seen.len() >= 8 || walk.seen.contains(at) { return false }
+    if walk.seen.len() >= 8 || walk.seen.contains(at) { return .None }
     walk.seen.push(at)
-    let .Some(found) = t.directory(bytes, at) else { return false }
+    let .Some(found) = t.directory(bytes, at) else { return .None }
     let tags: Set<u16> = Set.new()
-    let nowhere = doctored.xmp_rdf.Span { start: 0, end: 0 }
+    let out = Node { values: [], children: [] }
     for e in found.entries {
-        if !tags.insert(e.tag) { return false }
+        if !tags.insert(e.tag) { return .None }
         if child_kind(kind, e.tag) is .Some(child) {
-            let .Some(to) = t.pointer(bytes, e) else { return false }
-            walk.step(CHILD, e.tag, 0, nowhere)
-            if !node(t, bytes, to, child, mut walk) { return false }
-            walk.step(END, 0, 0, nowhere)
+            let .Some(to) = t.pointer(bytes, e) else { return .None }
+            let .Some(below) = node(t, bytes, to, child, mut walk) else { return .None }
+            out.children.push(Child { tag: e.tag, node: below })
         } else if supported(kind, e.tag, e.kind) {
             // The 64-bit and IFD types are sizable only in a BigTIFF, and the
             // classic EXIF packet writes types 1..12 only: such a value is
             // dropped and disclosed, never relocated.
             if t.big && (e.kind is 13 | 16 | 17 | 18) {
                 walk.dropped = true
-                if walk.strict { return false }
+                if walk.strict { return .None }
                 continue
             }
-            let .Some(size) = sized(t, e) else { return false }
+            let .Some(size) = sized(t, e) else { return .None }
             // `bytes` is within the cap, so the second sum does not wrap.
-            if size > doctored.metadata.MAX_BLOB { return false }
+            if size > doctored.metadata.MAX_BLOB { return .None }
             walk.bytes += size + 12
-            if walk.bytes > doctored.metadata.MAX_BLOB { return false }
-            let .Some(payload) = datum(t, bytes, e) else { return false }
-            walk.step(VALUE, e.tag, e.kind, payload)
+            if walk.bytes > doctored.metadata.MAX_BLOB { return .None }
+            let .Some(payload) = datum(t, bytes, e) else { return .None }
+            out.values.push(Value { tag: e.tag, kind: e.kind, at: payload })
         } else {
             // Unsupported root TIFF fields are normally image layout;
             // private fields and unknown EXIF/GPS fields merit disclosure.
             if kind != .Root || (e.tag >= 32768 && !(e.tag is ICC | IPTC | PHOTOSHOP)) { walk.dropped = true }
-            if walk.strict { return false }
+            if walk.strict { return .None }
         }
     }
-    true
+    .Some(out)
+}
+
+/// Strict relocation preflight shared by TIFF export and preservation query: an EXIF blob's directory, none of whose fields may be
+/// lost.
+pub fn exported(blob: [u8]) -> Option<Node> {
+    let .Some(t) = doctored.tiff_view.classic(blob) else { return .None }
+    let walk = Walk.new(true)
+    node(t, blob, t.ifd0, .Root, mut walk)
+}
+
+/// A child directory that is written: the field that points at it, and where it lies.
+@derive(Copy)
+pub struct Pointer {
+    tag: u16
+    at: u32
+}
+
+const LONG: u16 = 4
+
+/// Puts `node`'s values, read from `bytes`, in the open directory, and after them where its children lie.
+pub fn write_values(tiff: u64, bytes: [u8], node: Node, children: [Pointer])
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let size: u64 = 0
+    for value in node.values { size += value.at.len() }
+    let fields: Vec<doctored.codecs.TiffField> = Vec.with_capacity(node.values.len() + children.len())
+    let values: Vec<u8> = Vec.with_capacity(size + 4 * children.len())
+    for value in node.values {
+        let from = values.len()
+        values.push_bytes(bytes[value.at.start..value.at.end])
+        // The header was read, so `bytes` starts `II` or `MM`; this machine is little-endian.
+        if bytes[0] == 'M' {
+            let to = values.len()
+            turned(value.kind, mut values[from..to])
+        }
+        fields.push(doctored.codecs.TiffField { tag: value.tag, kind: value.kind, len: value.at.len() })
+    }
+    for child in children {
+        values.push_u32_le(child.at)
+        fields.push(doctored.codecs.TiffField { tag: child.tag, kind: LONG, len: 4 })
+    }
+    doctored.codecs.tiff_fields(tiff, fields, values)?
+}
+
+/// Writes the directories below `node`, each after its own children.
+pub fn write_children(tiff: u64, bytes: [u8], node: Node) -> Vec<Pointer>
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let children: Vec<Pointer> = []
+    for child in node.children {
+        let descendants = write_children(tiff, bytes, child.node)?
+        doctored.codecs.tiff_directory(tiff, false)?
+        write_values(tiff, bytes, child.node, descendants)?
+        children.push(Pointer { tag: child.tag, at: doctored.codecs.tiff_end(tiff)? })
+    }
+    children
+}
+
+/// Writes `node` as an EXIF packet, and answers how long it is.
+fn packet(tiff: u64, bytes: [u8], node: Node) -> u64
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    doctored.codecs.tiff_header(tiff)?
+    let children = write_children(tiff, bytes, node)?
+    doctored.codecs.tiff_directory(tiff, true)?
+    write_values(tiff, bytes, node, children)?
+    // The directory is the last of it: a count, 12 bytes a field and the next one's offset.
+    let fields = node.values.len() + children.len()
+    doctored.codecs.tiff_end(tiff)?.to_u64() + 2 + 12 * fields + 4
 }
 
 /// What a scan found before its packet is laid out.
@@ -191,9 +265,9 @@ struct Scanned {
     run: Option<Vec<u8>>
     resolution: Option<[f32; 2]>
     warnings: Vec<str>
-    walk: Walk
-    /// Whether the walk's tree is one.
-    captured: bool
+    /// The capture fields, and whether one was dropped.
+    root: Option<Node>
+    dropped: bool
     /// Whether another image follows.
     linked: bool
 }
@@ -225,9 +299,9 @@ fn scan(bytes: [u8]) -> Scanned fails { doctored.refusal.Refused } {
         }
     }
     let walk = Walk.new(false)
-    let captured = node(t, bytes, t.ifd0, .Root, mut walk)
+    let root = node(t, bytes, t.ifd0, .Root, mut walk)
     let linked = (t.offset_at(bytes, ifd0.link) ?? 0) != 0
-    Scanned { icc, xmp, iptc, run, resolution: t.resolution(bytes), warnings, walk, captured, linked }
+    Scanned { icc, xmp, iptc, run, resolution: t.resolution(bytes), warnings, root, dropped: walk.dropped, linked }
 }
 
 /// The payload of the first entry of `tag`, when it is bytes; `label` is what is said of one there and not taken.
@@ -261,25 +335,15 @@ fn iim_run(t: doctored.tiff_view.Tiff, bytes: [u8], e: doctored.tiff_view.Entry)
     .Some(run)
 }
 
-/// `state`'s bits: the walk's tree is one, a field was dropped, another image follows, there was nothing to scan, the packet
-/// was laid out.
-const CAPTURED: u32 = 1
-const DROPPED: u32 = 2
-const LINKED: u32 = 4
-const REFUSED: u32 = 8
-const ENCODED: u32 = 16
-
-/// The scan's last sentences, once the packet is laid out, or not.
-fn closing(state: u32) -> Vec<str> {
-    let warnings: Vec<str> = []
-    if state & CAPTURED == 0 {
-        warnings.push("TIFF EXIF is malformed or exceeds the metadata limits")
-    } else if state & ENCODED == 0 {
-        warnings.push("TIFF EXIF exceeds the packet limit")
+/// The scan's last sentences; `laid` is whether the capture fields' packet was laid out.
+fn closing(mut made: Scanned, laid: bool) {
+    if made.root.is_none() {
+        made.warnings.push("TIFF EXIF is malformed or exceeds the metadata limits")
+    } else if !laid {
+        made.warnings.push("TIFF EXIF exceeds the packet limit")
     }
-    if state & DROPPED != 0 { warnings.push("TIFF private capture fields were not retained") }
-    if state & LINKED != 0 { warnings.push(FIRST_IMAGE_ONLY.clone()) }
-    warnings
+    if made.dropped { made.warnings.push("TIFF private capture fields were not retained") }
+    if made.linked { made.warnings.push(FIRST_IMAGE_ONLY.clone()) }
 }
 
 /// Orientation is a scalar TIFF tag; this supplements the image adapter's
@@ -318,44 +382,45 @@ fn associated_alpha_of_file(bytes: [u8]) -> bool {
 // ------------------------------------------------------------- the exports --
 // For `core/src/metadata_tiff.rs`. Each answers 1; a trap answers 0.
 
-/// What a scan found, as `metadata`'s record holds it, and in `state` 1 when the tree is one, 2 when a field was dropped, 4 when
-/// another image follows. `run` takes a made 8BIM run as bytes, `tree` the relocated tree as counts, `warnings` the sentences
-/// so far, which `drb_tiff_scan_closing` ends unless `state` has 8: there was nothing to scan.
+/// What a scan found, as `metadata`'s record holds it, and in `laid` whether `tiff`, a writer with nothing written, has the EXIF packet.
+/// `run` takes a made 8BIM run as bytes, `warnings` the sentences.
 @export("drb_tiff_scan")
 pub fn export_scan(
     bytes: [u8],
     mut out: [doctored.metadata.Record],
-    mut state: u32,
+    mut laid: bool,
+    tiff: u64,
     run: u64,
-    tree: u64,
     warnings: u64,
-) -> i32 needs { doctored.source.Source } {
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    laid = false
     try {
         let made = scan(bytes)?
         doctored.metadata.put_span(mut out[0], doctored.metadata.HAS_ICC, made.icc)
         doctored.metadata.put_span(mut out[0], doctored.metadata.HAS_XMP, made.xmp)
         doctored.metadata.put_span(mut out[0], doctored.metadata.HAS_IPTC, made.iptc)
         doctored.metadata.put_resolution(mut out[0], made.resolution)
-        state = (if made.captured { CAPTURED } else { 0 }) | (if made.walk.dropped { DROPPED } else { 0 })
-            | (if made.linked { LINKED } else { 0 })
-        if made.run is .Some(laid) {
-            out[0].found |= doctored.metadata.HAS_IPTC | doctored.metadata.MADE_IPTC
-            let _ = doctored.refusal.bytes_handed(run, laid)
+        hand_run(std.mem.take(mut made.run), mut out[0], run)
+        if made.root is .Some(root) {
+            // One that cannot be laid out, or not within the limit, is said to be too long.
+            laid = match try packet(tiff, bytes, root) {
+                .Ok(length) => length <= doctored.metadata.MAX_BLOB,
+                .Err(_) => false,
+            }
         }
-        if made.captured { let _ = doctored.refusal.pieces_handed(tree, [], made.walk.tree) }
+        closing(mut made, laid)
         doctored.refusal.texts_handed(warnings, made.warnings)
     } catch {
-        doctored.refusal.Refused { why } => {
-            state = REFUSED
-            doctored.refusal.texts_handed(warnings, [why])
-        }
+        doctored.refusal.Refused { why } => doctored.refusal.texts_handed(warnings, [why]),
     }
 }
 
-/// `state` is the scan's, with 16 when its packet was laid out.
-@export("drb_tiff_scan_closing")
-pub fn export_closing(state: u32, warnings: u64) -> i32 needs { doctored.source.Source } {
-    doctored.refusal.texts_handed(warnings, closing(state))
+/// A made run goes to the host, and is gone here before the packet is laid out.
+fn hand_run(move made: Option<Vec<u8>>, mut out: doctored.metadata.Record, run: u64) needs { doctored.source.Source } {
+    if made is .Some(laid) {
+        out.found |= doctored.metadata.HAS_IPTC | doctored.metadata.MADE_IPTC
+        let _ = doctored.refusal.bytes_handed(run, laid)
+    }
 }
 
 @export("drb_tiff_first_image_only")
@@ -363,24 +428,10 @@ pub fn export_first_image_only(context: u64) -> i32 needs { doctored.source.Sour
     doctored.refusal.handed(context, FIRST_IMAGE_ONLY)
 }
 
-/// Strict relocation preflight shared by TIFF export and preservation query: the tree of an EXIF blob, none of whose fields
-/// may be lost.
-@export("drb_tiff_export_exif")
-pub fn export_exif(blob: [u8], mut found: bool, tree: u64) -> i32 needs { doctored.source.Source } {
-    found = false
-    let .Some(t) = doctored.tiff_view.classic(blob) else { return 1 }
-    let walk = Walk.new(true)
-    found = node(t, blob, t.ifd0, .Root, mut walk)
-    if !found { return 1 }
-    doctored.refusal.pieces_handed(tree, [], walk.tree)
-}
-
-/// A payload of type `kind` read from the stream `bytes`, in this machine's order.
-@export("drb_tiff_datum")
-pub fn export_datum(bytes: [u8], kind: u16, payload: [u8], mut out: [u8]) -> i32 {
-    std.slice.copy_bytes(mut out, payload)
-    // The header was read, so `bytes` starts `II` or `MM`; this machine is little-endian.
-    if bytes[0] == 'M' { turned(kind, mut out) }
+/// Whether a TIFF export writes an EXIF blob (`exported`).
+@export("drb_tiff_relocates")
+pub fn export_relocates(blob: [u8], mut out: bool) -> i32 {
+    out = exported(blob).is_some()
     1
 }
 

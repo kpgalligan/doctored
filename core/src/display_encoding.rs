@@ -136,7 +136,7 @@
 //! white, so its buffer carries LINEAR light, not codes: no curve, no tone
 //! map, and the host wraps the buffer in the document profile's
 //! extended-linearized colour space, which does the encode a display needs.
-//! Per pixel ([`extended_display_sample`]): each RGB sample times the view
+//! Per pixel ([`extended_display_run`]): each RGB sample times the view
 //! exposure's gain, held to ±65504 (binary16's largest finite value), then
 //! times alpha (the buffer is premultiplied, as a CoreGraphics bitmap is);
 //! each result and alpha are rounded once, to nearest-even, to IEEE binary16.
@@ -321,16 +321,14 @@ pub(crate) fn display_code(encoder: &PrecisionToneEncoder, pixel: [f32; 4]) -> [
 
 /// X: straight float samples as their extended-range display samples, into `out`
 /// (module doc, X): `clamp(rgb · gain, ±65504) · alpha` and alpha, each as
-/// binary16 bits rounded to nearest-even.
-pub(crate) fn extended_display_run(pixels: &[[f32; 4]], gain: f32, out: &mut [[u16; 4]]) {
-    blood::display_extended(pixels, gain, out);
-}
-
-/// [`extended_display_run`] of one sample.
-pub fn extended_display_sample(pixel: [f32; 4], gain: f32) -> [u16; 4] {
-    let mut out = [[0; 4]];
-    extended_display_run(&[pixel], gain, &mut out);
-    out[0]
+/// binary16 bits rounded to nearest-even. `peak` keeps the largest of it and every RGB sample of `out`.
+pub(crate) fn extended_display_run(
+    pixels: &[[f32; 4]],
+    gain: f32,
+    out: &mut [[u16; 4]],
+    peak: &mut f32,
+) {
+    blood::display_extended(pixels, gain, out, peak);
 }
 
 /// R4: Dodge or Burn on a float layer's linear samples (module doc).

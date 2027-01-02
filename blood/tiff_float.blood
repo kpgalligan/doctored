@@ -191,6 +191,48 @@ pub fn export_encodes(size: [u32], held: u64, refusal: u64) -> i32 needs { docto
     doctored.refusal.told(refusal, "float TIFF encode: sample count differs from the declared dimensions")
 }
 
+/// Writes such an image, whose `samples` are its floats' bytes, or with `half` those of their halves. Predictor NONE: the codec has no
+/// float-predictor encoder and this module does not grow one (the Rust module's doc). `premultiplied` says what an alpha sample is, as
+/// the integer encoder states it in ExtraSamples. The rest is as for `drb_tiff_encode`, and `tiff` brings its compression.
+@export("drb_float_tiff_encode")
+pub fn export_encode(
+    size: [u32],
+    half: bool,
+    premultiplied: u32,
+    samples: [u8],
+    icc: [u8],
+    exif: [u8],
+    xmp: [u8],
+    iptc: [u8],
+    paths: [u8],
+    resources: [u8],
+    dpi: [f32],
+    present: u32,
+    tiff: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let channels = size[2]
+    let (photometric, samples_a_pixel): (u32, u32) = match channels {
+        1 | 2 => (1, channels),
+        3 => (2, 3),
+        _ => (2, 4),
+    }
+    let form = doctored.tiff_encode.Form {
+        size: (size[0], size[1]),
+        photometric,
+        sample: if half { doctored.codecs.F16 } else { doctored.codecs.F32 },
+        samples: samples_a_pixel,
+        extra: if !(channels is 2 | 4) { 0 } else if premultiplied != 0 { 1 } else { 2 },
+    }
+    let with = doctored.tiff_encode.side(icc, exif, xmp, iptc, paths, resources, dpi, present)
+    try {
+        doctored.tiff_encode.write_image(tiff, form, samples, with, .None)?
+        1
+    } catch {
+        doctored.codecs.Unread { why } => doctored.refusal.told(refusal, "float TIFF encode failed: $why"),
+    }
+}
+
 /// IEEE halves as floats. Widening a half to a float is exact, so this is the ONE
 /// representation change the seam makes and it loses nothing.
 @export("drb_halves_widened")

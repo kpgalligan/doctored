@@ -201,6 +201,15 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     Nine suites and 97,000 whole files and buffers as the original Rust's, but for layer ids.
   - Peak memory of 24 MP, tiled and contiguous, edited, flattened, exported, saved: within 0.1 %.
   - Slower: adopting a picture 0.09 µs for 0.01. Reads as 5-1's.
+
+- 4b-5, writing a TIFF behind the codec crate (`codecs/src/tiff_write.rs`): every flat TIFF and the packet a TIFF's EXIF is relocated to. The
+  fields, their order, the strips and the sentences are Blood's, which calls the writer. `tiff` has left the core's dependencies.
+  - Still Rust: the sink, the halves' buffer, and the spot planes laid into a strip when Blood asks for one.
+  - Tested: `blood_codec_tiff_write.rs`, `blood_tiff_write.rs`, against `tiff` and the old writers: each write, seek and sentence, sinks
+    that fail for good or once at any call, 4 GiB, 400,000 EXIF blobs. 41,000 whole saves and exports, with
+    cancels, as the commit before and the all-Rust core; 400,000 cut or spoilt TIFFs as the commit before, a sixth also as that core.
+  - Peak memory of 12 MP saves in each mode: level; 8 MB less with 25 MB of packets. 368 bytes of encoder on the heap.
+
 - 5-5a, the byte compositor (`composite_walk`, `composite_layer`, `composite_style`.blood): one call walks a stack, its groups, clip runs, masks, adjustments,
   styles, and the encode. An adjustment's export takes a run of colours.
   - Still Rust: buffers and budget, derived masks, a guide's backdrop, a style's planes, `BandBackdrop`; a gradient's or a pattern's ink is told a run at a time.
@@ -217,3 +226,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Time by the original's (busy Mac, 2000 x 1300 of 24 MP, 1:1 to 1:8): 0.4 to 1.3, where it was 2 to 9; Hue/Saturation 1.5, a Classic Gradient Map 1.5 to 2
     (5-5a's causes). `compositor_bench.py --views`.
   - Found: a whole canvas takes a Background out of its clipped run when the run is a group's; a region does not.
+
+- 4b-6, OpenEXR, Radiance and half floats (`codecs/src/{exr,radiance}.rs`, `codecs_float.rs`, `exr_float.blood`, `radiance_hdr.blood`): Blood picks the part,
+  plans, words the refusals and calls the codec; pixels cross as runs of a row. Halves are Blood's. `exr` and `half` have left the core's dependencies.
+  - Still Rust: the planes, the sink, `PRIMARIES=`'s eight numbers as text, the sentences that quote a Radiance header.
+  - Tested: `blood_codec_float.rs` against the Rust that called the libraries, by sample, sentence, write and seek; 300,000 spoilt files and every byte of 23;
+    all 2^32 floats to halves; 30,000 whole opens with exports, previews and cancels as the commit before and the all-Rust core.
+  - 24 MP peaks level; a Radiance open or export 288 MB less (no second plane).

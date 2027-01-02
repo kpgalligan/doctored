@@ -51,19 +51,17 @@
 //! meets the multipage refusal: it hands this seam one page at a time (`tiff_pages::with_page`).
 //!
 //! What a header must say, asked of the decoder itself (`codecs::Tiff`), the plan, the halves and the sizes checked around the codec
-//! are Blood's (`blood/tiff_float.blood`). The samples are decoded here, and written by the `tiff` crate.
+//! are Blood's (`blood/tiff_float.blood`), and so is the file a write makes. The samples are decoded here, and the halves kept.
 
 use std::io::{Seek, Write};
 
-use tiff::encoder::{colortype, Compression, TiffEncoder};
-use tiff::tags::{PhotometricInterpretation, SampleFormat};
-
 use crate::blood;
 use crate::blood_host::refusable;
-use crate::codecs::{Samples, Tiff, TiffLimits};
+use crate::codecs::{bytes_of, tiff_written, Samples, Tiff, TiffLimits};
 use crate::metadata::{Metadata, Resolution};
 use crate::metadata_write::EncodeSidecar;
 use crate::precision_image::{filled, pixel_count, reserved_vec};
+use crate::tiff_encode::Packets;
 
 /// The two float widths this seam admits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -279,44 +277,6 @@ pub fn encode_half_to_vec(image: &FloatTiff, deflate: bool) -> Result<Vec<u8>, S
     Ok(bytes.into_inner())
 }
 
-/// The half-float colour types the `tiff` crate does not ship: `Inner` is the
-/// half's 16 BITS, declared `SampleFormat = 3` at 16 bits a sample, so the
-/// encoder writes the words as they are and a reader sees IEEE halves.
-/// Predictor NONE, as at 32 bits (module doc), so `horizontal_predict` is
-/// never called.
-macro_rules! half_color_type {
-    ($name:ident, $photometric:ident, $count:expr) => {
-        struct $name;
-        impl colortype::ColorType for $name {
-            type Inner = u16;
-            const TIFF_VALUE: PhotometricInterpretation = PhotometricInterpretation::$photometric;
-            const BITS_PER_SAMPLE: &'static [u16] = &[16; $count];
-            const SAMPLE_FORMAT: &'static [SampleFormat] = &[SampleFormat::IEEEFP; $count];
-            fn horizontal_predict(_: &[u16], _: &mut Vec<u16>) {
-                unreachable!()
-            }
-        }
-    };
-}
-half_color_type!(Gray16Float, BlackIsZero, 1);
-half_color_type!(GrayA16Float, BlackIsZero, 2);
-half_color_type!(Rgb16Float, RGB, 3);
-half_color_type!(Rgba16Float, RGB, 4);
-
-/// Gray + alpha at 32 bits a sample (#1 phase 3c), which the `tiff` crate
-/// does not ship: BlackIsZero, two IEEE floats, predictor NONE as at every
-/// width here, so `horizontal_predict` is never called.
-struct GrayA32Float;
-impl colortype::ColorType for GrayA32Float {
-    type Inner = f32;
-    const TIFF_VALUE: PhotometricInterpretation = PhotometricInterpretation::BlackIsZero;
-    const BITS_PER_SAMPLE: &'static [u16] = &[32; 2];
-    const SAMPLE_FORMAT: &'static [SampleFormat] = &[SampleFormat::IEEEFP; 2];
-    fn horizontal_predict(_: &[f32], _: &mut Vec<f32>) {
-        unreachable!()
-    }
-}
-
 /// Writes `image` as a float TIFF at `samples` width, optionally
 /// Deflate-compressed.
 /// Predictor NONE: there is no float-predictor encoder in the `tiff` crate
@@ -338,53 +298,29 @@ pub(crate) fn encode<W: Write + Seek>(
             Some(words)
         }
     };
-    let run = || -> tiff::TiffResult<()> {
-        let mut encoder = TiffEncoder::new(writer)?;
-        if deflate {
-            encoder = encoder.with_compression(Compression::Deflate(Default::default()));
-        }
-        match (&halves, image.channels) {
-            (None, 1) => {
-                write_image::<W, colortype::Gray32Float>(encoder, image, side, &image.samples)
-            }
-            (None, 2) => write_image::<W, GrayA32Float>(encoder, image, side, &image.samples),
-            (None, 3) => {
-                write_image::<W, colortype::RGB32Float>(encoder, image, side, &image.samples)
-            }
-            (None, _) => {
-                write_image::<W, colortype::RGBA32Float>(encoder, image, side, &image.samples)
-            }
-            (Some(words), 1) => write_image::<W, Gray16Float>(encoder, image, side, words),
-            (Some(words), 2) => write_image::<W, GrayA16Float>(encoder, image, side, words),
-            (Some(words), 3) => write_image::<W, Rgb16Float>(encoder, image, side, words),
-            (Some(words), _) => write_image::<W, Rgba16Float>(encoder, image, side, words),
-        }
-    };
-    run().map_err(|e| format!("float TIFF encode failed: {e}"))
-}
-
-/// `image`'s samples (`data`, at the colour type's width) with the
-/// sidecar's tags — the profile, the EXIF, XMP and 8BIM run with the paths,
-/// the resolution and Orientation 1 — through the integer writer's one
-/// sidecar writer (`tiff_encode::write_image`), and an alpha sample's
-/// meaning in ExtraSamples, as the integer encoder states it.
-fn write_image<W: Write + Seek, C: colortype::ColorType>(
-    encoder: TiffEncoder<&mut W>,
-    image: &FloatTiff,
-    side: &EncodeSidecar<'_>,
-    data: &[C::Inner],
-) -> tiff::TiffResult<()>
-where
-    [C::Inner]: tiff::encoder::TiffValue,
-{
-    let alpha =
-        matches!(image.channels, 2 | 4).then_some(if image.alpha == Some(true) { 1 } else { 2 });
-    crate::tiff_encode::write_image::<_, C>(
-        encoder,
-        data,
-        (image.width, image.height),
-        side,
-        alpha,
-        None,
-    )
+    let samples = halves
+        .as_deref()
+        .map_or_else(|| bytes_of(&image.samples), bytes_of);
+    let with = Packets::of(side);
+    tiff_written(writer, deflate, |tiff| {
+        refusable(|refusal| {
+            blood::float_tiff_encode(
+                &size,
+                halves.is_some(),
+                (image.alpha == Some(true)).into(),
+                samples,
+                with.icc,
+                with.exif,
+                with.xmp,
+                with.iptc,
+                with.paths,
+                with.resources,
+                &with.dpi,
+                with.present,
+                tiff,
+                refusal,
+            )
+        })
+    })
+    .map(drop)
 }

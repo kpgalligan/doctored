@@ -21,7 +21,7 @@
 //!
 //! The extended preview (#4, [`PrecisionImage::develop_preview_extended`]) is the f32
 //! twin of `develop_preview` at Fit and at 100 % (divisor 1): the same cells ([`cell_span`]), each
-//! centre sample through `display_encoding`'s rule X at gain 1 (`extended_display_sample`, the one
+//! centre sample through `display_encoding`'s rule X at gain 1 (`extended_display_run`, the one
 //! display path the editor's EDR view uses) into RGBA binary16, admitted as that view's measured
 //! plan (`float_view::extended_display_scratch`) at the preview's own size. Its clipping markers
 //! OR every alpha-positive sample of the cell through `clipped_channels_float` (at or below 0.0,
@@ -33,8 +33,9 @@
 //! The pick ([`PrecisionImage::develop_pick`], #251) is the same cell-centre sample of every
 //! Fit cell, kept at the source's storage as a small image: the Develop card develops its
 //! preview-while-moving on it, so that preview samples the pixels the Fit frame shows.
+use crate::blood;
 use crate::clip_display::{above_white_float, clipped_channels, clipped_channels_float};
-use crate::display_encoding::extended_display_sample;
+use crate::display_encoding::extended_display_run;
 use crate::doc::DrDocument;
 use crate::doc_transform::{Affine, SourceMap};
 use crate::float_view::extended_display_scratch;
@@ -292,7 +293,7 @@ impl PrecisionImage {
     /// The extended-range preview of a 32-bit float development (#4)
     /// at Fit or 100 % (divisor 1): output `ceil(region / divisor)` per side,
     /// at most 1600, each pixel the cell-centre sample `develop_preview`
-    /// picks, through `extended_display_sample(pixel, 1.0)` (rule X: RGB held
+    /// picks, through `extended_display_run` at gain 1 (rule X: RGB held
     /// to ±65504, times alpha, binary16 nearest-even), written into `out` as
     /// RGBA binary16 little-endian, premultiplied, linear in the image's
     /// primaries. Clipping bits 1/2 mark a cell any of whose alpha-positive
@@ -346,8 +347,9 @@ impl PrecisionImage {
         // The HDR marker: opaque, each component rounded once to binary16.
         let hdr = match hdr_marker {
             Some([r, g, b]) if [r, g, b].iter().all(|v| (0.0..=1.0).contains(v)) => {
-                let bits = |v: f32| half::f16::from_f32(v).to_bits();
-                Some([bits(r), bits(g), bits(b), ONE])
+                let mut bits = [0; 3];
+                blood::halves_of(&[r, g, b], &mut bits);
+                Some([bits[0], bits[1], bits[2], ONE])
             }
             Some(_) => {
                 return Err(
@@ -381,10 +383,9 @@ impl PrecisionImage {
                 let pixel = self
                     .sample_at(cx, cy)
                     .ok_or("develop extended preview sample outside its source")?;
-                let mut sample = extended_display_sample(pixel, 1.0);
-                for bits in &sample[..3] {
-                    peak = peak.max(half::f16::from_bits(*bits).to_f32());
-                }
+                let mut sample = [0; 4];
+                let out = std::slice::from_mut(&mut sample);
+                extended_display_run(&[pixel], 1.0, out, &mut peak);
                 if clipping != 0 || hdr.is_some() {
                     let (mut low, mut high, mut above) = (false, false, false);
                     for y in y0..y1 {

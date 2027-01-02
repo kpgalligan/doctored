@@ -1,5 +1,6 @@
 //! The codec crate's one caller in the core's Rust: safe forms of the `doctored-codecs` calls (`../codecs`, whose head
-//! has the contract; decisions in `designs/blood-port-codecs.md`), PNG's and the picture decoders' in `codecs_png.rs`. `blood/codecs.blood` is the same for the Blood half.
+//! has the contract; decisions in `designs/blood-port-codecs.md`), PNG's and the picture decoders' in `codecs_png.rs`, the
+//! float formats' in `codecs_float.rs`. `blood/codecs.blood` is the same for the Blood half.
 //! Nothing here knows a format's rules or words: each caller makes its own sentence of an answer.
 //!
 //! A library's panic comes back as a panic, so the FFI answers it "internal error" as it always did; and one of a
@@ -20,6 +21,24 @@ pub(crate) use doctored_codecs::{
     DrcTiffColour as TiffColour, DrcTiffLimits as TiffLimits, BANDS, CMYK, CMYK_ALPHA, GRAY,
     GRAY_ALPHA, PALETTE, RAW, RGB, RGB_ALPHA, YCCK, ZLIB,
 };
+
+/// A number a file holds, any bits of which are one.
+pub(crate) trait Number: Copy {}
+impl Number for u8 {}
+impl Number for u16 {}
+impl Number for f32 {}
+
+/// Samples as a codec takes them, in the machine's byte order.
+pub(crate) fn bytes_of<T: Number>(samples: &[T]) -> &[u8] {
+    // SAFETY: numbers with no byte between them that is not written.
+    unsafe { std::slice::from_raw_parts(samples.as_ptr().cast(), size_of_val(samples)) }
+}
+
+/// Room for samples a codec decodes, in the same order.
+pub(crate) fn bytes_of_mut<T: Number>(samples: &mut [T]) -> &mut [u8] {
+    // SAFETY: as `bytes_of`'s, and any bytes are numbers.
+    unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr().cast(), size_of_val(samples)) }
+}
 
 /// A call's status; a library's panic is one here too.
 pub(crate) fn status(answer: u32) -> u32 {
@@ -447,6 +466,36 @@ impl Drop for Tiff<'_> {
     }
 }
 
+// ---- TIFF, written -----------------------------------------------------------
+
+/// Hands `walk` a TIFF to be written into `to`, its header not written yet: the walk is Blood's (`tiff_*` of `blood/codecs.blood`), as is
+/// every word of its answer. A directory it leaves open is ended after it, as far as `to` lets it. With `deflate` a picture's
+/// samples are compressed.
+pub(crate) fn tiff_written<T>(
+    to: &mut (impl Write + Seek),
+    deflate: bool,
+    walk: impl FnOnce(u64) -> T,
+) -> T {
+    let lent = Lent::new(to);
+    // SAFETY: a sink whose context is freed after the handle.
+    let writer = unsafe { c::drc_tiff_write_new(&lent.seeking(), if deflate { 8 } else { 1 }) };
+    let writer = TiffWriter(writer);
+    let answer = walk(writer.0 as u64);
+    if let Some(panic) = lent.panic() {
+        resume_unwind(panic);
+    }
+    answer
+}
+
+struct TiffWriter(*mut c::DrcTiffWriter);
+
+impl Drop for TiffWriter {
+    fn drop(&mut self) {
+        // SAFETY: made by `tiff_written`, freed once, and before its sink's context.
+        unsafe { c::drc_tiff_write_free(self.0) };
+    }
+}
+
 // ---- a writer or a reader lent to a codec -------------------------------------
 
 /// A writer or a reader while a codec has it, its own or borrowed: the context of its [`DrcSink`] or [`DrcSource`], looked
@@ -514,7 +563,7 @@ trait Panics {
 
 impl<T> Panics for Lent<T> {
     fn panic(&self) -> Option<Box<dyn Any + Send>> {
-        self.panic.take()
+        Lent::panic(self)
     }
 }
 
@@ -542,6 +591,11 @@ impl<T> Lent<T> {
             panic: Cell::new(None),
             panicked: Cell::new(false),
         }
+    }
+
+    /// The writer's or the reader's panic, to go on once the codec has returned.
+    pub(crate) fn panic(&self) -> Option<Box<dyn Any + Send>> {
+        self.panic.take()
     }
 
     fn context(&self) -> *mut c_void {
@@ -597,7 +651,8 @@ impl<W: Write> Lent<W> {
 }
 
 impl<W: Write + Seek> Lent<W> {
-    fn seeking(&self) -> DrcSink {
+    /// For one that goes back as well.
+    pub(crate) fn seeking(&self) -> DrcSink {
         DrcSink {
             seek: seek::<W>,
             ..self.forward()

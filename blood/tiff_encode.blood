@@ -1,15 +1,13 @@
-// What a typed TIFF's writer works out before and between the `tiff` crate's calls, ported from `core/src/tiff_encode.rs`, whose
-// module doc has the files it writes: the layout and the strips of one with spot channels, a Bitmap's strip, and the resolution.
-// The crate lays the file out and writes every tag, so its encoder's calls, the colour types it asks for and their tags are there.
+// What a typed TIFF's writer writes, in its order, ported from `core/src/tiff_encode.rs`, whose module doc has the files: the
+// fields of a directory, the sidecar's among them, the layout and the strips of a file with spot channels, a Bitmap's strip, and the
+// resolution. The codec crate's TIFF writer lays the file out, whose handle that module lends.
 namespace doctored.tiff_encode
 
-/// How a file with spot channels is laid (`encode_with_spots`): its samples a pixel, the rows of a strip, and whether the
-/// input's fourth sample is kept as alpha.
-@repr(C) @derive(Copy)
-pub struct SpotLayout {
-    pub count: u64
-    pub rows: u32
-    pub alpha: u32
+/// How a file with spot channels is laid (`write_spots`): its samples a pixel and the rows of a strip.
+@derive(Copy)
+struct SpotLayout {
+    count: u64
+    rows: u32
 }
 
 fn failed(what: str) -> doctored.refusal.Refused {
@@ -17,8 +15,7 @@ fn failed(what: str) -> doctored.refusal.Refused {
 }
 
 /// The layout of a `width` x `height` file of `colour` samples a pixel, each of `sample_bytes`: the colour samples, the input's
-/// fourth sample as straight alpha
-/// only when the spots declare one more extra sample (`extras`) than they have planes (an
+/// fourth sample as straight alpha only when the spots declare one more extra sample (`extras`) than they have planes (an
 /// RGBA input's alpha; never a CMYK one's K), then each spot plane, `planes` holding how many samples each has. `held` is how many
 /// samples the input has. A strip holds at most `strip_bytes`.
 fn spot_layout(
@@ -43,16 +40,7 @@ fn spot_layout(
     // A file has at most a few dozen samples a pixel.
     let row_bytes = std.num.max(width.to_u64() * (count * sample_bytes), 1)
     let rows = std.num.min(std.num.max(strip_bytes / row_bytes, 1), std.u32.MAX.to_u64()).to_u32()
-    SpotLayout { count, rows: std.num.min(rows, std.num.max(height, 1)), alpha: if alpha { 1 } else { 0 } }
-}
-
-/// Lays the colour samples of `samples`, four a pixel, and with `alpha` the fourth after them, into a strip of `count` samples
-/// a pixel.
-fn lay_samples<T: Copy>(samples: [T], colour: u64, alpha: bool, count: u64, mut out: [T]) {
-    for p in 0..samples.len() / 4 {
-        for c in 0..colour { out[p * count + c] = samples[p * 4 + c] }
-        if alpha { out[p * count + colour] = samples[p * 4 + 3] }
-    }
+    SpotLayout { count, rows: std.num.min(rows, std.num.max(height, 1)) }
 }
 
 /// The bytes of a Bitmap document's strip, which `held` must be: `ceil(w/8)` a row.
@@ -68,70 +56,357 @@ fn numerator(ppi: f32) -> u32 { (doctored.metadata.sane_ppi(ppi).to_f64() * PPI_
 
 const PPI_UNIT: u32 = 10_000
 
-// ------------------------------------------------------------- the exports --
-// For `core/src/tiff_encode.rs`. Each answers 1, or 3 for a refusal; a trap answers 0.
+// -------------------------------------------------------------- the fields --
 
-/// `out` is one.
-@export("drb_tiff_spot_layout")
-pub fn export_spot_layout(
-    held: u64,
-    size: [u32],
+const SHORT: u16 = 3
+const LONG: u16 = 4
+const RATIONAL: u16 = 5
+const BYTE: u16 = 1
+
+/// One field, its value written where it does not fit the directory.
+fn put(tiff: u64, tag: u16, kind: u16, values: [u8])
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    doctored.codecs.tiff_fields(tiff, [doctored.codecs.TiffField { tag, kind, len: values.len() }], values)?
+}
+
+fn put_shorts(tiff: u64, tag: u16, values: [u16])
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let bytes: Vec<u8> = Vec.with_capacity(2 * values.len())
+    for value in values { bytes.push_u16_le(value) }
+    put(tiff, tag, SHORT, bytes)?
+}
+
+fn put_longs(tiff: u64, tag: u16, kind: u16, values: [u32])
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let bytes: Vec<u8> = Vec.with_capacity(4 * values.len())
+    for value in values { bytes.push_u32_le(value) }
+    put(tiff, tag, kind, bytes)?
+}
+
+/// What a file takes beside its samples (`metadata_write::EncodeSidecar`): the packets, empty for none, but for the two that `present`
+/// tells from an empty one, and the resolution's two axes.
+pub struct Side {
+    icc: view [u8]
+    exif: view [u8]
+    xmp: view [u8]
+    iptc: view [u8]
+    paths: view [u8]
+    resources: view [u8]
+    dpi: view [f32]
+    present: u32
+}
+
+/// `present`'s bits.
+const HAS_ICC: u32 = 1
+const HAS_XMP: u32 = 2
+
+pub fn side(
+    icc: [u8],
+    exif: [u8],
+    xmp: [u8],
+    iptc: [u8],
+    paths: [u8],
+    resources: [u8],
+    dpi: [f32],
+    present: u32,
+) -> Side from { icc, exif, xmp, iptc, paths, resources, dpi } {
+    Side { icc, exif, xmp, iptc, paths, resources, dpi, present }
+}
+
+/// The header, and the EXIF root's child directories, which come before the image's.
+fn begin(tiff: u64, side: Side) -> (Option<doctored.metadata_tiff.Node>, Vec<doctored.metadata_tiff.Pointer>)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    doctored.codecs.tiff_header(tiff)?
+    let root = doctored.metadata_tiff.exported(side.exif)
+    let children: Vec<doctored.metadata_tiff.Pointer> = []
+    if root is .Some(held) { children = doctored.metadata_tiff.write_children(tiff, side.exif, held)? }
+    (root, children)
+}
+
+/// The sidecar's tags every writer here shares, in one fixed order (each
+/// out-of-line value lands in the file as it is written): the EXIF root's
+/// values, the ColorMap, the ICC, XMP and IPTC, the resolution and the
+/// orientation.
+fn side_tags(
+    tiff: u64,
+    side: Side,
+    root: Option<doctored.metadata_tiff.Node>,
+    children: [doctored.metadata_tiff.Pointer],
+    color_map: Option<view [u16]>,
+)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    if root is .Some(held) { doctored.metadata_tiff.write_values(tiff, side.exif, held, children)? }
+    if color_map is .Some(map) { put_shorts(tiff, 320, map)? }
+    if side.present & HAS_ICC != 0 { put(tiff, 34675, BYTE, side.icc)? }
+    if side.present & HAS_XMP != 0 { put(tiff, 700, BYTE, side.xmp)? }
+    // The paths' resources (`tiff_paths`), then the spot channels', follow
+    // the inherited (filtered) run.
+    let size = side.iptc.len + side.paths.len + side.resources.len
+    if size != 0 {
+        let run: Vec<u8> = Vec.with_capacity(size)
+        run.push_bytes(side.iptc)
+        run.push_bytes(side.paths)
+        run.push_bytes(side.resources)
+        put(tiff, 34377, BYTE, run)?
+    }
+    put_longs(tiff, 282, RATIONAL, [numerator(side.dpi[0]), PPI_UNIT])?
+    put_longs(tiff, 283, RATIONAL, [numerator(side.dpi[1]), PPI_UNIT])?
+    put_shorts(tiff, 296, [2])?
+    put_shorts(tiff, 274, [1])?
+}
+
+// --------------------------------------------------------------- the files --
+
+/// A picture whose samples the crate lays in strips: what they are, by the number a TIFF has for it, their type (`codecs.U8` and its
+/// like), how many a pixel has, and what ExtraSamples says of the last one, 0 for no such tag.
+@derive(Copy)
+pub struct Form {
+    pub size: (u32, u32)
+    pub photometric: u32
+    pub sample: u32
+    pub samples: u32
+    pub extra: u16
+}
+
+/// Straight alpha, as ExtraSamples has it.
+const STRAIGHT: u16 = 2
+
+/// What a file of Doctored's holds, by the code its writer gives (`Kind` in `core/src/tiff_encode.rs`). Every one that has alpha counts it
+/// among its samples.
+fn form_of(kind: u32, alpha: bool, size: (u32, u32), sample: u32) -> Form {
+    // The fourth sample of an RGB document's is always alpha, and that of a CMYK one's is K.
+    let (photometric, colour, counted): (u32, u32, bool) = match kind {
+        0 => (2, 3, true),
+        1 => (5, 4, false),
+        2 => (1, 1, alpha),
+        3 => (8, 3, alpha),
+        _ => (3, 1, alpha),
+    }
+    let (samples, extra): (u32, u16) = if counted { (colour + 1, STRAIGHT) } else { (colour, 0) }
+    Form { size, photometric, sample, samples, extra }
+}
+
+/// One image of `form` with the sidecar's tags (`side_tags`: the EXIF children first, then the directory's values) and, when `form`
+/// has one, the meaning of its last sample: the ONE sidecar writer of every chunky TIFF here and of the float seam's (`tiff_float`),
+/// which brings its own compression and forms.
+pub fn write_image(tiff: u64, form: Form, samples: [u8], side: Side, color_map: Option<view [u16]>)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let (root, children) = begin(tiff, side)?
+    doctored.codecs.tiff_picture(tiff, form.size, form.photometric, form.sample, form.samples)?
+    side_tags(tiff, side, root, children, color_map)?
+    // The form already counts the alpha sample (RGBA its fourth,
+    // gray + alpha its second), so the existing sample's meaning is tagged here.
+    if form.extra != 0 { put_shorts(tiff, 338, [form.extra])? }
+    doctored.codecs.tiff_samples(tiff, samples)?
+}
+
+/// An RGB (`colour` 3, Photometric 2) or CMYK (4, Photometric 5) file of four-sample pixels with spot channels as trailing extra
+/// samples: the colour samples, the input's fourth sample as straight alpha only when `layout` counts it, then each spot plane.
+/// Uncompressed chunky strips, written as `write_bilevel`'s is, since the crate's pictures know no colour type of this many samples.
+/// `strip` fills one from its first row.
+fn write_spots(
+    tiff: u64,
+    size: (u32, u32),
     colour: u64,
     sample_bytes: u64,
-    extras: u64,
-    planes: [u64],
-    strip_bytes: u64,
-    mut out: [SpotLayout],
+    extras: [u16],
+    layout: SpotLayout,
+    side: Side,
+    strip: (u32, mut [u8]) -> () fails E,
+)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread, E }
+{
+    let (width, height) = size
+    let (root, children) = begin(tiff, side)?
+    doctored.codecs.tiff_directory(tiff, true)?
+    side_tags(tiff, side, root, children, .None)?
+    let offsets: Vec<u32> = []
+    let counts: Vec<u32> = []
+    let y: u32 = 0
+    while y < height {
+        let end = std.num.min(y.saturating_add(layout.rows), height)
+        let data = Vec.filled((end - y).to_u64() * width.to_u64() * layout.count * sample_bytes, 0u8)
+        strip(y, mut data)?
+        offsets.push(doctored.codecs.tiff_data(tiff, data)?)
+        counts.push(data.len().to_u32())
+        y = end
+    }
+    put_longs(tiff, 256, LONG, [width])?
+    put_longs(tiff, 257, LONG, [height])?
+    put_shorts(tiff, 258, Vec.filled(layout.count, 8 * sample_bytes.to_u16()))?
+    put_shorts(tiff, 259, [1])?
+    put_shorts(tiff, 262, [if colour == 3 { 2 } else { 5 }])?
+    put_shorts(tiff, 277, [layout.count.to_u16()])?
+    put_longs(tiff, 278, LONG, [layout.rows])?
+    put_shorts(tiff, 284, [1])?
+    put_shorts(tiff, 338, extras)?
+    put_shorts(tiff, 339, Vec.filled(layout.count, 1u16))?
+    put_longs(tiff, 273, LONG, offsets)?
+    put_longs(tiff, 279, LONG, counts)?
+    let _ = doctored.codecs.tiff_end(tiff)?
+}
+
+/// A Bitmap document's packed plane (`ceil(w/8)` bytes a row, MSB first, 1 white) as BitsPerSample 1, Photometric 1 (BlackIsZero, so
+/// a set bit is white and the rows are written as they stand), one uncompressed strip of `count` bytes, with the sidecar's tags.
+/// Written as a directory, because the crate's pictures have whole-byte samples.
+fn write_bilevel(tiff: u64, size: (u32, u32), packed: [u8], count: u32, side: Side)
+    needs { doctored.codecs.Codecs }
+    fails { doctored.codecs.Unread }
+{
+    let (root, children) = begin(tiff, side)?
+    doctored.codecs.tiff_directory(tiff, true)?
+    side_tags(tiff, side, root, children, .None)?
+    put_longs(tiff, 256, LONG, [size.0])?
+    put_longs(tiff, 257, LONG, [size.1])?
+    put_shorts(tiff, 258, [1])?
+    put_shorts(tiff, 259, [1])?
+    put_shorts(tiff, 262, [1])?
+    put_shorts(tiff, 277, [1])?
+    put_longs(tiff, 278, LONG, [std.num.max(size.1, 1)])?
+    put_shorts(tiff, 284, [1])?
+    let offset = doctored.codecs.tiff_data(tiff, packed)?
+    put_longs(tiff, 273, LONG, [offset])?
+    put_longs(tiff, 279, LONG, [count])?
+    let _ = doctored.codecs.tiff_end(tiff)?
+}
+
+// ------------------------------------------------------------- the exports --
+// For `core/src/tiff_encode.rs`. Each answers 1, or 3 for a refusal; a trap answers 0. `tiff` is a writer with nothing written, which
+// the host lends and frees, and from `icc` to `present` are a `Side`'s.
+
+/// `size` is the width and the height, `samples` the bytes of `kind`'s, each a `sample`, and `color_map` a palette's, empty for
+/// every other file.
+@export("drb_tiff_encode")
+pub fn export_encode(
+    size: [u32],
+    kind: u32,
+    alpha: bool,
+    sample: u32,
+    samples: [u8],
+    color_map: [u16],
+    icc: [u8],
+    exif: [u8],
+    xmp: [u8],
+    iptc: [u8],
+    paths: [u8],
+    resources: [u8],
+    dpi: [f32],
+    present: u32,
+    tiff: u64,
     refusal: u64,
-) -> i32 needs { doctored.source.Source } {
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let form = form_of(kind, alpha, (size[0], size[1]), sample)
+    let with = side(icc, exif, xmp, iptc, paths, resources, dpi, present)
     try {
-        out[0] = spot_layout(held, size[0], size[1], colour, sample_bytes, extras, planes, strip_bytes)?
+        write_image(tiff, form, samples, with, if form.photometric == 3 { .Some(color_map) } else { .None })?
         1
     } catch {
-        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.codecs.Unread { why } => doctored.refusal.told(refusal, failed(why).why),
     }
 }
 
-@export("drb_tiff_spot_samples8")
-pub fn export_spot_samples8(samples: [u8], colour: u64, alpha: bool, count: u64, mut out: [u8]) -> i32 {
-    lay_samples(samples, colour, alpha, count, mut out)
-    1
+/// `held` is how many samples the input has, each of `sample_bytes`, and `planes` how many each spot plane has; `strips` is the
+/// host's `tile_row`, which fills a strip from its first row.
+@export("drb_tiff_encode_spots")
+pub fn export_encode_spots(
+    size: [u32],
+    held: u64,
+    colour: u64,
+    sample_bytes: u64,
+    extras: [u16],
+    planes: [u64],
+    strip_bytes: u64,
+    strips: u64,
+    icc: [u8],
+    exif: [u8],
+    xmp: [u8],
+    iptc: [u8],
+    paths: [u8],
+    resources: [u8],
+    dpi: [f32],
+    present: u32,
+    tiff: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let with = side(icc, exif, xmp, iptc, paths, resources, dpi, present)
+    try {
+        let layout = spot_layout(held, size[0], size[1], colour, sample_bytes, extras.len(), planes, strip_bytes)?
+        write_spots(tiff, (size[0], size[1]), colour, sample_bytes, extras, layout, with) { y, mut out =>
+            doctored.source.tile_row(strips, y, mut out)?
+        }?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.codecs.Unread { why } => doctored.refusal.told(refusal, failed(why).why),
+        doctored.job.Cancelled => 2,
+    }
 }
 
-@export("drb_tiff_spot_samples16")
-pub fn export_spot_samples16(samples: [u16], colour: u64, alpha: bool, count: u64, mut out: [u16]) -> i32 {
-    lay_samples(samples, colour, alpha, count, mut out)
+@export("drb_tiff_encode_bilevel")
+pub fn export_encode_bilevel(
+    size: [u32],
+    packed: [u8],
+    icc: [u8],
+    exif: [u8],
+    xmp: [u8],
+    iptc: [u8],
+    paths: [u8],
+    resources: [u8],
+    dpi: [f32],
+    present: u32,
+    tiff: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    let with = side(icc, exif, xmp, iptc, paths, resources, dpi, present)
+    try {
+        let count = bilevel_strip(packed.len(), size[0], size[1])?
+        write_bilevel(tiff, (size[0], size[1]), packed, count, with)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.codecs.Unread { why } => doctored.refusal.told(refusal, failed(why).why),
+    }
+}
+
+/// A strip's colour samples, and with `alpha` the fourth of each four after them, `count` samples a pixel of `sample_bytes` bytes.
+@export("drb_tiff_spot_samples")
+pub fn export_spot_samples(
+    samples: [u8],
+    colour: u64,
+    alpha: bool,
+    count: u64,
+    sample_bytes: u64,
+    mut out: [u8],
+) -> i32 {
+    let kept = (colour + (if alpha { 1 } else { 0 })) * sample_bytes
+    for p in 0..samples.len() / (4 * sample_bytes) {
+        let from = p * 4 * sample_bytes
+        let to = p * count * sample_bytes
+        for i in 0..kept { out[to + i] = samples[from + i] }
+    }
     1
 }
 
 /// A strip's part of one spot plane, as sample `at` of the `count` a pixel; a plane of an 8-bit file holds bytes.
-@export("drb_tiff_spot_plane8")
-pub fn export_spot_plane8(plane: [u16], at: u64, count: u64, mut out: [u8]) -> i32 {
-    for p in 0..plane.len() { out[p * count + at] = (plane[p] & 0xFF).to_u8() }
-    1
-}
-
-@export("drb_tiff_spot_plane16")
-pub fn export_spot_plane16(plane: [u16], at: u64, count: u64, mut out: [u16]) -> i32 {
-    for p in 0..plane.len() { out[p * count + at] = plane[p] }
-    1
-}
-
-@export("drb_tiff_bilevel_strip")
-pub fn export_bilevel_strip(held: u64, width: u32, height: u32, mut count: u32, refusal: u64) -> i32
-    needs { doctored.source.Source }
-{
-    try {
-        count = bilevel_strip(held, width, height)?
-        1
-    } catch {
-        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+@export("drb_tiff_spot_plane")
+pub fn export_spot_plane(plane: [u16], at: u64, count: u64, sample_bytes: u64, mut out: [u8]) -> i32 {
+    for p in 0..plane.len() {
+        let to = (p * count + at) * sample_bytes
+        out[to] = (plane[p] & 0xFF).to_u8()
+        if sample_bytes == 2 { out[to + 1] = (plane[p] >> 8).to_u8() }
     }
-}
-
-/// The two axes of a resolution made sane, as RATIONALs: a numerator and a denominator each.
-@export("drb_tiff_rationals")
-pub fn export_rationals(dpi: [f32], mut out: [[u32; 2]]) -> i32 {
-    for i in 0..2 { out[i] = [numerator(dpi[i]), PPI_UNIT] }
     1
 }

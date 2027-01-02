@@ -225,11 +225,30 @@ fn the_display_copy_and_the_extended_sample_match() {
     // A NaN of binary16 is any other.
     let half = |p: [u16; 4]| p.map(|v| if v & 0x7FFF > 0x7C00 { 0x7E00 } else { v });
     let check = |row: Vec<[f32; 4]>, gain: f32| {
-        let samples = row
-            .iter()
-            .map(|p| half(want::extended_display_sample(*p, gain)));
-        let got = live::extended_samples(&row, gain).into_iter().map(half);
-        assert!(got.eq(samples), "gain {gain:?}");
+        let samples = row.iter().map(|p| want::extended_display_sample(*p, gain));
+        // The peak goes on from what it was, and keeps no alpha.
+        let peak = |from: f32| {
+            let light = samples.clone().flat_map(|[r, g, b, _]| [r, g, b]);
+            light.fold(from, |peak, v| peak.max(half::f16::from_bits(v).to_f32()))
+        };
+        for from in [f32::NEG_INFINITY, -0.0, 3.5] {
+            let (got, largest) = live::extended_samples(&row, gain, from);
+            assert!(
+                got.into_iter().map(half).eq(samples.clone().map(half)),
+                "gain {gain:?}"
+            );
+            assert_eq!(largest.to_bits(), peak(from).to_bits(), "gain {gain:?}");
+        }
+        for pixel in row.iter().take(3000) {
+            let (_, largest) = live::extended_samples(&[*pixel], gain, f32::NEG_INFINITY);
+            let [r, g, b, _] = want::extended_display_sample(*pixel, gain);
+            let of = |v| half::f16::from_bits(v).to_f32();
+            let wanted = [r, g, b]
+                .map(of)
+                .into_iter()
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!(largest.to_bits(), wanted.to_bits(), "{pixel:?}");
+        }
     };
     // Every tie of binary16 and the values beside it.
     let ties: Vec<[f32; 4]> = (0..0x7C00u32)

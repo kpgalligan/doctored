@@ -18,22 +18,16 @@
 //! MakerNote as one opaque value), ICC/PPI/XMP/IPTC extraction and typed TIFF encoding. Other
 //! private capture fields are disclosed on import and refuse the entire EXIF packet on export.
 //!
-//! The walk, what relocates, the packets a file holds and the sentences are Blood's (`blood/metadata_tiff.blood`). The `tiff`
-//! crate's encoder lays the packet out, so its calls are here, with the relocated tree they write.
+//! The walk, what relocates, the packets a file holds, the relocated packet and the sentences are Blood's
+//! (`blood/metadata_tiff.blood`).
 
-use std::io::{Cursor, Seek, Write};
+use std::io::Cursor;
 use std::sync::Arc;
-
-use tiff::encoder::{DirectoryEncoder, TiffEncoder, TiffKindStandard};
-use tiff::tags::{Tag, Type};
-use tiff::Directory;
 
 use crate::blood;
 use crate::blood_host::Lists;
-use crate::drdc::MAX_DRDC_BLOB_LEN;
+use crate::codecs::tiff_written;
 use crate::metadata::{Record, Scan};
-
-const CAP: usize = MAX_DRDC_BLOB_LEN as usize;
 
 /// Classic (`*`, 42) or BigTIFF (`+`, 43) in either byte order. Applied to
 /// whole files only: an EXIF blob is always classic.
@@ -44,125 +38,33 @@ pub(crate) fn is_tiff(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"MM\0\x2b")
 }
 
-/// A directory whose fields relocate: each one's tag, type and payload in native order, and its child directories.
-#[derive(Default)]
-pub(crate) struct Node {
-    pub values: Vec<(u16, u16, Vec<u8>)>,
-    pub children: Vec<(u16, Node)>,
-}
-
-impl Node {
-    /// The directory whose steps are next in the walk's tree (`Walk` in `blood/metadata_tiff.blood`), to its end.
-    fn read<'a>(stream: &[u8], tree: &mut impl Iterator<Item = &'a [usize; 5]>) -> Node {
-        let mut node = Node::default();
-        while let Some(&[what, tag, kind, start, size]) = tree.next() {
-            match what {
-                0 => {
-                    let mut value = vec![0; size];
-                    let payload = &stream[start..start + size];
-                    blood::tiff_datum(stream, kind as u16, payload, &mut value);
-                    node.values.push((tag as u16, kind as u16, value));
-                }
-                1 => node.children.push((tag as u16, Node::read(stream, tree))),
-                _ => break,
-            }
-        }
-        node
-    }
-
-    fn of(stream: &[u8], tree: &Lists) -> Node {
-        Node::read(stream, &mut tree.counts.as_chunks().0.iter())
-    }
-}
-
-/// Strict relocation preflight shared by TIFF export and preservation query.
-pub(crate) fn export_exif(blob: &[u8]) -> Option<Node> {
+/// Strict relocation preflight shared by TIFF export and preservation query: whether an export writes `blob`.
+pub(crate) fn exports_exif(blob: &[u8]) -> bool {
     let mut found = false;
-    let walk = |tree| blood::tiff_export_exif(blob, &mut found, tree);
-    let (_, tree) = Lists::taken(walk).ok()?;
-    found.then(|| Node::of(blob, &tree))
-}
-
-pub(crate) fn write_values<W: Write + Seek>(
-    writer: &mut DirectoryEncoder<'_, W, TiffKindStandard>,
-    node: &Node,
-    children: &[(u16, u32)],
-) -> tiff::TiffResult<()> {
-    let mut directory = Directory::empty();
-    for (tag, kind, bytes) in &node.values {
-        // Parsing accepted only types 1..12, all defined by the TIFF crate.
-        let ty = Type::from_u16(*kind).ok_or_else(|| {
-            tiff::TiffError::IoError(std::io::Error::other("unsupported capture field type"))
-        })?;
-        let entry = writer.write_entry_bytes(ty, bytes)?;
-        directory.extend([(Tag::from_u16_exhaustive(*tag), entry)]);
-    }
-    writer.extend_from(&directory);
-    for (tag, offset) in children {
-        writer.write_tag(Tag::from_u16_exhaustive(*tag), *offset)?;
-    }
-    Ok(())
-}
-
-pub(crate) fn write_children<W: Write + Seek>(
-    encoder: &mut TiffEncoder<W>,
-    node: &Node,
-) -> tiff::TiffResult<Vec<(u16, u32)>> {
-    let mut children = Vec::new();
-    for (tag, child) in &node.children {
-        let descendants = write_children(encoder, child)?;
-        let mut directory = encoder.extra_directory()?;
-        write_values(&mut directory, child, &descendants)?;
-        children.push((*tag, directory.finish_with_offsets()?.offset));
-    }
-    Ok(children)
-}
-
-fn packet(node: &Node) -> Option<Vec<u8>> {
-    let mut buffer = Cursor::new(Vec::new());
-    {
-        let mut encoder = TiffEncoder::new(&mut buffer).ok()?;
-        let children = write_children(&mut encoder, node).ok()?;
-        let mut root = encoder.image_directory().ok()?;
-        write_values(&mut root, node, &children).ok()?;
-        root.finish().ok()?;
-    }
-    let bytes = buffer.into_inner();
-    (bytes.len() <= CAP).then_some(bytes)
+    blood::tiff_relocates(blob, &mut found);
+    found
 }
 
 /// TIFF scan and diagnostics use one walk. ICC is extracted independently
 /// because image 0.25's TIFF adapter does not surface its own written tag.
 pub(crate) fn scan(bytes: &[u8]) -> (Scan, Vec<String>) {
-    let (mut record, mut state) = (Record::default(), 0);
-    let walked = Lists::taken_by(|[run, tree, warnings]| {
-        let out = std::slice::from_mut(&mut record);
-        blood::tiff_scan(bytes, out, &mut state, run, tree, warnings)
+    let (mut record, mut laid) = (Record::default(), false);
+    let mut packet = Cursor::new(Vec::new());
+    let walked = tiff_written(&mut packet, false, |tiff| {
+        Lists::taken_by(|[run, warnings]| {
+            let out = std::slice::from_mut(&mut record);
+            blood::tiff_scan(bytes, out, &mut laid, tiff, run, warnings)
+        })
     });
     // Taking a list refuses nothing.
-    let (_, [run, tree, said]) = walked.unwrap_or_default();
+    let (_, [run, said]) = walked.unwrap_or_default();
     let mut scan = record.scan(bytes, run.bytes, Vec::new(), Vec::new());
+    scan.metadata.exif = laid.then(|| Arc::from(packet.into_inner()));
     let mut warnings = said.texts();
-    if state & NOTHING_TO_SCAN != 0 {
-        return (scan, warnings);
-    }
-    if state & CAPTURED != 0 {
-        scan.metadata.exif = packet(&Node::of(bytes, &tree)).map(Arc::from);
-        if scan.metadata.exif.is_some() {
-            state |= ENCODED;
-        }
-    }
-    let closing = Lists::taken(|context| blood::tiff_scan_closing(state, context));
-    warnings.extend(closing.unwrap_or_default().1.texts());
     // A document keeps this list and counts its room, so it has none to spare.
     warnings.shrink_to_fit();
     (scan, warnings)
 }
-
-/// The bits of a scan's state this side reads or sets.
-const CAPTURED: u32 = 1;
-const NOTHING_TO_SCAN: u32 = 8;
-const ENCODED: u32 = 16;
 
 /// The scan's sentence for a TIFF whose first image links to another, which the import report drops for a file the
 /// page rule reads (`tiff_pages`), whose own sentences replace it.
