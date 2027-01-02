@@ -1,9 +1,20 @@
-// A Radiance file's header, ported from `core/src/radiance_hdr.rs`, whose module doc has what is read and refused. The
-// codec, the refusals' sentences and the eight numbers' text are there.
+// A Radiance file, ported from `core/src/radiance_hdr.rs`, whose module doc has what is read and refused: the walk of its header, the
+// plan of a decode, and the two calls of the codec (`codecs.radiance_samples`, `codecs.radiance_write`). The sentences that quote the
+// header, which may be as long as the file, and the eight numbers' text are there.
 //
 // Header text is Rust's: whitespace is Unicode's, as UTF-8 stores it. A byte that starts a sequence never continues one,
 // so a whitespace character is found in the bytes wherever it is one of the text's, malformed text around it or not.
 namespace doctored.radiance_hdr
+
+/// The signature the codec takes, and the other one.
+const RADIANCE: str = "#?RADIANCE"
+const RGBE: str = "#?RGBE"
+
+fn starts(bytes: [u8], with: str) -> bool {
+    bytes.len() >= with.len() && doctored.tiff_layers.same(bytes[0..with.len()], with)
+}
+
+fn is_radiance(bytes: [u8]) -> bool { starts(bytes, RADIANCE) || starts(bytes, RGBE) }
 
 /// The one pixel format this seam reads and writes.
 const FORMAT_RGBE: str = "32-bit_rle_rgbe"
@@ -105,8 +116,99 @@ fn upright(bytes: [u8], start: u64, end: u64) -> bool {
         && doctored.tiff_layers.same(bytes[words[2].0..words[2].1], "+X")
 }
 
+fn problem(category: str, label: str, error: str) -> doctored.refusal.Refused {
+    doctored.refusal.Refused { why: "Radiance HDR $category for $label: $error" }
+}
+
+/// `core/src/radiance_hdr.rs`'s `RadiancePlan`, without the `PRIMARIES=` line: `stated` is `codecs.RadianceInfo`'s.
+@repr(C) @derive(Copy)
+pub struct Plan {
+    width: u32
+    height: u32
+    stated: u32
+    exposure: f32
+    color_correction: [f32; 3]
+    scratch_bytes: u64
+}
+
+/// Opens the file, strictly for `#?RADIANCE`, and in the codec's signature-free mode for `#?RGBE`, whose first line it then reads as the
+/// comment it is; and plans its decode, or refuses one that needs more than `limit` bytes.
+fn plan_of(radiance: u64, bytes: [u8], label: str, limit: u64) -> Plan needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let info = try { doctored.codecs.radiance_open(radiance, starts(bytes, RADIANCE))? } catch {
+        doctored.codecs.Unread { why } => fail problem("decode", label, why),
+    }
+    let count = try { doctored.precision_image.pixel_count(info.width, info.height)? } catch {
+        doctored.refusal.Refused { why } => fail problem("capacity", label, why),
+    }
+    // The codec's byte plane plus the f32 plane a decode returns.
+    let scratch_bytes = count * 24 + 1024 * 1024
+    if scratch_bytes > limit {
+        fail problem(
+            "capacity",
+            label,
+            "decoding this Radiance HDR file needs more working memory than the caller allowed",
+        )
+    }
+    Plan {
+        width: info.width,
+        height: info.height,
+        stated: info.stated,
+        exposure: info.exposure,
+        color_correction: info.correction,
+        scratch_bytes,
+    }
+}
+
 // ------------------------------------------------------------- the exports --
-// For `core/src/radiance_hdr.rs`. A trap answers 0.
+// For `core/src/radiance_hdr.rs`. A trap answers 0, and a refusal told 3. `label` is the file's name in a sentence, `radiance` the handle.
+
+@export("drb_is_radiance")
+pub fn export_is_radiance(bytes: [u8], mut out: bool) -> i32 {
+    out = is_radiance(bytes)
+    1
+}
+
+/// `out` is one.
+@export("drb_radiance_plan")
+pub fn export_plan(radiance: u64, bytes: [u8], label: [u8], limit: u64, mut out: [Plan], refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    try {
+        out[0] = plan_of(radiance, bytes, std.text.from_utf8_lossy(label), limit)?
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
+}
+
+/// Decodes the file that was planned into `samples`, the bytes of its floats, 3 a pixel.
+@export("drb_radiance_decode")
+pub fn export_decode(radiance: u64, label: [u8], mut samples: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    try {
+        doctored.codecs.radiance_samples(radiance, mut samples)?
+        1
+    } catch { doctored.codecs.Unread { why } => doctored.refusal.told(refusal, problem("decode", std.text.from_utf8_lossy(label), why).why) }
+}
+
+/// Refuses to write an image that has no pixels, or whose `held` samples are not three for each.
+@export("drb_radiance_encodes")
+pub fn export_encodes(width: u32, height: u32, held: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
+    // As `exr_float.export_encodes`.
+    let expected = (width.to_u64() * height.to_u64()).wrapping_mul(3)
+    if width != 0 && height != 0 && held == expected { return 1 }
+    doctored.refusal.told(refusal, "Radiance HDR encode: sample count differs from the declared dimensions")
+}
+
+/// Writes such an image into `sink` (`codecs.radiance_write`), from its floats' bytes.
+@export("drb_radiance_encode")
+pub fn export_encode(width: u32, height: u32, samples: [u8], sink: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    try {
+        doctored.codecs.radiance_write((width, height), samples, sink)?
+        1
+    } catch { doctored.codecs.Unread { why } => doctored.refusal.told(refusal, "Radiance HDR encode failed: $why") }
+}
 
 /// The checks before the codec's: 1 when the header has no `PRIMARIES=` line and 6 when it has one, whose value is
 /// `start..end`; or a refusal, 3 a header that never ends, 4 another pixel format, the value at `start..end`, 5 another

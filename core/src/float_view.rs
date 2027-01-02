@@ -175,15 +175,10 @@ impl PrecisionDocument {
             }
             from += run.len();
             let samples = &mut samples[..run.len()];
-            extended_display_run(run, gain, samples);
-            for sample in samples {
-                for (c, bits) in sample.iter().enumerate() {
-                    if c < 3 {
-                        peak = peak.max(half::f16::from_bits(*bits).to_f32());
-                    }
-                    out[at..at + 2].copy_from_slice(&bits.to_le_bytes());
-                    at += 2;
-                }
+            extended_display_run(run, gain, samples, &mut peak);
+            for bits in samples.iter().flatten() {
+                out[at..at + 2].copy_from_slice(&bits.to_le_bytes());
+                at += 2;
             }
         }
         job.report(1.0, 5)?;

@@ -218,3 +218,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Time of a flatten by the original's (busy Mac): 0.5 to 1.3, where it was 3 to 9; Hue/Saturation 1.4 (`float.min32`) and a
     Classic Gradient Map 1.6 to 1.9 (its closures). `scripts/compositor_bench.py`.
   - Found: the region render differs from the whole canvas for a few routed styles in ten thousand, in the original too.
+
+- 4b-6, OpenEXR, Radiance and half floats (`codecs/src/{exr,radiance}.rs`, `codecs_float.rs`, `exr_float.blood`, `radiance_hdr.blood`): Blood picks the part,
+  plans, words the refusals and calls the codec; pixels cross as runs of a row. Halves are Blood's. `exr` and `half` have left the core's dependencies.
+  - Still Rust: the planes, the sink, `PRIMARIES=`'s eight numbers as text, the sentences that quote a Radiance header.
+  - Tested: `blood_codec_float.rs` against the Rust that called the libraries, by sample, sentence, write and seek; 300,000 spoilt files and every byte of 23;
+    all 2^32 floats to halves; 30,000 whole opens with exports, previews and cancels as the commit before and the all-Rust core.
+  - 24 MP peaks level; a Radiance open or export 288 MB less (no second plane).

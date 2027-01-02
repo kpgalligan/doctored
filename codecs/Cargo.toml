@@ -30,5 +30,8 @@ zune-jpegxl = "0.5.2"
 tiff = "0.11.3"
 # PNG both ways: a file's own samples by rows or whole, and samples of 1 to 16 bits written.
 png = "0.18.1"
-# Its PNG and JPEG decoders and its conversions, for a picture wanted at 8 or 16 bits, and its PNG encoder.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Its PNG and JPEG decoders and its conversions, for a picture wanted at 8 or 16 bits, and its PNG encoder; Radiance RGBE
+# both ways.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+# OpenEXR both ways.
+exr = { version = "1.74.2", default-features = false, features = ["rayon"] }

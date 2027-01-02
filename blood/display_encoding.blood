@@ -153,12 +153,14 @@ fn display_codes(
 /// X: one straight float sample as its extended-range display sample
 /// (module doc, X): `clamp(rgb · gain, ±65504) · alpha` and alpha, each as
 /// binary16 bits rounded to nearest-even.
-fn extended_display_sample(pixel: [f32; 4], gain: f32) -> [u16; 4] {
+/// `peak` keeps the largest of it and the three colour samples as they are then stored.
+fn extended_display_sample(pixel: [f32; 4], gain: f32, mut peak: f32) -> [u16; 4] {
     let alpha = pixel[3]
     let out: [u16; 4] = [0, 0, 0, 0]
     for c in 0..3 {
-        let light = held(pixel[c] * gain) * alpha
-        out[c] = light.to_f16().to_bits()
+        let light = (held(pixel[c] * gain) * alpha).to_f16()
+        peak = doctored.float.max32(peak, light.to_f32())
+        out[c] = light.to_bits()
     }
     out[3] = alpha.to_f16().to_bits()
     out
@@ -364,8 +366,10 @@ pub fn export_codes(pixels: [[f32; 4]], mut out: [[u16; 4]], context: u64) -> i3
 }
 
 @export("drb_display_extended")
-pub fn export_extended(pixels: [[f32; 4]], gain: f32, mut out: [[u16; 4]]) -> i32 {
-    for i in 0..pixels.len() { out[i] = extended_display_sample(pixels[i], gain) }
+pub fn export_extended(pixels: [[f32; 4]], gain: f32, mut out: [[u16; 4]], mut peak: f32) -> i32 {
+    let largest = peak
+    for i in 0..pixels.len() { out[i] = extended_display_sample(pixels[i], gain, mut largest) }
+    peak = largest
     1
 }
 

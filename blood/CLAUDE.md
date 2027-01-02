@@ -222,6 +222,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A third-party codec** is called through `codecs.blood`, the crate `codecs/`'s `drc_*` calls (`designs/blood-port-codecs.md`), by a kernel
   itself: `known` turns the crate's 0, a library's panic, into a trap, and a buffer it hands over (`Handed`) is freed with `bytes_free` or goes
   out through a `mut` argument to the host (`metadata_scan`, `iccp_profile`). Neither the interpreter nor `blood test` is linked with it.
+- **Halves** are `std.f16`'s, the `half` crate's for every value there is, a NaN's bits too (`tiff_float.export_halves`, by runs).
 - **Floats as Rust has them** (`float.blood`): `rem_euclid32`, `total_order32`, and a float `sum()`
   starts from −0.
 - **Powers, exponentials and trigonometry are the system's** (`libm.blood`), the functions Rust

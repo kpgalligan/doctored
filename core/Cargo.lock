@@ -239,6 +239,7 @@ name = "doctored-codecs"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "exr",
  "fdeflate",
  "gif",
  "image",

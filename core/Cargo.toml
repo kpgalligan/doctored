@@ -19,15 +19,9 @@ test = false
 # `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF are written and
 # read by the host's ImageIO). Every decoder stays.
 image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
-# Deflate, CRC-32, PNG, GIF, TIFF, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
+# Deflate, CRC-32, PNG, GIF, TIFF, OpenEXR, Radiance, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
 # time every other codec here (`designs/blood-port-codecs.md`).
 doctored-codecs = { path = "../codecs" }
-# OpenEXR in and out for the 32-bit float document (`exr_float`), and the
-# half-float samples of its OpenEXR export and its views (`exr_float`,
-# `float_view`, `develop_inspect`). Pure Rust, and both already in the lock
-# file through `image` and `tiff` (the same versions).
-exr = { version = "1.74.2", default-features = false, features = ["rayon"] }
-half = "2"
 serde = { version = "1", features = ["derive"] }
 # Opaque RAW recipes retain host-authored IEEE-754 values exactly. The default
 # approximate decimal reader can move an f32-promoted Double by one f64 ULP.
@@ -51,6 +45,9 @@ gif = "0.14"
 tiff = "0.11.3"
 zune-jpeg = "0.5"
 zune-jpegxl = "0.5.2"
+exr = { version = "1.74.2", default-features = false, features = ["rayon"] }
+# The half-float conversions, the oracle of Blood's.
+half = "2"
 
 # One lock file, one target folder and one clippy for both.
 [workspace]

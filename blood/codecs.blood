@@ -33,6 +33,17 @@ pub extern service Codecs {
     fn png_info(png: u64, mut out: PngInfo) -> u32 = "drc_png_info";
     fn png_row(png: u64, mut into: [u8], mut found: u32, mut count: u64, mut error: Handed) -> u32 = "drc_png_row";
     fn picture_info(picture: u64, mut out: PictureInfo) = "drc_picture_info";
+    fn exr_headers(exr: u64, mut parts: u64, mut error: Handed) -> u32 = "drc_exr_headers";
+    fn exr_check(exr: u64, mut error: Handed) -> u32 = "drc_exr_check";
+    fn exr_part(exr: u64, part: u64, mut out: ExrPart) -> u32 = "drc_exr_part";
+    fn exr_name(exr: u64, part: u64, mut out: Handed) -> u32 = "drc_exr_name";
+    fn exr_channel(exr: u64, part: u64, name: [u8], mut found: u32) -> u32 = "drc_exr_channel";
+    fn exr_rgba(exr: u64, width: u64, height: u64, runs: u64, mut size: Size, mut error: Handed) -> u32 = "drc_exr_rgba";
+    fn exr_write(width: u64, height: u64, sample: u32, chromaticities: [f32], runs: u64, sink: u64, mut error: Handed) -> u32
+        = "drc_exr_write";
+    fn radiance_open(radiance: u64, strict: u32, mut out: RadianceInfo, mut error: Handed) -> u32 = "drc_radiance_open";
+    fn radiance_samples(radiance: u64, mut into: [u8], mut error: Handed) -> u32 = "drc_radiance_samples";
+    fn radiance_write(width: u32, height: u32, samples: [u8], sink: u64, mut error: Handed) -> u32 = "drc_radiance_write";
 }
 
 /// A stream's framing: deflate alone, or inside zlib's header and checksum.
@@ -270,4 +281,115 @@ pub fn picture_info(picture: u64) -> PictureInfo needs { Codecs } {
     let out = PictureInfo {}
     Codecs.picture_info(picture, mut out)
     out
+}
+
+// ------------------------------------------------------- OpenEXR, both ways --
+// A file is read through the handle of a `codecs_float::Exr` of the Rust core, which lends it, and frees it after a trap as well. `runs`
+// and `sink` are addresses the core lends for a call: where the pixels go to or come from, and the writer.
+
+/// A part's header: the size and the place of its data window and of the file's display window, the shape of a pixel, the file's
+/// chromaticities where it states them (`chromatic`), x and y of red, green, blue and white, whether its data is deep and whether it
+/// has a name.
+@repr(C)
+pub struct ExrPart {
+    pub size: [u64; 2] = [0, 0]
+    pub display_size: [u64; 2] = [0, 0]
+    pub at: [i32; 2] = [0, 0]
+    pub display_at: [i32; 2] = [0, 0]
+    pub pixel_aspect: f32 = 0.0
+    pub chromaticities: [f32; 8] = [0.0f32; 8]
+    pub chromatic: u32 = 0
+    pub deep: u32 = 0
+    pub named: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+struct Size {
+    width: u64 = 0
+    height: u64 = 0
+}
+
+/// Reads the headers, which comes before all but the decode, and answers how many parts there are.
+pub fn exr_headers(exr: u64) -> u64 needs { Codecs } fails { Unread } {
+    let parts: u64 = 0
+    let error = Handed {}
+    read_or(Codecs.exr_headers(exr, mut parts, mut error), mut error)?
+    parts
+}
+
+/// The library's check of all the headers together.
+pub fn exr_check(exr: u64) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.exr_check(exr, mut error), mut error)?
+}
+
+pub fn exr_part(exr: u64, part: u64) -> ExrPart needs { Codecs } {
+    let out = ExrPart {}
+    let _ = known(Codecs.exr_part(exr, part, mut out))
+    out
+}
+
+/// A part's name, which is the caller's to give back or to hand on.
+pub fn exr_name(exr: u64, part: u64) -> Handed needs { Codecs } {
+    let out = Handed {}
+    let _ = known(Codecs.exr_name(exr, part, mut out))
+    out
+}
+
+/// Whether a part has a channel named exactly `name`.
+pub fn exr_channel(exr: u64, part: u64, name: str) -> bool needs { Codecs } {
+    let found: u32 = 0
+    let _ = known(Codecs.exr_channel(exr, part, std.bytes.of_str(name), mut found))
+    found != 0
+}
+
+/// Decodes the first part with the channels R, G and B, at its largest level, into `runs`, 4 floats a pixel, an alpha of 1 where it has no
+/// A, and answers the part's size. Where that is not `size`, `runs` was given nothing.
+pub fn exr_rgba(exr: u64, size: (u64, u64), runs: u64) -> (u64, u64) needs { Codecs } fails { Unread } {
+    let found = Size {}
+    let error = Handed {}
+    read_or(Codecs.exr_rgba(exr, size.0, size.1, runs, mut found, mut error), mut error)?
+    (found.width, found.height)
+}
+
+/// Writes a file of one part, its channels R, G, B and A of `sample` (`F16`, `F32`), ZIP over 16 rows at a time.
+pub fn exr_write(size: (u64, u64), sample: u32, chromaticities: [f32], runs: u64, sink: u64)
+    needs { Codecs }
+    fails { Unread }
+{
+    let error = Handed {}
+    read_or(Codecs.exr_write(size.0, size.1, sample, chromaticities, runs, sink, mut error), mut error)?
+}
+
+// ------------------------------------------------- Radiance RGBE, both ways --
+// Through the handle of a `codecs_float::Radiance`, by the same rules.
+
+/// A header's size and the products of its `EXPOSURE=` and its `COLORCORR=` lines; `stated` has bit 0 for the one and bit 1 for the other.
+@repr(C) @derive(Copy)
+pub struct RadianceInfo {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub stated: u32 = 0
+    pub exposure: f32 = 0.0
+    pub correction: [f32; 3] = [0.0, 0.0, 0.0]
+}
+
+/// Reads the header; `strict` takes the library's own signature alone.
+pub fn radiance_open(radiance: u64, strict: bool) -> RadianceInfo needs { Codecs } fails { Unread } {
+    let out = RadianceInfo {}
+    let error = Handed {}
+    read_or(Codecs.radiance_open(radiance, if strict { 1 } else { 0 }, mut out, mut error), mut error)?
+    out
+}
+
+/// Decodes the pixels of an opened file, 3 floats each in this machine's order, into `into`, which they fill.
+pub fn radiance_samples(radiance: u64, mut into: [u8]) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.radiance_samples(radiance, mut into, mut error), mut error)?
+}
+
+/// Writes such pixels as a file.
+pub fn radiance_write(size: (u32, u32), samples: [u8], sink: u64) needs { Codecs } fails { Unread } {
+    let error = Handed {}
+    read_or(Codecs.radiance_write(size.0, size.1, samples, sink, mut error), mut error)?
 }

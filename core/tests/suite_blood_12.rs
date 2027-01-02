@@ -6,6 +6,12 @@ mod blocks_left;
 
 #[path = "common/cmyk_jpeg_builder.rs"]
 mod cmyk_jpeg_builder;
+#[path = "common/exr_builder.rs"]
+mod exr_builder;
+#[path = "common/exr_float_oracle.rs"]
+mod exr_float_oracle;
+#[path = "common/exr_forms.rs"]
+mod exr_forms;
 #[path = "common/inflate_oracle.rs"]
 mod inflate_oracle;
 #[allow(dead_code)]
@@ -19,6 +25,8 @@ mod png_rows8_decode_oracle;
 #[allow(dead_code)]
 #[path = "common/png_rows8_read_oracle.rs"]
 mod png_rows8_read_oracle;
+#[path = "common/radiance_hdr_oracle.rs"]
+mod radiance_hdr_oracle;
 #[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
@@ -33,6 +41,8 @@ mod tiff_inputs;
 #[path = "common/writing_sink.rs"]
 mod writing_sink;
 
+#[path = "blood_codec_float.rs"]
+mod blood_codec_float;
 #[path = "blood_codec_png.rs"]
 mod blood_codec_png;
 #[path = "blood_codec_tiff.rs"]

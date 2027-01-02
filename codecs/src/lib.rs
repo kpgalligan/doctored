@@ -19,13 +19,15 @@
 //!
 //! **A caller's writer** is a [`DrcSink`]: its calls with a context. It may take less than it is offered, and its
 //! failure is the library's `io::Error`, with its text, so a cancel stops a codec where a failed write would. **A
-//! caller's reader** is a [`DrcSource`], by the same rules.
+//! caller's reader** is a [`DrcSource`], by the same rules. **A caller's pixels** are [`DrcRuns`], a run of a row at a time,
+//! for a library that asks for them one by one.
 //!
 //! No call may be made with a pointer to anything but what it names; each function's own text says the rest.
 
 #![allow(clippy::missing_safety_doc)] // One rule for every call: the last sentence above.
 
 mod bytes;
+mod exr;
 mod flate;
 mod gif;
 mod jpeg;
@@ -33,12 +35,17 @@ mod jxl;
 mod picture;
 mod png;
 mod png_stream;
+mod radiance;
 mod sink;
 mod source;
 mod tiff;
 mod tiff_write;
 
 pub use bytes::{drc_bytes_free, drc_bytes_get, drc_bytes_put, DrcBytes};
+pub use exr::{
+    drc_exr_channel, drc_exr_check, drc_exr_free, drc_exr_headers, drc_exr_name, drc_exr_new,
+    drc_exr_part, drc_exr_rgba, drc_exr_write, DrcExr, DrcExrPart, DrcRuns,
+};
 pub use flate::{drc_crc32, drc_deflate, drc_inflate, drc_inflate_grown, RAW, ZLIB};
 pub use gif::{drc_gif_encode, drc_gif_free, drc_gif_open, DrcFrame, DrcGif};
 pub use jpeg::{drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo};
@@ -56,6 +63,10 @@ pub use png_stream::{
     drc_fast_clear, drc_fast_finish, drc_fast_free, drc_fast_new, drc_fast_pending, drc_fast_write,
     drc_stored_finish, drc_stored_free, drc_stored_new, drc_stored_size, drc_stored_write, DrcFast,
     DrcStored,
+};
+pub use radiance::{
+    drc_radiance_free, drc_radiance_new, drc_radiance_open, drc_radiance_samples,
+    drc_radiance_write, DrcRadiance, DrcRadianceInfo,
 };
 pub use sink::{
     DrcFailure, DrcSeek, DrcSink, END_OF_FILE, FROM_END, FROM_HERE, FROM_START, INTERRUPTED,

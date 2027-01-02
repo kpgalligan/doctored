@@ -1,5 +1,5 @@
 //! Radiance RGBE (`.hdr`): the pure inspect / decode / encode SEAM for the
-//! 32-bit float document, over `image::codecs::hdr`.
+//! 32-bit float document, over the `image` crate's codec.
 //!
 //! # The boundary
 //!
@@ -31,26 +31,28 @@
 //! largest channel's exponent and truncates each mantissa, so a round trip is
 //! within one mantissa step (1/256 of the largest channel's power of two).
 //!
-//! The walk of the header, its refusals and where the line goes are Blood's (`blood/radiance_hdr.blood`); the codec is
-//! called and the numbers' text is read and written here.
+//! The walk of the header, the plan, the codec's calls and where the line goes are Blood's (`blood/radiance_hdr.blood`,
+//! through `codecs_float`); the sentences that quote the header are made, and the numbers' text is read and written, here.
 
-use std::io::Cursor;
-
-use image::codecs::hdr::{HdrDecoder, HdrEncoder, HdrMetadata};
-use image::{ImageDecoder, Rgb};
+use std::io::Write;
 
 use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
+use crate::codecs::{bytes_of, bytes_of_mut};
+use crate::codecs_float::{radiance_written, Radiance};
 use crate::exr_float::Chromaticities;
 use crate::job_control::JobContext;
-use crate::precision_image::{pixel_count, reserved_vec};
+use crate::precision_image::filled;
 
 /// The one pixel format this seam reads and writes.
 const FORMAT_RGBE: &str = "32-bit_rle_rgbe";
 
 /// True when `bytes` start with either Radiance signature.
 pub fn is_radiance(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"#?RADIANCE") || bytes.starts_with(b"#?RGBE")
+    let mut found = false;
+    blood::is_radiance(bytes, &mut found);
+    found
 }
 
 /// What a Radiance file's header says, before a scanline is read.
@@ -64,7 +66,8 @@ pub struct RadiancePlan {
     pub exposure: Option<f32>,
     /// The product of the file's `COLORCORR=` lines. Reported, not applied.
     pub color_correction: Option<[f32; 3]>,
-    /// The codec's byte plane plus the f32 plane a decode returns.
+    /// A byte plane for the codec plus the f32 plane a decode returns. The codec
+    /// fills that one itself, so a decode holds half of this.
     pub scratch_bytes: u64,
 }
 
@@ -116,71 +119,61 @@ fn header_checks(bytes: &[u8], label: &str) -> Result<Option<Chromaticities>, St
     })))
 }
 
-/// The codec's decoder over `bytes`: strict for `#?RADIANCE`, and the
-/// codec's signature-free mode for `#?RGBE`, whose first line it then reads
-/// as the comment it is.
-fn decoder<'a>(bytes: &'a [u8], label: &str) -> Result<HdrDecoder<Cursor<&'a [u8]>>, String> {
-    let reader = Cursor::new(bytes);
-    if bytes.starts_with(b"#?RADIANCE") {
-        HdrDecoder::new(reader)
-    } else {
-        HdrDecoder::new_nonstrict(reader)
-    }
-    .map_err(|e| problem("decode", label, e))
+/// [`RadiancePlan`] as it crosses (`radiance_hdr.Plan`): bit 0 of `stated` is for the exposure, bit 1 for the correction.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RadianceRecord {
+    width: u32,
+    height: u32,
+    stated: u32,
+    exposure: f32,
+    color_correction: [f32; 3],
+    scratch_bytes: u64,
 }
 
-fn plan_of(
-    primaries: Option<Chromaticities>,
-    meta: &HdrMetadata,
+/// The checks of the header, and the plan of a file that is opened in `held`.
+fn planned(
+    bytes: &[u8],
+    held: &mut Radiance<'_>,
     label: &str,
+    limit: u64,
 ) -> Result<RadiancePlan, String> {
-    let count =
-        pixel_count(meta.width, meta.height).map_err(|e| problem("capacity", label, e))? as u64;
+    if !is_radiance(bytes) {
+        return Err(problem("format", label, "input is not a Radiance HDR file"));
+    }
+    let primaries = header_checks(bytes, label)?;
+    let mut plan = [RadianceRecord::default()];
+    held.walked(|radiance| {
+        refusable(|refusal| {
+            blood::radiance_plan(radiance, bytes, label.as_bytes(), limit, &mut plan, refusal)
+        })
+    })?;
+    let [plan] = plan;
     Ok(RadiancePlan {
-        width: meta.width,
-        height: meta.height,
+        width: plan.width,
+        height: plan.height,
         primaries,
-        exposure: meta.exposure,
-        color_correction: meta.color_correction.map(|(r, g, b)| [r, g, b]),
-        scratch_bytes: count * 24 + 1024 * 1024,
+        exposure: (plan.stated & 1 != 0).then_some(plan.exposure),
+        color_correction: (plan.stated & 2 != 0).then_some(plan.color_correction),
+        scratch_bytes: plan.scratch_bytes,
     })
 }
 
 /// Header-only inspection. Allocates no pixels.
 pub fn inspect(bytes: &[u8], label: &str) -> Result<RadiancePlan, String> {
-    if !is_radiance(bytes) {
-        return Err(problem("format", label, "input is not a Radiance HDR file"));
-    }
-    let primaries = header_checks(bytes, label)?;
-    plan_of(primaries, &decoder(bytes, label)?.metadata(), label)
+    planned(bytes, &mut Radiance::new(bytes), label, u64::MAX)
 }
 
 /// Decodes a Radiance file whose plan costs at most `limit` scratch bytes:
 /// the plan and `width * height * 3` RGB samples, row 0 = top.
 pub fn decode(bytes: &[u8], label: &str, limit: u64) -> Result<(RadiancePlan, Vec<f32>), String> {
-    if !is_radiance(bytes) {
-        return Err(problem("format", label, "input is not a Radiance HDR file"));
-    }
-    let primaries = header_checks(bytes, label)?;
-    let decoder = decoder(bytes, label)?;
-    let plan = plan_of(primaries, &decoder.metadata(), label)?;
-    if plan.scratch_bytes > limit {
-        return Err(problem(
-            "capacity",
-            label,
-            "decoding this Radiance HDR file needs more working memory than the caller allowed",
-        ));
-    }
-    let count = plan.width as usize * plan.height as usize;
-    let mut raw: Vec<u8> = reserved_vec(count * 12)?;
-    raw.resize(count * 12, 0);
-    decoder
-        .read_image(&mut raw)
-        .map_err(|e| problem("decode", label, e))?;
-    let mut samples: Vec<f32> = reserved_vec(count * 3)?;
-    for bytes in raw.as_chunks::<4>().0 {
-        samples.push(f32::from_ne_bytes(*bytes));
-    }
+    let mut held = Radiance::new(bytes);
+    let plan = planned(bytes, &mut held, label, limit)?;
+    let mut samples = filled(plan.width as usize * plan.height as usize * 3, 0.0)?;
+    held.walked(|radiance| {
+        let samples = bytes_of_mut(&mut samples);
+        refusable(|refusal| blood::radiance_decode(radiance, label.as_bytes(), samples, refusal))
+    })?;
     Ok((plan, samples))
 }
 
@@ -206,22 +199,10 @@ pub(crate) fn encode_polled(
     primaries: Chromaticities,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
-    let expected = u64::from(width) * u64::from(height) * 3;
-    if width == 0 || height == 0 || rgb.len() as u64 != expected {
-        return Err(
-            "Radiance HDR encode: sample count differs from the declared dimensions".into(),
-        );
-    }
-    let mut pixels: Vec<Rgb<f32>> = reserved_vec(rgb.len() / 3)?;
-    for pixel in rgb.as_chunks::<3>().0 {
-        pixels.push(Rgb(*pixel));
-    }
+    refusable(|refusal| blood::radiance_encodes(width, height, rgb.len(), refusal))?;
     let mut out = Vec::new();
-    let encoded = HdrEncoder::new(Polled::new(&mut out, job))
-        .encode(&pixels, width as usize, height as usize)
-        .map_err(|e| format!("Radiance HDR encode failed: {e}"));
+    let encoded = encode_into(&mut Polled::new(&mut out, job), width, height, rgb);
     settle(job, encoded)?;
-    drop(pixels);
     // The header ends at its first blank line; the new line goes before it.
     let (mut blank, mut found) = (0, false);
     blood::radiance_blank(&out, &mut blank, &mut found);
@@ -236,4 +217,17 @@ pub(crate) fn encode_polled(
     let line = format!("PRIMARIES= {}\n", numbers.join(" "));
     out.splice(blank + 1..blank + 1, line.bytes());
     Ok(out)
+}
+
+/// The codec's own file, of samples that are as many as they should be.
+pub(crate) fn encode_into(
+    out: &mut impl Write,
+    width: u32,
+    height: u32,
+    rgb: &[f32],
+) -> Result<(), String> {
+    radiance_written(out, |sink| {
+        refusable(|refusal| blood::radiance_encode(width, height, bytes_of(rgb), sink, refusal))
+    })
+    .map(drop)
 }

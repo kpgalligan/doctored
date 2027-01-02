@@ -642,10 +642,11 @@ pub fn display_codes(encoder: &Encoder, pixels: &[[f32; 4]]) -> Vec<[u16; 4]> {
     out
 }
 
-pub fn extended_samples(pixels: &[[f32; 4]], gain: f32) -> Vec<[u16; 4]> {
+/// The samples, and the largest of `peak` and their RGB.
+pub fn extended_samples(pixels: &[[f32; 4]], gain: f32, mut peak: f32) -> (Vec<[u16; 4]>, f32) {
     let mut out = vec![[9; 4]; pixels.len()];
-    display::extended_display_run(pixels, gain, &mut out);
-    out
+    display::extended_display_run(pixels, gain, &mut out, &mut peak);
+    (out, peak)
 }
 
 /// Dodge or Burn's exposure, range, burning and Protect Tones.
