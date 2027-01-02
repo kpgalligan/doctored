@@ -18,7 +18,6 @@
 use std::sync::Arc;
 
 use crate::adjust::Adjustment;
-use crate::blend::{composite_source_into, dissolve_threshold, BlendKind};
 use crate::cancel_io::settle;
 use crate::composite_walk::{self, Window};
 use crate::comps_geometry::merged_comps;
@@ -357,127 +356,6 @@ pub(crate) fn composite_layer_into(
     composite_walk::layer_into(acc, Window::new(acc_w, acc_h, origin), layer, env)
 }
 
-/// One sample of [`composite_layer_into`]'s loop, for the regional compositor (`doc_regional`), which
-/// runs the same f32 statements in the same order; the master is `blood/composite_layer.blood`'s `over_run`: the stored byte at `raw[li..]`,
-/// scaled by `coverage` and `opacity`, decoded under `transfer` and composited
-/// onto `acc[ai]` at `canvas_xy`.
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(crate) fn composite_layer_sample(
-    acc: &mut [[f32; 4]],
-    ai: usize,
-    raw: &[u8],
-    li: usize,
-    coverage: f32,
-    opacity: f32,
-    kind: BlendKind,
-    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
-    canvas_xy: (i64, i64),
-) {
-    let sa = f32::from(raw[li + 3]) / 255.0 * coverage * opacity;
-    if sa <= 0.0 {
-        return;
-    }
-    let cs = [
-        f32::from(raw[li]) / 255.0,
-        f32::from(raw[li + 1]) / 255.0,
-        f32::from(raw[li + 2]) / 255.0,
-    ];
-    // Under `linear_light` the accumulator holds LINEAR components,
-    // so the source is decoded here — the one place a stored byte
-    // enters the projection (`doc_evaluation`). `None` is the encoded
-    // policy and leaves the triple exactly as it was read.
-    let cs = transfer.map_or(cs, |transfer| transfer.decode(cs));
-    composite_source_into(acc, ai, cs, sa, kind, canvas_xy);
-}
-
-/// One backdrop sample of an adjustment layer, for the regional compositor
-/// (`doc_regional`) and a styled adjustment (`style_adjustment`), which run the same f32 statements in the same
-/// order as the walk; the master, with the rule, is `blood/composite_layer.blood`'s `adjustment_into`. `k` is
-/// `coverage * opacity` (already > 0) and `guide` this pixel's guide value
-/// (0.0 for a guide-less op).
-#[inline]
-pub(crate) fn adjust_backdrop_sample(
-    px: &mut [f32; 4],
-    adjustment: &Adjustment,
-    k: f32,
-    guide: f32,
-    kind: BlendKind,
-    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
-    canvas_xy: (i64, i64),
-) {
-    let bg = *px;
-    if bg[3] <= 0.0 {
-        return; // nothing to adjust; alpha (and color) stay exact
-    }
-    let target = adjusted_target(
-        [bg[0], bg[1], bg[2]],
-        adjustment,
-        guide,
-        kind,
-        transfer,
-        canvas_xy,
-    );
-    mix_adjusted_target(px, target, k, kind, canvas_xy);
-}
-
-/// The first half of [`adjust_backdrop_sample`]: what the backdrop colour
-/// `cb` moves toward, independent of `k`. Dissolve, which has no blend
-/// function, answers the adjusted colour itself; every other kind the
-/// adjusted colour pushed through the blend as the SOURCE against `cb`.
-#[inline]
-fn adjusted_target(
-    cb: [f32; 3],
-    adjustment: &Adjustment,
-    guide: f32,
-    kind: BlendKind,
-    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
-    canvas_xy: (i64, i64),
-) -> [f32; 3] {
-    // The TRANSCODE rule (`doc_evaluation`): a pointwise kernel is
-    // defined on ENCODED numbers, so under `linear_light` the
-    // backdrop is re-encoded for it — to a LATTICE value, which is
-    // exactly what the encoded path shows the same kernel — and its
-    // answer decoded straight back. The `k` lerp below then happens
-    // in linear, which is the part the policy is for.
-    let adjusted = match transfer {
-        None => adjustment.apply_at(cb, guide, canvas_xy),
-        Some(transfer) => {
-            transfer.decode(adjustment.apply_at(transfer.encode_f32(cb), guide, canvas_xy))
-        }
-    };
-    match kind {
-        BlendKind::Dissolve => adjusted,
-        BlendKind::Separable(f) => [
-            f.at(cb[0], adjusted[0]),
-            f.at(cb[1], adjusted[1]),
-            f.at(cb[2], adjusted[2]),
-        ],
-        BlendKind::NonSeparable(f) => f.at(cb, adjusted),
-    }
-}
-
-/// The second half of [`adjust_backdrop_sample`]: `px` (alpha above 0) moved
-/// toward `target` by `k`. Dissolve keeps its all-or-nothing dither: the
-/// pixel takes the target with probability `k`, otherwise stays.
-#[inline]
-fn mix_adjusted_target(
-    px: &mut [f32; 4],
-    target: [f32; 3],
-    k: f32,
-    kind: BlendKind,
-    canvas_xy: (i64, i64),
-) {
-    if let BlendKind::Dissolve = kind {
-        let (cx, cy) = canvas_xy;
-        if dissolve_threshold(cx, cy) < k {
-            *px = [target[0], target[1], target[2], px[3]];
-        }
-        return;
-    }
-    crate::blend::mix_adjusted_rgb(px, target, k);
-}
-
 /// Each covered pixel's [`adjusted_target`] over the backdrop `below` (a
 /// `w` x `h` top-level accumulator, origin (0, 0)): the scrub cache's
 /// adjusted plane (`doc_scrub`). The guide is built from `below` as
@@ -571,17 +449,6 @@ impl Geometry {
     pub(crate) fn swaps_axes(self) -> bool {
         matches!(self, Geometry::Rotate90 | Geometry::Rotate270)
     }
-}
-
-/// One pixel of an encoded document's projection as it is stored, for the regional compositor
-/// (`doc_regional_tree`); the master is `blood/composite_layer.blood`'s `encode`.
-#[inline]
-pub(crate) fn quantize_sample(px: [f32; 4]) -> [u8; 4] {
-    let mut out = [0u8; 4];
-    for (d, &v) in out.iter_mut().zip(px.iter()) {
-        *d = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    }
-    out
 }
 
 // ------------------------------------------------------------- operations --

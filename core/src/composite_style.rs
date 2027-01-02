@@ -4,6 +4,7 @@
 use crate::blood;
 use crate::blood_host::{hosted, lent_mut, Hosted};
 use crate::clip_unit::ClipStep;
+use crate::composite_region::Samples;
 use crate::composite_walk::{Walk, Window};
 use crate::doc::{GrayRaster, Layer};
 use crate::doc_evaluation::ByteTransfer;
@@ -11,7 +12,7 @@ use crate::job_control::{JobContext, CANCELLED};
 use crate::style::BlendIf;
 use crate::style_blend_if;
 use crate::style_composite::{BackdropSnapshot, BandBackdrop, Landing, ShapePlane};
-use crate::style_render::{Contribution, PlaneColor, Shape, StyleColors};
+use crate::style_render::{Contribution, Ink, InkDecode, PlaneColor, Shape, StyleColors};
 
 /// A layer's pixels under its style.
 #[derive(Clone, Copy)]
@@ -75,6 +76,11 @@ pub(crate) struct Interior {
     under: [i64; 4],
 }
 
+/// [`Way`]'s places, as Blood has them.
+pub(crate) const OVER: u32 = 0;
+pub(crate) const INSIDE: u32 = 1;
+pub(crate) const BAND: u32 = 2;
+
 /// How an effect's plane lands.
 #[derive(Clone, Copy)]
 pub(crate) enum Way<'a> {
@@ -134,35 +140,27 @@ pub(crate) fn body(
     ))
 }
 
-/// The contribution `c` onto `acc` at `scale`, its ink in `colors`. The caller has seen that its plane is the shape's and that it draws.
+/// What Blood is told of `c`'s landing (`laid` and `laid_run`): `land` is the call, given the record, an outer half's plane and the context that tells the ink.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn laid(
-    acc: &mut [[f32; 4]],
-    on: Window,
-    rel: (i32, i32),
+fn landed(
     shape: &Shape,
     c: &Contribution,
-    way: Way<'_>,
-    scale: f32,
-    occluding_fill: f32,
-    colors: StyleColors<'_>,
-    job: JobContext<'_>,
+    ink: &Ink,
+    decode: InkDecode<'_>,
+    rel: (i32, i32),
+    (way, outer, clamp): (u32, Option<&Contribution>, bool),
+    (scale, occluding_fill): (f32, f32),
+    land: impl FnOnce(&[Laid], &[u8], u64) -> i32,
 ) -> Result<(), String> {
-    let (ink, decode) = (c.ink(colors), colors.decode());
     let solid = match ink.color {
         PlaneColor::Solid(_) | PlaneColor::Wide(_) => Some(decode.apply(ink.color.at(0, 0))),
         _ => None,
     };
-    let tell = |x: i64, y: i64, out: &mut [[f32; 3]]| {
-        ink.color.run(x, y, out);
+    let tell = |x: i64, y: i64, step: i64, out: &mut [[f32; 3]]| {
+        ink.color.run(x, y, step, out);
         for rgb in out {
             *rgb = decode.apply(*rgb);
         }
-    };
-    let (way, kept, outer, clamp) = match way {
-        Way::Over => (0, &[][..], None, false),
-        Way::Inside(t0, clamp) => (1, t0.kept(), None, clamp),
-        Way::Band(b0, outer) => (2, b0.kept(), outer, false),
     };
     let record = Laid {
         shape: shape.into(),
@@ -179,18 +177,81 @@ pub(crate) fn laid(
     };
     let half = outer.map_or(&[][..], |outer| &outer.coverage);
     let host = Hosted::<Inks<'_>>::new(&tell);
-    let answer = blood::style_laid(
-        acc,
-        &[on],
-        &[record],
-        &shape.coverage,
-        &c.coverage,
-        half,
-        kept,
-        host.context(),
-        blood::host(&job),
-    );
+    let answer = land(&[record], half, host.context());
     host.settle(answer).map(drop)
+}
+
+/// The contribution `c` onto `acc` at `scale`, its ink in `colors`. The caller has seen that its plane is the shape's and that it draws.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn laid(
+    acc: &mut [[f32; 4]],
+    on: Window,
+    rel: (i32, i32),
+    shape: &Shape,
+    c: &Contribution,
+    way: Way<'_>,
+    scale: f32,
+    occluding_fill: f32,
+    colors: StyleColors<'_>,
+    job: JobContext<'_>,
+) -> Result<(), String> {
+    let (ink, decode) = (c.ink(colors), colors.decode());
+    let (kept, way) = match way {
+        Way::Over => (&[][..], (OVER, None, false)),
+        Way::Inside(t0, clamp) => (t0.kept(), (INSIDE, None, clamp)),
+        Way::Band(b0, outer) => (b0.kept(), (BAND, outer, false)),
+    };
+    let weights = (scale, occluding_fill);
+    let land = |record: &[Laid], half: &[u8], context| {
+        let job = blood::host(&job);
+        blood::style_laid(
+            acc,
+            &[on],
+            record,
+            &shape.coverage,
+            &c.coverage,
+            half,
+            kept,
+            context,
+            job,
+        )
+    };
+    landed(shape, c, &ink, decode, rel, way, weights, land)
+}
+
+/// [`laid`] onto a run of a region's samples (`composite_region`), which all lie on the plane, from its pixel `place` on. `way` is one of [`OVER`], [`INSIDE`] and
+/// [`BAND`], beside a band's outer half; `was` has what the last two read, a pixel a sample.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn laid_run(
+    acc: &mut [[f32; 4]],
+    on: Samples,
+    place: [i64; 2],
+    shape: &Shape,
+    c: &Contribution,
+    (ink, decode): (&Ink, InkDecode<'_>),
+    (way, outer, was): (u32, Option<&Contribution>, &[[f32; 4]]),
+    scale: f32,
+    occluding_fill: f32,
+) -> Result<(), String> {
+    let ((x, y), step) = (on.origin, on.step);
+    let weights = (scale, occluding_fill);
+    let land = |record: &[Laid], half: &[u8], context| {
+        blood::region_laid(
+            acc,
+            record,
+            &shape.coverage,
+            &c.coverage,
+            half,
+            was,
+            &place,
+            x,
+            y,
+            step,
+            context,
+        )
+    };
+    let way = (way, outer, way == INSIDE);
+    landed(shape, c, ink, decode, (0, 0), way, weights, land)
 }
 
 /// `clip_unit::clip_alpha` over a unit's buffer by the shape plane at `rel`.
@@ -326,22 +387,23 @@ pub(crate) fn interior_codes(
     Ok(codes)
 }
 
-/// An effect's ink at layer pixels from `(x, y)` on along their row.
-type Inks<'a> = dyn Fn(i64, i64, &mut [[f32; 3]]) + 'a;
+/// An effect's ink at layer pixels from `(x, y)` on along their row, a step apart.
+type Inks<'a> = dyn Fn(i64, i64, i64, &mut [[f32; 3]]) + 'a;
 
-/// `blood/composite_style.blood`'s service function of the same name; 1, or 0 when the closure panicked. SAFETY: the context is [`laid`]'s, for its call, and
+/// `blood/composite_style.blood`'s service function of the same name; 1, or 0 when the closure panicked. SAFETY: the context is [`landed`]'s, for its call, and
 /// Blood lends the slice for this one.
 #[no_mangle]
 extern "C" fn drb_host_style_inks(
     context: u64,
     x: i64,
     y: i64,
+    step: i64,
     out: *mut [f32; 3],
     len: usize,
 ) -> i32 {
     let (host, out) = unsafe { (hosted::<Inks<'_>>(context), lent_mut(out, len)) };
     host.call(|tell| {
-        tell(x, y, out);
+        tell(x, y, step, out);
         Ok(())
     })
 }

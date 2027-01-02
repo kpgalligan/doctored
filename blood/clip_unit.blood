@@ -13,6 +13,7 @@ pub enum ClipStep {
 /// `f` = the unit's footprint (base alpha × mask, no Fill or Blend If weight).
 /// Open: a → min(a / f, 1), 0 where f ≤ 0 · Settle: r → r.clamp(0, 1), 0
 /// where f ≤ 0 · Close: r → f · r.
+@inline(always)
 pub fn clip_alpha(alpha: f32, footprint: f32, step: ClipStep) -> f32 {
     match step {
         .Open if footprint <= 0.0 => 0.0,

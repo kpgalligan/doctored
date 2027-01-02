@@ -11,7 +11,7 @@
 //! Notation, straight RGBA: `over(B, C, a, M)` is the W3C source-over of
 //! colour `C` at alpha `a` onto `B` with blend mode `M` (one implementation:
 //! [`crate::blend::composite_source_into`]); `mix(A, K, t)` is the
-//! premultiplied lerp [`crate::style_composite::mix_premultiplied`].
+//! premultiplied lerp [`crate::style_composite::mix_premultiplied_in`].
 //!
 //! # D3 — the order inside a styled unit
 //!

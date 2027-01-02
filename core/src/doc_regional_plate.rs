@@ -13,9 +13,8 @@
 //! Shallow snapshots are taken per SAMPLE, materialization runs over the
 //! CANVAS clip and the group budget is charged once, as the reference
 //! charges it. The resolved tree is then sampled in tiles of at most
-//! [`TILE_WIDTH`] × [`TILE_HEIGHT`], each tile row RUN-MAJOR as one run
-//! (`doc_regional_run`, 13A-latency; with D5's Background sample-major, its
-//! later units reading a per-sample snapshot), each tile's f32 accumulator
+//! [`TILE_WIDTH`] × [`TILE_HEIGHT`], each tile row as one run
+//! (`composite_region`), each tile's f32 accumulator
 //! quantized by the full projection's own quantizer
 //! (`doc_evaluation::encode_projection_with_job`) and copied into the plate.
 //!
@@ -40,19 +39,18 @@
 //! the one tile figure), reserving `base + 20·tile + preparation`, bound `T_f + c_tree_row` (one
 //! full tile row of ROOT samples through the whole tree).
 
+use crate::composite_region::{Region, Samples};
 use crate::doc::{DrDocument, LayerKind};
 use crate::doc_evaluation::encode_projection_with_job;
 use crate::doc_group::{subtree, RenderBudget, Unit};
 use crate::doc_regional_budget::materialization_bytes;
 use crate::doc_regional_progress::Run;
-use crate::doc_regional_run::SampleRun;
 use crate::doc_regional_walk::style_of;
 use crate::job_control::JobContext;
 use crate::pixels::RgbaImage;
 use crate::regional::RegionRequest;
 use crate::style::LayerStyle;
 use crate::style_composite::{CompositeEnv, Cut};
-use crate::style_knockout::KnockoutBackdrop;
 
 /// A tile's width: 1024 samples, so one tile row is the loop's cancel unit.
 pub(crate) const TILE_WIDTH: u32 = 1024;
@@ -170,6 +168,7 @@ impl DrDocument {
                 &mut run,
             )?
         };
+        let region = Region::of(&root, transfer);
         let mut out = RgbaImage::new(width, height);
         // One report per tile, `k` tiles done of `tiles` (module doc).
         let tiles = u64::from(width.div_ceil(TILE_WIDTH)) * u64::from(height.div_ceil(TILE_HEIGHT));
@@ -182,32 +181,13 @@ impl DrDocument {
                 let h = (height - y).min(TILE_HEIGHT);
                 let mut acc = vec![[0f32; 4]; w as usize * h as usize];
                 // One tile row (≤ 1024 root samples through the whole tree)
-                // is the cancel unit, walked RUN-MAJOR as one run
-                // (`doc_regional_run`, 13A-latency) — per sample with D5's
-                // Background, whose later units read a per-sample snapshot.
+                // is the cancel unit, walked as one run.
                 for j in 0..h {
                     control.check()?;
                     let first = j as usize * w as usize;
                     let origin = (i64::from(x), i64::from(y + j));
-                    if root.background {
-                        for i in 0..w {
-                            root.sample(
-                                &mut acc,
-                                first + i as usize,
-                                transfer,
-                                (origin.0 + i64::from(i), origin.1),
-                                KnockoutBackdrop::NONE,
-                            );
-                        }
-                    } else {
-                        let run = SampleRun {
-                            first,
-                            count: w as usize,
-                            origin,
-                            step: 1,
-                        };
-                        root.sample_run(&mut acc, run, transfer);
-                    }
+                    let on = Samples { origin, step: 1 };
+                    region.whole(&mut acc[first..first + w as usize], on, root.background)?;
                 }
                 let encoded = encode_projection_with_job(&acc, w, h, transfer, control)?;
                 let span = w as usize * 4;

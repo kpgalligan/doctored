@@ -392,9 +392,9 @@ pub fn export_sample(level: [Placed], px: [f32], x: f64, y: f64, mut out: [f32])
 
 /// The colours of pixels `(x, y)..(x + out.len(), y)` of a tile of RGBA, its alpha aside.
 @export("drb_pattern_row")
-pub fn export_row(level: [Placed], px: [f32], x: i64, y: i64, mut out: [[f32; 3]]) -> i32 {
+pub fn export_row(level: [Placed], px: [f32], x: i64, y: i64, step: i64, mut out: [[f32; 3]]) -> i32 {
     for i in 0..out.len() {
-        let p = sample(level[0], px, 4, (x + i.to_i64()).to_f64(), y.to_f64())
+        let p = sample(level[0], px, 4, (x + i.to_i64() * step).to_f64(), y.to_f64())
         out[i] = [p[0], p[1], p[2]]
     }
     1

@@ -947,7 +947,7 @@ pub(crate) fn composite_pixels_into(
 }
 
 /// The loop-invariant inputs of one typed `composite_pixels_into` pass (the
-/// byte `style_composite::PixelPass`'s twin).
+/// byte `composite_style.blood`'s `Pass`, its twin).
 pub(crate) struct PixelPass16<'a> {
     /// The Fill and `opacity` as the one weight they scale the pixels by
     /// (`opacity_byte::joint`, #2).

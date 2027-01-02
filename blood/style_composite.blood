@@ -9,6 +9,7 @@ namespace doctored.style_composite
 /// colour, which the clamp would cut — the 32-bit package model, measured
 /// against Photoshop, keeps a 4.0 backdrop and a 2.0 source unclamped
 /// (`float_styles.py`). Every byte and 16-bit caller clamps.
+@inline(always)
 pub fn mix_premultiplied(
     backdrop: [f32],
     packaged: [f32],

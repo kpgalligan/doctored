@@ -4,7 +4,7 @@
 //! (`doc_regional_guide`, `precision_regional_guide`) share. No pixel math
 //! lives here: the guide is the reference's own (`Adjustment::guide_with_job`
 //! / `PrecisionAdjustment::guide`, both `adjust_guide::build`), the sample the
-//! reference's own (`doc::adjust_backdrop_sample` /
+//! reference's own (`composite_layer.blood`'s `landed` /
 //! `precision_render::adjust_backdrop_sample16`) with the guide value in place
 //! of `0.0`.
 //!
@@ -120,27 +120,28 @@
 //! gated, nested) is staged by the ENCLOSING level: the walks ABSORB a pass-through level's record
 //! (`LevelRecord::absorb`, each stage's `through` naming the groups, outermost first), the drivers
 //! reach the guided unit by a CURSOR (byte `ResolvedLevel::path_of_layer` / typed `guided_paths`)
-//! and evaluate each fill from one cursor to the next (`sample_between`), and the sample as each
+//! and evaluate each fill from one cursor to the next (byte `between`, typed `sample_between`), and the sample as each
 //! pass-through group's children began is HELD as a plane (`regional_guide::Holds`, at 8 bits only
 //! where `pass_through_holds` says it is read, typed always) from the fill that enters the group to
 //! the one that finishes it (`gate_source_into` / `gate_pass_through_sample16`), each held group
 //! charged one more plane over `R_0`; since 13A-4b-ii-b-1 as a CLIP MEMBER of an unstyled base
 //! (materialized subtrees rendered by the reference): its cursor ends in the member's step, the
 //! sample as the unit began is HELD from the fill that enters the unit and every later fill RE-RUNS
-//! the unit from it (`ResolvedUnit::sample_clip_until` /
+//! the unit from it (`composite_region.blood`'s `clip_until` /
 //! `precision_regional_tree::clip_unit_sample`), each distinct clip unit charged one more plane
 //! over `R_0` and a member stage's rows counted from the unit's first row; since 13A-4b-ii-b-2
 //! under a STYLED base too — the staged cursor's member index is a STOP inside the style's own
-//! member loop (byte `styled_sample` / `direct_sample` / `unit_pass_sample`, typed
+//! member loop (byte `styled` / `direct` / `unit_pass`, typed
 //! `styled_sample16` / `direct_sample16` / `unit_pass_sample16`, the private buffer left in the
 //! sample before `composite_source_into` / `K` and the Interior contributions; the typed package's
-//! one canvas-sized copy holds it), reached by `sample_clip_until` / `clip_unit_sample` dispatching
+//! one canvas-sized copy holds it), reached by `clip_until` / `clip_unit_sample` dispatching
 //! a styled base — while the 8-bit PACKAGE (effects below opacity 1, not Dissolve; members per
 //! strip) refuses "is Shadows/Highlights with a guide under a packaged styled base (8-bit effects
 //! below opacity 1)" (owner 13B).
 
 use std::ops::Range;
 
+use crate::adjust::Adjustment;
 use crate::adjust_guide::GuidePlane;
 use crate::regional::RegionRequest;
 pub(crate) use crate::regional_plan::intersect;
@@ -418,6 +419,21 @@ impl PreparedGuide {
             plane,
             origin: (i64::from(region.x), i64::from(region.y)),
         }
+    }
+
+    /// The colours `rgb` of canvas pixels `x + at` of row `y` through `op`, each by [`Self::at`] of its own.
+    pub(crate) fn adjust(
+        &self,
+        op: &Adjustment,
+        rgb: &mut [[f32; 3]],
+        at: &[u32],
+        (x, y): (i64, i64),
+    ) {
+        debug_assert!(x >= self.origin.0 && y >= self.origin.1);
+        let first = (x - self.origin.0) as u32;
+        let at: Vec<u32> = at.iter().map(|at| first + at).collect();
+        let row = (y - self.origin.1) as u32;
+        op.apply_row(rgb, Some(&self.plane), &at, row, (self.origin.0, y));
     }
 
     /// The guide at canvas pixel `canvas_xy`, which lies inside the region

@@ -3,8 +3,9 @@
 namespace doctored.composite
 
 pub extern service Inks {
-    /// The ink of an effect at layer pixels `(x, y)..(x + out.len(), y)`, in the accumulator's own numbers; 0 when the host refused or panicked.
-    fn inks(context: u64, x: i64, y: i64, mut out: [[f32; 3]]) -> i32 = "drb_host_style_inks";
+    /// The ink of an effect at layer pixels from `(x, y)` on along their row, `step` apart, in the accumulator's own numbers; 0 when the host refused or
+    /// panicked.
+    fn inks(context: u64, x: i64, y: i64, step: i64, mut out: [[f32; 3]]) -> i32 = "drb_host_style_inks";
 }
 
 /// The pixels of a layer under a style: how they weigh and blend.
@@ -22,6 +23,26 @@ pub struct Body {
     under: [i64; 4]
 }
 
+/// How a layer's own pixels land under its style.
+pub struct Pass {
+    kind: doctored.blend.BlendKind
+    special: Option<doctored.blend_fill.FillBlend>
+    direct: bool
+    joint: f32
+    opacity: f32
+}
+
+pub fn Pass.of(mode: doctored.blend.BlendMode, fill: f32, joint: f32, opacity: f32, encoded: bool) -> Pass {
+    Pass {
+        kind: doctored.blend.blend_kind_byte(mode, encoded),
+        special: doctored.blend_fill.fill_blend_byte(mode, fill, encoded),
+        // Without the transparent shortcut a Normal layer over nothing would divide its colour by the alpha it was just multiplied by.
+        direct: mode == .Normal,
+        joint,
+        opacity,
+    }
+}
+
 /// A layer's own pixels onto `acc`, its effects aside: `joint` scales them, a Fill below 1 of the six special modes goes into the blend itself, and a
 /// Blend If (`ranges`, empty for none) weighs each by its own colour and by what lies beneath, which `snapshot` has where effects landed there
 /// since. Polled once a row.
@@ -36,11 +57,8 @@ fn body_into(
     transfer: Transfer,
     job: doctored.job.JobContext,
 ) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
-    let mode = doctored.blend.mode_from(body.mode)
-    let kind = doctored.blend.blend_kind_byte(mode, transfer.is_encoded())
-    let special = doctored.blend_fill.fill_blend_byte(mode, body.fill, transfer.is_encoded())
-    // Without the transparent shortcut a Normal layer over nothing would divide its colour by the alpha it was just multiplied by.
-    let direct = mode == .Normal
+    let pass = Pass.of(doctored.blend.mode_from(body.mode), body.fill, body.joint, body.opacity, transfer.is_encoded())
+    let under: [[f32; 4]; 256] = [[0.0, 0.0, 0.0, 0.0]; 256]
     let span = on.span((body.offset[0], body.offset[1]), (pixels.width(), pixels.height()))
     let lines = doctored.raster.Lines.of(pixels)
     let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
@@ -55,34 +73,53 @@ fn body_into(
             let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
             lines.read(lx, ly, mut raw[0..n * 4])
             if cover is .Some(gray_lines) { gray_lines.read(lx, ly, mut gray[0..n]) }
-            for i in 0..n {
-                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
-                let to = ay.to_u64() * on.w.to_u64() + ax.to_u64() + i
-                let stored: [f32; 3] = [raw[i * 4].to_f32() / 255.0, raw[i * 4 + 1].to_f32() / 255.0, raw[i * 4 + 2].to_f32() / 255.0]
-                let weight = if ranges.is_empty() {
-                    1.0f32
-                } else {
-                    let under = before(snapshot, body.under, ax + i.to_i64(), ay) ?? acc[to]
-                    let seen: [f32; 3] = [under[0], under[1], under[2]]
-                    doctored.style_blend_if.source_weight(ranges, stored, if transfer.is_encoded() { seen } else { transfer.encoded(seen) })
-                }
-                let cs = if transfer.is_encoded() { stored } else { transfer.linear(stored) }
-                let alpha = raw[i * 4 + 3].to_f32() / 255.0 * coverage * weight
-                if special is .Some(fill) {
-                    let sa = alpha * body.opacity
-                    if sa > 0.0 { fill.composite(mut acc[to], cs, sa) }
-                    continue
-                }
-                let sa = alpha * body.joint
-                if sa <= 0.0 { continue }
-                if direct && acc[to][3] <= 0.0 {
-                    acc[to] = [cs[0], cs[1], cs[2], sa]
-                    continue
-                }
-                doctored.blend.composite_source_into(mut acc, to, cs, sa, kind, on.place(ax.to_u64() + i, ay.to_u64()))
-            }
+            let (first, held): (u64, u64) = (ay.to_u64() * on.w.to_u64() + ax.to_u64(), if cover.is_some() { n } else { 0 })
+            let seen: u64 = if ranges.is_empty() || snapshot.is_empty() { 0 } else { n }
+            for i in 0..seen { under[i] = before(snapshot, body.under, ax + i.to_i64(), ay) ?? acc[first + i] }
+            body_run(
+                mut acc[first..first + n], raw[0..n * 4], gray[0..held], pass, ranges, under[0..seen], transfer,
+                on.samples(ax.to_u64(), ay.to_u64()),
+            )
             ax += n.to_i64()
         }
+    }
+}
+
+/// A run of it; `mask` is empty for none, and `under`, what a Blend If sees beneath, for `acc` as it is.
+pub fn body_run(
+    mut acc: [[f32; 4]],
+    raw: [u8],
+    mask: [u8],
+    pass: Pass,
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    under: [[f32; 4]],
+    transfer: Transfer,
+    on: Samples,
+) {
+    for i in 0..acc.len() {
+        let coverage = if mask.is_empty() { 1.0f32 } else { mask[i].to_f32() / 255.0 }
+        let stored: [f32; 3] = [raw[i * 4].to_f32() / 255.0, raw[i * 4 + 1].to_f32() / 255.0, raw[i * 4 + 2].to_f32() / 255.0]
+        let weight = if ranges.is_empty() {
+            1.0f32
+        } else {
+            let beneath = if under.is_empty() { acc[i] } else { under[i] }
+            let seen: [f32; 3] = [beneath[0], beneath[1], beneath[2]]
+            doctored.style_blend_if.source_weight(ranges, stored, if transfer.is_encoded() { seen } else { transfer.encoded(seen) })
+        }
+        let cs = if transfer.is_encoded() { stored } else { transfer.linear(stored) }
+        let alpha = raw[i * 4 + 3].to_f32() / 255.0 * coverage * weight
+        if pass.special is .Some(fill) {
+            let sa = alpha * pass.opacity
+            if sa > 0.0 { fill.composite(mut acc[i], cs, sa) }
+            continue
+        }
+        let sa = alpha * pass.joint
+        if sa <= 0.0 { continue }
+        if pass.direct && acc[i][3] <= 0.0 {
+            acc[i] = [cs[0], cs[1], cs[2], sa]
+            continue
+        }
+        doctored.blend.composite_source_into(mut acc, i, cs, sa, pass.kind, on.at(i))
     }
 }
 
@@ -115,16 +152,9 @@ pub struct Laid {
     clamp: u32
 }
 
-/// A pixel kept of the accumulator as it was before something landed there: where, and what.
+/// A pixel kept of the accumulator as it was before something landed there: where, and what. They rise along a plane's own order.
 @repr(C) @derive(Copy)
 pub struct Kept { at: u32, px: [f32; 4] }
-
-/// What is kept of accumulator pixel `to`. `next` is the place in `kept`, which rises with `to` along a plane's own order, so it is a walk beside the plane's.
-@inline(always)
-fn held(kept: [Kept], mut next: u64, to: u64) -> Option<[f32; 4]> {
-    while next < kept.len() && kept[next].at.to_u64() < to { next += 1 }
-    if next < kept.len() && kept[next].at.to_u64() == to { .Some(kept[next].px) } else { .None }
-}
 
 /// One effect onto `acc`: `plane` its coverage, `shape` the layer's, `half` the outer half's. Polled once a row of the plane that lands.
 fn laid_into(
@@ -146,59 +176,93 @@ fn laid_into(
     let (px0, py0) = (std.num.max(0 - base_x, 0), std.num.max(0 - base_y, 0))
     let (px1, py1) = (std.num.min(on.w.to_i64() - base_x, width), std.num.min(on.h.to_i64() - base_y, height))
     if px0 >= px1 || py0 >= py1 { return }
+    let was: [[f32; 4]; 256] = [[0.0, 0.0, 0.0, 0.0]; 256]
+    let known: [bool; 256] = [false; 256]
     let inks: [[f32; 3]; 256] = [laid.color; 256]
-    let alphas: [f32; 256] = [0.0; 256]
     let next: u64 = 0
     for py in py0..py1 {
         job.check()?
         let at = px0
         while at < px1 {
             let n = std.num.min(RUN, (px1 - at).to_u64())
-            // The alpha each pixel lands with, and the run of those that draw.
-            let (first, last): (u64, u64) = (n, 0)
-            for i in 0..n {
-                let px = at + i.to_i64()
-                alphas[i] = if laid.way == 2 {
-                    band_alpha(laid, shape, plane, half, px, py)
-                } else {
-                    doctored.style_composite.contribution_alpha(laid.shape, shape, laid.land, plane, px, py, laid.scale, laid.occluding_fill)
-                }
-                let drawn = alphas[i] > 0.0 || laid.way == 1 && plane[laid.shape.index(px, py)] != 0
-                if drawn {
-                    if first == n { first = i }
-                    last = i + 1
-                }
+            let (ax, ay) = ((base_x + at).to_u64(), (base_y + py).to_u64())
+            let first = ay * on.w.to_u64() + ax
+            let asked: u64 = if laid.way == 0 { 0 } else { n }
+            while next < kept.len() && kept[next].at.to_u64() < first { next += 1 }
+            let begun = next
+            while next < kept.len() && kept[next].at.to_u64() < first + n {
+                let i = kept[next].at.to_u64() - first
+                was[i] = kept[next].px
+                known[i] = true
+                next += 1
             }
-            if laid.inked == 1 && first < last {
-                let (x, y) = (at + first.to_i64() + laid.shape.origin[0], py + laid.shape.origin[1])
-                doctored.source.answered(Inks.inks(context, x, y, mut inks[first..last]))?
-            }
-            for i in 0..n {
-                let px = at + i.to_i64()
-                let to = (base_y + py).to_u64() * on.w.to_u64() + (base_x + px).to_u64()
-                let place = on.place((base_x + px).to_u64(), (base_y + py).to_u64())
-                if laid.way == 1 {
-                    let index = laid.shape.index(px, py)
-                    let ring = doctored.style_inside_layer.weights(shape[index], plane[index], laid.scale)
-                    if ring.a > 0.0 {
-                        if held(kept, mut next, to) is .Some(t0) {
-                            doctored.style_inside_layer.shadow_inside(mut acc[to], t0, ring, inks[i], kind, laid.clamp == 1, place)
-                            continue
-                        }
-                    }
-                }
-                if laid.way == 2 {
-                    let index = laid.shape.index(px, py)
-                    if plane[index] == 0 || shape[index] == 0 { continue }
-                    let .Some(b0) = held(kept, mut next, to) else { continue }
-                    replace_under_band(mut acc[to], b0, plane[index], shape[index], alphas[i], inks[i], kind, place)
-                    continue
-                }
-                if alphas[i] <= 0.0 { continue }
-                doctored.blend.composite_source_into(mut acc, to, inks[i], alphas[i], kind, place)
-            }
+            laid_run(
+                mut acc[first..first + n], laid, kind, shape, plane, half, was[0..asked], known[0..asked], (at, py), on.samples(ax, ay), mut inks,
+                context,
+            )?
+            for k in begun..next { known[kept[k].at.to_u64() - first] = false }
             at += n.to_i64()
         }
+    }
+}
+
+/// A run of it from plane pixel `place` on, which is inside the plane as far as the run goes. Of a way that reads what was there before, `was` and whether it is
+/// `known`, a pixel each. `inks` has the effect's colour everywhere, or takes the host's.
+@inline(always)
+fn laid_run(
+    mut acc: [[f32; 4]],
+    laid: Laid,
+    kind: doctored.blend.BlendKind,
+    shape: [u8],
+    plane: [u8],
+    half: [u8],
+    was: [[f32; 4]],
+    known: [bool],
+    place: (i64, i64),
+    on: Samples,
+    mut inks: [[f32; 3]],
+    context: u64,
+) needs { Inks, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let n = acc.len()
+    let alphas: [f32; 256] = [0.0; 256]
+    let py = place.1
+    // The alpha each pixel lands with, and the run of those that draw.
+    let (first, last): (u64, u64) = (n, 0)
+    for i in 0..n {
+        let px = place.0 + i.to_i64() * on.step
+        alphas[i] = if laid.way == 2 {
+            band_alpha(laid, shape, plane, half, px, py)
+        } else {
+            doctored.style_composite.contribution_alpha(laid.shape, shape, laid.land, plane, px, py, laid.scale, laid.occluding_fill)
+        }
+        let drawn = alphas[i] > 0.0 || laid.way == 1 && plane[laid.shape.index(px, py)] != 0
+        if drawn {
+            if first == n { first = i }
+            last = i + 1
+        }
+    }
+    if laid.inked == 1 && first < last {
+        let (x, y) = (place.0 + first.to_i64() * on.step + laid.shape.origin[0], py + laid.shape.origin[1])
+        doctored.source.answered(Inks.inks(context, x, y, on.step, mut inks[first..last]))?
+    }
+    for i in 0..n {
+        let px = place.0 + i.to_i64() * on.step
+        if laid.way == 1 {
+            let index = laid.shape.index(px, py)
+            let ring = doctored.style_inside_layer.weights(shape[index], plane[index], laid.scale)
+            if ring.a > 0.0 && known[i] {
+                doctored.style_inside_layer.shadow_inside(mut acc[i], was[i], ring, inks[i], kind, laid.clamp == 1, on.at(i))
+                continue
+            }
+        }
+        if laid.way == 2 {
+            let index = laid.shape.index(px, py)
+            if plane[index] == 0 || shape[index] == 0 || !known[i] { continue }
+            replace_under_band(mut acc[i], was[i], plane[index], shape[index], alphas[i], inks[i], kind, on.at(i))
+            continue
+        }
+        if alphas[i] <= 0.0 { continue }
+        doctored.blend.composite_source_into(mut acc, i, inks[i], alphas[i], kind, on.at(i))
     }
 }
 
@@ -266,24 +330,45 @@ fn routed_into(
             let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
             lines.read(lx, ly, mut raw[0..n * 4])
             if cover is .Some(gray_lines) { gray_lines.read(lx, ly, mut gray[0..n]) }
-            for i in 0..n {
-                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
-                let s = raw[i * 4 + 3].to_f32() / 255.0 * coverage
-                if s <= 0.0 { continue }
-                let to = ay.to_u64() * on.w.to_u64() + ax.to_u64() + i
-                let u = made[to]
-                let q = std.f32.clamp(routed.fill * doctored.float.min32(u[3] / s, 1.0), 0.0, 1.0)
-                let k: [[f32; 4]; 1] = [
-                    if routed.from == 0 { acc[to] } else if to < backdrop.len() { backdrop[to] } else { [0.0, 0.0, 0.0, 0.0] },
-                ]
-                if q > 0.0 {
-                    doctored.blend.composite_source_into(mut k, 0, [u[0], u[1], u[2]], q, kind, on.place(ax.to_u64() + i, ay.to_u64()))
-                }
-                let now = acc[to]
-                doctored.style_composite.mix_premultiplied(now, k[0], s * routed.opacity, true, mut acc[to])
-            }
+            let (first, held): (u64, u64) = (ay.to_u64() * on.w.to_u64() + ax.to_u64(), if cover.is_some() { n } else { 0 })
+            let shown: u64 = if routed.from == 0 || backdrop.len() <= first { 0 } else { std.num.min(backdrop.len() - first, n) }
+            routed_run(
+                mut acc[first..first + n], made[first..first + n], shown_at(backdrop, first, shown), raw[0..n * 4], gray[0..held], routed, kind,
+                on.samples(ax.to_u64(), ay.to_u64()),
+            )
             ax += n.to_i64()
         }
+    }
+}
+
+/// `n` of `backdrop` from `first` on, or none of it.
+fn shown_at(backdrop: [[f32; 4]], first: u64, n: u64) -> [[f32; 4]] from { backdrop } { if n == 0 { backdrop[0..0] } else { backdrop[first..first + n] } }
+
+/// A run of it; `mask` is empty for none, and `backdrop` for one that is transparent.
+@inline(always)
+fn routed_run(
+    mut acc: [[f32; 4]],
+    made: [[f32; 4]],
+    backdrop: [[f32; 4]],
+    raw: [u8],
+    mask: [u8],
+    routed: Routed,
+    kind: doctored.blend.BlendKind,
+    on: Samples,
+) {
+    for i in 0..acc.len() {
+        let coverage = if mask.is_empty() { 1.0f32 } else { mask[i].to_f32() / 255.0 }
+        let s = raw[i * 4 + 3].to_f32() / 255.0 * coverage
+        if s <= 0.0 { continue }
+        let u = made[i]
+        let q = std.f32.clamp(routed.fill * doctored.float.min32(u[3] / s, 1.0), 0.0, 1.0)
+        let k: [[f32; 4]; 1] = [
+            if routed.from == 0 { acc[i] } else if i < backdrop.len() { backdrop[i] } else { [0.0, 0.0, 0.0, 0.0] },
+        ]
+        // A `q` of 0 is the hole: what shows there stays.
+        if q > 0.0 { doctored.blend.composite_source_into(mut k, 0, [u[0], u[1], u[2]], q, kind, on.at(i)) }
+        let now = acc[i]
+        doctored.style_composite.mix_premultiplied(now, k[0], s * routed.opacity, true, mut acc[i])
     }
 }
 

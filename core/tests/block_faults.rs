@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex};
 
 use doctored_core::block::live;
 use doctored_core::block::probe::{faulty, forget_keys, tile_of, PlaneProbe};
+use doctored_core::doc::DrDocument;
+use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::gray_raster::GrayRaster;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_raster::LayerRaster;
@@ -780,7 +782,7 @@ fn a_stack_stopped_anywhere_leaves_no_block() {
             let at_doc = doc.0 as usize;
             let (made, control) = controlled(at, |control| unsafe {
                 let mut err = std::ptr::null_mut();
-                let doc = at_doc as *const doctored_core::doc::DrDocument;
+                let doc = at_doc as *const DrDocument;
                 let made = doctored_core::ffi_doc::dr_doc_flattened(doc, 0, control, &mut err);
                 doctored_core::ffi::dr_string_free(err);
                 doctored_core::ffi::dr_image_free(made);
@@ -800,6 +802,90 @@ fn a_stack_stopped_anywhere_leaves_no_block() {
     println!("{traps} traps, {cancels} cancels");
     assert!(
         traps > 40 && cancels > 1000,
+        "{traps} traps, {cancels} cancels"
+    );
+}
+
+/// A region of `doc` by a divisor of 2, through the C function.
+fn region(doc: &DrDocument, control: *const DrJobControl) -> Result<Vec<u8>, String> {
+    let (most, mut err) = (u64::MAX, std::ptr::null_mut());
+    let (w, h) = (doc.width, doc.height);
+    unsafe {
+        let made = dr_doc_render_region(doc, 0, 0, w, h, 2, most, control, &mut err);
+        if made.is_null() {
+            let why = std::ffi::CStr::from_ptr(err).to_string_lossy().into_owned();
+            doctored_core::ffi::dr_string_free(err);
+            return Err(why);
+        }
+        let count = doctored_core::ffi::dr_image_width(made) as usize
+            * doctored_core::ffi::dr_image_height(made) as usize
+            * 4;
+        let px = doctored_core::ffi::dr_image_pixels_rgba(made);
+        let px = std::slice::from_raw_parts(px, count).to_vec();
+        doctored_core::ffi::dr_image_free(made);
+        Ok(px)
+    }
+}
+
+/// The same of a region: what it resolves before its walk makes blocks, and the walk is handed them by number.
+#[test]
+fn a_region_stopped_anywhere_leaves_no_block() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    quiet();
+    let none = left();
+    let (mut traps, mut cancels) = (0, 0);
+    for seed in STACKS.start..STACKS.end + 40 {
+        let what = random_stacks::GROUPS
+            | random_stacks::MASKS
+            | random_stacks::ADJUSTMENTS
+            | random_stacks::STYLES
+            | random_stacks::KNOCKOUTS;
+        // A stack a region does not admit has nothing to stop.
+        let Ok(whole) = region(&document(seed, what), std::ptr::null()) else {
+            continue;
+        };
+        assert_eq!(left(), none, "document {seed}");
+        for at in 1.. {
+            let doc = document(seed, what);
+            let answer = faulty(at, 0, || region(&doc, std::ptr::null()));
+            assert!(
+                region(&doc, std::ptr::null()).as_ref() == Ok(&whole),
+                "document {seed}"
+            );
+            drop(doc);
+            assert_eq!(left(), none, "document {seed}: trap {at}");
+            if answer.is_ok() {
+                break;
+            }
+            traps += 1;
+            let doc = document(seed, what);
+            if let Ok(made) = faulty(0, at, || region(&doc, std::ptr::null())) {
+                assert!(made == whole, "document {seed}: refusal {at}");
+            }
+            drop(doc);
+            assert_eq!(left(), none, "document {seed}: refusal {at}");
+        }
+        let run = |at: u64| {
+            let doc = document(seed, what);
+            let at_doc = doc.0 as usize;
+            let (made, control) = controlled(at, |control| {
+                region(unsafe { &*(at_doc as *const DrDocument) }, control)
+            });
+            (made, control.checkpoints())
+        };
+        let (made, all) = run(0);
+        assert!(made.as_ref() == Ok(&whole), "document {seed}");
+        for at in (1..=all).step_by(1 + all as usize / 60) {
+            let stopped = (Err("operation cancelled".to_string()), at);
+            assert_eq!(run(at), stopped, "document {seed}: cancel {at}");
+            assert_eq!(left(), none, "document {seed}: cancel {at}");
+            cancels += 1;
+        }
+    }
+    let _ = std::panic::take_hook();
+    println!("{traps} traps, {cancels} cancels");
+    assert!(
+        traps > 40 && cancels > 500,
         "{traps} traps, {cancels} cancels"
     );
 }

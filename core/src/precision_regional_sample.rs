@@ -17,7 +17,7 @@ const MISMATCH: &str = "regional stage mismatch";
 
 /// Nodes from cursor `from` (inclusive; `&[]` = the start) to cursor `to`
 /// (exclusive; `&[]` = the end) onto `acc[i]` at canvas `xy` (13A-4b-ii-a),
-/// the byte `ResolvedLevel::sample_between`'s cursor rule over
+/// the byte `between`'s cursor rule (`composite_region.blood`) over
 /// `sample_layers`: the node `u = from[0]` with `from.len() > 1` is RESUMED
 /// (its pass-through children from `from[1..]` to (`to[0] == u` ? `to[1..]`
 /// : `&[]`), Shallow `holds.at(prefix+[u], xy)`) and, unless `u == to[0]`,

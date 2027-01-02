@@ -188,8 +188,8 @@ impl<'a> Walk<'a> {
             // LAYER index, and its row declares the guide's halo. Inside a
             // materialized subtree the reference renders it (no stage, the
             // halo declared). Over a non-empty run it contributes nothing
-            // (the private buffer is transparent, so `adjust_backdrop_sample`
-            // returns at once) and keeps its ordinary row.
+            // (the private buffer is transparent, so an adjustment
+            // finds nothing there) and keeps its ordinary row.
             let radius = match &base.contribution {
                 Contribution::Adjustment(adjustment) => adjustment.guide_radius(),
                 _ => None,

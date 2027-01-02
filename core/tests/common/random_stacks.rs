@@ -464,7 +464,13 @@ fn dress(r: &mut Draw, d: &mut Document, k: usize, canvas: (u32, u32), what: u32
             };
             let outside = if r.p(50) { 255 } else { 0 };
             let made = dr_doc_set_mask(d.0, k, c.as_ptr(), w, h, x, y, r.p(50), outside);
-            d.set(made);
+            if !d.set(made) {
+                // A group's mask is the canvas's.
+                let (w, h) = canvas;
+                let c = coverage(&mut Draw((r.0 ^ k as u64) | 1), w, h);
+                let made = dr_doc_adding_layer_mask(d.0, k, 2, c.as_ptr(), w, h);
+                d.set(made);
+            }
             if r.p(40) {
                 let density = if r.p(50) { 1.0 } else { r.f() as f32 };
                 let feather = if r.p(50) { 0.0 } else { r.r(0.0, 9.0) as f32 };

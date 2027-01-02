@@ -83,6 +83,12 @@ pub fn land_inside(mut now: [f32], open: [f32], shadowed: [f32], a: f32, clamp: 
     now[k] = doctored.float.min32(alpha, 1.0)
 }
 
+/// The shadow over the open layer. A call of its own: laid out within `shadow_inside` it takes a tenth longer.
+@inline(never)
+fn over_open(mut open: [[f32; 4]], cs: [f32; 3], sa: f32, kind: doctored.blend.BlendKind, canvas_xy: (i64, i64)) {
+    doctored.blend.composite_source_into(mut open, 0, cs, sa, kind, canvas_xy)
+}
+
 /// One pixel of the ring, `now` in place (module doc): the shadow's colour `cs` over the open layer by its own blend,
 /// landed.
 pub fn shadow_inside(
@@ -97,7 +103,7 @@ pub fn shadow_inside(
     let open: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
     open_inside(t0, now, on.a, clamp, mut open)
     let shadowed: [[f32; 4]; 1] = [open]
-    doctored.blend.composite_source_into(mut shadowed, 0, cs, on.sa, kind, canvas_xy)
+    over_open(mut shadowed, cs, on.sa, kind, canvas_xy)
     land_inside(mut now, open, shadowed[0], on.a, clamp)
 }
 

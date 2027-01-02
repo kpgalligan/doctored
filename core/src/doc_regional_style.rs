@@ -1,52 +1,38 @@
-//! The 8-bit regional compositor's STYLED per-sample bodies (Phase 13A-3b-i,
-//! split out of `doc_regional_tree` in 13A-3b-ii): an admitted style resolved
+//! The 8-bit regional compositor's STYLES (Phase 13A-3b-i, split out of
+//! `doc_regional_tree` in 13A-3b-ii): an admitted style resolved
 //! once per node ([`Styled`], `Styled::of` — the planes `LayerStyle::rendered_with_job`
-//! builds, the reference's own cached preparation) and one sample of
-//! `composite_styled_into` — the Below contributions, the pixel pass (a clip
-//! base: into a private sample clamped to the planes' shape after every
-//! step), the Interior contributions and the package. Like the tree, it holds
-//! NO admission logic and NO pixel math of its own: every statement is index
-//! arithmetic around `style_composite::composite_pixels_sample`,
-//! `style_composite::composite_contribution_sample`,
-//! `style_composite::replace_under_band_sample` (the inside band, over the
-//! sample's own B0), `style_inside_layer::composite_inside_layer_sample` (the
-//! Inner Shadow inside the layer, from the sample's own T0),
-//! `style_composite::mix_premultiplied`, `blend::composite_source_into` and
-//! `Shape::coverage_byte` / `Shape::at`. Since 13A-3c a ROUTED style
-//! (`style_knockout::routes_unit`: a knockout, or a grouped interior) takes
-//! the unit pass (`regional_knockout`) in place of the pixel step, the
-//! grouped Interior contributions staying inside it, and every member loop
-//! hands its members the base-only sample (`member_env`'s rule). Since
-//! 13A-3b-ii it also holds the
+//! builds, the reference's own cached preparation). What it puts on a run of
+//! samples is `blood/composite_region_style.blood`. Since 13A-3b-ii it also holds the
 //! MATERIALIZED group: `resolve_materialized` (the synthetic raster
 //! `doc_group::rendered_group` itself builds, charged against the render's
 //! `RenderBudget`); the plan's dry run of the reference's budget and nesting
 //! decisions, `materialization_charges`, lives in `doc_regional_budget`
-//! (13A-4b-ii-b-2). The contract is `regional`'s module doc.
+//! (13A-4b-ii-b-2).
+//!
+//! The effect samples here ([`contributions_sample`], [`band_sample`], [`inside_sample`])
+//! are the TYPED tree's (`precision_regional_style`), whose contributions are the same u8
+//! planes: index arithmetic around `style_composite::composite_contribution_sample`,
+//! `style_composite::replace_under_band_sample` (the inside band, over the
+//! sample's own B0) and `style_inside_layer::composite_inside_layer_sample` (the
+//! Inner Shadow inside the layer, from the sample's own T0). The contract is
+//! `regional`'s module doc.
 
 use std::sync::Arc;
 
-use crate::blend::{blend_kind_byte, composite_source_into, BlendMode};
-use crate::blend_fill::fill_blend_byte;
-use crate::clip_unit::{clip_alpha, unit_fill, ClipStep};
+use crate::blend::BlendMode;
 use crate::composite_walk::{Entry, Stack};
 use crate::doc::Layer;
-use crate::doc_evaluation::ByteTransfer;
 use crate::doc_group::{self, RenderBudget};
 use crate::doc_regional_progress::Run;
-use crate::doc_regional_tree::{Node, Rect, ResolvedNode, ResolvedStep, Source};
+use crate::doc_regional_tree::{Node, Rect, ResolvedNode, Source};
 use crate::job_control::JobContext;
-use crate::regional_knockout::base_only_backdrop;
 use crate::style::{BlendIf, Knockout, LayerStyle};
 use crate::style_composite::{
-    affected_window, composite_contribution_sample, composite_pixels_sample, mix_premultiplied,
-    occluding_fill, outer_half, replace_under_band_sample, CompositeEnv, PixelPass,
+    affected_window, composite_contribution_sample, occluding_fill, replace_under_band_sample,
+    CompositeEnv,
 };
-use crate::style_effects::EffectKind;
 use crate::style_inside_layer::{composite_inside_layer_sample, inside_layer_applies};
-use crate::style_knockout::{
-    backdrop_at, grouped_interior, is_grouped_interior, routes_unit, KnockoutBackdrop,
-};
+use crate::style_knockout::{grouped_interior, routes_unit};
 use crate::style_render::{Contribution as PlaneContribution, Ink, InkDecode, RenderContext};
 use crate::style_render::{RenderedEffects, Shape};
 
@@ -300,313 +286,6 @@ impl Styled {
             out.planes = Some(planes);
         }
         Ok(out)
-    }
-}
-
-impl ResolvedNode<'_> {
-    /// One sample of `composite_styled_into` WITH planes, or ROUTED (13A-3c),
-    /// onto `target[ti]`: the package (planes, opacity below 1, not Dissolve)
-    /// — outside the affected window the sample is untouched, inside it the
-    /// direct steps run at opacity 1 on a copy that `mix_premultiplied`
-    /// mixes back, always — or the direct steps at `opacity`. `under` is
-    /// `target[ti]` before this node; `steps` is the clip run of a base
-    /// (`None` for a lone node or a member); `knockout` the backdrop pair in
-    /// play (the package's strip window of it is the same sample). `stop`
-    /// (13A-4b-ii-b-2, `Some(m)` only from a staged ENTER / RESUME to a
-    /// member cursor) leaves the unit's private buffer after `steps[..m]` in
-    /// `target[ti]` (`direct_sample`); under the package it is unreachable
-    /// (the walk refuses `PACKAGED_BASE`).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn styled_sample(
-        &self,
-        target: &mut [[f32; 4]],
-        ti: usize,
-        under: [f32; 4],
-        opacity: f32,
-        pixel: Option<[u8; 4]>,
-        steps: Option<&[ResolvedStep<'_>]>,
-        knockout: KnockoutBackdrop<'_>,
-        transfer: Option<&ByteTransfer>,
-        canvas_xy: (i64, i64),
-        stop: Option<usize>,
-    ) {
-        let Some(style) = self.style.as_ref() else {
-            return;
-        };
-        if !style.package {
-            self.direct_sample(
-                target, ti, under, opacity, pixel, steps, knockout, transfer, canvas_xy, stop,
-            );
-            return;
-        }
-        if stop.is_some() {
-            // The byte PACKAGE runs its members per strip: refused by the
-            // walk (`PACKAGED_BASE`, owner 13B).
-            debug_assert!(false, "a packaged base is never staged");
-            return;
-        }
-        let (x, y) = canvas_xy;
-        let Some((x0, y0, x1, y1)) = style.window else {
-            return;
-        };
-        if x < x0 || y < y0 || x >= x1 || y >= y1 {
-            return; // outside the affected window: untouched
-        }
-        let mut copy = [target[ti]];
-        self.direct_sample(
-            &mut copy, 0, under, 1.0, pixel, steps, knockout, transfer, canvas_xy, None,
-        );
-        target[ti] = mix_premultiplied(target[ti], copy[0], opacity);
-    }
-
-    /// `composite_direct_into` with planes, or routed, at one sample: the
-    /// Below contributions, the pixel pass (a clip base: into a private
-    /// sample at Normal/1, every step with the base-only backdrop, the alpha
-    /// clamped to the planes' shape after each, then
-    /// `composite_buffer_into`'s statement) — or, ROUTED, the unit pass
-    /// (`unit_pass_sample`) — then the Interior contributions, less the
-    /// grouped ones the unit already holds (D6). Blend If reads `under`, the
-    /// snapshot's value. With `stop` (13A-4b-ii-b-2) the Below contributions
-    /// run, then the clip branch's members `[..m]` (or the unit pass's), the
-    /// private buffer left in `target[ti]`, and the body returns before
-    /// `composite_source_into` and the Interior contributions.
-    #[allow(clippy::too_many_arguments)]
-    fn direct_sample(
-        &self,
-        target: &mut [[f32; 4]],
-        ti: usize,
-        under: [f32; 4],
-        opacity: f32,
-        pixel: Option<[u8; 4]>,
-        steps: Option<&[ResolvedStep<'_>]>,
-        knockout: KnockoutBackdrop<'_>,
-        transfer: Option<&ByteTransfer>,
-        canvas_xy: (i64, i64),
-        stop: Option<usize>,
-    ) {
-        let Some(style) = self.style.as_ref() else {
-            return;
-        };
-        let planes = self.planes();
-        let (below_inks, interior_inks) = style
-            .inks
-            .split_at(planes.map_or(0, |planes| planes.below.len()));
-        let decode = InkDecode::byte(transfer);
-        if let Some(planes) = planes {
-            contributions_sample(
-                target,
-                ti,
-                &planes.shape,
-                &planes.below,
-                below_inks,
-                decode,
-                self.layer().offset,
-                opacity,
-                style.occluding_fill,
-                canvas_xy,
-            );
-        }
-        // The inside band's B0 and the Inner Shadow's T0
-        // (`composite_direct_into`, step 4): this sample after the Below
-        // contributions, before the pixel pass.
-        let t0 = target[ti];
-        let b0 = backdrop_at(knockout, style.knockout, t0, 0);
-        if style.routed {
-            self.unit_pass_sample(
-                target, ti, under, opacity, pixel, steps, knockout, transfer, canvas_xy, stop,
-            );
-        } else {
-            match steps {
-                None => self.pixel_pass(
-                    target, ti, under, opacity, self.blend, style.fill, pixel, transfer, canvas_xy,
-                ),
-                Some(steps) => {
-                    // Open only with a member step; a stop leaves it open
-                    // (`doc_regional_sample::sample_clip_until`).
-                    let opened = !steps.is_empty();
-                    // CL3 (`clip_unit::unit_fill`): an opened unit takes the
-                    // base at Fill 1 and lands with the Fill.
-                    let (fill_in, fill_out) = unit_fill(style.fill, opened);
-                    let mut buf = [[0.0f32; 4]];
-                    self.pixel_pass(
-                        &mut buf,
-                        0,
-                        under,
-                        1.0,
-                        BlendMode::Normal,
-                        fill_in,
-                        pixel,
-                        transfer,
-                        canvas_xy,
-                    );
-                    let a = buf[0][3];
-                    let limit = self.footprint_limit(pixel, canvas_xy);
-                    // `clip_unit`'s Open against the footprint (#2).
-                    let footprint = limit.unwrap_or(a);
-                    if opened {
-                        buf[0][3] = clip_alpha(buf[0][3], footprint, ClipStep::Open);
-                    }
-                    // D4's clipped-member rule, the STYLED base's loop: a
-                    // member with a knockout punches to the buffer as it
-                    // stands after the base's pixel pass.
-                    let base_only = [buf[0]];
-                    let members =
-                        base_only_backdrop(steps.iter().any(ResolvedStep::wants_base), &base_only);
-                    let end = stop.map_or(steps.len(), |m| m.min(steps.len()));
-                    for step in &steps[..end] {
-                        if let ResolvedStep::Member(member) = step {
-                            let under = buf[0];
-                            let pixel = member.pixel(transfer, canvas_xy);
-                            member.composite(
-                                &mut buf,
-                                0,
-                                under,
-                                crate::opacity_byte::quantized(member.layer().opacity),
-                                member.blend,
-                                pixel,
-                                members,
-                                transfer,
-                                canvas_xy,
-                            );
-                        }
-                        // `clip_unit`'s Settle, run for a clamp-only step
-                        // too.
-                        buf[0][3] = clip_alpha(buf[0][3], footprint, ClipStep::Settle);
-                    }
-                    if stop.is_some() {
-                        target[ti] = buf[0];
-                        return;
-                    }
-                    if opened {
-                        buf[0][3] = clip_alpha(buf[0][3], footprint, ClipStep::Close);
-                    }
-                    let src = buf[0];
-                    let sa = src[3] * crate::opacity_byte::joint(fill_out, opacity, false);
-                    if sa > 0.0 {
-                        composite_source_into(
-                            target,
-                            ti,
-                            [src[0], src[1], src[2]],
-                            sa,
-                            blend_kind_byte(self.blend, transfer.is_none()),
-                            canvas_xy,
-                        );
-                    }
-                }
-            }
-        }
-        if stop.is_some() {
-            return;
-        }
-        if let Some(planes) = planes {
-            // Under D6 the five GROUPED contributions were composited inside
-            // the unit; only the rest remain out here.
-            // A band is an interior Stroke (`inside_bands`' rule), tested per
-            // contribution so the per-sample loop allocates nothing.
-            for (c, ink) in planes
-                .interior
-                .iter()
-                .zip(interior_inks)
-                .filter(|(c, _)| !(style.grouped && is_grouped_interior(c.kind)))
-            {
-                if c.kind == EffectKind::Stroke {
-                    band_sample(
-                        target,
-                        ti,
-                        b0,
-                        &planes.shape,
-                        c,
-                        outer_half(planes, c, style.knockout),
-                        ink,
-                        decode,
-                        self.layer().offset,
-                        opacity,
-                        style.occluding_fill,
-                        canvas_xy,
-                    );
-                    continue;
-                }
-                if c.kind == EffectKind::InnerShadow {
-                    inside_sample(
-                        target,
-                        ti,
-                        style.inside_shadow.then_some(t0),
-                        &planes.shape,
-                        c,
-                        ink,
-                        decode,
-                        self.layer().offset,
-                        opacity,
-                        style.occluding_fill,
-                        true,
-                        canvas_xy,
-                    );
-                    continue;
-                }
-                contributions_sample(
-                    target,
-                    ti,
-                    &planes.shape,
-                    std::slice::from_ref(c),
-                    std::slice::from_ref(ink),
-                    decode,
-                    self.layer().offset,
-                    opacity,
-                    style.occluding_fill,
-                    canvas_xy,
-                );
-            }
-        }
-    }
-
-    /// `composite_pixels_into`'s sample for an admitted style at `fill` (the
-    /// style's own, or an opened clip unit's `clip_unit::unit_fill`): nothing
-    /// outside the (synthetic) layer's rect, the early return on a zero fill
-    /// or opacity, then `composite_pixels_sample` with the Blend If reading
-    /// `under`.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn pixel_pass(
-        &self,
-        target: &mut [[f32; 4]],
-        ti: usize,
-        under: [f32; 4],
-        opacity: f32,
-        mode: BlendMode,
-        fill: f32,
-        pixel: Option<[u8; 4]>,
-        transfer: Option<&ByteTransfer>,
-        canvas_xy: (i64, i64),
-    ) {
-        let (Some(style), Some(px)) = (self.style.as_ref(), pixel) else {
-            return;
-        };
-        // `composite_pixels_into`'s early return.
-        if fill <= 0.0 || opacity <= 0.0 {
-            return;
-        }
-        let coverage = self
-            .mask_byte(canvas_xy)
-            .map_or(1.0, |m| f32::from(m) / 255.0);
-        let pass = PixelPass {
-            joint: crate::opacity_byte::joint(fill, opacity, false),
-            blend_if: style.blend_if.as_ref(),
-            kind: blend_kind_byte(mode, transfer.is_none()),
-            direct: mode == BlendMode::Normal,
-            opacity,
-            fill_blend: fill_blend_byte(mode, fill, transfer.is_none()),
-            transfer,
-        };
-        composite_pixels_sample(target, ti, &px, 0, coverage, under, &pass, canvas_xy);
-    }
-
-    /// `Shape::of_layer(layer, 0)`'s coverage at `canvas_xy` over the
-    /// (synthetic) layer's `pixel`: its alpha times the enabled mask's
-    /// effective coverage; 0 outside the layer rect (the pad-0 plane's
-    /// `Shape::at`).
-    pub(crate) fn shape_byte(&self, pixel: Option<[u8; 4]>, canvas_xy: (i64, i64)) -> u8 {
-        pixel.map_or(0, |px| {
-            Shape::coverage_byte(px[3], self.mask_byte(canvas_xy))
-        })
     }
 }
 

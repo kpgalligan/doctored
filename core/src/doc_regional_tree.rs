@@ -1,34 +1,27 @@
 //! The 8-bit regional compositor's TREE (Phase 13A-3a): the levels, units and
 //! nodes `doc_regional`'s admission walk builds, their one-time resolution
 //! (each enabled mask's derived plane, each admitted style — `Styled::of`,
-//! 13A-3b-i — and each isolated group's extent) and the per-node sample
-//! statements. One sample of a level (`doc_group::composite_level_into`) and
-//! of a unit lives in `doc_regional_sample`, the styled per-sample bodies in
-//! `doc_regional_style`, the knockout unit pass in `regional_knockout`; an
+//! 13A-3b-i — and each isolated group's extent). What one sample of it
+//! comes to is `blood/composite_region.blood`, which `composite_region` tells
+//! the resolved tree; an
 //! isolated group whose level holds a staged guide is replaced by its held
 //! plane (`Source::Staged`, 13A-4b-i, `doc_regional_guide::stage_nested`); the
 //! staged driver reaches a guided unit through pass-through children by a
 //! cursor (`path_of_layer`, `guided_paths`, 13A-4b-ii-a) and holds the sample
 //! as such a group's children began where it is read
 //! (`pass_through_holds`, `ResolvedNode::snapshot`). Since
-//! 13A-3c every sample carries the reference's own
-//! `style_knockout::KnockoutBackdrop` over one-element slices, born where the
+//! 13A-3c a knockout's backdrop is born where the
 //! reference births it: D5's Background split at the ROOT (`Level::
 //! background`, `composite_projection_into`'s test), a pass-through level's
-//! Shallow plane (the sample as the children began, as the typed arm always
-//! hands it), an isolated buffer's hard stop (`NONE`) and a clip unit's
-//! base-only sample. It holds NO admission logic (the walk decides every
-//! refusal) and NO pixel math of its own: every statement is index
-//! arithmetic around the reference's per-pixel bodies —
-//! `doc::composite_layer_sample`, `doc::adjust_backdrop_sample`,
-//! `blend::composite_source_into`, `blend::gate_source_into`,
-//! `doc_evaluation::encode_sample` and `Layer::effective_coverage_at`. The
+//! Shallow plane (the samples as the children began), an isolated buffer's
+//! hard stop and a clip unit's
+//! base-only samples. This file holds NO admission logic (the walk decides every
+//! refusal) and NO pixel math. The
 //! contract is `regional`'s module doc.
 
 use crate::adjust::Adjustment;
-use crate::blend::{blend_kind_byte, BlendMode};
-use crate::doc::{adjust_backdrop_sample, composite_layer_sample, Layer};
-use crate::doc_evaluation::{encode_sample, ByteTransfer};
+use crate::blend::BlendMode;
+use crate::doc::Layer;
 use crate::doc_group;
 use crate::doc_group::RenderBudget;
 use crate::doc_regional_progress::{PrepWork, Run};
@@ -36,7 +29,6 @@ use crate::doc_regional_style::{resolve_materialized, Styled};
 use crate::job_control::JobContext;
 use crate::regional_guide::{PreparedGuide, StagedPlane};
 use crate::style_composite::CompositeEnv;
-use crate::style_knockout::KnockoutBackdrop;
 use crate::style_render::RenderedEffects;
 
 /// A canvas rect `(x0, y0, x1, y1)`, exclusive — the enclosing accumulator a
@@ -45,8 +37,7 @@ pub(crate) type Rect = (i64, i64, i64, i64);
 
 /// `composite_walk.blood`'s `unit`'s reasons the sample as a PASS-THROUGH group's
 /// children began is READ (13A-4b-ii-a): the gate — an opacity below 1 or an
-/// enabled mask (`composite_walk.blood`'s `unit`'s pass-through branch;
-/// the regional sampler's own test) — whose FINISH lerps back to it, or a
+/// enabled mask (`composite_walk.blood`'s `unit`'s pass-through branch) — whose FINISH lerps back to it, or a
 /// visible Shallow child (`style_knockout::level_wants_shallow` over the
 /// group's own level), which punches to it.
 pub(crate) fn pass_through_holds(layers: &[Layer], at: doc_group::Unit, layer: &Layer) -> bool {
@@ -177,8 +168,6 @@ pub(crate) struct ResolvedUnit<'r> {
     pub(crate) base: ResolvedNode<'r>,
     pub(crate) steps: Vec<ResolvedStep<'r>>,
     pub(crate) clip_run: bool,
-    /// The byte opacity of the base (`opacity_byte::quantized`).
-    pub(crate) opacity: f32,
 }
 
 /// A level resolved once, before the loop.
@@ -232,7 +221,6 @@ impl<'a> Level<'a> {
             }
             layer_units.push(unit.base.at.idx);
             units.push(ResolvedUnit {
-                opacity: crate::opacity_byte::quantized(base.layer().opacity),
                 base,
                 steps,
                 clip_run: unit.clip_run,
@@ -366,159 +354,5 @@ impl ResolvedNode<'_> {
     /// The planes an effect-bearing style rendered, if any.
     pub(crate) fn planes(&self) -> Option<&RenderedEffects> {
         self.style.as_ref().and_then(|s| s.planes.as_deref())
-    }
-
-    /// Whether the style takes the knockout UNIT PASS (13A-3c): the
-    /// reference's `routes_unit`, decided once in `Styled::of`.
-    pub(crate) fn routed(&self) -> bool {
-        self.style.as_ref().is_some_and(|s| s.routed)
-    }
-
-    /// The enabled mask's effective coverage byte at `canvas_xy`
-    /// (`effective_coverage_at`), or `None` without one.
-    pub(crate) fn mask_byte(&self, canvas_xy: (i64, i64)) -> Option<u8> {
-        self.mask.as_ref().map(|mask| {
-            self.layer()
-                .effective_coverage_at(&mask.0, mask.1, canvas_xy.0, canvas_xy.1)
-        })
-    }
-
-    /// The RGBA8 raster sample this node composites at `canvas_xy`: a
-    /// raster's own stored pixel, or an isolated group's synthetic pixel —
-    /// its children evaluated on a transparent sample and encoded as
-    /// `rendered_group` encodes its buffer. `None` outside the (synthetic)
-    /// layer's rect, where the reference leaves the target untouched, and for
-    /// an adjustment or pass-through node, which has no pixels.
-    pub(crate) fn pixel(
-        &self,
-        transfer: Option<&ByteTransfer>,
-        canvas_xy: (i64, i64),
-    ) -> Option<[u8; 4]> {
-        match &self.source {
-            Source::Raster | Source::Materialized(_) => {
-                let layer = self.layer();
-                let (lw, lh) = layer.pixels.dimensions();
-                let lx = canvas_xy.0 - i64::from(layer.offset.0);
-                let ly = canvas_xy.1 - i64::from(layer.offset.1);
-                if lx < 0 || ly < 0 || lx >= i64::from(lw) || ly >= i64::from(lh) {
-                    return None;
-                }
-                layer.pixels.sample_at(lx as u32, ly as u32)
-            }
-            Source::Isolated(rect, level) => {
-                let (x, y) = canvas_xy;
-                if x < rect.0 || y < rect.1 || x >= rect.2 || y >= rect.3 {
-                    return None;
-                }
-                // D4: an isolated buffer is a HARD STOP for both modes.
-                let mut g = [[0.0f32; 4]];
-                level.sample(&mut g, 0, transfer, canvas_xy, KnockoutBackdrop::NONE);
-                Some(encode_sample(g[0], transfer))
-            }
-            Source::Staged(rect, staged) => {
-                let (x, y) = canvas_xy;
-                if x < rect.0 || y < rect.1 || x >= rect.2 || y >= rect.3 {
-                    return None;
-                }
-                // The children's sample, held: the staged level's final plane.
-                Some(encode_sample(staged.at(canvas_xy), transfer))
-            }
-            Source::Adjustment(_) | Source::PassThrough(_) => None,
-        }
-    }
-
-    /// One sample of this node composited onto `target[ti]` with `opacity`
-    /// and `mode`: `composite_layer_into`'s raster loop body over `pixel`,
-    /// `composite_pixels_into`'s (a styled raster or group, whose Blend If
-    /// reads `under`), `composite_styled_into`'s (a styled raster with
-    /// planes, or a routed style against `knockout` — 13A-3c) or
-    /// `composite_layer.blood`'s `adjustment_into`'s, index arithmetic only.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn composite(
-        &self,
-        target: &mut [[f32; 4]],
-        ti: usize,
-        under: [f32; 4],
-        opacity: f32,
-        mode: BlendMode,
-        pixel: Option<[u8; 4]>,
-        knockout: KnockoutBackdrop<'_>,
-        transfer: Option<&ByteTransfer>,
-        canvas_xy: (i64, i64),
-    ) {
-        let kind = blend_kind_byte(mode, transfer.is_none());
-        match &self.source {
-            Source::Raster
-            | Source::Isolated(..)
-            | Source::Staged(..)
-            | Source::Materialized(_) => {
-                if self.planes().is_some() || self.routed() {
-                    // A styled MEMBER with planes or a routed style (a lone
-                    // or base node is routed by `ResolvedUnit::sample`): its
-                    // whole styled composite onto the unit buffer.
-                    self.styled_sample(
-                        target, ti, under, opacity, pixel, None, knockout, transfer, canvas_xy,
-                        None,
-                    );
-                    return;
-                }
-                if let Some(fill) = self.style.as_ref().map(|s| s.fill) {
-                    self.pixel_pass(
-                        target, ti, under, opacity, mode, fill, pixel, transfer, canvas_xy,
-                    );
-                    return;
-                }
-                let Some(px) = pixel else {
-                    return; // outside the layer's extent: untouched
-                };
-                // The aligned mask covers exactly the (synthetic) layer's
-                // extent (`aligned_mask`; a group's is `effective_mask_rect`
-                // cropped to it); inside it a sample is
-                // `effective_coverage_at`.
-                let coverage = self
-                    .mask_byte(canvas_xy)
-                    .map_or(1.0, |m| f32::from(m) / 255.0);
-                composite_layer_sample(
-                    target, ti, &px, 0, coverage, opacity, kind, transfer, canvas_xy,
-                );
-            }
-            Source::Adjustment(adjustment) => {
-                let coverage = match &self.mask {
-                    None => 1.0,
-                    Some(_) => {
-                        let layer = self.layer;
-                        let (lw, lh) = layer.pixels.dimensions();
-                        let lx = canvas_xy.0 - i64::from(layer.offset.0);
-                        let ly = canvas_xy.1 - i64::from(layer.offset.1);
-                        let beyond = lx < 0 || ly < 0 || lx >= i64::from(lw) || ly >= i64::from(lh);
-                        if beyond && !layer.mask_reaches_outside() {
-                            return; // outside the mask's extent: coverage 0
-                        }
-                        self.mask_byte(canvas_xy)
-                            .map_or(1.0, |m| f32::from(m) / 255.0)
-                    }
-                };
-                let k = coverage * opacity;
-                if k <= 0.0 {
-                    return;
-                }
-                // A guided ROOT adjustment reads its staged guide (13A-4a,
-                // `composite_layer.blood`'s `adjustment_into`'s `plane.at`); every other
-                // adjustment is pointwise and its 0.0 is never read.
-                let guide = self.guide.as_ref().map_or(0.0, |g| g.at(canvas_xy));
-                adjust_backdrop_sample(
-                    &mut target[ti],
-                    adjustment,
-                    k,
-                    guide,
-                    kind,
-                    transfer,
-                    canvas_xy,
-                );
-            }
-            // A pass-through node is only ever a unit base, sampled by
-            // `ResolvedUnit::sample` before this is reached.
-            Source::PassThrough(_) => {}
-        }
     }
 }

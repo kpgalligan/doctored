@@ -22,15 +22,15 @@
 //!   shadow. `style_composite::composite_direct_into` calls
 //!   [`Adjusted::interior_into`] at step 3, where a raster's pixel pass runs.
 //! - The INTERIOR (ALPHA-KEPT, A1's band 0 / 0). The adjustment is applied in
-//!   place by the MASTER per-pixel body `doc::adjust_backdrop_sample` at
+//!   place as an unstyled one's (`composite_layer.blood`) at
 //!   `k = mask × Fill × Blend If × opacity` with the layer's mode, alpha
 //!   kept and a transparent pixel left alone — the unstyled adjustment's
 //!   lerp with Fill and the weight folded into `k` (FILL-SCALES, A3), so a
 //!   hole stays transparent and a 50 % band stays at 50 %. The effects are
 //!   not scaled by Fill.
 //! - This Layer (T-ADJUSTED, A4) reads the adjusted colour at `k = 1`,
-//!   quantized as the layer's pixels would be (`doc_evaluation::
-//!   encode_sample`); Underlying reads the composite beneath, as a raster's.
+//!   quantized as the layer's pixels would be (`composite_style.blood`'s
+//!   `stored_as`); Underlying reads the composite beneath, as a raster's.
 //! - A clip base (C-SHAPE, A7). The members composite into the unit buffer
 //!   frozen to the shape, with no base pixels in it; [`Adjusted::
 //!   interior_into`] then lays that buffer over each adjusted pixel in the

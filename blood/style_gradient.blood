@@ -379,13 +379,13 @@ pub fn export_sampler_color(
     1
 }
 
-/// The colours of pixels `(x, y)..(x + out.len(), y)`, each read at its centre.
+/// The colours of pixels from `(x, y)` on along their row, `step` apart, each read at its centre.
 @export("drb_gradient_sampler_row")
-pub fn export_sampler_row(sampler: [Sampler], stops: [Stop], field: [u16], x: i64, y: i64, mut out: [[f32; 3]]) -> i32
+pub fn export_sampler_row(sampler: [Sampler], stops: [Stop], field: [u16], x: i64, y: i64, step: i64, mut out: [[f32; 3]]) -> i32
     needs { doctored.libm.Libm }
 {
     for i in 0..out.len() {
-        let t = sampler[0].t(field, (x + i.to_i64()).to_f32() + 0.5, y.to_f32() + 0.5)
+        let t = sampler[0].t(field, (x + i.to_i64() * step).to_f32() + 0.5, y.to_f32() + 0.5)
         let color = if sampler[0].classic() { sampler[0].ramp(stops, t) } else { gradient_color(stops, t).color }
         out[i] = [color[0], color[1], color[2]]
     }
