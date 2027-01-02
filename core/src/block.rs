@@ -25,14 +25,12 @@
 //! `Nursery`, what a Blood call's blocks belong to until it ends.
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, Layout};
-use std::cell::{Cell, RefCell};
-use std::marker::PhantomData;
-use std::mem::size_of;
+use std::mem::{size_of, ManuallyDrop};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// What a block is. 4 to 6 are kept for layers, documents and texts.
+/// What a block is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Kind {
@@ -42,8 +40,16 @@ pub(crate) enum Kind {
     Plane = 2,
     /// A plane or a picture under an identity of its own (`raster::Held`).
     Raster = 3,
+    /// One entry of a stack: handles, then its plain data (`doc_block::LayerBody`).
+    Layer = 4,
+    /// A canvas and its stack (`doc_block`, "The blocks").
+    Document = 5,
+    /// A name's bytes, UTF-8 and never none.
+    Text = 6,
     /// A Rust object ([`Foreign`]).
     Foreign = 7,
+    /// A named plane beside the stack (`doc_block::ChannelBody`).
+    Channel = 8,
 }
 
 /// A head's kind once its last strong handle went and its body with it.
@@ -64,7 +70,8 @@ pub(crate) struct Head {
     body: *mut u8,
     /// The how-manieth block of the process this is.
     serial: u64,
-    /// The size in pixels of a tile, a plane, a raster or a picture a foreign block lends, and its sample's in bytes; 0 elsewhere.
+    /// The size in pixels of a tile, a plane, a raster or a picture a foreign block lends, and its sample's in bytes; 0 elsewhere,
+    /// but for an object's type ([`name_of`]) and a text's sample.
     width: u32,
     height: u32,
     size: u32,
@@ -91,7 +98,7 @@ pub(crate) struct Asked {
 #[repr(C)]
 struct Foreign {
     object: *const (),
-    drop: unsafe fn(*const ()),
+    drop: unsafe fn(&Foreign),
     /// The samples the object lends, for Blood to read where they lie, and their bytes; none for an object that lends none. They stay
     /// where they are while the block lives: it holds the object, which nothing writes.
     samples: *const u8,
@@ -121,6 +128,25 @@ unsafe impl Sync for Block {}
 /// `bytes` with `align`, a power of two no larger than 8.
 fn layout(bytes: u64, align: u32) -> Option<Layout> {
     Layout::from_size_align(usize::try_from(bytes).ok()?, align as usize).ok()
+}
+
+/// A type by 64 bits of its name for itself, in the places of a size no object has.
+fn name_of<T: 'static>() -> (u32, u32) {
+    struct Said(u64);
+    impl std::hash::Hasher for Said {
+        fn finish(&self) -> u64 {
+            self.0
+        }
+        fn write(&mut self, bytes: &[u8]) {
+            bytes.iter().for_each(|&b| self.write_u64(b.into()));
+        }
+        fn write_u64(&mut self, part: u64) {
+            self.0 = self.0.rotate_left(8) ^ part;
+        }
+    }
+    let mut said = Said(0);
+    std::hash::Hash::hash(&std::any::TypeId::of::<T>(), &mut said);
+    (said.0 as u32, (said.0 >> 32) as u32)
 }
 
 /// The alignment a body of `size`-byte samples is allocated with: the sample type's own, so that a `Box<[S]>` can be one.
@@ -157,15 +183,15 @@ fn head(asked: Asked, body: *mut u8, align: u32) -> Option<Block> {
 }
 
 impl Block {
-    /// A tile, a plane or a raster as Blood asks for it. A tile's samples are not written yet; the others' children are none.
+    /// A block as Blood asks for it. The samples of a tile and the bytes of a text are not written yet; the others' children are none.
     fn make(asked: Asked) -> Option<Block> {
-        let tile = asked.kind == Kind::Tile as u32;
-        debug_assert!(tile || [Kind::Plane as u32, Kind::Raster as u32].contains(&asked.kind));
-        let align = if tile { sample_align(asked.size) } else { 8 };
+        debug_assert!(asked.kind != Kind::Foreign as u32);
+        let samples = [Kind::Tile as u32, Kind::Text as u32].contains(&asked.kind);
+        let align = if samples { sample_align(asked.size) } else { 8 };
         let body = layout(asked.bytes, align).filter(|l| l.size() > 0)?;
         // SAFETY: the layout is not empty, and the memory goes back with it when the head is refused.
         unsafe {
-            let at = if tile {
+            let at = if samples {
                 alloc(body)
             } else {
                 alloc_zeroed(body)
@@ -205,9 +231,28 @@ impl Block {
         made
     }
 
-    /// A Rust object as a block, which holds one of its counts. The object comes back as the same `Arc` ([`Block::object`]).
-    pub(crate) fn foreign<T: Send + Sync>(object: Arc<T>) -> Option<Block> {
-        Self::standing_for(object, (0, 0, 0), (std::ptr::null(), 0))
+    /// A Rust object as a block, which holds one of its counts and knows its type. The object comes back as the same `Arc`
+    /// ([`Block::shared`]).
+    pub(crate) fn foreign<T: Send + Sync + 'static>(object: Arc<T>) -> Option<Block> {
+        let (a, b) = name_of::<T>();
+        Self::standing_for(object, (a, b, 0), (std::ptr::null(), 0))
+    }
+
+    /// The object of a [`Self::foreign`] where it lies.
+    pub(crate) fn value<T: Send + Sync + 'static>(&self) -> &T {
+        self.check(Kind::Foreign);
+        let head = self.head();
+        let whose = (head.width, head.height);
+        assert!(head.size == 0 && whose == name_of::<T>(), "another object");
+        // SAFETY: the block was made of an `Arc<T>`, whose count it holds.
+        unsafe { self.object_ref() }
+    }
+
+    /// The object of a [`Self::foreign`], with a count of its own.
+    pub(crate) fn shared<T: Send + Sync + 'static>(&self) -> Arc<T> {
+        let _: &T = self.value();
+        // SAFETY: it is a `T`'s, as the line above asked.
+        unsafe { self.object() }
     }
 
     /// [`Self::foreign`] of a picture of `width` x `height` samples of `size` bytes, which Blood reads where the object keeps them:
@@ -234,10 +279,65 @@ impl Block {
         (samples, lent): (*const u8, u64),
     ) -> Option<Block> {
         /// Gives back the count `foreign` took.
-        unsafe fn let_go<T>(object: *const ()) {
+        unsafe fn let_go<T>(body: &Foreign) {
             // SAFETY: the pointer is the one `into_raw` answered for this `T`, and this is the one call for it.
-            drop(unsafe { Arc::from_raw(object.cast::<T>()) });
+            drop(unsafe { Arc::from_raw(body.object.cast::<T>()) });
         }
+        let object = Arc::into_raw(object);
+        let body = Foreign {
+            object: object.cast(),
+            drop: let_go::<T>,
+            samples,
+            bytes: lent,
+        };
+        let made = Self::around(body, (width, height, size));
+        if made.is_none() {
+            // SAFETY: as `let_go`'s, which nobody will call.
+            drop(unsafe { Arc::from_raw(object) });
+        }
+        made
+    }
+
+    /// Shared bytes as a block that lends them, which holds one of their counts.
+    pub(crate) fn packet(bytes: Arc<[u8]>) -> Option<Block> {
+        unsafe fn let_go(body: &Foreign) {
+            // SAFETY: the address and the length are of what `into_raw` answered, and this is the one call for it.
+            drop(unsafe { Arc::from_raw(packet(body)) });
+        }
+        let object = Arc::into_raw(bytes);
+        let body = Foreign {
+            object: object.cast(),
+            drop: let_go,
+            samples: object.cast(),
+            bytes: object.len() as u64,
+        };
+        let made = Self::around(body, (0, 0, 1));
+        if made.is_none() {
+            // SAFETY: as `let_go`'s, which nobody will call.
+            drop(unsafe { Arc::from_raw(object) });
+        }
+        made
+    }
+
+    /// The bytes of a [`Self::packet`], with a count of their own.
+    pub(crate) fn shared_bytes(&self) -> Arc<[u8]> {
+        self.check(Kind::Foreign);
+        let head = self.head();
+        // No picture is so small.
+        assert!(
+            (head.width, head.height, head.size) == (0, 0, 1),
+            "not a packet"
+        );
+        // SAFETY: a foreign body is a `Foreign`, and the block holds the count that keeps its bytes.
+        unsafe {
+            let object = packet(&*self.head().body.cast::<Foreign>());
+            Arc::increment_strong_count(object);
+            Arc::from_raw(object)
+        }
+    }
+
+    /// A block over `foreign`, written whole; on refusal the object keeps the count the body was given.
+    fn around(foreign: Foreign, (width, height, size): (u32, u32, u32)) -> Option<Block> {
         let body = Layout::new::<Foreign>();
         let asked = Asked {
             kind: Kind::Foreign as u32,
@@ -248,20 +348,14 @@ impl Block {
             size,
             unused: 0,
         };
-        // SAFETY: the layout is a `Foreign`'s, which is written before anyone can read it; on refusal the memory goes back
-        // and the object keeps its count.
+        // SAFETY: the layout is a `Foreign`'s, which is written before anyone can read it; on refusal the memory goes back.
         unsafe {
             let at = NonNull::new(alloc(body).cast::<Foreign>())?;
             let Some(made) = head(asked, at.as_ptr().cast(), body.align() as u32) else {
                 dealloc(at.as_ptr().cast(), body);
                 return None;
             };
-            at.write(Foreign {
-                object: Arc::into_raw(object).cast(),
-                drop: let_go::<T>,
-                samples,
-                bytes: lent,
-            });
+            at.write(foreign);
             Some(made)
         }
     }
@@ -301,6 +395,56 @@ impl Block {
         unsafe { &*self.head().body.cast::<T>() }
     }
 
+    /// The places for handles a body of `kind` starts with.
+    pub(crate) fn places(&self, kind: Kind) -> &[Option<ManuallyDrop<Block>>] {
+        self.check(kind);
+        let (body, count) = (self.head().body, self.head().children as usize);
+        assert!(count * 8 <= self.head().bytes as usize);
+        // SAFETY: each place is a handle the block holds, or 0, which is `None`; the body lives while `self` does.
+        unsafe { std::slice::from_raw_parts(body.cast(), count) }
+    }
+
+    /// `count` records `at` bytes behind the handles of a body of `kind`.
+    ///
+    /// # Safety
+    /// They were written there as `T`s.
+    pub(crate) unsafe fn records<T>(&self, kind: Kind, at: usize, count: usize) -> &[T] {
+        self.check(kind);
+        let head = self.head();
+        let from = head.children as usize * 8 + at;
+        assert!(from + count * size_of::<T>() <= head.bytes as usize);
+        assert!(from.is_multiple_of(align_of::<T>()) && align_of::<T>() <= head.align as usize);
+        // SAFETY: the caller's, inside the body by the lines above, which lives while `self` does.
+        unsafe { std::slice::from_raw_parts(head.body.add(from).cast(), count) }
+    }
+
+    /// A name's bytes as a block; `None` when memory is refused.
+    pub(crate) fn text(text: &str) -> Option<Block> {
+        let made = Self::make(Asked {
+            kind: Kind::Text as u32,
+            children: 0,
+            bytes: text.len() as u64,
+            width: 0,
+            height: 0,
+            size: 1,
+            unused: 0,
+        })?;
+        // SAFETY: the body is as long, and nobody else has the block yet.
+        unsafe {
+            made.head()
+                .body
+                .copy_from_nonoverlapping(text.as_ptr(), text.len())
+        };
+        Some(made)
+    }
+
+    /// The name of a text block.
+    pub(crate) fn name(&self) -> &str {
+        // SAFETY: a text's body is its bytes.
+        let bytes = unsafe { self.records(Kind::Text, 0, self.head().bytes as usize) };
+        std::str::from_utf8(bytes).expect("a name is made of a text")
+    }
+
     /// Weak handles, without the one the strong ones share.
     pub(crate) fn weak_count(&self) -> usize {
         self.head().weak.load(Ordering::Relaxed) as usize - 1
@@ -311,7 +455,7 @@ impl Block {
         unsafe { self.0.as_ref() }
     }
 
-    fn check(&self, kind: Kind) {
+    pub(crate) fn check(&self, kind: Kind) {
         let found = self.head().kind;
         assert!(
             found == kind as u32,
@@ -403,6 +547,11 @@ impl Drop for Block {
     }
 }
 
+/// What a packet's `into_raw` answered.
+fn packet(body: &Foreign) -> *const [u8] {
+    std::ptr::slice_from_raw_parts(body.object.cast::<u8>(), body.bytes as usize)
+}
+
 /// Gives back one strong count; the last frees the body, and everything it held. False when there was none to give back.
 ///
 /// # Safety
@@ -436,7 +585,7 @@ unsafe fn release(at: NonNull<Head>) -> bool {
         }
         if kind == Kind::Foreign as u32 {
             let foreign = body.cast::<Foreign>().read();
-            (foreign.drop)(foreign.object);
+            (foreign.drop)(&foreign);
         }
         let layout = layout((*head).bytes, (*head).align).expect("the layout it was made with");
         dealloc(body, layout);
@@ -513,133 +662,9 @@ impl Drop for WeakBlock {
     }
 }
 
-// ---- The nursery ----------------------------------------------------------
-
-/// What a call into Blood makes, held until it ends (module doc). One call's, on its thread.
-pub(crate) struct Nursery {
-    made: RefCell<Vec<Block>>,
-    plan: Plan,
-    steps: Cell<u64>,
-    /// Neither `Send` nor `Sync`.
-    thread: PhantomData<*const ()>,
-}
-
-/// Where a test wants a call to go wrong, by the how-manieth thing Blood asks of the nursery, from 1; 0 is nowhere.
-#[derive(Clone, Copy, Default)]
-struct Plan {
-    trap: u64,
-    refuse: u64,
-}
-
-thread_local! {
-    static PLAN: Cell<Plan> = const { Cell::new(Plan { trap: 0, refuse: 0 }) };
-}
-
-/// What `make` answers for a trap: no address, and no refusal.
-const TRAP: u64 = u64::MAX;
-
-impl Nursery {
-    pub(crate) fn new() -> Self {
-        Nursery {
-            made: RefCell::default(),
-            plan: PLAN.get(),
-            steps: Cell::new(0),
-            thread: PhantomData,
-        }
-    }
-
-    /// The nursery as Blood hands it back. The number is good while `self` stays where it is.
-    pub(crate) fn number(&self) -> u64 {
-        std::ptr::from_ref(self) as usize as u64
-    }
-
-    /// A handle of the block `number` that this call made, which outlives the nursery.
-    pub(crate) fn take(&self, number: u64, kind: Kind) -> Block {
-        let made = self.made.borrow();
-        // What a call answers is what it made last, or nearly.
-        let block = made.iter().rev().find(|block| block.number() == number);
-        let block = block.expect("a call answers a block that it made");
-        block.check(kind);
-        block.clone()
-    }
-
-    fn step(&self) -> u64 {
-        self.steps.set(self.steps.get() + 1);
-        self.steps.get()
-    }
-
-    fn make(&self, asked: Asked) -> u64 {
-        let step = self.step();
-        if step == self.plan.trap {
-            return TRAP;
-        }
-        let mut made = self.made.borrow_mut();
-        if step == self.plan.refuse || made.try_reserve(1).is_err() {
-            return 0;
-        }
-        let Some(block) = Block::make(asked) else {
-            return 0;
-        };
-        let number = block.number();
-        made.push(block);
-        number
-    }
-
-    fn discard(&self, number: u64) -> i32 {
-        if self.step() == self.plan.trap {
-            return 0;
-        }
-        let mut made = self.made.borrow_mut();
-        let Some(at) = made.iter().rposition(|block| block.number() == number) else {
-            return 0;
-        };
-        drop(made.swap_remove(at));
-        1
-    }
-}
-
-/// The nursery behind a number.
-///
-/// # Safety
-/// `number` is [`Nursery::number`]'s of one that outlives the call.
-unsafe fn nursery<'a>(number: u64) -> &'a Nursery {
-    // SAFETY: the caller's.
-    unsafe { &*(number as usize as *const Nursery) }
-}
-
-// None of the four may unwind into Blood: none of them can panic but on a broken count, which Blood is told of instead.
-
-#[no_mangle]
-extern "C" fn drb_block_make(at: u64, asked: &Asked) -> u64 {
-    // SAFETY: Blood has the number from the export's own parameter, for which the adapter passes a live nursery's.
-    unsafe { nursery(at) }.make(*asked)
-}
-
-#[no_mangle]
-extern "C" fn drb_block_retain(at: u64, block: u64) -> i32 {
-    // SAFETY: as above; `block` is one whose kind Blood has just read, held by the nursery or by a caller's plane.
-    let (nursery, head) = unsafe { (nursery(at), &*(block as usize as *const Head)) };
-    if nursery.step() == nursery.plan.trap {
-        return 0;
-    }
-    head.strong.fetch_add(1, Ordering::Relaxed);
-    1
-}
-
-#[no_mangle]
-extern "C" fn drb_block_release(block: u64) -> i32 {
-    let Some(head) = NonNull::new(block as usize as *mut Head) else {
-        return 0;
-    };
-    // SAFETY: Blood gives back the count of the child it has just replaced.
-    i32::from(unsafe { release(head) })
-}
-
-#[no_mangle]
-extern "C" fn drb_block_discard(at: u64, block: u64) -> i32 {
-    // SAFETY: as `drb_block_make`'s.
-    unsafe { nursery(at) }.discard(block)
-}
+#[path = "block_nursery.rs"]
+mod nursery;
+pub(crate) use nursery::Nursery;
 
 #[doc(hidden)]
 #[path = "block_probe.rs"]

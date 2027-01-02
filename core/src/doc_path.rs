@@ -494,10 +494,8 @@ impl DrDocument {
     /// document already holds.
     pub fn with_paths(&self, list: Vec<PathEntry>) -> Option<Self> {
         let entries = accepted(list, &self.paths.entries, self.vector_mask_anchor_count())?;
-        let mut next = Self {
-            paths: self.paths.with_entries(entries),
-            ..self.clone()
-        };
+        let mut next = self.clone();
+        next.paths.set_entries(entries);
         // A path write is where dead vector-mask records are dropped.
         next.prune_vector_masks();
         Some(next)

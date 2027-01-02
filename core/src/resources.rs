@@ -68,6 +68,10 @@ impl Counted for crate::doc::Layer {
 impl Counted for crate::doc_channel::Channel {
     const BYTES: usize = 112;
 }
+// As it was while it was one struct and not two forms.
+impl Counted for DrDocument {
+    const BYTES: usize = 256;
+}
 impl Counted for crate::source_asset::SourceAsset {
     const BYTES: usize = 168;
 }
@@ -202,7 +206,7 @@ impl Inventory {
     }
 
     pub(crate) fn document(&mut self, document: &DrDocument) {
-        self.object(document, "document_structure", false);
+        self.counted(document, "document_structure", false);
         self.counted_vec(&document.layers, "document_structure", false);
         self.counted_vec(&document.channels, "document_structure", false);
         self.vec(&document.guides, "document_structure", false);

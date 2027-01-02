@@ -326,10 +326,8 @@ impl DrDocument {
         {
             return None;
         }
-        let bare = Self {
-            channels: Vec::new(),
-            ..self.clone()
-        };
+        let mut bare = self.clone();
+        bare.channels = Vec::new();
         let mut out = bare.canvas_resize(w, h, origin)?;
         out.channels = planes;
         Some(out)

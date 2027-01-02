@@ -99,7 +99,7 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 | 5-2 | `LayerRaster` and `GrayRaster` as one handle each: identity, alpha facts, tiled or contiguous | shipped |
 | 5-5a | the byte compositor in one walk of records Rust tells, before 5-3, which it does not need | shipped |
 | 5-5b | the regional compositor (`doc_regional_*`), what the canvas draws with, by runs of samples | shipped |
-| 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | |
+| 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | shipped |
 | 5-4 | the stack's plain operations, whole in Blood | |
 | 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
 
@@ -120,6 +120,9 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
 - A region is a walk of its own (`composite_region.blood`) over the tree its admission resolved, told flat, and shares the whole canvas's runs
   (`over_run`, `landed`, `body_run`, `laid_run`, `routed_run`), not its order: the two differ for a few documents, in the original too, and a region keeps its
   own bytes. A run's samples are `Samples`, a step apart; `Window` has none. Plans, budgets, drivers, polls and reports are Rust's.
+- A document is a `DocumentView` or a block or both (`doc_block.rs`), each made when first asked for, in a `OnceLock` of its own: of two threads that
+  ask at once one makes it. A write drops the block. Names are text blocks; descriptions, packets, styles, sources, a mask's memos, comps and paths are foreign
+  blocks around their `Arc`. A name's room stands in the document's block, not the layer's, so that states share the layer. Names and opacity are whole in Blood.
 - Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
   size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
 

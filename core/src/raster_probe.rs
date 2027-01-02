@@ -170,7 +170,7 @@ impl GrayRaster {
 }
 
 /// Blood making a raster over `object` as if it lent a picture, which traps when it lends none.
-pub fn raster_of_object<T: Send + Sync>(object: Arc<T>) {
+pub fn raster_of_object<T: Send + Sync + 'static>(object: Arc<T>) {
     let block = Block::foreign(object).expect("memory");
     let (nursery, mut out) = (Nursery::new(), 0);
     blood::raster_of_picture(nursery.number(), block.number(), &mut out);

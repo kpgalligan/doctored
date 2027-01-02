@@ -51,10 +51,10 @@ fn attaches_packets_without_touching_photograph_and_reimport_is_noop() {
             *(&*out).layers[0].pixels.contiguous_image(),
             *(&*input).layers[0].pixels.contiguous_image()
         );
-        assert_eq!((*out).width, 3);
-        assert_eq!((*out).height, 2);
-        assert!(std::sync::Arc::ptr_eq(&(*out).profile, &(*input).profile));
-        assert_eq!((*out).resolution, (*input).resolution);
+        assert_eq!((&*out).width, 3);
+        assert_eq!((&*out).height, 2);
+        assert!(std::sync::Arc::ptr_eq(&(&*out).profile, &(&*input).profile));
+        assert_eq!((&*out).resolution, (&*input).resolution);
         assert!(dr_doc_import_metadata(
             out,
             bytes.as_ptr(),

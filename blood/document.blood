@@ -1,0 +1,267 @@
+// The byte document as blocks: the plain data of a document, a layer and a channel, how each is made, and the stack's operations that are
+// whole here, ported from `core/src/doc.rs`. `core/src/doc_block.rs` has the other form and why there are two; `block.blood` has the places
+// and how they are reached.
+//
+// No block here is ever changed: an operation makes a document that shares every layer but those it changes, and a layer that
+// shares every part but the one. What it makes is as a clone of the Rust document would be, its lists and names without room to spare.
+namespace doctored.document
+
+/// The status of an operation that changes nothing, or refuses.
+const NOTHING: i32 = 4
+const NO_MEMORY: i32 = 3
+
+/// A layer's plain data (`doc_block::LayerRecord`).
+@repr(C)
+pub struct LayerRecord {
+    /// What a composite reads, its flags the layer's own (`entry` makes the walk's).
+    pub facts: doctored.composite.Facts = doctored.composite.Facts { offset: [0; 2], opacity: 0.0, blend: 0, depth: 0, flags: 0 }
+    pub id: u64 = 0
+    pub reference: [i32; 2] = [0; 2]
+    pub locks: u32 = 0
+    pub link: u32 = 0
+    pub label: u32 = 0
+    pub mask_offset: [i32; 2] = [0; 2]
+    pub mask_density: f32 = 0.0
+    pub mask_feather: f32 = 0.0
+    pub mask_outside: u32 = 0
+}
+
+// Beside `composite_walk.blood`'s flags.
+const MASK_ENABLED: u32 = 128
+const MASK_LINKED: u32 = 256
+const OPEN: u32 = 512
+/// It has a style that renders; of a group, what the walk asks.
+const RENDERS: u32 = 1024
+
+/// A channel's plain data (`doc_block::ChannelBody`, behind its handles).
+@repr(C) @derive(Copy)
+pub struct ChannelRecord {
+    pub id: u64 = 0
+    pub ink_lab: [f64; 3] = [0.0; 3]
+    pub overlay_opacity: f32 = 0.0
+    pub overlay_color: [u8; 3] = [0; 3]
+    pub ink_solidity: u8 = 0
+    /// 1: its colour shows what is selected; 2: it is a spot channel, which has an ink.
+    pub flags: u32 = 0
+    pub unused: u32 = 0
+}
+
+/// A document's plain data (`doc_block::DocumentRecord`).
+@repr(C)
+pub struct DocumentRecord {
+    pub size: [u32; 2] = [0; 2]
+    pub layers: u32 = 0
+    pub channels: u32 = 0
+    pub guides: u32 = 0
+    pub samplers: u32 = 0
+    pub rooms: u32 = 0
+    /// 0 for no mark.
+    pub background_role: u32 = 0
+    pub background_layer: u64 = 0
+    pub ruler_origin: [f64; 2] = [0.0; 2]
+    pub light: [f32; 2] = [0.0; 2]
+    pub resolution: [f32; 2] = [0.0; 2]
+    /// The room of the lists of layers, channels, guides and samplers.
+    pub list_room: [u64; 4] = [0; 4]
+}
+
+@repr(C) @derive(Copy)
+pub struct GuideRecord {
+    pub id: u64 = 0
+    pub position: f64 = 0.0
+    /// 0 horizontal, 1 vertical.
+    pub orientation: u32 = 0
+    pub unused: u32 = 0
+}
+
+@repr(C) @derive(Copy)
+pub struct SamplerRecord { pub x: u32 = 0, pub y: u32 = 0, pub sample_size: u32 = 0, pub unused: u32 = 0 }
+
+/// The room of a name that has some to spare: the `at`th of the layers' and then the channels'.
+@repr(C) @derive(Copy)
+pub struct Room { pub at: u64 = 0, pub room: u64 = 0 }
+
+/// A layer and a channel as Rust tells them (`doc_block::LayerBody` and `ChannelBody`).
+@repr(C)
+pub struct LayerTold { parts: [doctored.block.Child; 9], record: LayerRecord }
+
+@repr(C) @derive(Copy)
+pub struct ChannelTold { parts: [doctored.block.Child; 2], record: ChannelRecord }
+
+/// What is told beside a document's places and its record.
+struct Told {
+    layers: view [LayerTold]
+    channels: view [ChannelTold]
+    guides: view [GuideRecord]
+    samplers: view [SamplerRecord]
+    rooms: view [Room]
+}
+
+/// The document Rust tells of.
+fn seal(nursery: doctored.block.Nursery, parts: [doctored.block.Child; 8], record: DocumentRecord, told: Told)
+    -> doctored.block.Document needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    assert told.layers.len == record.layers.to_u64() && told.channels.len == record.channels.to_u64()
+    let made = nursery.document(parts, record)?
+    made.list(told.guides, told.samplers, told.rooms)
+    for i in 0..told.layers.len { made.give(i, nursery.layer(told.layers[i].parts, told.layers[i].record)?.done()) }
+    for i in 0..told.channels.len { made.give_channel(i, nursery.channel(told.channels[i].parts, told.channels[i].record)?) }
+    made.done()
+}
+
+// ---- What an operation makes ----------------------------------------------
+
+/// A document that is `of` but for its layers, of which it has places for `layers` and none yet: what it shares and its channels are the
+/// same, its lists copied, all without room to spare.
+fn beside(nursery: doctored.block.Nursery, of: doctored.block.Document, layers: u64) -> doctored.block.NewDocument
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = of.record()
+    let guides: Vec<GuideRecord> = Vec.with_capacity(record.guides.to_u64())
+    for i in 0..record.guides.to_u64() { guides.push(of.guide(i)) }
+    let samplers: Vec<SamplerRecord> = Vec.with_capacity(record.samplers.to_u64())
+    for i in 0..record.samplers.to_u64() { samplers.push(of.sampler(i)) }
+    record.layers = layers.to_u32()
+    record.rooms = 0
+    record.list_room = [layers, record.channels.to_u64(), record.guides.to_u64(), record.samplers.to_u64()]
+    let made = nursery.document(of.parts(), record)?
+    made.list(guides, samplers, [])
+    for i in 0..record.channels.to_u64() { made.give_channel(i, of.channel(i)) }
+    made
+}
+
+/// `of` with `layer` in place of its `index`th.
+fn with_layer(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, layer: doctored.block.Layer)
+    -> doctored.block.Document needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let layers = of.layers()
+    let made = beside(nursery, of, layers)?
+    for i in 0..layers { made.give(i, if i == index { layer } else { of.layer(i) }) }
+    made.done()
+}
+
+/// `DrDocument::with_layer_name`: `.None` when there is no such layer or it has that name.
+fn renamed(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, name: [u8]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if index >= of.layers() { return .None }
+    let layer = of.layer(index)
+    if doctored.block.is_text(layer.name(), name) { return .None }
+    let made = nursery.layer(layer.parts(), layer.record())?
+    made.rename(nursery.text(name)?)
+    .Some(with_layer(nursery, of, index, made.done())?)
+}
+
+/// `DrDocument::with_layer_opacity`, of an opacity `doc::sane_opacity` has clamped: `.None` when there is no such layer or that is its own.
+fn with_opacity(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, opacity: f32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if index >= of.layers() { return .None }
+    let layer = of.layer(index)
+    let record = layer.record()
+    if record.facts.opacity == opacity { return .None }
+    record.facts.opacity = opacity
+    .Some(with_layer(nursery, of, index, nursery.layer(layer.parts(), record)?.done())?)
+}
+
+/// The layer as a composite's walk reads it (`composite_walk::Entry::of`); `cut` when a retouch plate leaves it out.
+fn entry(layer: doctored.block.Layer, cut: bool) -> doctored.composite.Entry needs { doctored.block.Blocks } {
+    let facts = layer.record().facts
+    let own = facts.flags
+    let flags = own & (doctored.composite.VISIBLE | doctored.composite.CLIPPED | doctored.composite.GROUP)
+    if own & doctored.composite.VISIBLE != 0 && !cut { flags |= doctored.composite.SHOWN }
+    if own & MASK_ENABLED != 0 && layer.has_mask() { flags |= doctored.composite.MASKED }
+    let group = own & doctored.composite.GROUP != 0
+    if !group && layer.meta() is .Some(_) { flags |= doctored.composite.META }
+    if if group { own & RENDERS != 0 } else { layer.has_style() } { flags |= doctored.composite.STYLED }
+    facts.flags = flags
+    doctored.composite.Entry { pixels: layer.pixels(), facts }
+}
+
+// ---- Exports --------------------------------------------------------------
+
+/// What an operation made, or `NOTHING`.
+fn answered(made: Option<doctored.block.Document>, mut out: u64) -> i32 {
+    let .Some(document) = made else { return NOTHING }
+    out = document.address()
+    1
+}
+
+/// A document's own places as Rust tells them (`doc_block::DocumentParts`).
+@repr(C) @derive(Copy)
+pub struct PartsTold { parts: [doctored.block.Child; 8] }
+
+/// The block of a document that Rust wrote; `parts` and `record` are one each.
+@export("drb_document_seal")
+pub fn export_seal(
+    nursery: doctored.block.Nursery,
+    parts: [PartsTold],
+    record: [DocumentRecord],
+    layers: [LayerTold],
+    channels: [ChannelTold],
+    guides: [GuideRecord],
+    samplers: [SamplerRecord],
+    rooms: [Room],
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks } {
+    let told = Told { layers, channels, guides, samplers, rooms }
+    try { answered(.Some(seal(nursery, parts[0].parts, record[0], told)?), mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_rename")
+pub fn export_rename(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, name: [u8], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(renamed(nursery, document, index, name)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_opacity")
+pub fn export_opacity(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, opacity: f32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_opacity(nursery, document, index, opacity)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// For the tests: every layer as the walk would read it, without a cut and with one.
+@export("drb_document_entries")
+pub fn export_entries(document: doctored.block.Document, cut: bool, mut pixels: [u64], mut facts: [doctored.composite.Facts]) -> i32
+    needs { doctored.block.Blocks }
+{
+    for i in 0..facts.len() {
+        let of = entry(document.layer(i), cut)
+        pixels[i] = of.pixels.address()
+        facts[i] = of.facts
+    }
+    1
+}
+
+/// For the tests: the document read field by field and made again, none of its layers and channels shared.
+@export("drb_document_copied")
+pub fn export_copied(nursery: doctored.block.Nursery, document: doctored.block.Document, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(.Some(copied(nursery, document)?), mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+fn copied(nursery: doctored.block.Nursery, of: doctored.block.Document) -> doctored.block.Document
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let layers = of.layers()
+    let made = beside(nursery, of, layers)?
+    for i in 0..layers {
+        let layer = of.layer(i)
+        let LayerRecord { facts, id, reference, locks, link, label, mask_offset, mask_density, mask_feather, mask_outside } = layer.record()
+        let record = LayerRecord { facts, id, reference, locks, link, label, mask_offset, mask_density, mask_feather, mask_outside }
+        let own = nursery.layer(layer.parts(), record)?
+        let name: Option<doctored.block.Text> = if layer.name() is .Some(name) { nursery.text(name.bytes())? } else { .None }
+        own.rename(name)
+        made.give(i, own.done())
+    }
+    for i in 0..of.record().channels.to_u64() {
+        let channel = of.channel(i)
+        let ChannelRecord { id, ink_lab, overlay_opacity, overlay_color, ink_solidity, flags, unused } = channel.record()
+        let record = ChannelRecord { id, ink_lab, overlay_opacity, overlay_color, ink_solidity, flags, unused }
+        made.give_channel(i, nursery.channel(channel.parts(), record)?)
+    }
+    made.done()
+}

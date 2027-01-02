@@ -564,7 +564,7 @@ pub(crate) fn parse_native(file: &NativeFile, job: JobContext<'_>) -> Result<DrD
         layer: layers[index].id,
         role,
     });
-    Ok(DrDocument {
+    Ok(crate::doc::DocumentView {
         width,
         height,
         layers,
@@ -583,7 +583,8 @@ pub(crate) fn parse_native(file: &NativeFile, job: JobContext<'_>) -> Result<DrD
         linear_light,
         comps,
         background,
-    })
+    }
+    .into())
 }
 
 /// A file up to its first layer.

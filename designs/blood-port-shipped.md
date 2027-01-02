@@ -233,3 +233,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Tested: `blood_codec_float.rs` against the Rust that called the libraries, by sample, sentence, write and seek; 300,000 spoilt files and every byte of 23;
     all 2^32 floats to halves; 30,000 whole opens with exports, previews and cancels as the commit before and the all-Rust core.
   - 24 MP peaks level; a Radiance open or export 288 MB less (no second plane).
+
+- 5-3, the document's two forms (`doc_block*.rs`, `document.blood`): `DrDocument` is its block, its `DocumentView` or both. Names and opacity are whole in Blood;
+  everything else reads and writes the view, unchanged.
+  - Still Rust: what is shared (descriptions, packets, styles, sources, memos, comps, paths, profile), as foreign blocks that know their type.
+  - Tested: `blood_document.rs` (each field at odd values, 226 planted faults), `block_faults.rs`. The suite with every read through a block (`--cfg two_forms`), nine
+    suites and 46,000 edits of random documents with saves, PSDs, undo, comps and figures as the original Rust's, both ways.
+  - 385 bytes a layer, once for the states that share it, and 8 a state. 24 MP peaks within 1 %.
+  - Time by the original's clone (busy Mac, 20 to 1,024 layers): a seal 3 to 5, a view 0.9 to 1.1, an edit of a sealed document and its next read 1.3 to 2.2 (was 1).

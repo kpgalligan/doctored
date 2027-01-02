@@ -311,7 +311,7 @@ pub(crate) fn import_layers(
     if !validate_structure(&layers) {
         return Err(OpenRefusal::Structure.of(path, ""));
     }
-    let document = DrDocument {
+    let document: DrDocument = crate::doc::DocumentView {
         width: cw,
         height: ch,
         layers,
@@ -340,7 +340,8 @@ pub(crate) fn import_layers(
         comps: Vec::new(),
         // Set below from record 0 (`psd_background`).
         background: None,
-    };
+    }
+    .into();
     let mut document = document;
     // The vector masks the walk carried (`psd_paths`), each on the entry
     // built from its record. The walk counted them against the file's paths,

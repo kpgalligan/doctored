@@ -1,7 +1,8 @@
 //! Counted blocks and the tile store's private half for the tests: handles of each kind, a call that goes wrong where a test
 //! says, and how many blocks are left. The app never calls one.
 
-use super::{Asked, Block, Kind, Nursery, Plan, WeakBlock, PLAN};
+use super::nursery::{Plan, PLAN};
+use super::{Asked, Block, Kind, Nursery, WeakBlock};
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::job_control::{DrJobControl, JobContext};
@@ -51,15 +52,12 @@ impl Strong {
         Strong(Block::tile(samples.len() as u32, 1, samples.into()))
     }
 
-    pub fn foreign<T: Send + Sync>(object: Arc<T>) -> Strong {
+    pub fn foreign<T: Send + Sync + 'static>(object: Arc<T>) -> Strong {
         Strong(Block::foreign(object).expect("memory"))
     }
 
-    /// # Safety
-    /// The block was made of an `Arc<T>`.
-    pub unsafe fn object<T: Send + Sync>(&self) -> Arc<T> {
-        // SAFETY: the caller's.
-        unsafe { self.0.object() }
+    pub fn object<T: Send + Sync + 'static>(&self) -> Arc<T> {
+        self.0.shared()
     }
 
     /// A plane block with `children` empty places, as a call that trapped half-way leaves one.

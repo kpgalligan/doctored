@@ -254,14 +254,14 @@ fn downconversion_uses_authoritative_projection_and_retains_native_sidecar() {
             let out = dr_precision_doc_downconvert(&doc, dither, LIMIT, 0, ptr::null(), &mut err);
             assert!(!out.is_null());
             assert!(err.is_null());
-            assert_eq!((*out).layers.len(), 1);
+            assert_eq!((&*out).layers.len(), 1);
             let expected = projection
                 .quantize(PrecisionDither::from_code(dither).unwrap(), LIMIT, 0, None)
                 .unwrap();
-            assert_eq!(&*(&(*out).layers)[0].pixels.contiguous_image(), &expected);
-            assert_eq!((*out).profile.bytes(), doc.profile().bytes());
-            assert_eq!(&(*out).metadata, doc.metadata());
-            assert_eq!((*out).resolution, doc.resolution());
+            assert_eq!(&*(&(&*out).layers)[0].pixels.contiguous_image(), &expected);
+            assert_eq!((&*out).profile.bytes(), doc.profile().bytes());
+            assert_eq!(&(&*out).metadata, doc.metadata());
+            assert_eq!((&*out).resolution, doc.resolution());
             dr_doc_free(out);
         }
     }

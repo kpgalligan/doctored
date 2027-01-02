@@ -58,8 +58,18 @@ pub struct MaskProperties {
     pub feather: f32,
     /// Raw coverage outside the stored rectangle; currently the PSD endpoints 0/255.
     pub outside_coverage: u8,
-    cache: Arc<Mutex<Option<DerivedMask>>>,
-    aligned_cache: Arc<Mutex<Option<AlignedMask>>>,
+    caches: Arc<MaskCaches>,
+    /// Nothing: where the second memo had an `Arc` of its own. A typed record holds one of these, and its plans count the record's size.
+    _counted: usize,
+}
+
+const _: () = assert!(size_of::<MaskProperties>() == 40);
+
+/// The memos of a mask's planes, which every state of the document that holds the mask shares.
+#[derive(Default)]
+pub(crate) struct MaskCaches {
+    derived: Mutex<Option<DerivedMask>>,
+    aligned: Mutex<Option<AlignedMask>>,
 }
 
 struct AlignedMask {
@@ -85,6 +95,9 @@ fn registered(class: CacheClass, plane: &GrayRaster) -> Ticket<GrayRaster> {
     plane.record_cache_resources(&mut inventory);
     retain(class, &Arc::new(plane.clone()), inventory.cache_bytes())
 }
+
+/// [`MaskProperties::told`]'s values: offset, linked, density, feather, outside coverage.
+pub(crate) type MaskValues = ((i32, i32), bool, f32, f32, u8);
 
 impl PartialEq for MaskProperties {
     fn eq(&self, other: &Self) -> bool {
@@ -115,15 +128,44 @@ impl MaskProperties {
             density: 1.0,
             feather: 0.0,
             outside_coverage: 0,
-            cache: Arc::new(Mutex::new(None)),
-            aligned_cache: Arc::new(Mutex::new(None)),
+            caches: Arc::default(),
+            _counted: 0,
+        }
+    }
+
+    /// The values in their order of declaration, and the memos (`doc_block`).
+    pub(crate) fn told(&self) -> (MaskValues, &Arc<MaskCaches>) {
+        let Self {
+            offset,
+            linked,
+            density,
+            feather,
+            outside_coverage,
+            caches,
+            _counted: _,
+        } = self;
+        let values = (*offset, *linked, *density, *feather, *outside_coverage);
+        (values, caches)
+    }
+
+    /// What [`Self::told`] told.
+    pub(crate) fn from_told(values: MaskValues, caches: Arc<MaskCaches>) -> Self {
+        let (offset, linked, density, feather, outside_coverage) = values;
+        Self {
+            offset,
+            linked,
+            density,
+            feather,
+            outside_coverage,
+            caches,
+            _counted: 0,
         }
     }
 
     /// Whether every value the projection reads is the same, bit for bit —
     /// the scrub cache's key (`doc_scrub`). The destructure names every field,
     /// so a new property breaks the build here until it is compared or
-    /// declared unread; the two caches are memos of these values, not values.
+    /// declared unread; the caches are memos of these values, not values.
     pub(crate) fn same_values(&self, other: &Self) -> bool {
         let Self {
             offset,
@@ -131,8 +173,8 @@ impl MaskProperties {
             density,
             feather,
             outside_coverage,
-            cache: _,
-            aligned_cache: _,
+            caches: _,
+            _counted: _,
         } = self;
         *offset == other.offset
             && *linked == other.linked
@@ -192,13 +234,15 @@ impl MaskProperties {
 
     pub(crate) fn cached_planes(&self) -> Vec<GrayRaster> {
         let raw = self
-            .cache
+            .caches
+            .derived
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
             .and_then(|c| c.plane.peek());
         let aligned = self
-            .aligned_cache
+            .caches
+            .aligned
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
@@ -210,11 +254,9 @@ impl MaskProperties {
     }
 
     pub(crate) fn clear_cache(&self) {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.aligned_cache
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let MaskCaches { derived, aligned } = &*self.caches;
+        derived.lock().unwrap_or_else(|e| e.into_inner()).take();
+        aligned.lock().unwrap_or_else(|e| e.into_inner()).take();
     }
 
     /// The derived (feathered) coverage of `raw` and its pad, polling `job`
@@ -229,7 +271,11 @@ impl MaskProperties {
             return Ok((raw.clone(), 0));
         }
         {
-            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let cache = self
+                .caches
+                .derived
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some((plane, pad)) = cache
                 .as_ref()
                 .filter(|c| {
@@ -278,7 +324,11 @@ impl MaskProperties {
         }
         let plane = GrayRaster::shared(Arc::new(plane));
         let ticket = registered(CacheClass::MaskDerived, &plane);
-        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(DerivedMask {
+        *self
+            .caches
+            .derived
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(DerivedMask {
             raw: raw.key(),
             feather: self.feather,
             outside_coverage: self.outside_coverage,
@@ -331,7 +381,7 @@ impl Layer {
             p.outside_coverage,
         );
         {
-            let cache = p.aligned_cache.lock().unwrap_or_else(|e| e.into_inner());
+            let cache = p.caches.aligned.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(plane) = cache
                 .as_ref()
                 .filter(|c| c.shape == shape && c.raw.names(raw))
@@ -346,7 +396,7 @@ impl Layer {
             return Ok(None);
         };
         let ticket = registered(CacheClass::MaskAligned, &plane);
-        *p.aligned_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(AlignedMask {
+        *p.caches.aligned.lock().unwrap_or_else(|e| e.into_inner()) = Some(AlignedMask {
             raw: raw.key(),
             shape,
             plane: ticket,

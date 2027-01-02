@@ -46,7 +46,7 @@ impl DrDocument {
     /// contents. Preserve the meta presence bit so a description-bearing layer
     /// cannot acquire a stale ordinary-source binding in this view.
     pub(crate) fn source_capacity_view(&self) -> Self {
-        Self {
+        crate::doc::DocumentView {
             width: self.width,
             height: self.height,
             global_light: self.global_light,
@@ -105,6 +105,7 @@ impl DrDocument {
                 })
                 .collect(),
         }
+        .into()
     }
 }
 
@@ -184,7 +185,7 @@ impl DrDocument {
             guides.push(*guide);
         }
         job.report(1.0, 2)?;
-        Ok(Self {
+        Ok(crate::doc::DocumentView {
             width: self.width,
             height: self.height,
             global_light: self.global_light,
@@ -200,6 +201,7 @@ impl DrDocument {
             linear_light: self.linear_light.clone(),
             comps: self.comps.clone(),
             background: self.background,
-        })
+        }
+        .into())
     }
 }

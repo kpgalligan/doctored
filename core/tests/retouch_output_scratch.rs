@@ -316,7 +316,7 @@ fn render_on(
 ) -> impl FnOnce(usize) -> (bool, String) + Send {
     move |token: usize| {
         let doc = doc as *const DrDocument;
-        let (w, h) = unsafe { ((*doc).width, (*doc).height) };
+        let (w, h) = unsafe { ((&*doc).width, (&*doc).height) };
         let pl = plate(unsafe { &*doc });
         let name = CString::new("Retouch").unwrap();
         let mut err: *mut c_char = ptr::null_mut();

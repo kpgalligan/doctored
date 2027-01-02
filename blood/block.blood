@@ -10,7 +10,8 @@
 //   None is stored anywhere but in a block (`hold`).
 // - Every read asks the block its kind first, and every copy its length. A freed head says it is freed.
 // - What a Rust object lends (`Picture`) says where it is, how long and of what size, and a read asks that too.
-// - Only what this call made can be written: `NewTile` and `NewPlane`. What they become, `Tile` and `Plane`, is read-only.
+// - Only what this call made can be written: `NewTile`, `NewPlane`, `NewLayer` and `NewDocument`. What they become is read-only.
+// - The places of a layer, a channel and a document each have their kind (`LAYER_PLACES` and the rest), asked before a handle goes in.
 // - A slice never becomes an address: Blood frees a buffer after its last use, whoever still has the number. The copies take
 //   the slice itself.
 namespace doctored.block
@@ -33,6 +34,17 @@ pub extern service Blocks {
     priv fn lent(mut to: Lent, from: u64, n: u64) -> u64 = "memcpy";
     priv fn held(mut to: Held, from: u64, n: u64) -> u64 = "memcpy";
     priv fn set_held(to: u64, @ptr from: [Held], n: u64) -> u64 = "memcpy";
+    priv fn layer(mut to: doctored.document.LayerRecord, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_layer(to: u64, from: doctored.document.LayerRecord, n: u64) -> u64 = "memcpy";
+    priv fn channel(mut to: doctored.document.ChannelRecord, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_channel(to: u64, from: doctored.document.ChannelRecord, n: u64) -> u64 = "memcpy";
+    priv fn document(mut to: doctored.document.DocumentRecord, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_document(to: u64, from: doctored.document.DocumentRecord, n: u64) -> u64 = "memcpy";
+    priv fn guide(mut to: doctored.document.GuideRecord, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_guides(to: u64, @ptr from: [doctored.document.GuideRecord], n: u64) -> u64 = "memcpy";
+    priv fn sampler(mut to: doctored.document.SamplerRecord, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_samplers(to: u64, @ptr from: [doctored.document.SamplerRecord], n: u64) -> u64 = "memcpy";
+    priv fn set_rooms(to: u64, @ptr from: [doctored.document.Room], n: u64) -> u64 = "memcpy";
     priv fn put(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy";
     priv fn take(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
     priv fn across(to: u64, from: u64, n: u64) -> u64 = "memcpy";
@@ -45,12 +57,29 @@ pub extern service Blocks {
     priv fn flat_scan8(run: u64, n: u64, mut found: u32) -> i32 = "drb_flat_scan8";
 }
 
-/// `block::Kind`. 4 to 6 are kept for layers, documents and texts.
+/// `block::Kind`.
 const TILE: u32 = 1
 const PLANE: u32 = 2
 const RASTER: u32 = 3
-/// A Rust object. One that lends samples (`Lent`) is a `Picture`; nothing here reads another.
+const LAYER: u32 = 4
+const DOCUMENT: u32 = 5
+const TEXT: u32 = 6
+/// A Rust object. One that lends samples (`Lent`) is a `Picture` or a `Text`; nothing here reads another.
 const FOREIGN: u32 = 7
+const CHANNEL: u32 = 8
+
+/// What goes in the places of a layer (`doc_block::LayerParts`): its pixels, mask, name, description, style, source, warp, variations
+/// and its mask's memos.
+const LAYER_PLACES: [u32; 9] = [RASTER, RASTER, TEXT, FOREIGN, FOREIGN, FOREIGN, FOREIGN, FOREIGN, FOREIGN]
+const PIXELS: u64 = 0
+const MASK: u64 = 1
+const NAME: u64 = 2
+const META: u64 = 3
+const STYLE: u64 = 4
+/// Of a channel (`doc_block::ChannelBody`): its plane and its name.
+const CHANNEL_PLACES: [u32; 2] = [RASTER, TEXT]
+/// Of a document before its layers and its channels (`doc_block::DocumentParts`): all of them Rust's.
+const DOCUMENT_PLACES: u64 = 8
 
 /// What a raster holds (`block::Form`).
 const TILED: u32 = 1
@@ -141,6 +170,31 @@ pub struct Raster { priv raw: u64 }
 /// What a raster holds.
 @derive(Copy)
 pub enum Form { Tiled(Plane), Whole(Picture) }
+
+/// A handle whose block says what it is, or none: what a place of a block is told to hold, and holds.
+@repr(transparent) @derive(Copy)
+pub struct Child { priv raw: u64 }
+
+/// UTF-8 in a block of its own, or what a Rust object lends. Borrowed like a `Tile`.
+@repr(transparent) @derive(Copy)
+pub struct Text { priv raw: u64 }
+
+/// An entry of a stack, a saved channel, and a document (`document.blood`). Borrowed like a `Tile`.
+@repr(transparent) @derive(Copy)
+pub struct Layer { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+pub struct Channel { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+pub struct Document { priv raw: u64 }
+
+/// A layer this call made and may still change.
+@derive(Copy)
+pub struct NewLayer { priv layer: Layer, priv nursery: Nursery }
+
+/// A document this call made and may still fill.
+pub struct NewDocument { priv document: Document, priv nursery: Nursery, priv at: Facts, priv layers: u64 }
 
 /// Where a plane's handles are.
 @derive(Copy)
@@ -300,7 +354,274 @@ pub fn Nursery.raster(nursery: Nursery, of: Form) -> Raster needs { Blocks } fai
     Raster { raw: block.raw }
 }
 
+/// A block of `kind` with its places, all empty, and `plain` bytes behind them.
+fn Nursery.bodied(nursery: Nursery, kind: u32, children: u64, plain: u64) -> (u64, Facts) needs { Blocks } fails { NoMemory } {
+    let asked = Asked { kind, children: children.to_u32(), bytes: children * 8 + plain, width: 0, height: 0, size: 0 }
+    let .Some(block) = Blocks.make(nursery, asked) else { fail NoMemory {} }
+    (block.raw, facts(block.raw, kind))
+}
+
+/// The places a layer, a channel and a document can't have empty: pixels and memos, a plane, and a profile and two lists of paths.
+const LAYER_FULL: [u64; 2] = [PIXELS, 8]
+const CHANNEL_FULL: [u64; 1] = [0]
+const DOCUMENT_FULL: [u64; 3] = [0, 3, 4]
+
+fn all_there(parts: [Child], full: [u64]) {
+    for place in full { assert parts[place].raw != 0 }
+}
+
+/// Puts a place's child there, if it has one, sure that it is of the place's `kind`.
+fn hold_child(nursery: Nursery, parent: Facts, place: u64, child: Child, kind: u32) needs { Blocks } {
+    if child.raw == 0 { return }
+    let _ = facts(child.raw, kind)
+    hold(nursery, parent, place, child.raw)
+}
+
+/// A name of its own; `.None` of no bytes, which a place has as none.
+pub fn Nursery.text(nursery: Nursery, text: [u8]) -> Option<Text> needs { Blocks } fails { NoMemory } {
+    if text.len() == 0 { return .None }
+    let asked = Asked { kind: TEXT, children: 0, bytes: text.len(), width: 0, height: 0, size: 1 }
+    let .Some(block) = Blocks.make(nursery, asked) else { fail NoMemory {} }
+    let _ = Blocks.put(facts(block.raw, TEXT).body, text, text.len())
+    .Some(Text { raw: block.raw })
+}
+
+/// A layer of what its places are told to hold.
+pub fn Nursery.layer(nursery: Nursery, parts: [Child; 9], record: doctored.document.LayerRecord) -> NewLayer
+    needs { Blocks } fails { NoMemory }
+{
+    all_there(parts, LAYER_FULL)
+    let plain = std.mem.size_of<doctored.document.LayerRecord>()
+    let (raw, own) = nursery.bodied(LAYER, LAYER_PLACES.len(), plain)?
+    let _ = Blocks.set_layer(own.body + LAYER_PLACES.len() * 8, record, plain)
+    for place in 0..LAYER_PLACES.len() { hold_child(nursery, own, place, parts[place], LAYER_PLACES[place]) }
+    NewLayer { layer: Layer { raw }, nursery }
+}
+
+/// Gives the layer another name, `.None` for an empty one.
+pub fn NewLayer.rename(layer: NewLayer, name: Option<Text>) needs { Blocks } {
+    let own = facts(layer.layer.raw, LAYER)
+    match name {
+        .Some(text) => {
+            let _ = facts(text.raw, TEXT)
+            hold(layer.nursery, own, NAME, text.raw)
+        },
+        .None => let_go(own, NAME),
+    }
+}
+
+/// Empties a place.
+fn let_go(parent: Facts, place: u64) needs { Blocks } {
+    let at = parent.body + place * 8
+    let old: u64 = 0
+    let _ = Blocks.child(mut old, at, 8)
+    let _ = Blocks.set_child(at, [0], 8)
+    if old != 0 {
+        let held = Blocks.release(old)
+        assert held == 1
+    }
+}
+
+/// The layer, for good.
+pub fn NewLayer.done(layer: NewLayer) -> Layer { layer.layer }
+
+/// A channel of what its places are told to hold.
+pub fn Nursery.channel(nursery: Nursery, parts: [Child; 2], record: doctored.document.ChannelRecord) -> Channel
+    needs { Blocks } fails { NoMemory }
+{
+    all_there(parts, CHANNEL_FULL)
+    let plain = std.mem.size_of<doctored.document.ChannelRecord>()
+    let (raw, own) = nursery.bodied(CHANNEL, CHANNEL_PLACES.len(), plain)?
+    let _ = Blocks.set_channel(own.body + CHANNEL_PLACES.len() * 8, record, plain)
+    for place in 0..CHANNEL_PLACES.len() { hold_child(nursery, own, place, parts[place], CHANNEL_PLACES[place]) }
+    Channel { raw }
+}
+
+/// The bytes behind a document's record: its guides, its samplers, its names' rooms.
+fn listed(record: doctored.document.DocumentRecord) -> (u64, u64, u64) {
+    (
+        record.guides.to_u64() * std.mem.size_of<doctored.document.GuideRecord>(),
+        record.samplers.to_u64() * std.mem.size_of<doctored.document.SamplerRecord>(),
+        record.rooms.to_u64() * std.mem.size_of<doctored.document.Room>(),
+    )
+}
+
+/// A document with the places `record` counts, none of its layers and channels in them yet, and its lists unwritten, all 0.
+pub fn Nursery.document(nursery: Nursery, parts: [Child; 8], record: doctored.document.DocumentRecord) -> NewDocument
+    needs { Blocks } fails { NoMemory }
+{
+    all_there(parts, DOCUMENT_FULL)
+    let (guides, samplers, rooms) = listed(record)
+    let n = std.mem.size_of<doctored.document.DocumentRecord>()
+    let layers = record.layers.to_u64()
+    let places = DOCUMENT_PLACES + layers + record.channels.to_u64()
+    let (raw, at) = nursery.bodied(DOCUMENT, places, n + guides + samplers + rooms)?
+    let _ = Blocks.set_document(at.body + places * 8, record, n)
+    for place in 0..DOCUMENT_PLACES { hold_child(nursery, at, place, parts[place], FOREIGN) }
+    NewDocument { document: Document { raw }, nursery, at, layers }
+}
+
+/// Writes the lists, as long as the record says.
+pub fn NewDocument.list(
+    document: NewDocument,
+    guides: [doctored.document.GuideRecord],
+    samplers: [doctored.document.SamplerRecord],
+    rooms: [doctored.document.Room],
+) needs { Blocks } {
+    let record = document.document.record()
+    assert guides.len() == record.guides.to_u64() && samplers.len() == record.samplers.to_u64()
+    assert rooms.len() == record.rooms.to_u64()
+    let (a, b, c) = listed(record)
+    let at = lists_at(document.at)
+    if a > 0 { let _ = Blocks.set_guides(at, guides, a) }
+    if b > 0 { let _ = Blocks.set_samplers(at + a, samplers, b) }
+    if c > 0 { let _ = Blocks.set_rooms(at + a + b, rooms, c) }
+}
+
+fn lists_at(document: Facts) -> u64 {
+    document.body + document.children.to_u64() * 8 + std.mem.size_of<doctored.document.DocumentRecord>()
+}
+
+/// Puts `layer` at `index`, with a handle of the document's own.
+pub fn NewDocument.give(document: NewDocument, index: u64, layer: Layer) needs { Blocks } {
+    assert index < document.layers
+    let _ = facts(layer.raw, LAYER)
+    hold(document.nursery, document.at, DOCUMENT_PLACES + index, layer.raw)
+}
+
+pub fn NewDocument.give_channel(document: NewDocument, index: u64, channel: Channel) needs { Blocks } {
+    let _ = facts(channel.raw, CHANNEL)
+    hold(document.nursery, document.at, DOCUMENT_PLACES + document.layers + index, channel.raw)
+}
+
+/// The document, every one of its layers and channels given.
+pub fn NewDocument.done(document: NewDocument) -> Document { document.document }
+
 // ---- What a caller holds --------------------------------------------------
+
+/// What a place holds.
+fn Facts.child(parent: Facts, place: u64) -> Child needs { Blocks } {
+    assert place < parent.children.to_u64()
+    let raw: u64 = 0
+    let _ = Blocks.child(mut raw, parent.body + place * 8, 8)
+    Child { raw }
+}
+
+/// Where a text's bytes are, and how many: its own, or a Rust object's.
+fn words(text: Text) -> (u64, u64) needs { Blocks } {
+    let f = Facts {}
+    let _ = Blocks.facts(mut f, text.raw + FACTS, std.mem.size_of<Facts>())
+    if f.kind == TEXT { return (f.body, f.bytes) }
+    let f = facts(text.raw, FOREIGN)
+    assert f.size == 1 && f.bytes >= std.mem.size_of<Lent>()
+    let found = Lent {}
+    let _ = Blocks.lent(mut found, f.body, std.mem.size_of<Lent>())
+    (found.at, found.bytes)
+}
+
+pub fn Text.bytes(text: Text) -> Vec<u8> needs { Blocks } {
+    let (at, n) = words(text)
+    let out = Vec.filled(n, 0u8)
+    if n > 0 { let _ = Blocks.take(mut out, at, n) }
+    out
+}
+
+/// Whether the text is `other`; `.None` is an empty one.
+pub fn is_text(text: Option<Text>, other: [u8]) -> bool needs { Blocks } {
+    let .Some(held) = text else { return other.len() == 0 }
+    let (at, n) = words(held)
+    n == other.len() && (n == 0 || Blocks.compare_with(at, other, n) == 0)
+}
+
+fn Layer.child(layer: Layer, place: u64) -> Child needs { Blocks } { facts(layer.raw, LAYER).child(place) }
+
+/// What every place of the layer holds, for another that shares it.
+pub fn Layer.parts(layer: Layer) -> [Child; 9] needs { Blocks } {
+    let own = facts(layer.raw, LAYER)
+    let parts = [Child { raw: 0 }; 9]
+    for place in 0..LAYER_PLACES.len() { parts[place] = own.child(place) }
+    parts
+}
+
+pub fn Layer.pixels(layer: Layer) -> Raster needs { Blocks } { Raster { raw: layer.child(PIXELS).raw } }
+
+pub fn Layer.has_mask(layer: Layer) -> bool needs { Blocks } { layer.child(MASK).raw != 0 }
+
+pub fn Layer.has_style(layer: Layer) -> bool needs { Blocks } { layer.child(STYLE).raw != 0 }
+
+fn Child.text(child: Child) -> Option<Text> { if child.raw == 0 { .None } else { .Some(Text { raw: child.raw }) } }
+
+/// `.None` when it is empty.
+pub fn Layer.name(layer: Layer) -> Option<Text> needs { Blocks } { layer.child(NAME).text() }
+
+/// The host's description of the layer, if it has one.
+pub fn Layer.meta(layer: Layer) -> Option<Text> needs { Blocks } { layer.child(META).text() }
+
+pub fn Layer.record(layer: Layer) -> doctored.document.LayerRecord needs { Blocks } {
+    let found = doctored.document.LayerRecord {}
+    let at = facts(layer.raw, LAYER).body + LAYER_PLACES.len() * 8
+    let _ = Blocks.layer(mut found, at, std.mem.size_of<doctored.document.LayerRecord>())
+    found
+}
+
+pub fn Channel.parts(channel: Channel) -> [Child; 2] needs { Blocks } {
+    let own = facts(channel.raw, CHANNEL)
+    [own.child(0), own.child(1)]
+}
+
+pub fn Channel.record(channel: Channel) -> doctored.document.ChannelRecord needs { Blocks } {
+    let found = doctored.document.ChannelRecord {}
+    let at = facts(channel.raw, CHANNEL).body + CHANNEL_PLACES.len() * 8
+    let _ = Blocks.channel(mut found, at, std.mem.size_of<doctored.document.ChannelRecord>())
+    found
+}
+
+pub fn Document.record(document: Document) -> doctored.document.DocumentRecord needs { Blocks } {
+    let found = doctored.document.DocumentRecord {}
+    let own = facts(document.raw, DOCUMENT)
+    let _ = Blocks.document(mut found, own.body + own.children.to_u64() * 8, std.mem.size_of<doctored.document.DocumentRecord>())
+    found
+}
+
+/// What the document's own places hold, for another that shares it.
+pub fn Document.parts(document: Document) -> [Child; 8] needs { Blocks } {
+    let own = facts(document.raw, DOCUMENT)
+    let parts = [Child { raw: 0 }; 8]
+    for place in 0..DOCUMENT_PLACES { parts[place] = own.child(place) }
+    parts
+}
+
+pub fn Document.layers(document: Document) -> u64 needs { Blocks } { document.record().layers.to_u64() }
+
+pub fn Document.layer(document: Document, index: u64) -> Layer needs { Blocks } {
+    assert index < document.layers()
+    Layer { raw: facts(document.raw, DOCUMENT).child(DOCUMENT_PLACES + index).raw }
+}
+
+pub fn Document.channel(document: Document, index: u64) -> Channel needs { Blocks } {
+    Channel { raw: facts(document.raw, DOCUMENT).child(DOCUMENT_PLACES + document.layers() + index).raw }
+}
+
+pub fn Document.guide(document: Document, index: u64) -> doctored.document.GuideRecord needs { Blocks } {
+    assert index < document.record().guides.to_u64()
+    let found = doctored.document.GuideRecord {}
+    let n = std.mem.size_of<doctored.document.GuideRecord>()
+    let _ = Blocks.guide(mut found, lists_at(facts(document.raw, DOCUMENT)) + index * n, n)
+    found
+}
+
+pub fn Document.sampler(document: Document, index: u64) -> doctored.document.SamplerRecord needs { Blocks } {
+    let record = document.record()
+    assert index < record.samplers.to_u64()
+    let found = doctored.document.SamplerRecord {}
+    let n = std.mem.size_of<doctored.document.SamplerRecord>()
+    let (guides, _, _) = listed(record)
+    let _ = Blocks.sampler(mut found, lists_at(facts(document.raw, DOCUMENT)) + guides + index * n, n)
+    found
+}
+
+/// The document as the number its caller takes it over by (`block::Nursery::take`).
+pub fn Document.address(document: Document) -> u64 { document.raw }
 
 pub fn Tile.width(tile: Tile) -> u32 needs { Blocks } { facts(tile.raw, TILE).width }
 

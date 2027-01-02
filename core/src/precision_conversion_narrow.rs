@@ -706,7 +706,7 @@ impl PrecisionDocument {
         layers: Vec<Layer>,
         channels: Vec<Channel>,
     ) -> Result<DrDocument, String> {
-        let document = DrDocument {
+        let document = crate::doc::DocumentView {
             width: self.width,
             height: self.height,
             layers,
@@ -728,7 +728,8 @@ impl PrecisionDocument {
             comps: self.comps.clone(),
             // Layer ids survive the narrowing, so the mark does too.
             background: self.background,
-        };
+        }
+        .into();
         let document = crate::doc_group::validated(document)
             .ok_or("the narrowed layer structure is malformed")?;
         Ok(match document.with_evaluation(self.evaluation())? {

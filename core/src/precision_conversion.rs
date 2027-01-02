@@ -302,13 +302,14 @@ impl PrecisionDocument {
         job.reserve(plan.scratch_bytes)?;
         let pixels = image.quantize_with_context(dither, job.range(0.85, 0.95))?;
         let channels = self.narrow_channels(job.range(0.95, 1.0))?;
-        let mut result = DrDocument {
+        let mut result: DrDocument = crate::doc::DocumentView {
             channels,
             profile: self.profile.clone(),
             metadata: self.metadata.clone(),
             resolution: self.resolution,
-            ..DrDocument::from_pixels(pixels)
-        };
+            ..DrDocument::from_pixels(pixels).into_view()
+        }
+        .into();
         // The byte twin of the promotion above: the policy carries, its
         // tables are rebuilt at the TARGET depth (`doc_evaluation`), and so
         // do the guides and the ruler origin.

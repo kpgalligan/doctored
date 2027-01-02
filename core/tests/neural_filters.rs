@@ -735,11 +735,11 @@ fn super_zoom_documents_carry_the_source_profile_and_resolution() {
         let mut err = ptr::null_mut();
         let doc = dr_doc_super_zoom_document(&source, *zoomed_image, &mut err);
         assert!(!doc.is_null(), "{}", take_err_string(err));
-        assert_eq!(((*doc).width, (*doc).height), (20, 12));
-        assert_eq!((*doc).layers.len(), 1);
+        assert_eq!(((&*doc).width, (&*doc).height), (20, 12));
+        assert_eq!((&*doc).layers.len(), 1);
         assert_eq!(layer_name(doc, 0), "Background");
-        assert_eq!((*doc).profile.bytes(), source.profile.bytes());
-        assert_eq!((*doc).resolution, resolution);
+        assert_eq!((&*doc).profile.bytes(), source.profile.bytes());
+        assert_eq!((&*doc).resolution, resolution);
         assert_eq!(layer_pixels(doc, 0), img_pixels(*zoomed_image));
         dr_doc_free(doc);
         let mut err = ptr::null_mut();

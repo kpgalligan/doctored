@@ -551,7 +551,8 @@ Detail belongs in the source file's own header comment.
 - `bitmap_io.rs` — the 1-bit PNG/TIFF/BMP open (`open_bitmap`; turn and 42 B/px plan in `blood/`), `from_bitmap_plane`, the header-only source test.
 - `bitmap_psd.rs` — colour-mode-0 PSD/PSB: reports, stored-composite open, writer (1 is black). Admission, words, figures, framing: `blood/bitmap_psd.blood`.
 - `bitmap_export.rs` — the kept 1-bit PNG/TIFF/BMP export (bit_depth 1 reply), its refusals and plan (2 B/px).
-- `block.rs` — counted blocks, the document memory Rust and Blood both hold: `Block`, `WeakBlock`, `Nursery` (what a Blood call makes), live counts; `block_probe.rs` for the tests.
+- `block.rs` / `block_nursery.rs` — counted blocks, the document memory Rust and Blood both hold: `Block`, `WeakBlock`, `Nursery` (what a Blood call makes), live counts; `block_probe.rs` for tests.
+- `doc_block.rs` / `doc_block_seal.rs` / `doc_block_view.rs` — `DrDocument`, the byte document in two forms, its block and its `DocumentView`, each made of the other; `doc_block_probe.rs` for tests.
 - `tile_store.rs` — the shared immutable tile store (13B-1): `TilePlane<S>` over the six retained sample types, clipped edge tiles, the ONLY tile equality; its operations are `blood/`'s.
 - `tile_pool.rs` — KERNEL, 13C-1: the content-addressed pool's packs and index: append, flush (payloads before entries), hash-checked fetch, collection; the index's layout is `blood/`'s.
 - `tile_pool_codec.rs` — KERNEL, 13C-1: the pool's one key derivation (SHA-256 over type, size, samples), `PoolSample`, the raw/deflate/shuffle codec; key, layout, shuffle in `blood/`.

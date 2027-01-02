@@ -281,47 +281,42 @@ impl DrDocument {
     /// Adds a guide ([`added`] against this document's canvas).
     pub fn add_guide(&self, orientation: GuideOrientation, position: f64) -> Option<Self> {
         let guides = added(&self.guides, orientation, position, self.width, self.height)?;
-        Some(Self {
-            guides,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.guides = guides;
+        Some(next)
     }
 
     /// Moves guide `i` ([`moved`] against this document's canvas).
     pub fn move_guide(&self, i: usize, position: f64) -> Option<Self> {
         let guides = moved(&self.guides, i, position, self.width, self.height)?;
-        Some(Self {
-            guides,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.guides = guides;
+        Some(next)
     }
 
     /// Drops guide `i` ([`removed`]).
     pub fn remove_guide(&self, i: usize) -> Option<Self> {
         let guides = removed(&self.guides, i)?;
-        Some(Self {
-            guides,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.guides = guides;
+        Some(next)
     }
 
     /// Drops every guide ([`cleared`]).
     pub fn clear_guides(&self) -> Option<Self> {
         let guides = cleared(&self.guides)?;
-        Some(Self {
-            guides,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.guides = guides;
+        Some(next)
     }
 
     /// Moves the ruler zero point ([`origin_set`] against this document's
     /// canvas).
     pub fn set_ruler_origin(&self, x: f64, y: f64) -> Option<Self> {
         let ruler_origin = origin_set(self.ruler_origin, x, y, self.width, self.height)?;
-        Some(Self {
-            ruler_origin,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.ruler_origin = ruler_origin;
+        Some(next)
     }
 }
 

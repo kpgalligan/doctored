@@ -139,6 +139,13 @@ impl<S: Sample, const N: usize> Raster<S, N> {
         }
     }
 
+    /// The raster whose block `block` is, with a handle of its own.
+    pub(crate) fn of_block(block: &Block) -> Self {
+        block.check(Kind::Raster);
+        assert_eq!(block.sample_size(), N);
+        Self::of(block.clone())
+    }
+
     /// The raster a call answers, `None` for one the tile store would not make.
     fn made(make: impl FnOnce(u64, &mut u64) -> i32) -> Option<Self> {
         let nursery = Nursery::new();

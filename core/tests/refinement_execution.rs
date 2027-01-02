@@ -210,7 +210,8 @@ fn the_record_copy_shares_every_layer_description() {
     let mut original = doc_of(1, 1, |_, _| [17, 73, 209]);
     for i in 0..12 {
         if i > 0 {
-            original.layers.push(original.layers[0].clone());
+            let again = original.layers[0].clone();
+            original.layers.push(again);
         }
         original.layers[i].meta = Some("🧭".repeat(4 * 1024 * 1024).into());
     }
@@ -267,7 +268,8 @@ fn the_record_copy_progress_runs_over_the_names_it_copies() {
     let description: Arc<str> = "🧭".repeat(1024 * 1024).into();
     for i in 0..12 {
         if i > 0 {
-            original.layers.push(original.layers[0].clone());
+            let again = original.layers[0].clone();
+            original.layers.push(again);
         }
         original.layers[i].name = "a".repeat(256 * 1024);
         original.layers[i].meta = Some(description.clone());

@@ -453,7 +453,8 @@ fn byte_attachment_plan_counts_input_and_refuses_byte_master_or_shared_revision(
     assert!(!plan.is_null());
     unsafe { dr_string_free(plan) };
     let mut duplicate = doc.clone();
-    duplicate.layers.push(duplicate.layers[1].clone());
+    let again = duplicate.layers[1].clone();
+    duplicate.layers.push(again);
     let refused = unsafe {
         dr_doc_attach_raw_source(
             &duplicate,

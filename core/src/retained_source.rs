@@ -310,10 +310,18 @@ impl Layer {
 }
 impl crate::doc::DrDocument {
     pub(crate) fn detach_invalid_sources(&mut self) {
-        for layer in &mut self.layers {
-            layer.retained_source = layer.effective_source(&self.profile);
-            layer.warp = layer.effective_warp(&self.profile);
-            layer.generated = layer.effective_generated(&self.profile);
+        let bound = |layer: &Layer| {
+            layer.retained_source.is_some() || layer.warp.is_some() || layer.generated.is_some()
+        };
+        // Nothing to write, so a document Blood made keeps its block.
+        if !self.layers.iter().any(bound) {
+            return;
+        }
+        let document: &mut crate::doc::DocumentView = self;
+        for layer in &mut document.layers {
+            layer.retained_source = layer.effective_source(&document.profile);
+            layer.warp = layer.effective_warp(&document.profile);
+            layer.generated = layer.effective_generated(&document.profile);
         }
     }
 }

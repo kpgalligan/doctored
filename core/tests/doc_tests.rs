@@ -1704,7 +1704,8 @@ fn drdc_save_enforces_reader_caps() {
     // importer or retained from an older build, even though normal edits can
     // no longer create it.
     let mut unsupported = unsafe { &*big }.clone();
-    unsupported.layers.push(unsupported.layers[0].clone());
+    let again = unsupported.layers[0].clone();
+    unsupported.layers.push(again);
     let previous = std::fs::read(&at_cap).unwrap();
     let mut err: *mut c_char = ptr::null_mut();
     assert!(!unsafe { dr_doc_save_native(&unsupported, ac.as_ptr(), std::ptr::null(), &mut err) });

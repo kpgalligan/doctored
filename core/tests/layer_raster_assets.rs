@@ -208,9 +208,8 @@ fn what_holds_a_raster_is_counted_at_its_old_size() {
     let measured = report(&[&held]);
     assert_eq!(
         category(&measured, "document_structure", "unique_bytes"),
-        (size_of::<DrDocument>() + structure) as u64
+        (256 + structure) as u64
     );
-    assert_eq!(size_of::<DrDocument>(), 256);
     let asset = category(&measured, "embedded_source_structure", "unique_bytes");
     assert_eq!(asset, 168);
 }

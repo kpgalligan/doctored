@@ -14,6 +14,10 @@ doctest = false
 # No unit tests in `src/`: every test is black-box under `tests/`.
 test = false
 
+[lints.rust]
+# `RUSTFLAGS="--cfg two_forms"`: every document goes through its block before it is read (`doc_block`).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(two_forms)"] }
+
 [dependencies]
 # Explicit features: image 0.25's `default` minus `avif`, which is only
 # `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF are written and
@@ -95,6 +99,8 @@ name = "suite_blood_10"
 name = "suite_blood_11"
 [[test]]
 name = "suite_blood_12"
+[[test]]
+name = "suite_blood_13"
 [[test]]
 name = "suite_color_formats"
 [[test]]

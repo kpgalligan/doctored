@@ -82,6 +82,17 @@ impl SpotInk {
         Ok(Self { lab, solidity })
     }
 
+    /// Every field, and the ink they are (`doc_block`).
+    pub(crate) fn told(&self) -> ([f64; 3], u8) {
+        let Self { lab, solidity } = *self;
+        (lab, solidity)
+    }
+
+    /// An ink that [`Self::told`] these.
+    pub(crate) fn from_told((lab, solidity): ([f64; 3], u8)) -> Self {
+        Self { lab, solidity }
+    }
+
     /// The ink colour, D50 CIE Lab.
     pub fn lab(&self) -> [f64; 3] {
         self.lab

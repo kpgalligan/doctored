@@ -27,17 +27,17 @@ pub struct Facts {
 }
 
 /// The entry's own flag, a cut aside.
-const VISIBLE: u32 = 1
+pub const VISIBLE: u32 = 1
 /// Visible, and no cut leaves it out.
-const SHOWN: u32 = 2
-const CLIPPED: u32 = 4
-const GROUP: u32 = 8
+pub const SHOWN: u32 = 2
+pub const CLIPPED: u32 = 4
+pub const GROUP: u32 = 8
 /// It has an enabled mask.
-const MASKED: u32 = 16
+pub const MASKED: u32 = 16
 /// It has a description that may be an adjustment's; never a group's.
-const META: u32 = 32
+pub const META: u32 = 32
 /// It has a style; of a group, one that renders.
-const STYLED: u32 = 64
+pub const STYLED: u32 = 64
 
 fn Entry.has(entry: Entry, flag: u32) -> bool { entry.facts.flags & flag != 0 }
 

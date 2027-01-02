@@ -817,12 +817,11 @@ impl DrDocument {
                             || paths != *self.paths.entries
                             || metadata != self.metadata) =>
                     {
-                        Some(Self {
-                            color_samplers: samplers,
-                            paths: self.paths.with_entries(paths),
-                            metadata,
-                            ..self.clone()
-                        })
+                        let mut doc = self.clone();
+                        doc.color_samplers = samplers;
+                        doc.paths.set_entries(paths);
+                        doc.metadata = metadata;
+                        Some(doc)
                     }
                     None => None,
                 }

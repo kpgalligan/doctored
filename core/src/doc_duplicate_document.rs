@@ -180,23 +180,26 @@ impl DrDocument {
                 layers.push(layer);
             }
         }
-        validated(DrDocument {
-            width: self.width,
-            height: self.height,
-            layers,
-            global_light: self.global_light,
-            channels: Vec::new(),
-            guides: Vec::new(),
-            ruler_origin: (0.0, 0.0),
-            color_samplers: Vec::new(),
-            paths: crate::doc_path::DocPaths::default(),
-            profile: self.profile.clone(),
-            metadata: Metadata::default(),
-            resolution: self.resolution,
-            linear_light: self.linear_light.clone(),
-            comps: Vec::new(),
-            background,
-        })
+        validated(
+            crate::doc::DocumentView {
+                width: self.width,
+                height: self.height,
+                layers,
+                global_light: self.global_light,
+                channels: Vec::new(),
+                guides: Vec::new(),
+                ruler_origin: (0.0, 0.0),
+                color_samplers: Vec::new(),
+                paths: crate::doc_path::DocPaths::default(),
+                profile: self.profile.clone(),
+                metadata: Metadata::default(),
+                resolution: self.resolution,
+                linear_light: self.linear_light.clone(),
+                comps: Vec::new(),
+                background,
+            }
+            .into(),
+        )
     }
 }
 

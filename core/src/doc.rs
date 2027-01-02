@@ -18,6 +18,7 @@
 use std::sync::Arc;
 
 use crate::adjust::Adjustment;
+use crate::blood;
 use crate::cancel_io::settle;
 use crate::composite_walk::{self, Window};
 use crate::comps_geometry::merged_comps;
@@ -238,12 +239,12 @@ impl Layer {
     }
 }
 
-/// A layered document: canvas size plus an ordered layer stack
+/// A layered document as Rust reads it, a [`DrDocument`]'s view (`doc_block`): canvas size plus an ordered layer stack
 /// (index 0 = bottom). Always contains at least one ENTRY; an entry may be a
 /// group, so a document may hold no pixels at all (an empty group composites
 /// to a transparent canvas).
 #[derive(Clone)]
-pub struct DrDocument {
+pub struct DocumentView {
     /// Canvas width in pixels.
     pub width: u32,
     /// Canvas height in pixels.
@@ -306,6 +307,8 @@ pub struct DrDocument {
     /// rebuilds the document carries it verbatim.
     pub(crate) background: Option<crate::doc_background::BackgroundMark>,
 }
+
+pub use crate::doc_block::DrDocument;
 
 /// Clamps opacity to [0, 1], mapping non-finite values to 1.
 pub(crate) fn sane_opacity(opacity: f32) -> f32 {
@@ -462,7 +465,7 @@ impl DrDocument {
     /// [`Self::from_pixels`] over an already built raster.
     pub(crate) fn from_raster(pixels: LayerRaster) -> Self {
         let (width, height) = pixels.dimensions();
-        DrDocument {
+        DocumentView {
             width,
             height,
             layers: vec![Layer::from_raster(pixels, "Background")],
@@ -486,6 +489,7 @@ impl DrDocument {
             // …and no Background mark: D5 is structural (`doc_background`).
             background: None,
         }
+        .into()
     }
 
     fn layer(&self, idx: usize) -> Option<&Layer> {
@@ -660,20 +664,18 @@ impl DrDocument {
     /// Pure setter: replaces layer `idx`'s name. `None` when it already
     /// carries that name — see [`Self::with_layer`]'s note on the latch.
     pub fn with_layer_name(&self, idx: usize, name: &str) -> Option<Self> {
-        if self.layer(idx)?.name == name {
-            return None;
-        }
-        self.with_layer(idx, |l| l.name = name.to_string())
+        self.made(|nursery, document, out| {
+            blood::document_rename(nursery, document, idx, name.as_bytes(), out)
+        })
     }
 
     /// Pure setter: replaces layer `idx`'s opacity (clamped to [0, 1]).
     /// `None` when the clamped value is the one already stored.
     pub fn with_layer_opacity(&self, idx: usize, opacity: f32) -> Option<Self> {
         let opacity = sane_opacity(opacity);
-        if self.layer(idx)?.opacity == opacity {
-            return None;
-        }
-        self.with_layer(idx, |l| l.opacity = opacity)
+        self.made(|nursery, document, out| {
+            blood::document_opacity(nursery, document, idx, opacity, out)
+        })
     }
 
     /// Pure setter: replaces entry `idx`'s blend mode. `None` — a domain
@@ -1173,7 +1175,7 @@ impl DrDocument {
     /// link and `open` true, because the whole tree — groups included — has
     /// been collapsed into it.
     pub fn flattening(&self) -> Result<Self, String> {
-        Ok(DrDocument {
+        Ok(DocumentView {
             global_light: self.global_light,
             channels: self.channels.clone(),
             guides: self.guides.clone(),
@@ -1190,8 +1192,9 @@ impl DrDocument {
             // A FLATTEN collapses every layer into ONE new picture, so every
             // comp entry's identity is gone and the whole list goes with it
             // (`from_pixels` supplies the empty one).
-            ..DrDocument::from_pixels(self.flattened()?)
-        })
+            ..DrDocument::from_pixels(self.flattened()?).into_view()
+        }
+        .into())
     }
 
     /// Rotates the whole document 90 degrees clockwise.
@@ -1262,7 +1265,7 @@ impl DrDocument {
                 Some(out)
             })
             .collect::<Option<Vec<_>>>()?;
-        let result = DrDocument {
+        let result = DocumentView {
             width: new_w,
             height: new_h,
             layers,
@@ -1300,7 +1303,8 @@ impl DrDocument {
                 |_| 1.0,
             ),
             background: self.background,
-        };
+        }
+        .into();
         Some(self.followed_geometry(result, geom))
     }
 
@@ -1357,7 +1361,7 @@ impl DrDocument {
                 out
             })
             .collect();
-        let out = DrDocument {
+        let out = DocumentView {
             width: w,
             height: h,
             layers,
@@ -1380,7 +1384,8 @@ impl DrDocument {
                 |_| 1.0,
             ),
             background: self.background,
-        };
+        }
+        .into();
         Some(self.following_translation(out, crate::reference_point::ReferenceOp::Crop, dx, dy))
     }
 
@@ -1425,7 +1430,7 @@ impl DrDocument {
                 out
             })
             .collect();
-        let out = DrDocument {
+        let out = DocumentView {
             width: w,
             height: h,
             layers,
@@ -1448,7 +1453,8 @@ impl DrDocument {
                 |_| 1.0,
             ),
             background: self.background,
-        };
+        }
+        .into();
         let op = crate::reference_point::ReferenceOp::CanvasSize;
         Some(self.following_translation(out, op, dx, dy))
     }
@@ -1530,7 +1536,7 @@ impl DrDocument {
             })
             .collect::<Option<Vec<_>>>()?;
 
-        let result = DrDocument {
+        let result = DocumentView {
             width: w,
             height: h,
             layers,
@@ -1560,7 +1566,8 @@ impl DrDocument {
                 |_| (fx * fy).sqrt(),
             ),
             background: self.background,
-        };
+        }
+        .into();
         // The follow hook (`doc_vector_mask`): a raster-less vector mask is
         // rebuilt from its shape scaled by the canvas's own factors, as
         // `doc_path::resized_paths` scales the path list.

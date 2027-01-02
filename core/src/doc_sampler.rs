@@ -284,9 +284,8 @@ impl DrDocument {
         if list == self.color_samplers {
             return None;
         }
-        Some(Self {
-            color_samplers: list,
-            ..self.clone()
-        })
+        let mut next = self.clone();
+        next.color_samplers = list;
+        Some(next)
     }
 }

@@ -41,10 +41,13 @@ use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
 use crate::composite_region as region;
 use crate::composite_style::{Body as StyleBody, Interior, Kept, Laid, Routed};
-use crate::composite_walk::{Entry as StackEntry, Window as StackWindow};
+use crate::composite_walk::{Entry as StackEntry, Facts as StackFacts, Window as StackWindow};
 use crate::comps_native::Entry as CompEntry;
 use crate::depth_blur;
 use crate::display_encoding::DodgeBurnRecord;
+use crate::doc_block::{
+    ChannelTold, DocumentParts, DocumentRecord, GuideRecord, LayerTold, Room, SamplerRecord,
+};
 use crate::doc_transform::SourceMap;
 use crate::drdc::LayerRecord;
 use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
@@ -4100,6 +4103,18 @@ exports! {
     fn raster_shared_tile_count = drb_raster_shared_tile_count(val a: u64, val b: u64, out out: usize);
     fn raster_shares_samples = drb_raster_shares_samples(val a: u64, val b: u64, out out: bool);
     fn raster_alpha_facts = drb_raster_alpha_facts(val raster: u64, out found: u32);
+
+    // `blood/document.blood`, for `doc_block`: 3 is a block refused, 4 an operation that changes nothing.
+    fn document_seal = drb_document_seal(
+        val nursery: u64, slice parts: DocumentParts<u64, u64>, slice record: DocumentRecord, slice layers: LayerTold,
+        slice channels: ChannelTold, slice guides: GuideRecord, slice samplers: SamplerRecord, slice rooms: Room, out out: u64);
+    fn document_rename = drb_document_rename(
+        val nursery: u64, val document: u64, val index: usize, slice name: u8, out out: u64);
+    fn document_opacity = drb_document_opacity(
+        val nursery: u64, val document: u64, val index: usize, val opacity: f32, out out: u64);
+    /// For the tests.
+    fn document_entries = drb_document_entries(val document: u64, val cut: bool, edit pixels: u64, edit facts: StackFacts);
+    fn document_copied = drb_document_copied(val nursery: u64, val document: u64, out out: u64);
 
     fn bitmap_bmp_rows = drb_bitmap_bmp_rows(
         slice bytes: u8, slice head: BmpHead, val line: usize, edit out: u8);

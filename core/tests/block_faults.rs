@@ -7,12 +7,15 @@
 
 #[path = "common/blocks_left.rs"]
 mod blocks_left;
+#[path = "common/full_stacks.rs"]
+mod full_stacks;
 #[allow(dead_code)]
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
 #[allow(dead_code)]
 #[path = "common/layer_raster_oracle.rs"]
 mod layer_raster_oracle;
+#[allow(dead_code)]
 #[path = "common/random_stacks.rs"]
 mod random_stacks;
 #[allow(dead_code)]
@@ -31,7 +34,7 @@ use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::gray_raster::GrayRaster;
 use doctored_core::job_control::DrJobControl;
 use doctored_core::layer_raster::LayerRaster;
-use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
+use doctored_core::pixels::{GrayImage, Luma, Rgba, RgbaImage};
 use doctored_core::raster::probe::RasterProbe;
 use doctored_core::tile_store::{Sample, TilePlane};
 use job_oracle::{controlled, Job, JobContext};
@@ -41,6 +44,8 @@ use tile_store_oracle as oracle;
 thread_local! {
     /// The allocation of this thread to refuse, counted down; 0 is none.
     static REFUSE: Cell<u64> = const { Cell::new(0) };
+    /// The block's head to refuse, counted down the same way.
+    static REFUSE_HEAD: Cell<u64> = const { Cell::new(0) };
     /// What this thread holds, its most, and the largest single allocation.
     static HELD: Cell<(i64, i64, usize)> = const { Cell::new((0, 0, 0)) };
 }
@@ -53,6 +58,13 @@ unsafe impl GlobalAlloc for Counting {
         let left = REFUSE.get();
         if left > 0 {
             REFUSE.set(left - 1);
+            if left == 1 {
+                return std::ptr::null_mut();
+            }
+        }
+        let left = REFUSE_HEAD.get();
+        if left > 0 && (layout.size(), layout.align()) == (64, 64) {
+            REFUSE_HEAD.set(left - 1);
             if left == 1 {
                 return std::ptr::null_mut();
             }
@@ -81,6 +93,9 @@ const MEMORY: &str = "could not allocate tile storage";
 
 /// Said, as a panic, by a raster's constructors, which refuse nothing.
 const NO_HANDLE: &str = "could not allocate a raster's handle";
+
+/// The same of a document's form (`doc_block`).
+const NO_BLOCK: &str = "could not allocate a document's block";
 
 /// What an operation makes.
 enum Made {
@@ -321,7 +336,10 @@ fn picture(seed: u32) -> Vec<[u8; 4]> {
 fn quiet() {
     std::panic::set_hook(Box::new(|info| {
         let text = info.payload_as_str().unwrap_or_default();
-        if !text.starts_with("blood trap") && text != "row" && text != NO_HANDLE {
+        if !text.starts_with("blood trap")
+            && text != "row"
+            && ![NO_HANDLE, NO_BLOCK].contains(&text)
+        {
             eprintln!("{info}");
         }
     }));
@@ -847,6 +865,8 @@ fn a_region_stopped_anywhere_leaves_no_block() {
         assert_eq!(left(), none, "document {seed}");
         for at in 1.. {
             let doc = document(seed, what);
+            // Read before anything is to go wrong: under `--cfg two_forms` a first read makes blocks of its own.
+            assert!(doc.width > 0);
             let answer = faulty(at, 0, || region(&doc, std::ptr::null()));
             assert!(
                 region(&doc, std::ptr::null()).as_ref() == Ok(&whole),
@@ -859,6 +879,7 @@ fn a_region_stopped_anywhere_leaves_no_block() {
             }
             traps += 1;
             let doc = document(seed, what);
+            assert!(doc.width > 0);
             if let Ok(made) = faulty(0, at, || region(&doc, std::ptr::null())) {
                 assert!(made == whole, "document {seed}: refusal {at}");
             }
@@ -888,4 +909,134 @@ fn a_region_stopped_anywhere_leaves_no_block() {
         traps > 40 && cancels > 500,
         "{traps} traps, {cancels} cancels"
     );
+}
+
+type Form = fn(&DrDocument) -> DrDocument;
+
+/// What makes blocks of a document: a seal, and the operations that are whole in Blood, on one that is sealed and one that is not.
+const FORMS: [(&str, Form); 4] = [
+    ("sealed", |d| d.p_through()),
+    ("made again", |d| d.p_copied()),
+    ("renamed", |d| d.with_layer_name(0, "another").unwrap()),
+    ("opacity", |d| d.with_layer_opacity(0, 0.123).unwrap()),
+];
+
+/// With a trap at each thing a form asks of its nursery, with each of its blocks refused, Blood's and Rust's, no block is left, the document is
+/// as it was, and the same call then makes what it does when nothing goes wrong.
+#[test]
+fn a_document_stopped_anywhere_leaves_no_block() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    quiet();
+    let none = left();
+    let (mut traps, mut refusals) = (0, 0);
+    let what = random_stacks::GROUPS
+        | random_stacks::MASKS
+        | random_stacks::ADJUSTMENTS
+        | random_stacks::STYLES
+        | random_stacks::LINEAR;
+    for seed in 0..40 {
+        let full = full_stacks::full_document(seed, what);
+        for (name, make) in FORMS {
+            for sealed in [false, true] {
+                let fresh = || {
+                    let d = DrDocument::clone(&full);
+                    drop(sealed.then(|| d.p_through()));
+                    d
+                };
+                let whole = make(&fresh());
+                let before = left();
+                let stopped = |plan: &dyn Fn(&DrDocument) -> DrDocument, said: &str| {
+                    let d = fresh();
+                    let answer = catch_unwind(AssertUnwindSafe(|| plan(&d)));
+                    REFUSE_HEAD.set(0);
+                    assert_eq!(full.p_differs(&d), None, "{name} of {seed}");
+                    let again = make(&d);
+                    assert_eq!(whole.p_differs(&again), None, "{name} of {seed}");
+                    drop(again);
+                    drop(d);
+                    let Err(payload) = answer else {
+                        return false;
+                    };
+                    let text = payload.downcast_ref::<String>().map(String::as_str);
+                    let text = text.or(payload.downcast_ref::<&str>().copied()).unwrap();
+                    assert!(text.starts_with(said), "{name} of {seed}: {text}");
+                    drop(payload);
+                    assert_eq!(left(), before, "{name} of {seed}");
+                    true
+                };
+                for at in 1.. {
+                    if !stopped(&|d| faulty(at, 0, || make(d)), "blood trap") {
+                        break;
+                    }
+                    traps += 1;
+                    refusals += i32::from(stopped(&|d| faulty(0, at, || make(d)), NO_BLOCK));
+                }
+                for at in 1.. {
+                    let refuse = |d: &DrDocument| {
+                        REFUSE_HEAD.set(at);
+                        make(d)
+                    };
+                    if !stopped(&refuse, NO_BLOCK) {
+                        break;
+                    }
+                    refusals += 1;
+                }
+            }
+        }
+        drop(full);
+        assert_eq!(left(), none, "document {seed}");
+    }
+    let _ = std::panic::take_hook();
+    println!("{traps} traps, {refusals} refusals");
+    assert!(traps > 5000 && refusals > 2000, "{traps}, {refusals}");
+}
+
+/// What the second form takes: for each layer its block, its name's and its memos', once for all the states of a document that share it, and a
+/// place in each state's block.
+#[test]
+fn a_block_takes_little_for_a_layer() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let one = DrDocument::from_pixels(RgbaImage::from_pixel(8, 8, Rgba([1, 2, 3, 255])));
+    let many = |n: usize| {
+        let mut d = one.clone();
+        for i in 1..n {
+            let mut layer = one.layers[0].clone();
+            (layer.id, layer.name) = (i as u64 + 1_000_000, format!("Layer {i}"));
+            layer.mask_properties = doctored_core::doc_mask::MaskProperties::default();
+            d.layers.push(layer);
+        }
+        d.clone()
+    };
+    for n in [1usize, 20, 500, 5000] {
+        let d = many(n);
+        let (clone, view, _, _) = held(|| d.clone());
+        let (_, seal, most, _) = held(|| d.p_through());
+        // Ten states of an undo history, each read as soon as it was made.
+        let history = |rename: &dyn Fn(&DrDocument, String) -> DrDocument| {
+            let mut states = vec![clone.clone()];
+            let (_, kept, _, _) = held(|| {
+                for k in 0..10 {
+                    let next = rename(states.last().unwrap(), format!("state {k}"));
+                    assert_eq!(next.layers.len(), n);
+                    states.push(next);
+                }
+            });
+            kept / 10
+        };
+        let blood = history(&|d, name| d.with_layer_name(0, &name).unwrap());
+        let rust = history(&|d, name| {
+            let mut next = d.clone();
+            next.layers[0].name = name;
+            next
+        });
+        let a = |bytes: i64| bytes / n as i64;
+        println!(
+            "{n} layers: a view {} a layer, its block {} (at most {} while it is made); a state {} with both forms, {} as it was",
+            a(view), a(seal), a(most), a(blood), a(rust)
+        );
+        if n >= 500 {
+            assert!(a(seal) <= 480, "{}", a(seal));
+            assert!(blood * 100 <= rust * 112, "{blood} {rust}");
+        }
+    }
 }

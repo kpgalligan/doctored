@@ -45,6 +45,13 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   - Only a `NewTile` or a `NewPlane`, made by this call, can be written. What a caller holds is read-only.
   - Never turn a slice Blood owns into an address: its buffer is freed after its last use. The copies take the slice.
   - What the Rust dropped part-way through a call, the kernel gives back with `discard` at the same point.
+  - A byte document has two forms, its block (`document.blood`) and the Rust struct as a view of it (`core/src/doc_block.rs`). Rust reads through
+    `Deref`, writes through `DerefMut`, which drops the block, and makes one of a `DocumentView { .. }.into()`. A new field of a document, a layer or a
+    channel goes into its record or its places, `doc_block_seal`, `doc_block_view`, and `blood_document.rs`'s odd values.
+  - An operation on a document runs in `DrDocument::made`, and makes what the Rust's clone would be: every layer shared but the one changed
+    (`with_layer`), the lists and names without room. What spare room it does leave it records as a `Room`. It asks first whether anything changes, and
+    answers `NOTHING`. One that changes a style or a description keeps the layer's `RENDERS` right.
+  - `RUSTFLAGS="--cfg two_forms"` builds a core where every document that is read has been through its block since it was last written to: run any suite so.
   - A test of a new operation puts it in `block_faults.rs`'s list: a trap at each step, each block and allocation refused, a cancel at each
     checkpoint. Every test binary fails if a block is left at its end, so a test frees what it is handed.
 - **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run

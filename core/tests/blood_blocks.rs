@@ -173,8 +173,9 @@ fn a_rust_object_is_dropped_once_with_its_blocks_last_handle() {
     let dropped = Arc::new(AtomicUsize::new(0));
     let object = Arc::new(Counted(dropped.clone(), 42));
     let block = Strong::foreign(object.clone());
-    // SAFETY: the block was made of an `Arc<Counted>` just above.
-    let back = unsafe { block.object::<Counted>() };
+    let back = block.object::<Counted>();
+    // Another type's is refused, and the block holds on.
+    assert!(catch_unwind(AssertUnwindSafe(|| block.object::<u32>())).is_err());
     assert!(Arc::ptr_eq(&object, &back) && back.1 == 42);
     drop((object, back));
     assert_eq!(dropped.load(Ordering::SeqCst), 0);

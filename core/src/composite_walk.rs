@@ -35,17 +35,17 @@ pub(crate) struct Entry {
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct Facts {
-    offset: [i32; 2],
-    opacity: f32,
-    blend: i32,
-    depth: u32,
-    flags: u32,
+    pub offset: [i32; 2],
+    pub opacity: f32,
+    pub blend: i32,
+    pub depth: u32,
+    pub flags: u32,
 }
 
-const VISIBLE: u32 = 1;
+pub(crate) const VISIBLE: u32 = 1;
 const SHOWN: u32 = 2;
-const CLIPPED: u32 = 4;
-const GROUP: u32 = 8;
+pub(crate) const CLIPPED: u32 = 4;
+pub(crate) const GROUP: u32 = 8;
 const MASKED: u32 = 16;
 const META: u32 = 32;
 const STYLED: u32 = 64;
