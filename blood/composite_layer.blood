@@ -274,7 +274,7 @@ pub fn adjustment_into(
             weights(mut k[0..n], on, x0, ay, span, under, opacity, context)?
             let first = ay * width + x0
             let count = gathered(acc[first..first + n], k[0..n], transfer, x0.to_u32(), 1, mut rgb, mut at)
-            if count > 0 { doctored.source.answered(Stack.adjust(context, mut rgb[0..count], at[0..count], ay.to_u32()))? }
+            if count > 0 { doctored.source.answered(Stack.adjust(context, on, mut rgb[0..count], at[0..count], ay.to_u32()))? }
             if landing == .Keep {
                 for j in 0..count {
                     let i = ay * width + at[j].to_u64()

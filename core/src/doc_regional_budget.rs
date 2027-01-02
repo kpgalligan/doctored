@@ -2,13 +2,13 @@
 //! `doc_regional_style` in 13A-4b-ii-b-2): `materialization_charges` mirrors,
 //! for one MATERIALIZED group, the reference's own charge and nesting points
 //! (`doc_group::rendered_group`, `composite_level_into`, `composite_walk.blood`'s `unit`,
-//! `composite_walk::Walk::members`) against the render's group budget, allocating no
+//! `composite_walk.blood`'s `resolved`) against the render's group budget, allocating no
 //! pixels, so plan and render refuse with the reference's sentences. Since
 //! 13A-5c-3 the same walk also answers, beside the charged peak, the peak
 //! BYTES the reference allocates inside the nest WITHOUT a budget charge —
 //! each materialized node's synthetic, mask crop and planes, and the per-unit
 //! buffers of `composite_walk.blood`'s `clip_group` / `composite_styled_into` /
-//! `composite_package_into` / `composite_interior_unit_into` and a masked
+//! `style_walk.blood`'s `styled_into` / `interior_unit` and a masked
 //! pass-through's owned mask crop (`unit_buffers`) — which the plan adds to
 //! the nest's scratch; the `RenderBudget` charges are untouched. Asked with
 //! `styled_adjustments` (the regional plan alone), it adds each styled
@@ -46,7 +46,7 @@ use crate::style_knockout::{has_grouped_interior_effect, level_wants_shallow};
 /// `composite_walk.blood`'s `unit` (a pass-through group:
 /// `style_knockout::level_wants_shallow`'s snapshot charge around the plain
 /// pass, `composite_gated_pass`'s copy; an isolated group base: recurse, and
-/// `None` skips the unit's members) and `composite_walk::Walk::members` (a visible group
+/// `None` skips the unit's members) and `composite_walk.blood`'s `resolved` (a visible group
 /// member: recurse, sequentially). Guarded by `visible`, never by opacity —
 /// the reference charges a visible zero-opacity isolated group — and, as the
 /// reference's guards are, by `env.cut` (13A-5c-2b: `Cut::NONE` for every
@@ -149,7 +149,7 @@ pub(crate) fn materialization_bytes(
 /// composites its `style_adjustment::shape_layer` through
 /// `composite_styled_into`): 0 unless `layer.renders_adjustment_style()`;
 /// else 8 B/px of the shape for the interior a routed unit pass holds
-/// (`Adjusted::interior_layer`'s samples and their tiled copy), plus the
+/// (`style_adjustment::framed`'s samples and their tiled copy), plus the
 /// larger of what [`lone`] gives a raster with that style over the shape —
 /// the Blend If snapshot, band stores, package strips and routed unit pass,
 /// `kplanes` 2 covering a member of a snapshotting run — and what
@@ -247,7 +247,7 @@ pub(crate) fn level_charges(
 }
 
 /// `composite_walk.blood`'s `unit`'s charge points for one unit (and
-/// `composite_walk::Walk::members`'s for its members): the peak pixels it holds at once,
+/// `composite_walk.blood`'s `resolved`'s for its members): the peak pixels it holds at once,
 /// and the peak uncharged bytes — every materialized node's `synth` (alive
 /// through the unit) plus the larger of its nests' own uncharged peaks and
 /// the unit's `unit_buffers`; a pass-through unit's owned mask crop beside
@@ -341,7 +341,7 @@ fn unit_charges(
         entry.pixels.dimensions()
     };
     // The members `composite_walk.blood`'s `clip_group` composites: visible, not cut,
-    // and — a group — rendered to something (`composite_walk::Walk::members`).
+    // and — a group — rendered to something (`composite_walk.blood`'s `resolved`).
     let mut drawn: Vec<(&Layer, (u32, u32))> = Vec::new();
     for &member in members {
         let layer = &layers[member.idx];
@@ -416,8 +416,7 @@ fn synthetic_bytes(group: &Layer, rect: Rect) -> Result<u64, String> {
 }
 
 /// The per-unit buffers `composite_walk.blood`'s `unit` → `composite_walk.blood`'s `clip_group` /
-/// `composite_styled_into` / `composite_package_into` /
-/// `composite_interior_unit_into` allocate WITHOUT a budget charge, in bytes,
+/// `composite_styled_into` allocate WITHOUT a budget charge, in bytes,
 /// for one non-pass-through unit over accumulator `acc`: `base` (its
 /// synthetic's dims for a group) and the `drawn` members (visible, not cut,
 /// rendered) of a run that is `empty` or not — the reference branches on the
@@ -442,8 +441,8 @@ fn unit_buffers(
     if crate::opacity_byte::quantized(base.opacity) <= 0.0 {
         return Ok(0);
     }
-    // `members_want_base_snapshot`: the base-only clone, and both member
-    // planes `member_env` sets.
+    // `composite_walk.blood`'s `KNOCKS`: the base-only copy, which both member
+    // planes show.
     let snapshot = drawn
         .iter()
         .any(|(m, _)| style_of(m).is_some_and(|s| s.knockout != Knockout::None));

@@ -6,9 +6,9 @@
 //!
 //! Nothing here is new pixel math. The MASTER COPIES are the RGB styled
 //! paths, restated on the row and on ink, statement for statement:
-//! `style_composite::composite_direct_into` / `composite_package_into` (the
+//! `style_walk.blood`'s `onto_window` / `styled_into` (the
 //! order, the package, the inside band — `replace_under_band_sample`),
-//! `style_knockout::composite_interior_unit_into` (D3's unit, D6's grouped
+//! `style_walk.blood`'s `interior_unit` (D3's unit, D6's grouped
 //! interiors) and its typed twin `precision_style_knockout`. The ink
 //! substitutions are the CMYK document's decisions: a contribution, the
 //! layer's pixels and a finished buffer meet the row through
@@ -418,7 +418,7 @@ fn tone_interior(
     );
 }
 
-/// D3's unit pass (`style_knockout::composite_interior_unit_into`, the
+/// D3's unit pass (`style_walk.blood`'s `interior_unit`, the
 /// master): the pixels at Normal into `unit` (fill 1 when grouped, D6, or
 /// opened by a visible member over a record's own pixels, `clip_unit`'s
 /// CL3; a toned frame keeps its Fill),

@@ -19,8 +19,8 @@
 //!   footprint from it exactly as from a raster's pixels.
 //! - The ORDER (POST, A2 0 / 0). The adjustment reads the accumulator AFTER
 //!   the layer's own Below group: under its Drop Shadow it adjusts the
-//!   shadow. `style_composite::composite_direct_into` calls
-//!   [`Adjusted::interior_into`] at step 3, where a raster's pixel pass runs.
+//!   shadow. `style_walk.blood`'s `onto_window` calls
+//!   `composite_style.blood`'s `interior_into` at step 3, where a raster's pixel pass runs.
 //! - The INTERIOR (ALPHA-KEPT, A1's band 0 / 0). The adjustment is applied in
 //!   place as an unstyled one's (`composite_layer.blood`) at
 //!   `k = mask × Fill × Blend If × opacity` with the layer's mode, alpha
@@ -32,15 +32,15 @@
 //!   quantized as the layer's pixels would be (`composite_style.blood`'s
 //!   `stored_as`); Underlying reads the composite beneath, as a raster's.
 //! - A clip base (C-SHAPE, A7). The members composite into the unit buffer
-//!   frozen to the shape, with no base pixels in it; [`Adjusted::
-//!   interior_into`] then lays that buffer over each adjusted pixel in the
+//!   frozen to the shape, with no base pixels in it; `composite_style.blood`'s
+//!   `interior_into` then lays that buffer over each adjusted pixel in the
 //!   layer's mode and mixes the result back at the layer opacity — the
 //!   package model, so an opaque member hides the adjustment under it. An
 //!   UNSTYLED adjustment base keeps `doc.rs`'s path, where its members
 //!   contribute nothing.
 //! - A knockout or "Blend Interior Effects as Group" routes step 3 through
 //!   `style_knockout`'s unit pass, which composites PIXELS: it is handed
-//!   [`Adjusted::interior_layer`], the accumulator after the Below group
+//!   [`framed`], the accumulator after the Below group
 //!   adjusted at `k = 1` at its own alpha under the layer's mask. Over an
 //!   opaque backdrop that is the interior above; over a partly transparent
 //!   one the unit's source-over raises alpha, a case no take measured.
@@ -54,13 +54,13 @@
 //! adjustment whose [`Layer::renders_adjustment_style`] is `Some`.
 
 use crate::adjust::Adjustment;
-use crate::blend::blend_kind_byte;
 use crate::composite_style;
 use crate::composite_walk::{Rendered, Walk, Window};
 use crate::doc::{Layer, LayerKind, LayerRaster};
 use crate::doc_group::RenderBudget;
-use crate::style::{BlendIf, LayerStyle};
-use crate::style_composite::{composite_styled_into, BackdropSnapshot, CompositeEnv};
+use crate::style::LayerStyle;
+use crate::style_composite::{composite_styled_into, CompositeEnv, Run};
+use crate::style_knockout::KnockoutBackdrop;
 
 impl Layer {
     /// The style the compositor must render for this ADJUSTMENT layer:
@@ -86,90 +86,46 @@ impl Layer {
     }
 }
 
-/// A styled adjustment's interior as the styled compositor applies it
-/// (module doc): the adjustment and its Shadows/Highlights guide, built over
-/// the accumulator window at canvas `guide_origin` of `guide_size`.
-pub(crate) struct Adjusted<'a> {
-    walk: &'a Walk<'a>,
-}
-
-impl Adjusted<'_> {
-    /// The interior onto `acc` (module doc): inside `shape`'s frame, each
-    /// non-transparent pixel adjusted in place at `k = mask × fill × Blend
-    /// If × scale` in `shape.blend`, alpha kept. Without `members`, `scale`
-    /// is `opacity` (the unstyled lerp). With `members` — a clip base's unit
-    /// buffer, the members frozen to the shape and no base pixels — `scale`
-    /// is 1, the buffer composites over the adjusted pixel in the layer's
-    /// mode and the result mixes back at `opacity` (the package). The Blend
-    /// If weight reads `blend_if`'s snapshot where there is one, else the
-    /// pixel before it is written (`composite_pixels_into`'s rule).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn interior_into(
-        &self,
-        acc: &mut [[f32; 4]],
-        acc_w: u32,
-        acc_h: u32,
-        origin: (i32, i32),
-        shape: &Layer,
-        fill_opacity: f32,
-        blend_if: Option<(&BlendIf, Option<&BackdropSnapshot>)>,
-        opacity: f32,
-        members: Option<&[[f32; 4]]>,
-        env: CompositeEnv<'_>,
-    ) -> Result<(), String> {
-        let fill = crate::opacity_byte::quantized(fill_opacity);
-        let scale = if members.is_some() { 1.0 } else { opacity };
-        // The Fill and the opacity in one product (`opacity_byte::joint`).
-        let joint = crate::opacity_byte::joint(fill, scale, false);
-        let code = blend_kind_byte(shape.blend, env.transfer.is_none()).code();
-        let weights = (joint, opacity);
-        let on = Window::new(acc_w, acc_h, origin);
-        composite_style::interior(acc, on, self.walk, shape, code, weights, blend_if, members)
-    }
-
-    /// The PIXELS a routed unit pass composites (module doc): `shape` with
-    /// its pixels replaced by `acc` (as it stands, after the Below group)
-    /// adjusted at `k = 1` under Normal and quantized, at the accumulator's
-    /// own alpha, transparent outside the window. Only the window's tiles
-    /// are allocated (`LayerRaster::with_rect_with_job`).
-    pub(crate) fn interior_layer(
-        &self,
-        acc: &[[f32; 4]],
-        acc_w: u32,
-        acc_h: u32,
-        origin: (i32, i32),
-        shape: &Layer,
-        env: CompositeEnv<'_>,
-    ) -> Result<Layer, String> {
-        let (lw, lh) = shape.pixels.dimensions();
-        let rel_x = i64::from(shape.offset.0) - i64::from(origin.0);
-        let rel_y = i64::from(shape.offset.1) - i64::from(origin.1);
-        let x0 = rel_x.max(0);
-        let y0 = rel_y.max(0);
-        let x1 = (rel_x + i64::from(lw)).min(i64::from(acc_w));
-        let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
-        let empty = LayerRaster::filled(lw, lh, [0; 4]);
-        let pixels = if x1 > x0 && y1 > y0 {
-            let on = Window::new(acc_w, acc_h, origin);
-            let samples = composite_style::interior_codes(acc, on, self.walk, [x0, y0, x1, y1])?;
-            empty
-                .with_rect_with_job(
-                    (x0 - rel_x) as u32,
-                    (y0 - rel_y) as u32,
-                    (x1 - x0) as u32,
-                    (y1 - y0) as u32,
-                    &samples,
-                    env.job,
-                )?
-                .unwrap_or(empty)
-        } else {
-            empty
-        };
-        Ok(Layer {
-            pixels,
-            ..shape.clone()
-        })
-    }
+/// The PIXELS a routed unit pass composites (module doc): `shape` with
+/// its pixels replaced by `acc` (as it stands, after the Below group)
+/// adjusted at `k = 1` under Normal and quantized, at the accumulator's
+/// own alpha, transparent outside the window. Only the window's tiles
+/// are allocated (`LayerRaster::with_rect_with_job`). `walk` holds the adjustment; `over` is the window its guide was made over, `on` the accumulator's.
+/// The interior that is not routed is `blood/composite_style.blood`'s `interior_into`.
+pub(crate) fn framed(
+    walk: &Walk<'_>,
+    acc: &[[f32; 4]],
+    (on, over): (Window, Window),
+    shape: &Layer,
+) -> Result<Layer, String> {
+    let (lw, lh) = shape.pixels.dimensions();
+    let rel_x = i64::from(shape.offset.0) - i64::from(on.origin[0]);
+    let rel_y = i64::from(shape.offset.1) - i64::from(on.origin[1]);
+    let x0 = rel_x.max(0);
+    let y0 = rel_y.max(0);
+    let x1 = (rel_x + i64::from(lw)).min(i64::from(on.w));
+    let y1 = (rel_y + i64::from(lh)).min(i64::from(on.h));
+    let empty = LayerRaster::filled(lw, lh, [0; 4]);
+    let pixels = if x1 > x0 && y1 > y0 {
+        let rect = [x0, y0, x1, y1];
+        let samples = composite_style::interior_codes(acc, (on, over), walk, rect)?;
+        empty
+            .with_rect_with_job(
+                (x0 - rel_x) as u32,
+                (y0 - rel_y) as u32,
+                (x1 - x0) as u32,
+                (y1 - y0) as u32,
+                &samples,
+                walk.env.job,
+            )?
+            .unwrap_or(empty)
+    } else {
+        empty
+    };
+    Ok(Layer {
+        pixels,
+        ..shape.clone()
+    })
 }
 
 /// The SHAPE layer a styled adjustment composites as (module doc): opaque
@@ -226,38 +182,28 @@ pub(crate) fn shape_layer(layer: &Layer, env: CompositeEnv<'_>) -> Layer {
     }
 }
 
-/// A styled adjustment layer (with `group`, its clipped members, when it is a
+/// A styled adjustment layer (with its clipped `run`, when it is a
 /// clip base) onto the accumulator (module doc): its guide built from `acc`
 /// as it stands, then `composite_styled_into` with its shape layer and the
-/// interior hook.
+/// walk that holds the adjustment.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_styled_adjustment_into(
     acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
+    on: Window,
+    walk: &Walk<'_>,
+    run: Run,
     layer: &Layer,
-    group: &[Layer],
     adjustment: &Adjustment,
     style: &LayerStyle,
     opacity: f32,
-    env: CompositeEnv<'_>,
+    knockout: KnockoutBackdrop<'_>,
 ) -> Result<(), String> {
+    let env = walk.env;
     let shape = shape_layer(layer, env);
-    let on = Window::new(acc_w, acc_h, origin);
     let (rendered, budget) = (Rendered::default(), RenderBudget::new(0));
-    let walk = Walk::holding(adjustment, acc, on, env, &budget, &rendered)?;
-    let adjusted = Adjusted { walk: &walk };
+    let holds = Walk::holding(adjustment, &shape, acc, on, env, &budget, &rendered)?;
+    let adjusting = Some(&holds);
     composite_styled_into(
-        acc,
-        acc_w,
-        acc_h,
-        origin,
-        &shape,
-        group,
-        style,
-        opacity,
-        env,
-        Some(&adjusted),
+        acc, on, walk, run, &shape, style, opacity, knockout, adjusting,
     )
 }

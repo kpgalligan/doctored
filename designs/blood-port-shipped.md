@@ -256,3 +256,10 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     `two_forms`. 79,000 edits of random documents, and nine suites, as the original Rust's.
   - Core Rust 297 lines less and 148 more, Blood 412 more. Time with the next read by the original's (busy Mac, 2 to 1,000 layers): 0.7 to 3; 1.6 to 5 after
     a Rust edit, which the seal costs. `doc_op`'s own checks read every result, so its view is always built.
+
+- B4, styles in a byte composite and its merges (`style_walk.blood`, `style_knockout.blood`): the package, the effects below and inside, B0 and T0, clip bases, the unit
+  pass, knockouts and captures, one member loop for every clip unit. `BandBackdrop`, `Shape::of_layer` and the rectangles are shared with the typed path.
+  - Still Rust: the style's numbers, planes, inks and cache (B6, B7), a styled adjustment's shape and frame (B7), buffers, budget, groups (B5).
+  - Tested: `blood_styled_stacks.rs` in `suite_blood_14` (the replaced Rust by number, checkpoint, cancel and budget; 65 planted faults), `block_faults.rs`;
+    130,500 random documents, f32 and merges, and nine suites, as the original Rust's. 24 MP peaks level.
+  - Core Rust 1,378 lines of code less and 797 more, Blood 973 more and 157 less.

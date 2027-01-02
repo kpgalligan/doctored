@@ -1,0 +1,168 @@
+// Which entries of a byte document punch through and to what, and what a merge keeps of that, ported from `core/src/style_knockout.rs` and
+// `style_knockout_merge.rs`, whose module docs have the rules (D4 to D8). The unit pass is `style_walk.blood`'s.
+namespace doctored.style_knockout
+
+/// The five contributions "Blend Interior Effects as Group" moves (D6), which are exactly the first five ranks of the Interior order.
+pub fn is_grouped_interior(kind: doctored.style_model.EffectKind) -> bool {
+    kind is .PatternOverlay | .GradientOverlay | .ColorOverlay | .Satin | .InnerGlow
+}
+
+fn punches(entry: doctored.composite.Entry) -> bool {
+    entry.has(doctored.composite.SHALLOW_KNOCKOUT | doctored.composite.DEEP_KNOCKOUT)
+}
+
+/// Whether ANY visible entry of the stack asks for a knockout: the one test that decides whether the projection pays for a Background snapshot at all
+/// (D8). A document with no knockout takes the shipped path untouched.
+pub fn wants_background(entries: [doctored.composite.Entry]) -> bool {
+    for entry in entries { if entry.has(doctored.composite.VISIBLE) && punches(entry) { return true } }
+    false
+}
+
+/// Whether the level `from..to` at `depth` holds a visible Shallow child, i.e. whether a pass-through group wrapping it must snapshot the accumulator its
+/// children begin with (D4). Only the level's own entries are asked: a Shallow deeper inside a nested pass-through group wants THAT level's snapshot, and one
+/// inside an isolated group gets a transparent backdrop instead.
+pub fn level_wants_shallow(entries: [doctored.composite.Entry], from: u64, to: u64, depth: u32) -> bool {
+    for entry in entries[from..to] {
+        if entry.facts.depth == depth && entry.has(doctored.composite.VISIBLE) && entry.has(doctored.composite.SHALLOW_KNOCKOUT) { return true }
+    }
+    false
+}
+
+/// D13: the first visible entry from `from` on whose knockout REACHES the document's bottom: Deep always, Shallow only at depth 0, where the two are the
+/// same thing.
+pub fn reaching(entries: [doctored.composite.Entry], from: u64) -> Option<u64> {
+    for i in from..entries.len() {
+        let entry = entries[i]
+        if !entry.has(doctored.composite.VISIBLE) { continue }
+        if entry.has(doctored.composite.DEEP_KNOCKOUT) || entry.has(doctored.composite.SHALLOW_KNOCKOUT) && entry.facts.depth == 0 { return .Some(i) }
+    }
+    .None
+}
+
+/// The mark says entry 0 is an ordinary layer (`doc_background`).
+const VETOED: u32 = 1
+/// Entry 0's description is an adjustment's: it has no pixels of its own, so it can never BE the backdrop.
+const ADJUSTS: u32 = 2
+
+/// D5: whether entry 0 qualifies as the BACKGROUND. Every clause is a property the projection can read without rendering anything. Entry 1 is the next ENTRY, not
+/// the next unit (#526 has what follows where that is a group's child).
+pub fn is_background(entries: [doctored.composite.Entry], canvas: (u32, u32), of: u32) -> bool needs { doctored.block.Blocks } {
+    if entries.is_empty() || of != 0 { return false }
+    let entry = entries[0]
+    let facts = entry.facts
+    if facts.depth != 0 || entry.has(doctored.composite.GROUP) || !entry.has(doctored.composite.SHOWN) { return false }
+    if doctored.blend.mode_from(facts.blend) != .Normal || doctored.opacity_byte.quantized(facts.opacity) < 1.0 { return false }
+    if entry.has(doctored.composite.MASKED | doctored.composite.STYLED) || facts.offset[0] != 0 || facts.offset[1] != 0 { return false }
+    if entry.pixels.width() != canvas.0 || entry.pixels.height() != canvas.1 { return false }
+    // A clipped entry 1 would make entry 0 a clip BASE, whose own composite is not finished when its pixel pass is: the snapshot would be half a unit.
+    entries.len() == 1 || !entries[1].has(doctored.composite.CLIPPED)
+}
+
+/// D8's snapshot count for one document, in accumulator PIXELS: what `render_scratch::projection_scratch_bytes` charges 16 bytes each for.
+/// Deliberately conservative (an admission bound, never live usage): a level that could hold a Shallow child is counted whether or not it does.
+pub fn snapshot_pixels(entries: [doctored.composite.Entry], canvas: (u32, u32), of: u32) -> u64 needs { doctored.block.Blocks } {
+    if !wants_background(entries) { return 0 }
+    let snapshots: u64 = if is_background(entries, canvas, of) { 1 } else { 0 }
+    let (shallow, groups): (bool, u64) = (false, 0)
+    for entry in entries {
+        if entry.has(doctored.composite.GROUP) { groups += 1 }
+        if !entry.has(doctored.composite.VISIBLE) || !punches(entry) { continue }
+        if entry.has(doctored.composite.SHALLOW_KNOCKOUT) { shallow = true }
+        if entry.has(doctored.composite.CLIPPED) { snapshots += 1 }
+    }
+    if shallow { snapshots += groups }
+    (canvas.0.to_u64() * canvas.1.to_u64()).saturating_mul(snapshots)
+}
+
+/// Whether a merge of `members`, ascending, needs a real `B0` at all: some VISIBLE member's own rendered style has a knockout, AND the lowest member is not clipped
+/// to a base outside the set (`style_knockout_merge`'s module doc). A nested knockout inside a member GROUP does not count: the group is rasterized with both
+/// transparent (D4's hard stop), so it never reads the window.
+pub fn merge_wants_backdrop(entries: [doctored.composite.Entry], members: [u64]) -> bool {
+    if members.is_empty() { return false }
+    let wants = false
+    for i in members {
+        if i < entries.len() && entries[i].has(doctored.composite.VISIBLE) && punches(entries[i]) { wants = true }
+    }
+    wants && !clipped_to_outside_base(entries, members[0])
+}
+
+/// Whether `lowest` is clipped and some UNCLIPPED sibling lies below it in its level, i.e. its clip base is outside the merge set.
+fn clipped_to_outside_base(entries: [doctored.composite.Entry], lowest: u64) -> bool {
+    if lowest >= entries.len() || !entries[lowest].has(doctored.composite.CLIPPED) { return false }
+    let (from, _) = doctored.doc_group.level_range(entries.len(), lowest, { i => entries[i].facts.depth })
+    for i in from..lowest {
+        if entries[i].facts.depth == entries[lowest].facts.depth && !entries[i].has(doctored.composite.CLIPPED) { return true }
+    }
+    false
+}
+
+/// `plane`, an accumulator of `size` whose pixel (0, 0) is canvas pixel `at`, re-indexed onto one `width` across whose own first is canvas pixel `origin`:
+/// transparent outside the captured accumulator (and so outside the canvas). The ONE windowing of a captured `B0`, at both depths.
+pub fn window_plane(plane: [[f32; 4]], at: (i32, i32), size: (u32, u32), origin: (i32, i32), width: u32, mut out: [[f32; 4]]) {
+    if width == 0 { return }
+    let (dx, dy) = (origin.0.to_i64() - at.0.to_i64(), origin.1.to_i64() - at.1.to_i64())
+    let (w, h) = (size.0.to_i64(), size.1.to_i64())
+    for i in 0..out.len() {
+        let (px, py) = ((i % width.to_u64()).to_i64() + dx, (i / width.to_u64()).to_i64() + dy)
+        out[i] = if px >= 0 && py >= 0 && px < w && py < h { plane[(py * w + px).to_u64()] } else { [0.0, 0.0, 0.0, 0.0] }
+    }
+}
+
+// --------------------------------------------------------------------- the exports --
+// For `core/src/style_knockout.rs` and `style_knockout_merge.rs`. Each answers 1; a trap answers 0. `of` is `VETOED` and `ADJUSTS`.
+
+@export("drb_knockout_is_grouped")
+pub fn export_is_grouped(kind: u32, mut out: bool) -> i32 {
+    out = is_grouped_interior(doctored.style_model.EffectKind.from_code(kind))
+    1
+}
+
+@export("drb_knockout_wants_background")
+pub fn export_wants_background(entries: [doctored.composite.Entry], mut out: bool) -> i32 {
+    out = wants_background(entries)
+    1
+}
+
+@export("drb_knockout_level_wants_shallow")
+pub fn export_level_wants_shallow(entries: [doctored.composite.Entry], from: u64, to: u64, depth: u32, mut out: bool) -> i32 {
+    out = level_wants_shallow(entries, from, to, depth)
+    1
+}
+
+/// 4 where none does.
+@export("drb_knockout_reaching")
+pub fn export_reaching(entries: [doctored.composite.Entry], from: u64, mut out: u64) -> i32 {
+    let .Some(found) = reaching(entries, from) else { return 4 }
+    out = found
+    1
+}
+
+@export("drb_knockout_is_background")
+pub fn export_is_background(entries: [doctored.composite.Entry], width: u32, height: u32, of: u32, mut out: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = is_background(entries, (width, height), of)
+    1
+}
+
+@export("drb_knockout_snapshot_pixels")
+pub fn export_snapshot_pixels(entries: [doctored.composite.Entry], width: u32, height: u32, of: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    out = snapshot_pixels(entries, (width, height), of)
+    1
+}
+
+@export("drb_knockout_merge_wants")
+pub fn export_merge_wants(entries: [doctored.composite.Entry], members: [u64], mut out: bool) -> i32 {
+    out = merge_wants_backdrop(entries, members)
+    1
+}
+
+@export("drb_window_plane")
+pub fn export_window_plane(
+    plane: [[f32; 4]], at_x: i32, at_y: i32, w: u32, h: u32, x: i32, y: i32, width: u32, mut out: [[f32; 4]],
+) -> i32 {
+    window_plane(plane, (at_x, at_y), (w, h), (x, y), width, mut out)
+    1
+}

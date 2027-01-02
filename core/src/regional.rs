@@ -180,14 +180,14 @@
 //! node to `styled_sample16`). The TYPED package is one canvas-sized copy:
 //! under a stop the copy holds the buffer, with no window test and no mix.
 //! The 8-bit PACKAGE — planes, opacity below 1, not Dissolve —
-//! (`composite_package_into` runs its members per 256-row STRIP) refuses
+//! (a byte package runs its members per 256-row STRIP) refuses
 //! "is Shadows/Highlights with a guide under a packaged styled base (8-bit
 //! effects below opacity 1)" (owner 13B). No plan field changes.
 //!
 //! KNOCKOUT (13A-3c). A style the reference ROUTES to its unit pass
 //! (`style_knockout::routes_unit`: a knockout, or a grouped interior — D6's
 //! five grouped contributions, on a clip base with visible members too since
-//! P7-39 lifted the narrowing) runs `composite_interior_unit_into` ONE SAMPLE
+//! P7-39 lifted the narrowing) runs the interior unit ONE SAMPLE
 //! at a time (`regional_knockout`): the pixel pass into a private unit sample
 //! (at fill 1 under D6), a clip base's members frozen to the footprint, then
 //! the grouped contributions, the alpha restored after each, then `K =
@@ -207,7 +207,7 @@
 //! reference snapshots it (`level_wants_shallow`) — Deep riding through;
 //! `NONE` into an isolated or materialized group (the hard stop); and for a
 //! clip MEMBER the unit sample right after the base's pixel pass, as BOTH
-//! planes, in all three member loops (`member_env`). Under `linear_light` the backdrops are the
+//! planes, in every member loop. Under `linear_light` the backdrops are the
 //! linear accumulator's own samples, so a knockout needs no transfer of its own.
 //!
 //! STYLES (13A-3b-i). A styled sample runs `composite_styled_into`'s order at
@@ -261,7 +261,7 @@
 //! `doc_group::is_isolated` (which reads `renders_style`), exactly as
 //! `composite_walk.blood`'s `unit` decides it: a clip base isolates when a member is
 //! VISIBLE, a baseless clipped group passes `baseless: true`, and a group
-//! MEMBER is always isolated (`composite_walk::Walk::members`). At typed depth the scene
+//! MEMBER is always isolated (`composite_walk.blood`'s `resolved`). At typed depth the scene
 //! builder's own rule: a base isolates when a member is visible, a member
 //! always. An isolated group's sample is its children's level evaluated on a
 //! transparent sample, encoded at the boundary as `rendered_group` encodes it

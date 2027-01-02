@@ -2,7 +2,10 @@
 //! the two remaining Blending Options, at 8 bits. The model's two keys
 //! live in `style` (`LayerStyle::knockout`, `LayerStyle::blend_interior_as_group`);
 //! everything about what they MEAN is here, and `style_composite` /
-//! `doc_group` / `doc.rs` only wire it up. The TYPED twin restates none of
+//! `doc_group` / `doc.rs` only wire it up. The code is Blood's: which entries
+//! ask and what the Background is, `blood/style_knockout.blood`; the unit pass,
+//! `blood/style_walk.blood`'s `interior_unit`; what a walk's knockouts show,
+//! `blood/composite_walk.blood`. The TYPED twin restates none of
 //! these rules and calls into them: `precision_style_knockout`. What a MERGE
 //! reads is `style_knockout_merge` (8 bits) and `precision_style_knockout`
 //! (16). The PSD `knko`/`infx` records SHIP since 12E-3c, in both directions
@@ -60,12 +63,10 @@
 //!   transparent, so the hole shows what lies beneath the group once the group
 //!   itself composites. An isolated buffer is a HARD STOP for Deep as well;
 //! * for a CLIPPED MEMBER, both modes take the clip buffer after the BASE
-//!   ALONE rendered. There are THREE member loops and all three obey it
-//!   through [`member_env`]: the unstyled base
-//!   (`composite_walk.blood`'s `clip_group`), the STYLED base
-//!   (`style_composite::composite_direct_into`, which is also what each
-//!   package strip runs) and a knockout/grouped base's own unit pass
-//!   ([`composite_interior_unit_into`]). Each replaces `env.knockout` with the
+//!   ALONE rendered. There is ONE member loop, `composite_walk.blood`'s
+//!   `members_into`, for the unstyled base, the STYLED base (each
+//!   package strip too) and a knockout/grouped base's own unit pass. Its walk
+//!   shows, for both modes, the
 //!   unit buffer as it stood right after the base's pixel pass and before any
 //!   member — strip-aligned inside a package strip, because that buffer is
 //!   cloned from the strip's own;
@@ -123,7 +124,7 @@
 //! (`knockout_bottom/interior_on_clip_base_{8,16}.png`). Fill < 1 on such a
 //! base pays the fill once by the unit, as D6 does, and so does a knockout
 //! base's unit with a visible member (`clip_unit`'s CL3).
-//! The member LOOP inside [`composite_interior_unit_into`] reads the
+//! The member LOOP reads the
 //! resolved members, because that one IS a contribution question.
 //!
 //! # D7 — what a MERGE bakes
@@ -198,9 +199,7 @@
 //! transparent — is every merge, bake, isolated-group buffer and per-item accumulator, and where
 //! `composite_env` starts); `composite_projection_into` is the ONE place a backdrop is born from
 //! real pixels (D5's Background: entry 0 when it is a plain, visible, unmasked, unstyled, Normal,
-//! opacity-1, canvas-sized raster at (0,0) with entry 1 unclipped); `member_env` is the ONE
-//! substitution all THREE clipped-member loops share (the unstyled base in `doc.rs`, the styled
-//! base in `style_composite`, and the unit pass's own), and `composite_interior_unit_into` is the
+//! opacity-1, canvas-sized raster at (0,0) with entry 1 unclipped); `interior_unit` is the
 //! unit itself — `K = over(B0, C, q, M)` then `out = mix(acc, K, s·opacity)`, which with `B0 = acc`
 //! IS today's pixel statement, so a layer with `Knockout::None` never routes here. Blend If is
 //! OPACITY and never shape (a pixel it hides still punches) and its Underlying is read from the
@@ -223,19 +222,15 @@
 //! against Photoshop (Photoshop evaluates `blend_interior_as_group` on a clip base with visible
 //! members); P7-39 then LIFTED the narrowing at both depths, and its PSD disclosures went with it.
 
-use crate::blend::{blend_kind_byte, BlendMode};
-use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
-use crate::composite_style::{self, Routed};
-use crate::composite_walk::Window;
-use crate::doc::{composite_layer_into, sane_opacity, DrDocument, Layer, LayerKind};
-use crate::doc_group::{composite_level_into, RenderBudget, Unit};
-use crate::style::{BlendIf, Knockout, LayerStyle};
-use crate::style_composite::{
-    clip_pass_shape, composite_contribution, composite_pixels_into, BackdropSnapshot, CompositeEnv,
-    Cut,
-};
+use crate::blood;
+use crate::composite_walk::{Entry, Window};
+use crate::doc::{DrDocument, Layer};
+use crate::doc_background::BackgroundMark;
+use crate::doc_group::{RenderBudget, Unit};
+use crate::style::{Knockout, LayerStyle};
+use crate::style_composite::{CompositeEnv, Cut};
 use crate::style_effects::{Effect, EffectKind};
-use crate::style_render::{RenderedEffects, Shape};
+use crate::style_render::RenderedEffects;
 
 /// Transparent black — what a knockout punches to when its backdrop is absent
 /// (D4: an isolated buffer, a merge, a bake, a document with no Background).
@@ -253,13 +248,39 @@ pub(crate) struct KnockoutBackdrop<'a> {
     pub deep: Option<&'a [[f32; 4]]>,
 }
 
-impl KnockoutBackdrop<'_> {
+/// A `Knockout`'s place, as Blood has it.
+pub(crate) fn place(knockout: Knockout) -> u32 {
+    match knockout {
+        Knockout::None => 0,
+        Knockout::Shallow => 1,
+        Knockout::Deep => 2,
+    }
+}
+
+impl<'a> KnockoutBackdrop<'a> {
     /// Both backdrops transparent: every merge, bake, isolated group buffer
     /// and per-item accumulator, and the state `composite_env` starts from.
     pub(crate) const NONE: Self = Self {
         shallow: None,
         deep: None,
     };
+
+    /// Both as Blood takes them, empty for transparent.
+    pub(crate) fn lent(self) -> (&'a [[f32; 4]], &'a [[f32; 4]]) {
+        (
+            self.shallow.unwrap_or_default(),
+            self.deep.unwrap_or_default(),
+        )
+    }
+
+    /// What `mode` shows, empty for transparent and for none.
+    pub(crate) fn shown(self, mode: Knockout) -> &'a [[f32; 4]] {
+        match mode {
+            Knockout::None => &[],
+            Knockout::Shallow => self.shallow.unwrap_or_default(),
+            Knockout::Deep => self.deep.unwrap_or_default(),
+        }
+    }
 }
 
 /// The conditional byte `.rz` version word (D10). No table: the two keys are
@@ -299,14 +320,9 @@ pub(crate) fn grouped_interior(style: &LayerStyle, planes: Option<&RenderedEffec
 /// The five contributions "Blend Interior Effects as Group" moves (D6), which
 /// are exactly the first five ranks of the Interior order.
 pub(crate) fn is_grouped_interior(kind: EffectKind) -> bool {
-    matches!(
-        kind,
-        EffectKind::PatternOverlay
-            | EffectKind::GradientOverlay
-            | EffectKind::ColorOverlay
-            | EffectKind::Satin
-            | EffectKind::InnerGlow
-    )
+    let mut out = false;
+    blood::knockout_is_grouped(kind as u32, &mut out);
+    out
 }
 
 /// C2's "renders": some ENABLED effect of `style` is one of the five D6
@@ -338,21 +354,13 @@ fn moves_under_d6(effect: &Effect) -> bool {
     }
 }
 
-/// The layer's own knockout, or `Knockout::None` when it renders no style
-/// (a styled ADJUSTMENT's included: `Layer::renders_any_style`).
-fn knockout_of(layer: &Layer) -> Knockout {
-    layer
-        .renders_any_style()
-        .map_or(Knockout::None, |style| style.knockout)
-}
-
 /// Whether ANY visible entry of the stack asks for a knockout — the one test
 /// that decides whether the projection pays for a Background snapshot at all
 /// (D8). A document with no knockout takes the shipped path untouched.
 pub(crate) fn document_wants_background(layers: &[Layer]) -> bool {
-    layers
-        .iter()
-        .any(|l| l.visible && knockout_of(l) != Knockout::None)
+    let mut out = false;
+    blood::knockout_wants_background(&Entry::all(layers, Cut::NONE), &mut out);
+    out
 }
 
 /// Whether this LEVEL holds a visible Shallow child, i.e. whether a
@@ -361,21 +369,11 @@ pub(crate) fn document_wants_background(layers: &[Layer]) -> bool {
 /// inside a nested pass-through group wants THAT level's snapshot, and one
 /// inside an isolated group gets a transparent backdrop instead.
 pub(crate) fn level_wants_shallow(layers: &[Layer], level: &[Unit]) -> bool {
-    level.iter().any(|u| {
-        layers
-            .get(u.idx)
-            .is_some_and(|l| l.visible && knockout_of(l) == Knockout::Shallow)
-    })
-}
-
-/// Whether a clip unit must keep its BASE-ONLY snapshot (D4): some visible
-/// member wants to punch, and the thing it punches to is the clip buffer right
-/// after the base alone rendered. False for every clip unit in every document
-/// without knockout, which is what keeps the clone off the shipped path.
-pub(crate) fn members_want_base_snapshot(group: &[Layer]) -> bool {
-    group
-        .iter()
-        .any(|l| l.visible && knockout_of(l) != Knockout::None)
+    let entry = |unit: &Unit| layers.get(unit.idx).map(|layer| Entry::of(layer, false));
+    let entries: Vec<Entry> = level.iter().filter_map(entry).collect();
+    let (depth, mut out) = (entries.first().map_or(0, |e| e.facts.depth), false);
+    blood::knockout_level_wants_shallow(&entries, 0, entries.len(), depth, &mut out);
+    out
 }
 
 /// D13: whether some visible entry's knockout REACHES the document's bottom —
@@ -391,15 +389,14 @@ pub(crate) fn document_reaches_background(
     layers: &[Layer],
     written: impl Fn(&Layer) -> bool,
 ) -> bool {
-    layers.iter().any(|layer| {
-        layer.visible
-            && match knockout_of(layer) {
-                Knockout::Deep => true,
-                Knockout::Shallow => layer.depth == 0,
-                Knockout::None => false,
-            }
-            && written(layer)
-    })
+    let (entries, mut at) = (Entry::all(layers, Cut::NONE), 0);
+    while blood::knockout_reaching(&entries, at, &mut at) == blood::DONE {
+        if written(&layers[at]) {
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 /// D5: the index of the entry that qualifies as the BACKGROUND, or `None`.
@@ -410,46 +407,25 @@ pub(crate) fn background_entry(
     layers: &[Layer],
     canvas: (u32, u32),
     cut: Cut<'_>,
-    mark: Option<crate::doc_background::BackgroundMark>,
+    mark: Option<BackgroundMark>,
 ) -> Option<usize> {
-    let entry = layers.first()?;
-    if crate::doc_background::vetoes(mark, Some(entry.id)) {
-        return None;
-    }
-    if entry.depth != 0 || entry.kind != LayerKind::Raster {
-        return None;
-    }
-    // An adjustment layer has no pixels of its own, so it can never BE the
-    // backdrop — the same rule `Layer::renders_style` applies to styles.
-    if entry
+    let entries = Entry::all(&layers[..layers.len().min(2)], cut);
+    let (facts, mut out) = (background_facts(layers, mark), false);
+    blood::knockout_is_background(&entries, canvas.0, canvas.1, facts, &mut out);
+    out.then_some(0)
+}
+
+/// What the rule asks of entry 0 beside its [`Entry`]: that the mark vetoes it, and that its description is an adjustment's.
+fn background_facts(layers: &[Layer], mark: Option<BackgroundMark>) -> u32 {
+    let Some(entry) = layers.first() else {
+        return 0;
+    };
+    let adjusts = entry
         .meta
         .as_deref()
         .and_then(crate::adjust::Adjustment::from_meta)
-        .is_some()
-    {
-        return None;
-    }
-    if !entry.visible || cut.excludes(0) {
-        return None;
-    }
-    if entry.blend != BlendMode::Normal || crate::opacity_byte::quantized(entry.opacity) < 1.0 {
-        return None;
-    }
-    if entry.mask_enabled && entry.mask.is_some() {
-        return None;
-    }
-    if entry.style.is_some() || entry.offset != (0, 0) {
-        return None;
-    }
-    if entry.pixels.dimensions() != canvas {
-        return None;
-    }
-    // A clipped entry 1 would make entry 0 a clip BASE, whose own composite is
-    // not finished when its pixel pass is: the snapshot would be half a unit.
-    if layers.get(1).is_some_and(|l| l.clipped) {
-        return None;
-    }
-    Some(0)
+        .is_some();
+    u32::from(crate::doc_background::vetoes(mark, Some(entry.id))) | u32::from(adjusts) << 1
 }
 
 /// D8's snapshot count for one document, in accumulator PIXELS — what
@@ -457,86 +433,10 @@ pub(crate) fn background_entry(
 /// Deliberately conservative (an admission bound, never live usage): a level
 /// that could hold a Shallow child is counted whether or not it does.
 pub(crate) fn snapshot_pixels(doc: &DrDocument) -> u64 {
-    if !document_wants_background(&doc.layers) {
-        return 0;
-    }
-    let canvas = u64::from(doc.width) * u64::from(doc.height);
-    // The Background snapshot, when entry 0 qualifies.
-    let mut snapshots = u64::from(
-        background_entry(
-            &doc.layers,
-            (doc.width, doc.height),
-            Cut::NONE,
-            doc.background,
-        )
-        .is_some(),
-    );
-    if doc
-        .layers
-        .iter()
-        .any(|l| l.visible && knockout_of(l) == Knockout::Shallow)
-    {
-        snapshots = snapshots.saturating_add(
-            doc.layers
-                .iter()
-                .filter(|l| l.kind == LayerKind::Group)
-                .count() as u64,
-        );
-    }
-    snapshots = snapshots.saturating_add(
-        doc.layers
-            .iter()
-            .filter(|l| l.clipped && l.visible && knockout_of(l) != Knockout::None)
-            .count() as u64,
-    );
-    canvas.saturating_mul(snapshots)
-}
-
-// ------------------------------------------------------- the substitutions --
-
-/// D4's ONE shared substitution for a clipped MEMBER, used by all three
-/// member loops: both modes take the clip unit's base-only snapshot, never the
-/// enclosing backdrop. `None` (no snapshot taken) means transparent, which is
-/// what a member with no knockout would never read anyway.
-pub(crate) fn member_env<'s>(
-    env: CompositeEnv<'s>,
-    base_only: Option<&'s [[f32; 4]]>,
-) -> CompositeEnv<'s> {
-    CompositeEnv {
-        knockout: KnockoutBackdrop {
-            shallow: base_only,
-            deep: base_only,
-        },
-        ..env
-    }
-}
-
-/// The two OWNED strip windows [`windowed`] answers, which the caller
-/// re-borrows into a [`KnockoutBackdrop`]; `None` is a backdrop that was
-/// absent (transparent) to begin with.
-pub(crate) type BackdropWindows = (Option<Vec<[f32; 4]>>, Option<Vec<[f32; 4]>>);
-
-/// `backdrop` restricted to one package strip: rows `top..top + rows` and
-/// columns `x0..x1` of an `acc_w`-wide accumulator, copied so the strip's own
-/// composite reads a strip-aligned buffer (D4/D8).
-pub(crate) fn windowed(
-    backdrop: KnockoutBackdrop<'_>,
-    acc_w: u32,
-    x0: i64,
-    x1: i64,
-    top: i64,
-    rows: i64,
-) -> BackdropWindows {
-    let cut = |plane: &[[f32; 4]]| {
-        let width = (x1 - x0) as usize;
-        let mut out: Vec<[f32; 4]> = Vec::with_capacity(width * rows as usize);
-        for y in top..top + rows {
-            let row = y as usize * acc_w as usize;
-            out.extend_from_slice(&plane[row + x0 as usize..row + x1 as usize]);
-        }
-        out
-    };
-    (backdrop.shallow.map(cut), backdrop.deep.map(cut))
+    let entries = Entry::all(&doc.layers, Cut::NONE);
+    let (facts, mut out) = (background_facts(&doc.layers, doc.background), 0);
+    blood::knockout_snapshot_pixels(&entries, doc.width, doc.height, facts, &mut out);
+    out
 }
 
 // ------------------------------------------------------- the projection --
@@ -548,221 +448,20 @@ pub(crate) fn windowed(
 /// isolated group buffers.
 ///
 /// A document that wants no knockout, or whose entry 0 does not qualify, runs
-/// `doc_group::composite_level_into` on the whole level exactly as before.
-/// `canvas` is the accumulator's `(w, h)` and `mark` the document's
+/// its whole level from the start. `mark` is the document's
 /// Background mark (`doc_background`).
 pub(crate) fn composite_projection_into(
     acc: &mut [[f32; 4]],
     canvas: (u32, u32),
     layers: &[Layer],
-    mark: Option<crate::doc_background::BackgroundMark>,
-    level: &[Unit],
+    mark: Option<BackgroundMark>,
     env: CompositeEnv<'_>,
     budget: &RenderBudget,
 ) -> Result<(), String> {
-    let (w, h) = canvas;
     let background = document_wants_background(layers)
-        .then(|| background_entry(layers, (w, h), env.cut, mark))
-        .flatten()
-        // Only the bottom unit of the level can be the Background, and D5's
-        // "entry 1 unclipped" is what guarantees that unit is entry 0 alone.
-        .filter(|_| level.first().is_some_and(|u| u.idx == 0 && u.start == 0));
-    let Some(_) = background else {
-        // No Background: `composite_level_into` offers the whole root level
-        // itself, so a merge AT the root captures `env.knockout` — both planes
-        // absent, which is D4's transparent `B0`.
-        return composite_level_into(acc, w, h, (0, 0), layers, level, env, 0, budget);
-    };
-    // Entry 0 draws with NO capture: the Background's own composite must
-    // finish before anything may read the snapshot it produces.
-    composite_level_into(
-        acc,
-        w,
-        h,
-        (0, 0),
-        layers,
-        &level[..1],
-        CompositeEnv {
-            capture: None,
-            ..env
-        },
-        0,
-        budget,
-    )?;
-    let _charge = budget.charge(acc.len() as u64)?;
-    let snapshot = acc.to_vec();
-    // Shallow at the ROOT is Deep (D4), so both read the
-    // same plane.
-    let env = CompositeEnv {
-        knockout: KnockoutBackdrop {
-            shallow: Some(&snapshot),
-            deep: Some(&snapshot),
-        },
-        ..env
-    };
-    // The FULL root level is offered here rather than `level[1..]`, so a merge
-    // INTO the Background (`at == 0`) captures this snapshot rather than the
-    // `NONE` the remaining level would have offered.
-    if let Some(capture) = env.capture {
-        capture.offer(level, env.knockout, w, h, (0, 0), budget)?;
-    }
-    composite_level_into(acc, w, h, (0, 0), layers, &level[1..], env, 0, budget)
-}
-
-// -------------------------------------------------------- the unit pass --
-
-/// D3's INTERIOR UNIT: the layer's pixels (then, on a clip base, its visible
-/// members, then, under D6, its five grouped interior contributions)
-/// evaluated against the knockout backdrop `B0` and mixed into `acc` by the
-/// SHAPE.
-///
-/// Every piece of arithmetic here is the crate's existing one:
-/// `composite_pixels_into` for the pixel pass and its Blend If weight,
-/// `composite_contribution` for a grouped effect, `composite_layer_into` for a
-/// member, `clip_pass_shape` for the footprint, `composite_source_into`
-/// for `over` and `mix_premultiplied` for `mix`. Nothing is re-derived.
-///
-/// `blend_if` must carry a [`BackdropSnapshot`] covering the layer rect when
-/// there is a Blend If at all: the pixel pass reads "Underlying" from its
-/// TARGET where there is no snapshot, and this pass's target is the unit
-/// buffer rather than the accumulator. `style_composite` widens the snapshot
-/// rect for exactly that reason.
-///
-/// `adjusted`: `layer` is a styled ADJUSTMENT's interior frame
-/// (`style_adjustment`), which CL3 leaves out: its visible members do not
-/// open the unit, so the frame keeps its Fill (`clip_unit::unit_fill`).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn composite_interior_unit_into(
-    acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    group: &[Layer],
-    style: &LayerStyle,
-    opacity: f32,
-    env: CompositeEnv<'_>,
-    planes: Option<&RenderedEffects>,
-    blend_if: Option<(&BlendIf, Option<&BackdropSnapshot>)>,
-    adjusted: bool,
-) -> Result<(), String> {
-    let rel = (
-        saturating_i32(i64::from(layer.offset.0) - i64::from(origin.0)),
-        saturating_i32(i64::from(layer.offset.1) - i64::from(origin.1)),
-    );
-    let grouped = grouped_interior(style, planes);
-    // D6 and CL3 (`clip_unit::unit_fill`): with the grouped interiors or a
-    // visible member over a pixel base inside the unit the pixels enter at
-    // fill 1 and the fill is paid ONCE by the whole unit; otherwise the
-    // pixels carry it themselves, which is D3's `q = fill·w`.
-    let (fill_in, fill_out) = unit_fill(
-        crate::opacity_byte::quantized(style.fill_opacity),
-        grouped || (!adjusted && group.iter().any(|l| l.visible)),
-    );
-    env.job.check()?;
-    let mut unit = vec![[0.0f32; 4]; acc.len()];
-    env.job.check()?;
-    composite_pixels_into(
-        &mut unit,
-        acc_w,
-        acc_h,
-        origin,
-        layer,
-        fill_in,
-        blend_if,
-        BlendMode::Normal,
-        1.0,
-        env.transfer,
-        env.job,
-    )?;
-    if group.iter().any(|l| l.visible) {
-        let local;
-        let footprint: Option<&Shape> = match planes {
-            Some(p) => Some(&p.shape),
-            None => {
-                local = Shape::of_layer(layer, 0, env.job)?;
-                local.as_ref()
-            }
-        };
-        let base_alpha: Vec<f32> = if footprint.is_none() {
-            unit.iter().map(|px| px[3]).collect()
-        } else {
-            Vec::new()
-        };
-        let clip = |unit: &mut [[f32; 4]], step| match footprint {
-            Some(shape) => clip_pass_shape(unit, acc_w, rel, shape, step, env.job),
-            None => {
-                clip_pass(unit, &base_alpha, step);
-                Ok(())
-            }
-        };
-        // `clip_unit`'s Open (#2), then D4: the members punch to the unit
-        // buffer as it stands RIGHT NOW — after the base's pixel pass,
-        // opened, before any member — never to the enclosing backdrop.
-        clip(&mut unit, ClipStep::Open)?;
-        let base_only = members_want_base_snapshot(group).then(|| unit.clone());
-        let members = member_env(env, base_only.as_deref());
-        for member in group.iter().filter(|l| l.visible) {
-            env.job.check()?;
-            composite_layer_into(&mut unit, acc_w, acc_h, origin, member, members)?;
-            clip(&mut unit, ClipStep::Settle)?;
-        }
-        clip(&mut unit, ClipStep::Close)?;
-    }
-    if grouped {
-        // The grouped contributions RECOLOUR the unit — the base and, on a
-        // clip base, its members already in it (P7-39) — and never add
-        // coverage (D6, the clip-member rule), so the unit's alpha is
-        // restored after each one.
-        let unit_alpha: Vec<f32> = unit.iter().map(|px| px[3]).collect();
-        if let Some(planes) = planes {
-            for c in planes
-                .interior
-                .iter()
-                .filter(|c| is_grouped_interior(c.kind))
-            {
-                env.job.check()?;
-                // A grouped interior: `occluding_fill` is read for a Below
-                // stroke alone.
-                composite_contribution(
-                    &mut unit,
-                    acc_w,
-                    acc_h,
-                    origin,
-                    rel,
-                    &planes.shape,
-                    c,
-                    1.0,
-                    0.0,
-                    env.style_colors(),
-                    env.job,
-                )?;
-                for (px, &a) in unit.iter_mut().zip(&unit_alpha) {
-                    px[3] = a;
-                }
-            }
-        }
-    }
-
-    // The shape `s` is read from the layer exactly as the pixel pass reads it
-    // (`alpha·mask` in f32), never from the u8 coverage plane: the plane is
-    // rounded to 1/255 and the mix weight would then be a code out on a soft
-    // edge, which is the whole thing the "no fringe" claim rests on.
-    let backdrop = match style.knockout {
-        Knockout::None => None,
-        Knockout::Shallow => env.knockout.shallow,
-        Knockout::Deep => env.knockout.deep,
-    };
-    let routed = Routed {
-        offset: layer.offset.into(),
-        code: blend_kind_byte(layer.blend, env.transfer.is_none()).code(),
-        fill: fill_out,
-        opacity: sane_opacity(opacity),
-        from: (style.knockout != Knockout::None).into(),
-    };
-    let on = Window::new(acc_w, acc_h, origin);
-    let backdrop = backdrop.unwrap_or_default();
-    composite_style::routed(acc, on, &unit, backdrop, layer, routed, env.job)
+        && background_entry(layers, canvas, env.cut, mark).is_some();
+    let on = Window::new(canvas.0, canvas.1, (0, 0));
+    crate::composite_walk::projection_into(acc, on, layers, background, env, budget)
 }
 
 /// `B0` for one pixel: the accumulator itself without a knockout (which makes
@@ -782,8 +481,4 @@ pub(crate) fn backdrop_at(
     plane
         .and_then(|b| b.get(ai).copied())
         .unwrap_or(TRANSPARENT)
-}
-
-fn saturating_i32(v: i64) -> i32 {
-    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }

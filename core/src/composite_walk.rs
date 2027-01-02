@@ -2,12 +2,13 @@
 //! answers while Blood walks it ([`Walk`]).
 //!
 //! Blood has the order of a stack: its levels, clip runs and groups, and every pixel of a plain layer, an adjustment's coverage, a mask, a gate and the
-//! encode. What stays here is what has an owner in Rust: the accumulators an isolated group, a gated one and a clip unit take and the budget
+//! encode; where each accumulator lies and what its knockouts show; and a styled layer's whole composite (`blood/style_walk.blood`). What stays here is what
+//! has an owner in Rust: the accumulators an isolated group, a gated one, a clip unit and a style take and the budget
 //! they are charged to (`doc_group::RenderBudget`), the derived mask planes and their cache (`doc_mask`), the adjustment a layer's meta
-//! parses as, and a styled layer (`style_composite`, `style_adjustment`), which is composited here as a whole.
+//! parses as, and a style's planes and inks (`style_composite`, `style_adjustment`).
 //!
-//! A buffer made midway is filled by a walk of its own, started from the callback that made it, so it is charged, allocated and dropped where the
-//! Rust walk did all three. The answers are of whole rows or whole entries, never of a pixel, and no checkpoint is added or moved by them.
+//! A buffer made midway is filled by a walk of its own, or lent to one, started from the callback that made it, so it is charged, allocated and dropped where
+//! the Rust walk did all three. The answers are of whole rows or whole entries, never of a pixel, and no checkpoint is added or moved by them.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -17,11 +18,12 @@ use crate::adjust::Adjustment;
 use crate::adjust_guide::GuidePlane;
 use crate::blood;
 use crate::blood_host::Hosted;
-use crate::clip_unit::{clip_pass, ClipStep};
 use crate::doc::{GrayRaster, Layer, LayerKind};
 use crate::doc_evaluation::{encoded_view, ByteTransfer};
-use crate::doc_group::{self, RenderBudget, Unit, MAX_GROUP_DEPTH};
-use crate::style_composite::{composite_styled_into, CompositeEnv, Cut};
+use crate::doc_group::{self, GroupCharge, RenderBudget, Unit, MAX_GROUP_DEPTH};
+use crate::style::Knockout;
+use crate::style_composite::{composite_styled_into, CompositeEnv, Cut, Run};
+use crate::style_knockout::KnockoutBackdrop;
 
 /// One layer as the walk reads it. `pixels` is its raster's block, which the layer keeps.
 #[derive(Clone, Copy)]
@@ -49,6 +51,9 @@ pub(crate) const GROUP: u32 = 8;
 const MASKED: u32 = 16;
 const META: u32 = 32;
 const STYLED: u32 = 64;
+// Past what a layer's block has of its own (`doc_block`), which keeps these two as they are.
+const SHALLOW_KNOCKOUT: u32 = 2048;
+const DEEP_KNOCKOUT: u32 = 4096;
 
 const AS_PIXELS: u32 = 0;
 const AS_ADJUSTMENT: u32 = 1;
@@ -79,7 +84,8 @@ impl Entry {
                     // A GROUP's meta is the host's alone: the core never interprets it, so a group whose blob happened
                     // to parse as an adjustment cannot silently become an adjustment layer.
                     | flag(!group && layer.meta.is_some(), META)
-                    | flag(styled, STYLED),
+                    | flag(styled, STYLED)
+                    | knockout(layer),
             },
         }
     }
@@ -91,8 +97,22 @@ impl Entry {
     }
 }
 
+/// The layer's own knockout, none when it renders no style (a styled ADJUSTMENT's included: `Layer::renders_any_style`).
+pub(crate) fn knockout(layer: &Layer) -> u32 {
+    let asked = match layer.style.as_deref().map(|style| style.knockout) {
+        None | Some(Knockout::None) => return 0,
+        Some(Knockout::Shallow) => SHALLOW_KNOCKOUT,
+        Some(Knockout::Deep) => DEEP_KNOCKOUT,
+    };
+    if layer.renders_any_style().is_some() {
+        asked
+    } else {
+        0
+    }
+}
+
 /// An accumulator's size and the canvas pixel its first pixel is.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Window {
     pub w: u32,
@@ -106,8 +126,9 @@ impl Window {
         Window { w, h, origin }
     }
 
-    fn origin(self) -> (i32, i32) {
-        self.origin.into()
+    /// Its canvas rectangle, as `doc_group` clips a group by it.
+    fn rect(self) -> (i32, i32, u32, u32) {
+        (self.origin[0], self.origin[1], self.w, self.h)
     }
 }
 
@@ -124,7 +145,6 @@ pub(crate) type Rendered = RefCell<Vec<(usize, Layer)>>;
 /// One walk's side of the host.
 pub(crate) struct Walk<'a> {
     stack: Stack<'a>,
-    on: Window,
     pub(crate) env: CompositeEnv<'a>,
     budget: &'a RenderBudget,
     rendered: &'a Rendered,
@@ -134,6 +154,10 @@ pub(crate) struct Walk<'a> {
     mask: RefCell<Option<GrayRaster>>,
     /// The derived plane a mask's pixels past its layer's rectangle come from, its pad and the layer's index.
     beyond: RefCell<Option<(GrayRaster, u32, usize)>>,
+    /// A styled adjustment's shape with the pixels its unit composites.
+    framed: RefCell<Option<Layer>>,
+    /// What the walk itself was charged, until it ends.
+    charges: RefCell<Vec<GroupCharge<'a>>>,
 }
 
 fn tables(transfer: Option<&ByteTransfer>) -> (&[f32], &[f32]) {
@@ -143,26 +167,27 @@ fn tables(transfer: Option<&ByteTransfer>) -> (&[f32], &[f32]) {
 impl<'a> Walk<'a> {
     fn new(
         stack: Stack<'a>,
-        on: Window,
         env: CompositeEnv<'a>,
         budget: &'a RenderBudget,
         rendered: &'a Rendered,
     ) -> Self {
         Walk {
             stack,
-            on,
             env,
             budget,
             rendered,
             op: RefCell::new(None),
             mask: RefCell::new(None),
             beyond: RefCell::new(None),
+            framed: RefCell::new(None),
+            charges: RefCell::new(Vec::new()),
         }
     }
 
-    /// A walk over no stack that holds `adjustment` and its guide over `acc`, for a styled one (`style_adjustment`).
+    /// A walk over the one layer `shape` that holds `adjustment` and its guide over `acc`, for a styled one (`style_adjustment`).
     pub(crate) fn holding(
         adjustment: &'a Adjustment,
+        shape: &'a Layer,
         acc: &[[f32; 4]],
         on: Window,
         env: CompositeEnv<'a>,
@@ -170,21 +195,17 @@ impl<'a> Walk<'a> {
         rendered: &'a Rendered,
     ) -> Result<Self, String> {
         let stack = Stack {
-            layers: &[],
+            layers: std::slice::from_ref(shape),
             entries: &[],
         };
-        let walk = Walk::new(stack, on, env, budget, rendered);
+        let walk = Walk::new(stack, env, budget, rendered);
         walk.op.replace(Some((Cow::Borrowed(adjustment), None)));
-        walk.guide(acc)?;
+        walk.guide(acc, on)?;
         Ok(walk)
     }
 
-    /// Where accumulator pixel (0, 0) of a window at `origin` is in this walk's, which holds it.
-    pub(crate) fn shift(&self, origin: (i32, i32)) -> [u32; 2] {
-        [
-            origin.0.wrapping_sub(self.on.origin[0]) as u32,
-            origin.1.wrapping_sub(self.on.origin[1]) as u32,
-        ]
+    pub(crate) fn entries(&self) -> &'a [Entry] {
+        self.stack.entries
     }
 
     /// Runs `kernel(context, decode, thresholds, job)` with this walk as its host.
@@ -205,54 +226,48 @@ impl<'a> Walk<'a> {
         read(made.map_or(&self.stack.layers[index], |(_, layer)| layer))
     }
 
-    /// The clipped run `base + 1..end` as layers. Every member is kept POSITIONALLY, visible or not: whether the run is empty chooses between the private
-    /// buffer and the plain path, which are NOT equivalent for an adjustment base, whose footprint in a transparent buffer is nothing. So a cut member
-    /// and a group that renders to nothing stay, marked invisible.
-    fn members(&self, base: usize, end: usize) -> Vec<Layer> {
-        let depth = self.stack.layers[base].depth;
-        doc_group::units(self.stack.layers, base + 1..end, depth)
-            .iter()
-            .map(|unit| {
-                let shown = self.stack.entries[unit.idx].facts.flags & SHOWN != 0;
-                self.layer(unit.idx, |layer| Layer {
-                    visible: shown && layer.kind != LayerKind::Group,
-                    ..layer.clone()
-                })
-            })
-            .collect()
-    }
-
-    /// The accumulator-sized buffers a level walk or a unit is given have the walk's own window.
-    fn window(&self) -> (u32, u32, (i32, i32)) {
-        (self.on.w, self.on.h, self.on.origin())
-    }
-
-    pub(crate) fn level(&self, range: Range<usize>, depth: u32, nest: u16) -> Result<bool, String> {
+    pub(crate) fn begin(&self, nest: u16) -> Result<(), String> {
         let (layers, env) = (self.stack.layers, self.env);
         crate::adjust_calibrated::validate_context_with_job(layers, env.profile, env.job)?;
         if nest > MAX_GROUP_DEPTH {
             return Err("rendering exceeds the group nesting limit".into());
         }
-        // A merge's `B0` CAPTURE (`style_knockout_merge`): this level is offered once, and a filled capture abandons the render
-        // immediately, since nothing may work on a half-composited buffer.
-        let Some(capture) = env.capture else {
-            return Ok(false);
-        };
-        let level = doc_group::units(layers, range, depth as u16);
-        let (w, h, origin) = self.window();
-        capture.offer(&level, env.knockout, w, h, origin, self.budget)?;
-        Ok(capture.is_filled())
+        Ok(())
+    }
+
+    /// A merge's `B0` CAPTURE (`style_knockout_merge`): the level of the unit it is for begins in `on`.
+    pub(crate) fn offer(&self, on: Window, shown: KnockoutBackdrop<'_>) -> Result<(), String> {
+        match self.env.capture {
+            Some(capture) => capture.offer(shown, on, self.budget),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn charge(&self, pixels: u64) -> Result<(), String> {
+        let charge = self.budget.charge(pixels)?;
+        self.charges.borrow_mut().push(charge);
+        Ok(())
     }
 
     /// Whether the walk composites the children itself; the rest is `doc_group::composite_pass`.
-    pub(crate) fn pass(&self, acc: &mut [[f32; 4]], unit: Unit, nest: u16) -> Result<bool, String> {
-        doc_group::composite_pass(acc, self.on, self.stack, unit, self.env, nest, self.budget)
+    pub(crate) fn pass(
+        &self,
+        acc: &mut [[f32; 4]],
+        on: Window,
+        unit: Unit,
+        nest: u16,
+        knockout: KnockoutBackdrop<'_>,
+    ) -> Result<bool, String> {
+        let env = CompositeEnv {
+            knockout,
+            ..self.env
+        };
+        doc_group::composite_pass(acc, on, self.stack, unit, env, nest, self.budget)
     }
 
-    pub(crate) fn render(&self, unit: Unit, nest: u16) -> Result<bool, String> {
-        let (w, h, origin) = self.window();
-        let clip = (origin.0, origin.1, w, h);
-        let layer = doc_group::rendered_group(self.stack, unit, self.env, clip, nest, self.budget)?;
+    pub(crate) fn render(&self, on: Window, unit: Unit, nest: u16) -> Result<bool, String> {
+        let layer =
+            doc_group::rendered_group(self.stack, unit, self.env, on.rect(), nest, self.budget)?;
         let found = layer.is_some();
         let kept = layer.map(|layer| (unit.idx, layer));
         self.rendered.borrow_mut().extend(kept);
@@ -292,88 +307,61 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Entry `base`, styled, and the run clipped to it: what it takes of Rust is dressed here (`style_composite`), and Blood composites it.
     pub(crate) fn styled(
         &self,
         acc: &mut [[f32; 4]],
-        base: usize,
-        end: usize,
+        on: Window,
+        run: Run,
         opacity: f32,
+        shown: KnockoutBackdrop<'_>,
     ) -> Result<(), String> {
         let op = self.op.take();
         self.forget();
-        let group = self.members(base, end);
-        let (w, h, origin) = self.window();
-        self.layer(base, |layer| {
+        self.layer(run.base, |layer| {
             let Some(style) = layer.style.as_deref() else {
                 return Err("internal error: a styled entry without its style".into());
             };
             match &op {
                 Some((op, _)) => crate::style_adjustment::composite_styled_adjustment_into(
-                    acc, w, h, origin, layer, &group, op, style, opacity, self.env,
+                    acc, on, self, run, layer, op, style, opacity, shown,
                 ),
-                None => composite_styled_into(
-                    acc, w, h, origin, layer, &group, style, opacity, self.env, None,
-                ),
+                None => {
+                    composite_styled_into(acc, on, self, run, layer, style, opacity, shown, None)
+                }
             }
         })
     }
 
-    /// The private-buffer half of a clip group over an unstyled base (`blood/composite_walk.blood`'s `clip_group`): the base renders into a
-    /// transparent buffer at FULL opacity in Normal mode, its mask applied as usual, and the buffer's alpha after that, the base's
-    /// footprint, is recorded. Each visible member then composites onto the base with its alpha FROZEN (`clip_unit`'s Open / Settle / Close, #2,
-    /// measured against Photoshop: a member over a semi-transparent base mixes in at its own strength), and the finished buffer onto `acc`
-    /// with the BASE's blend mode and opacity (Dissolve keeps its canvas-absolute dither).
-    ///
-    /// One consequence of the TRANSPARENT buffer: an adjustment base has no footprint there, so a run over it contributes nothing.
+    /// The buffers of a clip group over an unstyled base (`blood/composite_walk.blood`'s `clip_unit`). `knocks`: a member that shows has a knockout, and only then
+    /// is the base alone kept.
     pub(crate) fn unit(
         &self,
         acc: &mut [[f32; 4]],
-        base: usize,
-        end: usize,
+        on: Window,
+        run: Run,
         opacity: f32,
     ) -> Result<(), String> {
-        let (entries, on, env) = (self.stack.entries, &[self.on], self.env);
         let mut buf = vec![[0.0f32; 4]; acc.len()];
+        let mut alone = vec![[0.0f32; 4]; if run.knocks() { acc.len() } else { 0 }];
+        let mut footprint = vec![0.0f32; acc.len()];
         self.run(|context, decode, thresh, job| {
-            blood::composite_entry(
-                &mut buf, entries, on, decode, thresh, context, job, base, true,
+            blood::composite_clip_unit(
+                acc,
+                &mut buf,
+                &mut alone,
+                &mut footprint,
+                self.stack.entries,
+                &[on],
+                decode,
+                thresh,
+                context,
+                job,
+                run.base,
+                run.end,
+                opacity,
             )
-        })?;
-        self.forget();
-        let footprint: Vec<f32> = buf.iter().map(|px| px[3]).collect();
-        clip_pass(&mut buf, &footprint, ClipStep::Open);
-        // D4's clipped-member rule (`style_knockout`), the UNSTYLED base's loop: a member with a knockout punches to this buffer as it
-        // stands after the base alone rendered (opened). The clone happens only when a visible member asks.
-        let base_only = crate::style_knockout::members_want_base_snapshot(&self.members(base, end))
-            .then(|| buf.clone());
-        let members = Walk::new(
-            self.stack,
-            self.on,
-            crate::style_knockout::member_env(env, base_only.as_deref()),
-            self.budget,
-            self.rendered,
-        );
-        members.run(|context, decode, thresh, job| {
-            blood::composite_members(
-                &mut buf, entries, on, decode, thresh, context, job, base, end, &footprint,
-            )
-        })?;
-        drop(members);
-        clip_pass(&mut buf, &footprint, ClipStep::Close);
-        env.job.check()?;
-        // Pixels a clipped layer touched outside the footprint carry color at forced alpha 0 and are skipped here.
-        let (w, h, origin) = self.window();
-        let kind = self.layer(base, |layer| layer.blend);
-        crate::blend::composite_buffer_into(
-            acc,
-            &buf,
-            w,
-            h,
-            origin,
-            crate::blend::blend_kind_byte(kind, env.transfer.is_none()),
-            opacity,
-            env.job,
-        )
+        })
     }
 
     /// The aligned plane of an enabled mask, which stays this walk's until the next is asked for; 0 for none.
@@ -388,13 +376,12 @@ impl<'a> Walk<'a> {
 
     /// Whether an adjustment's mask is read past its layer's rectangle: where it can show there and the window reaches there. The
     /// derived plane those pixels read is made then.
-    pub(crate) fn reaches(&self, index: usize) -> Result<bool, String> {
+    pub(crate) fn reaches(&self, on: Window, index: usize) -> Result<bool, String> {
         let beyond = self.layer(index, |layer| {
             let Some(raw) = layer.mask.as_ref().filter(|_| layer.mask_reaches_outside()) else {
                 return Ok(None);
             };
             let (at, (w, h)) = (layer.offset, layer.pixels.dimensions());
-            let on = self.on;
             let past = |at: i32, size: u32, from: i32, window: u32| {
                 let rel = i64::from(at) - i64::from(from);
                 rel > 0 || rel + i64::from(size) < i64::from(window)
@@ -427,27 +414,34 @@ impl<'a> Walk<'a> {
     /// A SPATIAL adjustment (Shadows/Highlights) weights its lift by a large-radius ALPHA-WEIGHTED blur of the backdrop's luma. The plane is
     /// built ONCE here, from the accumulator, and read a row at a time by [`Self::adjust`]; every other op has none and pays nothing. Under
     /// `linear_light` the guide reads the backdrop re-encoded, as the kernel does (`doc_evaluation::encoded_view`).
-    pub(crate) fn guide(&self, acc: &[[f32; 4]]) -> Result<(), String> {
+    pub(crate) fn guide(&self, acc: &[[f32; 4]], on: Window) -> Result<(), String> {
         let mut op = self.op.borrow_mut();
         let Some((op, guide)) = op.as_mut() else {
             return Err("internal error: no adjustment to guide".into());
         };
         let transfer = self.env.transfer;
         *guide = op.guide_with_job(
-            self.on.w,
-            self.on.h,
+            on.w,
+            on.h,
             &|i| encoded_view(acc[i], transfer),
             self.env.job.checkpoints_only(),
         )?;
         Ok(())
     }
 
-    pub(crate) fn adjust(&self, rgb: &mut [[f32; 3]], at: &[u32], y: u32) -> Result<(), String> {
+    /// `at` and `y` are in the window the guide was made over, `on`.
+    pub(crate) fn adjust(
+        &self,
+        on: Window,
+        rgb: &mut [[f32; 3]],
+        at: &[u32],
+        y: u32,
+    ) -> Result<(), String> {
         let op = self.op.borrow();
         let Some((op, guide)) = op.as_ref() else {
             return Err("internal error: no adjustment to apply".into());
         };
-        let origin = self.on.origin.map(i64::from);
+        let origin = on.origin.map(i64::from);
         op.apply_row(
             rgb,
             guide.as_ref(),
@@ -456,6 +450,15 @@ impl<'a> Walk<'a> {
             (origin[0], origin[1] + i64::from(y)),
         );
         Ok(())
+    }
+
+    /// The raster of a styled adjustment's frame (`style_adjustment::framed`), which stays this walk's.
+    pub(crate) fn framed(&self, on: Window, over: Window, acc: &[[f32; 4]]) -> Result<u64, String> {
+        let shape = &self.stack.layers[0];
+        let made = crate::style_adjustment::framed(self, acc, (on, over), shape)?;
+        let number = made.pixels.number();
+        self.framed.replace(Some(made));
+        Ok(number)
     }
 }
 
@@ -475,7 +478,9 @@ pub(crate) fn level_into(
 ) -> Result<(), String> {
     let rendered = Rendered::default();
     let (from, to) = (range.start, range.end);
-    Walk::new(stack, on, env, budget, &rendered).run(|context, decode, thresh, job| {
+    let (capture, (shallow, deep)) = (env.captured(), env.knockout.lent());
+    let walk = Walk::new(stack, env, budget, &rendered);
+    walk.run(|context, decode, thresh, job| {
         blood::composite_level(
             acc,
             stack.entries,
@@ -484,11 +489,49 @@ pub(crate) fn level_into(
             thresh,
             context,
             job,
-            env.capture.is_some(),
+            capture,
+            shallow,
+            deep,
             from,
             to,
             depth.into(),
             nest.into(),
+        )
+    })
+}
+
+/// The document's own top-level composite (`blood/composite_walk.blood`'s `projection`) of the stack `layers`; `background`: entry 0 is the Background and a
+/// knockout asks for it.
+pub(crate) fn projection_into(
+    acc: &mut [[f32; 4]],
+    on: Window,
+    layers: &[Layer],
+    background: bool,
+    env: CompositeEnv<'_>,
+    budget: &RenderBudget,
+) -> Result<(), String> {
+    let (rendered, entries) = (Rendered::default(), Entry::all(layers, env.cut));
+    let stack = Stack {
+        layers,
+        entries: &entries,
+    };
+    // The walk charges it once it is filled.
+    let mut ground = vec![[0.0f32; 4]; if background { acc.len() } else { 0 }];
+    let (capture, (shallow, deep)) = (env.captured(), env.knockout.lent());
+    let walk = Walk::new(stack, env, budget, &rendered);
+    walk.run(|context, decode, thresh, job| {
+        blood::composite_projection(
+            acc,
+            &mut ground,
+            stack.entries,
+            &[on],
+            decode,
+            thresh,
+            context,
+            job,
+            capture,
+            shallow,
+            deep,
         )
     })
 }
@@ -501,12 +544,14 @@ pub(crate) fn layer_into(
     env: CompositeEnv<'_>,
 ) -> Result<(), String> {
     let (rendered, budget) = (Rendered::default(), RenderBudget::new(0));
+    let (shallow, deep) = env.knockout.lent();
     let entries = [Entry::of(layer, false)];
     let stack = Stack {
         layers: std::slice::from_ref(layer),
         entries: &entries,
     };
-    Walk::new(stack, on, env, &budget, &rendered).run(|context, decode, thresh, job| {
+    let walk = Walk::new(stack, env, &budget, &rendered);
+    walk.run(|context, decode, thresh, job| {
         blood::composite_entry(
             acc,
             stack.entries,
@@ -515,8 +560,8 @@ pub(crate) fn layer_into(
             thresh,
             context,
             job,
-            0,
-            false,
+            shallow,
+            deep,
         )
     })
 }
@@ -534,12 +579,24 @@ pub(crate) fn clipped_into(
         ..layer.clone()
     });
     let (rendered, budget) = (Rendered::default(), RenderBudget::new(0));
+    let (shallow, deep) = env.knockout.lent();
     let stack = Stack {
         layers: &level,
         entries: &Entry::all(&level, Cut::NONE),
     };
-    Walk::new(stack, on, env, &budget, &rendered).run(|context, decode, thresh, job| {
-        blood::composite_unit(acc, stack.entries, &[on], decode, thresh, context, job)
+    let walk = Walk::new(stack, env, &budget, &rendered);
+    walk.run(|context, decode, thresh, job| {
+        blood::composite_unit(
+            acc,
+            stack.entries,
+            &[on],
+            decode,
+            thresh,
+            context,
+            job,
+            shallow,
+            deep,
+        )
     })
 }
 
@@ -557,7 +614,7 @@ pub(crate) fn targets(
         layers: std::slice::from_ref(layer),
         entries: &[Entry::of(layer, false)],
     };
-    let walk = Walk::new(stack, on, env, &budget, &rendered);
+    let walk = Walk::new(stack, env, &budget, &rendered);
     walk.op.replace(Some((Cow::Borrowed(adjustment), None)));
     walk.run(|context, decode, thresh, job| {
         blood::composite_targets(
@@ -587,7 +644,8 @@ pub(crate) fn by_targets(
         layers: std::slice::from_ref(layer),
         entries: &[Entry::of(layer, false)],
     };
-    Walk::new(stack, on, env, &budget, &rendered).run(|context, decode, thresh, job| {
+    let walk = Walk::new(stack, env, &budget, &rendered);
+    walk.run(|context, decode, thresh, job| {
         blood::composite_by_targets(
             acc,
             targets,

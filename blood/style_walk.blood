@@ -1,0 +1,664 @@
+// A styled entry onto an accumulator, ported from `core/src/style_composite.rs` and `style_knockout.rs`, whose module docs have the order and the rules: the
+// effects below, the layer's pixels (a clip base's with its members, or a routed style's unit), and the effects inside, at opacity below 1 as one package by
+// strips. What lands is `composite_style.blood`'s.
+//
+// The host dresses the entry (`Dressed`, and a `Drawn` for each of its effects), renders the effects, whose planes it keeps, and lends every buffer, as
+// large as `rooms` says, once for all strips. A buffer's checkpoints stand where the Rust filled it.
+namespace doctored.composite
+
+/// A styled entry as its host dressed it: what of its style a composite reads, beside its effects.
+@repr(C)
+pub struct Dressed {
+    /// Its pixels; of an adjustment, its shape's (`style_adjustment::shape_layer`).
+    pixels: doctored.block.Raster
+    /// The host's walk that holds the adjustment and its guide over the window `over`; 0 for a layer with pixels.
+    adjusting: u64
+    over: Window
+    /// Where its effects' planes lie, all the shape's size.
+    plane: doctored.style_composite.ShapePlane
+    offset: [i32; 2]
+    /// A `BlendMode`'s value.
+    blend: i32
+    /// The style's Fill, as stored.
+    fill: f32
+    /// A `Knockout`'s place.
+    knockout: u32
+    /// Whether the style blends its interior effects as a group.
+    as_group: u32
+    /// How many of its effects lie below the layer; they come first.
+    below: u32
+}
+
+/// One effect of it.
+@repr(C) @derive(Copy)
+pub struct Drawn {
+    /// Its coverage.
+    plane: doctored.block.Picture
+    land: doctored.style_composite.Landing
+    opacity: f32
+    /// Its ink, as `Laid` has it.
+    code: i32
+    color: [f32; 3]
+    inked: u32
+    /// Its ordinal among the enabled ones of its kind.
+    instance: u32
+    /// Whether its plane is the shape's size: one that is not lands nowhere.
+    fits: u32
+}
+
+/// How large the buffers are that a styled entry composites with, in pixels, entries or bytes; 0 for one it does not ask for.
+@repr(C)
+pub struct Rooms {
+    /// A package's strip, and what a knockout shows of its window.
+    strip: u64
+    ground: u64
+    /// What a Blend If sees beneath.
+    seen: u64
+    /// What an inside band stands on, and what an inner shadow's ring lay on.
+    bands: u64
+    rings: u64
+    /// A unit's buffer, and that as its members' knockouts show it.
+    made: u64
+    alone: u64
+    /// A unit's alpha, kept.
+    alphas: u64
+    /// The shape of a clip base without effects.
+    cover: u64
+}
+
+/// The entry, and what its composite reads at every strip.
+struct Styled {
+    of: view Dressed
+    effects: view [Drawn]
+    shape: Option<doctored.block.Picture>
+    mask: Option<doctored.block.Raster>
+    /// Its Blend If's, empty for none.
+    ranges: view [doctored.style_blend_if.BlendIfRange]
+    base: u64
+    end: u64
+    run: u32
+    /// The host's, who tells the inks.
+    inks: u64
+}
+
+fn styled_of(
+    of: Dressed, effects: [Drawn], shape: Option<doctored.block.Picture>, mask: Option<doctored.block.Raster>,
+    ranges: [doctored.style_blend_if.BlendIfRange], base: u64, end: u64, run: u32, inks: u64,
+) -> Styled from { of, effects, ranges } { Styled { of, effects, shape, mask, ranges, base, end, run, inks } }
+
+/// Makes a unit's buffer transparent again.
+fn clear(mut buf: [[f32; 4]]) { for i in 0..buf.len() { buf[i] = [0.0, 0.0, 0.0, 0.0] } }
+
+fn Styled.mode(styled: Styled) -> doctored.blend.BlendMode { doctored.blend.mode_from(styled.of.blend) }
+
+fn Styled.below(styled: Styled) -> [Drawn] from { styled } { styled.effects[0..styled.of.below.to_u64()] }
+
+fn Styled.inside(styled: Styled) -> [Drawn] from { styled } { styled.effects[styled.of.below.to_u64()..styled.effects.len] }
+
+fn Styled.is_adjustment(styled: Styled) -> bool { styled.of.adjusting != 0 }
+
+/// The Fill as it composites.
+fn Styled.fill(styled: Styled) -> f32 { doctored.opacity_byte.composite(styled.of.fill, false) }
+
+fn Drawn.kind(drawn: Drawn) -> doctored.style_model.EffectKind { doctored.style_model.EffectKind.from_code(drawn.land.kind) }
+
+fn any_of(effects: [Drawn], kind: doctored.style_model.EffectKind) -> bool {
+    for c in effects { if c.kind() == kind { return true } }
+    false
+}
+
+/// Whether the five GROUPED interior contributions move into the unit (`style_knockout`, D6): the flag is on and at least one of them is rendered.
+fn Styled.is_grouped(styled: Styled) -> bool {
+    if styled.of.as_group == 0 { return false }
+    for c in styled.inside() { if doctored.style_knockout.is_grouped_interior(c.kind()) { return true } }
+    false
+}
+
+/// Whether the style needs the unit pass at all (`style_knockout::routes_unit`): a knockout, or a grouped interior that has something to group.
+fn Styled.is_routed(styled: Styled) -> bool { styled.of.knockout != 0 || styled.is_grouped() }
+
+/// Whether it composites as a package by its opacity: with effects, and not in Dissolve, whose coin toss has no package form.
+fn Styled.is_package(styled: Styled, opacity: f32) -> bool { styled.shape.is_some() && opacity < 1.0 && styled.mode() != .Dissolve }
+
+/// Whether an Inner Shadow lands inside the layer on a ring of its own.
+fn Styled.has_ring(styled: Styled) -> bool {
+    doctored.style_inside_layer.inside_layer_applies(styled.mode(), styled.is_adjustment()) && any_of(styled.inside(), .InnerShadow)
+}
+
+/// Whether its members are confined to its own shape, made for the purpose: a run over a base without effects, whose unit one of them enters, or any where the
+/// unit is not routed. A layer too large for a plane falls back to the alpha its pixel pass leaves, the unstyled group's rule.
+fn Styled.makes_shape(styled: Styled) -> bool needs { doctored.block.Blocks } {
+    styled.shape.is_none() && styled.meets_members() && styled.has_cover()
+}
+
+fn Styled.meets_members(styled: Styled) -> bool { styled.run & (if styled.is_routed() { OPENED } else { HAS_RUN }) != 0 }
+
+fn Styled.has_cover(styled: Styled) -> bool needs { doctored.block.Blocks } {
+    styled.of.pixels.width().to_u64() * styled.of.pixels.height().to_u64() <= doctored.precision_image.MAX_PIXELS
+}
+
+/// The steps its effects below are shifted by.
+fn Styled.shifts(styled: Styled) -> Vec<[i32; 2]> {
+    let out: Vec<[i32; 2]> = Vec.new()
+    for c in styled.below() { out.push(c.land.shift) }
+    out
+}
+
+/// Where its package lies in a window: `x0, y0`, and its size.
+fn Styled.window(styled: Styled, on: Window) -> [i64; 4] {
+    let (x0, y0, x1, y1) = doctored.style_composite.affected_window(on.rel(styled.of.offset), styled.of.plane, styled.shifts())
+    let (left, top) = (std.num.max(x0, 0), std.num.max(y0, 0))
+    let (right, bottom) = (std.num.min(x1, on.w.to_i64()), std.num.min(y1, on.h.to_i64()))
+    [left, top, std.num.max(right - left, 0), std.num.max(bottom - top, 0)]
+}
+
+/// What of a window a Blend If must have seen before the effects below land, `x0, y0` and a size: only what they can overwrite inside the layer, since everywhere
+/// else the accumulator is what lay there still. A pass into a buffer of its own needs the whole layer. `.None` for nothing at all.
+fn Styled.seen(styled: Styled, on: Window) -> Option<[i64; 4]> needs { doctored.block.Blocks } {
+    if styled.ranges.len == 0 { return .None }
+    let (rel, size) = (on.rel(styled.of.offset), (styled.of.pixels.width(), styled.of.pixels.height()))
+    if styled.run & HAS_RUN != 0 || styled.is_routed() {
+        let all = (std.i64.MIN, std.i64.MIN, std.i64.MAX, std.i64.MAX)
+        return .Some(doctored.style_composite.seen_rect(on, rel, size, all))
+    }
+    if styled.shape.is_none() { return .None }
+    let .Some(lands) = doctored.style_composite.below_landing(rel, styled.of.plane, styled.shifts()) else { return .None }
+    .Some(doctored.style_composite.seen_rect(on, rel, size, lands))
+}
+
+/// A window's place for the first pixel of a picture at `offset`.
+pub fn Window.rel(on: Window, offset: [i32; 2]) -> [i32; 2] {
+    [doctored.style_composite.saturating_i32(offset[0].to_i64() - on.x.to_i64()), doctored.style_composite.saturating_i32(offset[1].to_i64() - on.y.to_i64())]
+}
+
+fn area(rect: [i64; 4]) -> u64 { (rect[2] * rect[3]).to_u64() }
+
+/// Rows per strip of a package: 256 rows of a 5000 px wide window are 20 MB of f32 pixels, small enough to stay in cache-friendly memory and large enough that the
+/// per-strip pass over the planes is a small fraction of the work.
+const PACKAGE_STRIP_ROWS: i64 = 256
+
+/// The pixels of a plane a window may show: no more than the plane's, and no more than its own.
+fn most(window: (i64, i64), width: u32, height: u32) -> u64 {
+    (std.num.min(window.0, width.to_i64()) * std.num.min(window.1, height.to_i64())).to_u64()
+}
+
+/// The buffers the entry composites with at `opacity` onto a window, `shown` as large as what its knockout shows there. A package's are for its largest strip.
+fn Styled.rooms(styled: Styled, on: Window, opacity: f32, shown: u64) -> Rooms needs { doctored.block.Blocks } {
+    let out = Rooms { strip: 0, ground: 0, seen: 0, bands: 0, rings: 0, made: 0, alone: 0, alphas: 0, cover: 0 }
+    let (w, h) = (on.w.to_i64(), on.h.to_i64())
+    let package = styled.is_package(opacity)
+    if package {
+        let window = styled.window(on)
+        w = window[2]
+        h = std.num.min(window[3], PACKAGE_STRIP_ROWS)
+        out.strip = (w * h).to_u64()
+        if shown > 0 { out.ground = out.strip }
+    }
+    let all = (w * h).to_u64()
+    if styled.seen(on) is .Some(rect) {
+        out.seen = if !package { area(rect) } else { most((w, h), styled.of.pixels.width(), styled.of.pixels.height()) }
+    }
+    if any_of(styled.inside(), .Stroke) { out.bands = most((w, h), styled.of.plane.w, styled.of.plane.h) }
+    if styled.has_ring() { out.rings = most((w, h), styled.of.plane.w, styled.of.plane.h) }
+    if styled.is_routed() || styled.run & HAS_RUN != 0 { out.made = all }
+    if styled.run & KNOCKS != 0 { out.alone = all }
+    if styled.is_grouped() || styled.shape.is_none() && styled.meets_members() && !styled.has_cover() { out.alphas = all }
+    if styled.makes_shape() { out.cover = styled.of.pixels.width().to_u64() * styled.of.pixels.height().to_u64() }
+    out
+}
+
+/// Effect `index` of it onto `acc` by its own opacity and `opacity`: `way` and `kept` as `Laid` has them. A band at 0 still replaces what lies under it
+/// (`style_fx_stroke`'s `Ocut`); only NaN or a negative weight is nothing.
+fn Styled.land(
+    styled: Styled, mut acc: [[f32; 4]], on: Window, index: u64, way: u32, opacity: f32, occluding_fill: f32, kept: [Kept], job: doctored.job.JobContext,
+) needs { doctored.block.Blocks } fails { doctored.job.Cancelled } {
+    let c = styled.effects[index]
+    let scale = c.opacity * opacity
+    if scale.is_nan() || scale < 0.0 || scale == 0.0 && way != 2 || c.fits == 0 { return }
+    let .Some(shape) = styled.shape else { return }
+    let half: Option<Drawn> = if way == 2 { styled.outer_half(c) } else { .None }
+    let laid = Laid {
+        shape: styled.of.plane, rel: on.rel(styled.of.offset), land: c.land, outer: half.map({ move outer => outer.land }) ?? c.land, scale, occluding_fill,
+        code: c.code, color: c.color, inked: c.inked, way, clamp: if way == 1 { 1 } else { 0 }, id: index.to_u32(),
+    }
+    let answer = doctored.block.laid(mut acc, [on], [laid], shape, c.plane, half.map({ move outer => outer.plane }), kept, styled.inks, job)
+    assert answer != 0
+    if answer == 2 { fail doctored.job.Cancelled {} }
+}
+
+/// The outer half of the Center stroke whose inner half is the inside band `band` (`style_composite::outer_half`): the Stroke below of the same
+/// effect instance. `.None` for an Inside stroke (no half below), a Center stroke at opacity 0 (its outer half is not
+/// emitted), and under any knockout, whose B0 is the backdrop the layer punches to and holds no outer half.
+fn Styled.outer_half(styled: Styled, band: Drawn) -> Option<Drawn> {
+    if styled.of.knockout != 0 { return .None }
+    for c in styled.below() { if c.kind() == .Stroke && c.instance == band.instance && c.fits == 1 { return .Some(c) } }
+    .None
+}
+
+// ------------------------------------------------------------------ the package --
+
+/// The entry onto `acc`. At opacity 1, or with nothing but its pixels, straight; else the whole of it at opacity 1 over strips of a copy of the window it
+/// touches, each mixed back at `opacity`.
+fn styled_into(
+    walk: Walk, styled: Styled, shown: [[f32; 4]], mut acc: [[f32; 4]], opacity: f32, mut strip: [[f32; 4]], mut ground: [[f32; 4]],
+    mut seen: [[f32; 4]], mut bands: [Kept], mut rings: [Kept], mut made: [[f32; 4]], mut alone: [[f32; 4]], mut alphas: [f32], mut cover: [u8],
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    if !styled.is_package(opacity) {
+        return onto_window(
+            walk, styled, shown, mut acc, opacity, mut seen, mut bands, mut rings, mut made, mut alone, mut alphas, mut cover,
+        )?
+    }
+    let (on, job) = (walk.on, walk.job)
+    let window = styled.window(on)
+    if window[2] == 0 || window[3] == 0 { return }
+    let (top, bottom) = (window[1], window[1] + window[3])
+    while top < bottom {
+        let rows = std.num.min(bottom - top, PACKAGE_STRIP_ROWS)
+        job.check()?
+        let rect = [window[0], top, window[2], rows]
+        let n = area(rect)
+        copy_rows(acc, on.w, rect, mut strip[0..n], .Some(job))?
+        // A knockout backdrop is accumulator-ALIGNED (D4), so a strip gets the same window of it that the strip itself is.
+        let held: u64 = if shown.is_empty() { 0 } else { n }
+        if held > 0 { copy_rows(shown, on.w, rect, mut ground[0..held], .None)? }
+        if top > window[1] { clear(mut made) }
+        let there = Window {
+            w: window[2].to_u32(), h: rows.to_u32(), x: doctored.style_composite.saturating_i32(on.x.to_i64() + window[0]),
+            y: doctored.style_composite.saturating_i32(on.y.to_i64() + top),
+        }
+        let (units, kept, singles) = (std.num.min(made.len(), n), std.num.min(alone.len(), n), std.num.min(alphas.len(), n))
+        onto_window(
+            walk.over(there, [], []), styled, ground[0..held], mut strip[0..n], 1.0, mut seen, mut bands, mut rings, mut made[0..units], mut alone[0..kept],
+            mut alphas[0..singles], mut cover,
+        )?
+        job.check()?
+        package_into(mut acc, on.w, strip[0..n], rect, opacity, job)?
+        top += rows
+    }
+}
+
+/// Rows `rect` (`x0, y0` and a size) of a plane `across` wide into `out`; polled once a row, if at all.
+pub fn copy_rows(from: [[f32; 4]], across: u32, rect: [i64; 4], mut out: [[f32; 4]], poll: Option<doctored.job.JobContext>)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    let width = rect[2].to_u64()
+    for y in 0..rect[3].to_u64() {
+        if poll is .Some(job) { job.check()? }
+        let row = (rect[1].to_u64() + y) * across.to_u64() + rect[0].to_u64()
+        for x in 0..width { out[y * width + x] = from[row + x] }
+    }
+}
+
+// ------------------------------------------------------------------- one window --
+
+fn Styled.occludes(styled: Styled, fill: f32) -> doctored.style_composite.Occludes {
+    if styled.is_adjustment() || styled.ranges.len > 0 || styled.mode() == .Dissolve { return .Nothing }
+    if doctored.blend_fill.fill_blend(styled.mode(), fill, false).is_some() { .Whole } else { .Filled }
+}
+
+/// The steps of `style_composite`'s module doc straight onto `acc`, every contribution and the pixels scaled by `opacity`.
+fn onto_window(
+    walk: Walk, styled: Styled, shown: [[f32; 4]], mut acc: [[f32; 4]], opacity: f32, mut seen: [[f32; 4]], mut bands: [Kept], mut rings: [Kept],
+    mut made: [[f32; 4]], mut alone: [[f32; 4]], mut alphas: [f32], mut cover: [u8],
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let (on, job) = (walk.on, walk.job)
+    let (first, count) = (styled.of.below.to_u64(), styled.effects.len)
+    let routed = styled.is_routed()
+    // Step 1: the snapshot.
+    let under: [i64; 4] = [0, 0, 0, 0]
+    if styled.seen(on) is .Some(rect) {
+        under = rect
+        copy_rows(acc, on.w, rect, mut seen[0..area(rect)], .Some(job))?
+    }
+    let held = area(under)
+    let fill = styled.fill()
+    let occluding = doctored.style_composite.occluding_fill(fill, styled.occludes(fill))
+    for j in 0..first {
+        job.check()?
+        styled.land(mut acc, on, j, 0, opacity, occluding, [], job)?
+    }
+    // Step 4: B0 for the inside bands, taken HERE, after the effects below and before anything of the layer's own interior draws, ONCE
+    // over the union of every band (stacked strokes replace in turn over the same B0); and T0 for the Inner Shadow's ring beside it.
+    let (banded, ringed): (u64, u64) = (0, 0)
+    if any_of(styled.inside(), .Stroke) {
+        banded = kept_into(acc, on, styled, .Stroke, shown, mut bands, job)?
+    }
+    if styled.has_ring() { ringed = kept_into(acc, on, styled, .InnerShadow, [], mut rings, job)? }
+    job.check()?
+    if routed {
+        // A styled ADJUSTMENT's interior is read HERE, after its own effects below, as pixels of its own.
+        let pixels = styled.of.pixels
+        if styled.is_adjustment() {
+            let answer: i32 = 0
+            let framed = Stack.framed(styled.of.adjusting, on, styled.of.over, acc, mut answer)
+            doctored.source.answered(answer)?
+            let .Some(found) = framed else { fail doctored.job.Cancelled {} }
+            pixels = found
+        }
+        interior_unit(walk, styled, pixels, shown, mut acc, opacity, seen[0..held], under, mut made, mut alone, mut alphas, mut cover)?
+    } else if styled.run & HAS_RUN == 0 {
+        if styled.is_adjustment() {
+            styled_interior(walk, styled, mut acc, opacity, seen[0..held], under, [])?
+        } else {
+            pixels_into(mut acc, walk, styled, styled.of.pixels, fill, styled.mode(), opacity, seen[0..held], under)?
+        }
+    } else {
+        clip_base(walk, styled, mut acc, opacity, seen[0..held], under, mut made, mut alone, mut alphas, mut cover)?
+    }
+    // Under "Blend Interior Effects as Group" the five GROUPED contributions were already composited INSIDE the unit (D6).
+    let grouped = styled.is_grouped()
+    for j in first..count {
+        let kind = styled.effects[j].kind()
+        if grouped && doctored.style_knockout.is_grouped_interior(kind) { continue }
+        job.check()?
+        if kind == .Stroke {
+            // An inside band REPLACES what lies under it: it composites over B0, not over the layer.
+            styled.land(mut acc, on, j, 2, opacity, occluding, bands[0..banded], job)?
+        } else if kind == .InnerShadow && styled.has_ring() {
+            styled.land(mut acc, on, j, 1, opacity, occluding, rings[0..ringed], job)?
+        } else {
+            styled.land(mut acc, on, j, 0, opacity, occluding, [], job)?
+        }
+    }
+}
+
+/// The pixels of `raster`, the entry's own or an adjustment's framed, onto `target` in `mode` with `fill` as they composite, `opacity` beside it.
+///
+/// `sa = alpha x mask x blend-if weight x joint(fill, opacity)` (the two bytes' product rounded to a byte, `opacity_byte`); the Blend If weight reads the
+/// snapshot where there is one and `target` itself (still the underlying composite there, read before the pixel is written) everywhere else.
+fn pixels_into(
+    mut target: [[f32; 4]], walk: Walk, styled: Styled, raster: doctored.block.Raster, fill: f32, mode: doctored.blend.BlendMode, opacity: f32,
+    seen: [[f32; 4]], under: [i64; 4],
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let weight = doctored.opacity_byte.composite(fill, false)
+    if weight <= 0.0 || opacity <= 0.0 { return }
+    let body = Body { offset: styled.of.offset, mode, fill: weight, joint: doctored.opacity_byte.joint(weight, opacity, false), opacity, under }
+    body_into(mut target, walk.on, raster, styled.mask, body, styled.ranges, seen, walk.transfer, walk.job)?
+}
+
+/// A styled adjustment's interior onto `acc`; `members`, empty for none, is its run's finished unit, which goes over it.
+fn styled_interior(walk: Walk, styled: Styled, mut acc: [[f32; 4]], opacity: f32, seen: [[f32; 4]], under: [i64; 4], members: [[f32; 4]])
+    needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
+{
+    let clipped = !members.is_empty()
+    let of = Interior {
+        offset: styled.of.offset,
+        kind: doctored.blend.blend_kind_byte(styled.mode(), walk.transfer.is_encoded()),
+        joint: doctored.opacity_byte.joint(styled.fill(), if clipped { 1.0 } else { opacity }, false),
+        opacity,
+        clipped,
+        over: styled.of.over,
+        under,
+    }
+    interior_into(mut acc, walk.on, styled.of.pixels, styled.mask, of, styled.ranges, seen, members, walk.transfer, styled.of.adjusting, walk.job)?
+}
+
+/// The footprint of a clip base, `raster` its pixels: the effects' shape when there are any, else one made of it for the purpose into `cover`, else, of a layer
+/// too large for that, the alpha its pixel pass left in `made`, into `alphas`.
+fn Styled.keep_footprint(
+    styled: Styled, raster: doctored.block.Raster, made: [[f32; 4]], mut alphas: [f32], mut cover: [u8], job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    if styled.shape.is_some() { return }
+    if !styled.has_cover() {
+        for i in 0..made.len() { alphas[i] = made[i][3] }
+        return
+    }
+    let bounds: [i64; 4] = [0, 0, 0, 0]
+    shape_into(raster, styled.mask, 0, mut cover, mut bounds, job)?
+}
+
+/// What `keep_footprint` kept.
+fn Styled.footprint(styled: Styled, on: Window, alphas: [f32], cover: [u8]) -> Footprint from { alphas, cover } needs { doctored.block.Blocks } {
+    let rel = on.rel(styled.of.offset)
+    let (x, y) = (rel[0].to_i64(), rel[1].to_i64())
+    let plane = if styled.shape.is_some() {
+        styled.of.plane
+    } else if styled.has_cover() {
+        doctored.style_composite.ShapePlane { w: styled.of.pixels.width(), h: styled.of.pixels.height(), origin: [0, 0] }
+    } else {
+        doctored.style_composite.ShapePlane { w: 0, h: 0, origin: [0, 0] }
+    }
+    Footprint { alphas, plane, lent: styled.shape, made: cover, at: (x + plane.origin[0], y + plane.origin[1]) }
+}
+
+/// The run clipped to a base whose pixels are in `made`, confined to them: `clip_unit`'s Open, then each member, then what closes it.
+fn members_of(walk: Walk, styled: Styled, by: Footprint, mut made: [[f32; 4]], mut alone: [[f32; 4]])
+    needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
+{
+    if styled.run & OPENED == 0 { return }
+    by.clip(mut made, walk.on.w, .Open, walk.job)?
+    // D4: the members punch to this buffer as it stands after the base's pixel pass, opened, and before any member, never to the enclosing backdrop.
+    if !alone.is_empty() { copy_all(made, mut alone) }
+    members_into(walk.over(walk.on, alone, alone), mut made, styled.base, styled.end, by)?
+    by.clip(mut made, walk.on.w, .Close, walk.job)?
+}
+
+/// A styled clip base and its run onto `acc`: both in the buffer `made`, its pixels at Normal and opacity 1 and the members over them, which lands in the
+/// layer's mode. Only a visible member opens the unit: a run of hidden ones leaves the base's pass exactly as it rendered.
+fn clip_base(
+    walk: Walk, styled: Styled, mut acc: [[f32; 4]], opacity: f32, seen: [[f32; 4]], under: [i64; 4], mut made: [[f32; 4]],
+    mut alone: [[f32; 4]], mut alphas: [f32], mut cover: [u8],
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    // CL3 (`clip_unit`): an opened unit takes the base at Fill 1 and lands with the Fill.
+    let (fill_in, fill_out) = doctored.clip_unit.unit_fill(styled.fill(), styled.run & OPENED != 0)
+    // An adjustment base puts no pixels in the unit: its interior meets the members' buffer below.
+    if !styled.is_adjustment() { pixels_into(mut made, walk, styled, styled.of.pixels, fill_in, .Normal, 1.0, seen, under)? }
+    styled.keep_footprint(styled.of.pixels, made, mut alphas, mut cover, walk.job)?
+    members_of(walk, styled, styled.footprint(walk.on, alphas, cover), mut made, mut alone)?
+    walk.job.check()?
+    if styled.is_adjustment() { return styled_interior(walk, styled, mut acc, opacity, seen, under, made)? }
+    doctored.blend.composite_buffer_into(
+        mut acc, made, walk.on.w, walk.on.h, (walk.on.x, walk.on.y), doctored.blend.blend_kind_byte(styled.mode(), walk.transfer.is_encoded()),
+        doctored.opacity_byte.joint(fill_out, opacity, false), walk.job,
+    )?
+}
+
+// ---------------------------------------------------------------- the unit pass --
+
+/// D3's INTERIOR UNIT (`style_knockout`): the layer's pixels, `raster`'s (then, on a clip base, its visible members, then, under D6, its five grouped interior
+/// contributions) evaluated against the knockout backdrop `B0`, what of `shown` there is, and mixed into `acc` by the SHAPE.
+///
+/// Every piece of arithmetic here is the package's existing one. The Blend If's snapshot covers the layer's whole rectangle, since this pass's target is the
+/// unit's buffer rather than the accumulator. An adjustment's frame is left out of CL3: its visible members do not open the unit, so the frame keeps its
+/// Fill (`clip_unit.unit_fill`).
+fn interior_unit(
+    walk: Walk, styled: Styled, raster: doctored.block.Raster, shown: [[f32; 4]], mut acc: [[f32; 4]], opacity: f32, seen: [[f32; 4]], under: [i64; 4],
+    mut made: [[f32; 4]], mut alone: [[f32; 4]], mut alphas: [f32], mut cover: [u8],
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let (on, job) = (walk.on, walk.job)
+    let (grouped, opened) = (styled.is_grouped(), styled.run & OPENED != 0)
+    // D6 and CL3: with the grouped interiors or a visible member over a pixel base inside the unit the pixels enter at
+    // fill 1 and the fill is paid ONCE by the whole unit; otherwise the pixels carry it themselves, which is D3's `q = fill·w`.
+    let (fill_in, fill_out) = doctored.clip_unit.unit_fill(styled.fill(), grouped || !styled.is_adjustment() && opened)
+    job.check()?
+    job.check()?
+    pixels_into(mut made, walk, styled, raster, fill_in, .Normal, 1.0, seen, under)?
+    if opened {
+        styled.keep_footprint(raster, made, mut alphas, mut cover, job)?
+        members_of(walk, styled, styled.footprint(on, alphas, cover), mut made, mut alone)?
+    }
+    if grouped {
+        // The grouped contributions RECOLOUR the unit, the base and, on a clip base, its members already in it, and never add
+        // coverage (D6, the clip-member rule), so the unit's alpha is restored after each one.
+        for i in 0..made.len() { alphas[i] = made[i][3] }
+        for j in styled.of.below.to_u64()..styled.effects.len {
+            if !doctored.style_knockout.is_grouped_interior(styled.effects[j].kind()) { continue }
+            job.check()?
+            // `occluding_fill` is read for a Stroke below alone.
+            styled.land(mut made, on, j, 0, 1.0, 0.0, [], job)?
+            for i in 0..made.len() { made[i][3] = alphas[i] }
+        }
+    }
+    // The shape `s` is read from the layer exactly as the pixel pass reads it (`alpha·mask` in f32), never from the u8 coverage plane: the plane is
+    // rounded to 1/255 and the mix weight would then be a code out on a soft edge, which is the whole thing the "no fringe" claim rests on.
+    let routed = Routed {
+        offset: styled.of.offset,
+        kind: doctored.blend.blend_kind_byte(styled.mode(), walk.transfer.is_encoded()),
+        fill: fill_out,
+        opacity: doctored.opacity_byte.sane(opacity),
+        from: if styled.of.knockout != 0 { 1 } else { 0 },
+    }
+    routed_into(mut acc, on, made, shown, raster, styled.mask, routed, job)?
+}
+
+// ------------------------------------------------------------- what is kept, and a shape --
+
+/// The accumulator at the pixels an interior effect of `kind` lands on, kept before anything of the layer's interior draws, in `out`, sorted by where they are in
+/// it: how many. Of Strokes, the inside bands, every nonzero pixel of their UNION, and under a knockout what that shows there (`shown`, transparent past
+/// it): B0. Of Inner Shadows their ring, every pixel where one has coverage and the shape is partial (`0 < shape < 255`), always the accumulator itself: T0
+/// (`style_inside_layer`). The union lies inside the layer's shape, so there is at most one a layer pixel. Polled twice a row: the Rust counted them first, to
+/// have exactly the room, and its checkpoints stand.
+fn kept_into(
+    target: [[f32; 4]], on: Window, styled: Styled, kind: doctored.style_model.EffectKind, shown: [[f32; 4]], mut out: [Kept], job: doctored.job.JobContext,
+) -> u64 needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let .Some(shape) = styled.shape else { return 0 }
+    let (ring, punched) = (kind == .InnerShadow, kind == .Stroke && styled.of.knockout != 0)
+    let plane = styled.of.plane
+    let rel = on.rel(styled.of.offset)
+    // An interior contribution has no shift.
+    let (base_x, base_y) = (rel[0].to_i64() + plane.origin[0], rel[1].to_i64() + plane.origin[1])
+    let (px0, py0) = (std.num.max(0 - base_x, 0), std.num.max(0 - base_y, 0))
+    let (px1, py1) = (std.num.min(on.w.to_i64() - base_x, plane.w.to_i64()), std.num.min(on.h.to_i64() - base_y, plane.h.to_i64()))
+    let found: u64 = 0
+    for c in styled.inside() { if c.kind() == kind && c.fits == 1 { found += 1 } }
+    if found == 0 { return 0 }
+    for _ in py0..py1 { job.check()? }
+    let count: u64 = 0
+    let (holds, bytes): ([bool; 256], [u8; 256]) = ([false; 256], [0; 256])
+    for py in py0..py1 {
+        job.check()?
+        let at = px0
+        while at < px1 {
+            let n = std.num.min(RUN, (px1 - at).to_u64())
+            let from = plane.index(at, py)
+            for i in 0..n { holds[i] = false }
+            for c in styled.inside() {
+                if c.kind() != kind || c.fits == 0 { continue }
+                c.plane.read(from, mut bytes[0..n])
+                for i in 0..n { holds[i] = holds[i] || bytes[i] != 0 }
+            }
+            if ring {
+                shape.read(from, mut bytes[0..n])
+                for i in 0..n { holds[i] = holds[i] && bytes[i] != 0 && bytes[i] != 255 }
+            }
+            let first = (base_y + py).to_u64() * on.w.to_u64() + (base_x + at).to_u64()
+            for i in 0..n {
+                let ai = first + i
+                // An index past u32 is never kept, as none is ever looked for, so they stay sorted and the pixel is untouched.
+                if !holds[i] || ai > 0xFFFF_FFFF { continue }
+                let px: [f32; 4] = if !punched { target[ai] } else if ai < shown.len() { shown[ai] } else { [0.0, 0.0, 0.0, 0.0] }
+                out[count] = Kept { at: ai.to_u32(), px }
+                count += 1
+            }
+            at += n.to_i64()
+        }
+    }
+    count
+}
+
+/// The coverage of `raster` under `mask` on a plane padded by `pad`, already 0 there, and the bounding box of its own pixels that are not transparent, the mask
+/// left out, `x1 <= x0` for none: what an effect stack renders from (`style_render::Shape`): each byte `alpha`, or `round(alpha·mask/255)` with a mask, as
+/// `composite_region.blood`'s `shaped` has it of a run. Polled once a row.
+fn shape_into(
+    raster: doctored.block.Raster, mask: Option<doctored.block.Raster>, pad: u32, mut coverage: [u8], mut bounds: [i64; 4], job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let (lw, lh) = (raster.width().to_u64(), raster.height().to_u64())
+    let across = lw + 2 * pad.to_u64()
+    let lines = doctored.raster.Lines.of(raster)
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let (raw, gray): ([u8; 1024], [u8; 256]) = ([0; 1024], [0; 256])
+    bounds = [lw.to_i64(), lh.to_i64(), 0, 0]
+    for y in 0..lh {
+        job.check()?
+        let row = (y + pad.to_u64()) * across + pad.to_u64()
+        let (row_min, row_max): (u64, u64) = (lw, 0)
+        let x: u64 = 0
+        while x < lw {
+            let n = std.num.min(RUN, lw - x)
+            lines.read(x, y, mut raw[0..n * 4])
+            if cover is .Some(gray_lines) { gray_lines.read(x, y, mut gray[0..n]) }
+            for i in 0..n {
+                let alpha = raw[i * 4 + 3]
+                coverage[row + x + i] = if cover.is_some() { (alpha.to_f32() * gray[i].to_f32() / 255.0).round().to_u8() } else { alpha }
+                if alpha != 0 {
+                    row_min = std.num.min(row_min, x + i)
+                    row_max = x + i
+                }
+            }
+            x += n
+        }
+        if row_min < lw {
+            bounds[0] = std.num.min(bounds[0], row_min.to_i64())
+            bounds[2] = std.num.max(bounds[2], row_max.to_i64() + 1)
+            bounds[1] = std.num.min(bounds[1], y.to_i64())
+            bounds[3] = y.to_i64() + 1
+        }
+    }
+}
+
+// --------------------------------------------------------------------- the exports --
+// For `core/src/style_composite.rs` and `style_render.rs`. Each answers 1, 2 when the walk was cancelled or the host refused; a trap answers 0.
+
+/// The buffers `drb_style_composite` is to be lent, the same things said of the entry; `shown` is how large what its knockout shows is.
+@export("drb_style_rooms")
+pub fn export_rooms(
+    on: [Window], of: [Dressed], effects: [Drawn], shape: Option<doctored.block.Picture>, ranges: [doctored.style_blend_if.BlendIfRange], run: u32,
+    opacity: f32, shown: u64, mut rooms: Rooms,
+) -> i32 needs { doctored.block.Blocks } {
+    rooms = styled_of(of[0], effects, shape, .None, ranges, 0, 0, run, 0).rooms(on[0], opacity, shown)
+    1
+}
+
+/// The entry, `base` of its stack, and the run clipped to it, which ends at `end`, onto `acc` at `opacity`. `shown` is what its knockout shows, as large as
+/// `acc` or empty; the buffers are `Rooms`' in its order, `made` and `cover` zeroes.
+@export("drb_style_composite")
+pub fn export_styled(
+    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, base: u64, end: u64, run: u32,
+    of: [Dressed], effects: [Drawn], shape: Option<doctored.block.Picture>, mask: Option<doctored.block.Raster>,
+    ranges: [doctored.style_blend_if.BlendIfRange], opacity: f32, shown: [[f32; 4]], inks: u64, mut strip: [[f32; 4]], mut ground: [[f32; 4]],
+    mut seen: [[f32; 4]], mut bands: [Kept], mut rings: [Kept], mut made: [[f32; 4]], mut alone: [[f32; 4]], mut alphas: [f32], mut cover: [u8],
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
+    let transfer = Transfer.of(decode, thresh)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, [], [])
+    let styled = styled_of(of[0], effects, shape, mask, ranges, base, end, run, inks)
+    try {
+        styled_into(
+            walk, styled, shown, mut acc, opacity, mut strip, mut ground, mut seen, mut bands, mut rings, mut made, mut alone, mut alphas, mut cover,
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `kept_into` for a typed composite (`style_composite::BandBackdrop`): `effects` are all inside the layer, of the kind `of.below` is not asked for; `ring` for
+/// Inner Shadows.
+@export("drb_style_kept")
+pub fn export_kept(
+    target: [[f32; 4]], on: [Window], of: [Dressed], effects: [Drawn], shape: Option<doctored.block.Picture>, ring: bool, shown: [[f32; 4]],
+    mut out: [Kept], mut count: u64, host: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    let styled = styled_of(of[0], effects, shape, .None, [], 0, 0, 0, 0)
+    try {
+        count = kept_into(target, on[0], styled, if ring { .InnerShadow } else { .Stroke }, shown, mut out, doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_style_shape")
+pub fn export_shape(
+    raster: doctored.block.Raster, mask: Option<doctored.block.Raster>, pad: u32, mut coverage: [u8], mut bounds: [i64], host: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    let found: [i64; 4] = [0, 0, 0, 0]
+    try {
+        shape_into(raster, mask, pad, mut coverage, mut found, doctored.job.JobContext { host })?
+        for i in 0..4 { bounds[i] = found[i] }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_copy_rows")
+pub fn export_copy_rows(from: [[f32; 4]], across: u32, rect: [i64], mut out: [[f32; 4]], host: u64) -> i32 needs { doctored.job.Host } {
+    try {
+        copy_rows(from, across, [rect[0], rect[1], rect[2], rect[3]], mut out, .Some(doctored.job.JobContext { host }))?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

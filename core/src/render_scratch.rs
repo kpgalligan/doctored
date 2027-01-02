@@ -46,7 +46,7 @@
 //!   enabled mask — through `composite_styled_into`. So beside its planes it
 //!   is charged `doc_regional_budget::styled_adjustment_bytes`: 8 B/px of
 //!   that shape for the interior pixels a routed unit pass holds
-//!   (`Adjusted::interior_layer`'s samples and their tiled copy) and, over
+//!   (`style_adjustment::framed`'s samples and their tiled copy) and, over
 //!   the shape, the Blend If snapshot, band stores, package strips and routed
 //!   unit pass the walk gives a raster carrying that style, alone or as a
 //!   clip base. The group walk above is asked without them
@@ -92,7 +92,7 @@ pub(crate) fn projection_scratch_bytes(doc: &DrDocument) -> u64 {
         // A STYLED adjustment is styled too: its shape is the
         // layer's own rect with an enabled mask and the canvas without
         // (`style_adjustment`), and a knockout or grouped interior's unit
-        // pass holds its interior pixels there (`Adjusted::interior_layer`:
+        // pass holds its interior pixels there (`style_adjustment::framed`:
         // the window's RGBA8 samples and their tiled copy together, 8 B/px)
         // beside the same per-plane charge, plus the style buffers its shape
         // composites with, which the group walk cannot see (module doc).

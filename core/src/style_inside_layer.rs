@@ -1,6 +1,6 @@
 //! KERNEL: the Inner Shadow composited INSIDE the layer (#2's IK1) — the one
 //! home of the rule every compositor path calls: the byte and typed direct
-//! paths (`style_composite::composite_direct_into`,
+//! paths (`style_walk.blood`'s `onto_window`,
 //! `precision_style_render`), both regional samplers
 //! (`doc_regional_style::inside_sample`) and the CMYK styled row
 //! (`cmyk_style_row`, on five planes).

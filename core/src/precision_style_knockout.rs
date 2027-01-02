@@ -433,7 +433,7 @@ pub(crate) fn render_projection(
 // ---------------------------------------------------------- the unit pass --
 
 /// D3's INTERIOR UNIT at 16 bits: the byte
-/// [`crate::style_knockout::composite_interior_unit_into`] statement for
+/// [`style_walk.blood`'s `interior_unit`] statement for
 /// statement over the typed pixel twin. The shape `s = alpha · coverage` is
 /// read in f32 from the layer's own samples, never from the u8 coverage plane
 /// — the plane is rounded to 1/255 and the mix weight would then be a code out

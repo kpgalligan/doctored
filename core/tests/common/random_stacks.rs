@@ -24,6 +24,8 @@ pub const LARGE: u32 = 32;
 
 /// A style may be a knockout.
 pub const KNOCKOUTS: u32 = 64;
+/// Most entries have a style, of more effects, the kinds that repeat repeated, and more often a knockout or interior effects as a group.
+pub const HEAVY: u32 = 128;
 
 /// Xorshift64*.
 pub struct Draw(pub u64);
@@ -260,15 +262,29 @@ fn effect(r: &mut Draw, big: f64) -> String {
         _ => if r.p(50) { format!("{{\"type\":\"satin\",{blend},\"color\":{color},\"angle\":{angle},\"distance\":{dist},\"size\":{size},\"invert\":{global}}}") } else { format!("{{\"type\":\"bevel_emboss\",\"style\":\"{}\",\"size\":{size},\"angle\":{angle},\"use_global_light\":{global},\"highlight_blend\":\"{}\",\"shadow_color\":{color}}}", ["outer_bevel", "inner_bevel", "emboss", "pillow_emboss"][r.to(4) as usize], mode(r)) },
     }
 }
+/// The effects a style may have more than one of.
+const REPEAT: [&str; 5] = [
+    "drop_shadow",
+    "inner_shadow",
+    "stroke",
+    "color_overlay",
+    "gradient_overlay",
+];
+
 /// A layer style's JSON, its effects up to `big` pixels wide.
-fn style(r: &mut Draw, big: f64, knocks: bool) -> String {
-    let n = if r.p(30) { 0 } else { 1 + r.to(4) };
+fn style(r: &mut Draw, big: f64, knocks: bool, heavy: bool) -> String {
+    let n = match (r.p(if heavy { 12 } else { 30 }), heavy) {
+        (true, _) => 0,
+        (false, true) => 1 + r.to(7),
+        (false, false) => 1 + r.to(4),
+    };
     // One effect of a type: most may not repeat, and a refused style is none.
     let mut fx: Vec<String> = Vec::new();
     for _ in 0..n {
         let made = effect(r, big);
         let kind = |s: &str| s.split(',').next().unwrap_or_default().to_string();
-        if fx.iter().all(|held| kind(held) != kind(&made)) {
+        let again = heavy && REPEAT.iter().any(|k| kind(&made).contains(k));
+        if again || fx.iter().all(|held| kind(held) != kind(&made)) {
             fx.push(made);
         }
     }
@@ -291,7 +307,23 @@ fn style(r: &mut Draw, big: f64, knocks: bool) -> String {
     } else {
         "null".into()
     };
-    format!("{{\"version\":1,\"fill_opacity\":{},\"blend_if\":{bi},\"knockout\":\"{}\",\"blend_interior_as_group\":{},\"effects\":[{}]}}", if r.p(40) { 1.0 } else if r.p(20) { 0.0 } else { r.r(0.0, 1.0) }, ["none", "none", "none", "shallow", "deep"][r.to(if knocks { 5 } else { 1 }) as usize], r.p(25), fx.join(","))
+    let fill = if r.p(40) {
+        1.0
+    } else if r.p(20) {
+        0.0
+    } else {
+        r.r(0.0, 1.0)
+    };
+    let knockout = if heavy && knocks {
+        ["none", "shallow", "deep"][r.to(3) as usize]
+    } else {
+        ["none", "none", "none", "shallow", "deep"][r.to(if knocks { 5 } else { 1 }) as usize]
+    };
+    let grouped = r.p(if heavy { 50 } else { 25 });
+    format!(
+        "{{\"version\":1,\"fill_opacity\":{fill},\"blend_if\":{bi},\"knockout\":\"{knockout}\",\"blend_interior_as_group\":{grouped},\"effects\":[{}]}}",
+        fx.join(",")
+    )
 }
 fn opacity(r: &mut Draw) -> f32 {
     match r.to(8) {
@@ -482,8 +514,9 @@ fn dress(r: &mut Draw, d: &mut Document, k: usize, canvas: (u32, u32), what: u32
                 d.set(made);
             }
         }
-        if has(STYLES) && r.p(45) {
-            let style = style(r, if has(LARGE) { 30.0 } else { 9.0 }, has(KNOCKOUTS));
+        if has(STYLES) && r.p(if has(HEAVY) { 85 } else { 45 }) {
+            let big = if has(LARGE) { 30.0 } else { 9.0 };
+            let style = style(r, big, has(KNOCKOUTS), has(HEAVY));
             let (json, mut err) = (CString::new(style).unwrap(), ptr::null_mut());
             let made = dr_doc_set_layer_style(d.0, k, json.as_ptr(), &mut err);
             if !err.is_null() {

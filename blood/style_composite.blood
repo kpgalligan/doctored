@@ -1,5 +1,5 @@
-// The one premultiplied mix and the alpha a contribution lands with, ported from `core/src/style_composite.rs`, whose module
-// doc has the order of a style's composite and how each landing was measured. The rest of that module is Rust still.
+// The one premultiplied mix, the alpha a contribution lands with and the rectangles a style reaches, ported from `core/src/style_composite.rs`, whose module
+// doc has the order of a style's composite and how each landing was measured. The order itself is `style_walk.blood`'s.
 namespace doctored.style_composite
 
 /// `backdrop + (packaged - backdrop) x t` in premultiplied space, returned straight; transparent black
@@ -57,7 +57,7 @@ pub fn ShapePlane.index(on: ShapePlane, x: i64, y: i64) -> u64 {
 /// placed below, its canvas shift, and whether the shape knocks it out there.
 @repr(C) @derive(Copy)
 pub struct Landing {
-    kind: u32
+    pub kind: u32
     below: u32
     pub shift: [i32; 2]
     knocked_out: u32
@@ -145,6 +145,81 @@ pub fn band_ink_alpha(
     doctored.style_stroke_distance.inner_half_alpha(sa, outer_alpha, landed)
 }
 
+/// What a layer's own pixel pass leaves of what lies under it, where one covers it: everything, for a styled adjustment (its pixels occlude nothing), under a
+/// non-identity Blend If (the pass lands at `…·weight`) and in Dissolve (its coin toss lands a pixel at 0 or full); all but its Fill; or nothing, under a
+/// special Fill (`lab_blend::fill_in`, the pass's own question: that pass lands at `sa` without the Fill).
+@derive(Copy)
+pub enum Occludes { Nothing, Filled, Whole }
+
+/// The share of a covered pixel the layer's pixel pass lands with, which a
+/// Below stroke band's division assumes (`contribution_alpha`, #2): 0, where the band keeps its own alpha, when it occludes nothing and at
+/// a Fill of 0 (the pass draws nothing). `fill` is the Fill as it composites.
+/// Every caller takes its value from here.
+pub fn occluding_fill(fill: f32, of: Occludes) -> f32 {
+    if fill <= 0.0 { return 0.0 }
+    match of { .Nothing => 0.0, .Filled => fill, .Whole => 1.0 }
+}
+
+// ------------------------------------------------------------------ rectangles --
+// `(x0, y0, x1, y1)`, exclusive, in an accumulator's pixels, which `rel` is the place of a layer's first pixel in.
+
+pub fn saturating_i32(v: i64) -> i32 { std.num.clamp(v, std.i32.MIN.to_i64(), std.i32.MAX.to_i64()).to_i32() }
+
+/// What a styled layer at `rel` can touch, UNCLIPPED: its plane, which covers
+/// the layer rect and every unshifted contribution, extended by the Below
+/// contributions' `shifts`. Callers clip it to their accumulator.
+pub fn affected_window(rel: [i32; 2], shape: ShapePlane, shifts: [[i32; 2]]) -> (i64, i64, i64, i64) {
+    let (base_x, base_y) = (rel[0].to_i64() + shape.origin[0], rel[1].to_i64() + shape.origin[1])
+    let (min_sx, min_sy, max_sx, max_sy): (i64, i64, i64, i64) = (0, 0, 0, 0)
+    for shift in shifts {
+        min_sx = std.num.min(min_sx, shift[0].to_i64())
+        min_sy = std.num.min(min_sy, shift[1].to_i64())
+        max_sx = std.num.max(max_sx, shift[0].to_i64())
+        max_sy = std.num.max(max_sy, shift[1].to_i64())
+    }
+    (base_x + min_sx, base_y + min_sy, base_x + shape.w.to_i64() + max_sx, base_y + shape.h.to_i64() + max_sy)
+}
+
+/// The union of where contributions placed below can land, unclipped: the plane's rect by each of their `shifts`. `.None` without one.
+pub fn below_landing(rel: [i32; 2], shape: ShapePlane, shifts: [[i32; 2]]) -> Option<(i64, i64, i64, i64)> {
+    if shifts.is_empty() { return .None }
+    let (base_x, base_y) = (rel[0].to_i64() + shape.origin[0], rel[1].to_i64() + shape.origin[1])
+    let out = (std.i64.MAX, std.i64.MAX, std.i64.MIN, std.i64.MIN)
+    for shift in shifts {
+        let (x, y) = (base_x + shift[0].to_i64(), base_y + shift[1].to_i64())
+        out = (
+            std.num.min(out.0, x), std.num.min(out.1, y), std.num.max(out.2, x + shape.w.to_i64()), std.num.max(out.3, y + shape.h.to_i64()),
+        )
+    }
+    .Some(out)
+}
+
+/// The pixels of a window in (a layer of `size` at `rel` and `rect`), as `x0, y0` and a size, 0 by 0 for none: what a `BackdropSnapshot` copies before
+/// the layer draws anything (module doc, step 1).
+pub fn seen_rect(on: doctored.composite.Window, rel: [i32; 2], size: (u32, u32), rect: (i64, i64, i64, i64)) -> [i64; 4] {
+    let (left, top) = (rel[0].to_i64(), rel[1].to_i64())
+    let (x0, y0) = (std.num.max(std.num.max(left, 0), rect.0), std.num.max(std.num.max(top, 0), rect.1))
+    let x1 = std.num.min(std.num.min(left + size.0.to_i64(), on.w.to_i64()), rect.2)
+    let y1 = std.num.min(std.num.min(top + size.1.to_i64(), on.h.to_i64()), rect.3)
+    if x1 <= x0 || y1 <= y0 { [x0, y0, 0, 0] } else { [x0, y0, x1 - x0, y1 - y0] }
+}
+
+/// `rect`, of the canvas, grown by everything a rendered style draws OUTSIDE the thing it
+/// decorates: the `pad` on all four sides, plus each drop shadow's shifted
+/// rect clipped to the canvas (every stacked instance's own shift), in the shadow's direction only (module doc, "Merge Down's extent").
+pub fn style_grown(rect: [i64; 4], pad: i64, shifts: [[i32; 2]], canvas: [i64; 2]) -> [i64; 4] {
+    let (x0, y0, x1, y1) = (rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad)
+    let out = [x0, y0, x1, y1]
+    for shift in shifts {
+        let (dx, dy) = (shift[0].to_i64(), shift[1].to_i64())
+        let (sx0, sy0) = (std.num.max(x0 + dx, 0), std.num.max(y0 + dy, 0))
+        let (sx1, sy1) = (std.num.min(x1 + dx, canvas[0]), std.num.min(y1 + dy, canvas[1]))
+        if sx1 <= sx0 || sy1 <= sy0 { continue }
+        out = [std.num.min(out[0], sx0), std.num.min(out[1], sy0), std.num.max(out[2], sx1), std.num.max(out[3], sy1)]
+    }
+    out
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/style_composite.rs`. Each answers 1; a trap answers 0.
 
@@ -179,5 +254,48 @@ pub fn export_mix(
     mut out: [f32],
 ) -> i32 {
     mix_premultiplied(backdrop, packaged, t, clamped, mut out)
+    1
+}
+
+/// `of` is an `Occludes`' place.
+@export("drb_occluding_fill")
+pub fn export_occluding_fill(fill: f32, of: u32, mut out: f32) -> i32 {
+    assert of <= 2
+    out = occluding_fill(fill, if of == 0 { .Nothing } else if of == 1 { .Filled } else { .Whole })
+    1
+}
+
+@export("drb_style_affected_window")
+pub fn export_affected_window(x: i32, y: i32, shape: [ShapePlane], shifts: [[i32; 2]], mut out: [i64]) -> i32 {
+    let found = affected_window([x, y], shape[0], shifts)
+    out[0] = found.0
+    out[1] = found.1
+    out[2] = found.2
+    out[3] = found.3
+    1
+}
+
+/// 4 where nothing lands below.
+@export("drb_style_below_landing")
+pub fn export_below_landing(x: i32, y: i32, shape: [ShapePlane], shifts: [[i32; 2]], mut out: [i64]) -> i32 {
+    let .Some(found) = below_landing([x, y], shape[0], shifts) else { return 4 }
+    out[0] = found.0
+    out[1] = found.1
+    out[2] = found.2
+    out[3] = found.3
+    1
+}
+
+@export("drb_style_seen_rect")
+pub fn export_seen_rect(on: [doctored.composite.Window], x: i32, y: i32, width: u32, height: u32, rect: [i64], mut out: [i64]) -> i32 {
+    let found = seen_rect(on[0], [x, y], (width, height), (rect[0], rect[1], rect[2], rect[3]))
+    for i in 0..4 { out[i] = found[i] }
+    1
+}
+
+@export("drb_style_grown")
+pub fn export_style_grown(mut rect: [i64], pad: u32, shifts: [[i32; 2]], width: u32, height: u32) -> i32 {
+    let found = style_grown([rect[0], rect[1], rect[2], rect[3]], pad.to_i64(), shifts, [width.to_i64(), height.to_i64()])
+    for i in 0..4 { rect[i] = found[i] }
     1
 }

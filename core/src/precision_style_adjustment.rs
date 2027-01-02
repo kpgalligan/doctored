@@ -40,7 +40,7 @@ pub(crate) struct Adjusted16<'a> {
 impl Adjusted16<'_> {
     /// The interior onto `acc` (a frame of `dims` whose pixel `(x, y)` is
     /// document pixel `(x + origin.0, y + origin.1)`), the byte
-    /// `style_adjustment::Adjusted::interior_into` statement for statement:
+    /// `composite_style.blood`'s `interior_into` statement for statement:
     /// each non-transparent pixel adjusted in place at `k = mask × fill ×
     /// Blend If × scale` in `shape.blend`, alpha kept; without `members`
     /// `scale` is `opacity`, with them `scale` is 1, the unit buffer

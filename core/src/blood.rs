@@ -40,7 +40,7 @@ use crate::closed_form_matting;
 use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
 use crate::composite_region as region;
-use crate::composite_style::{Body as StyleBody, Interior, Kept, Laid, Routed};
+use crate::composite_style::{Drawn, Dressed, Kept, Laid, Rooms};
 use crate::composite_walk::{Entry as StackEntry, Facts as StackFacts, Window as StackWindow};
 use crate::comps_native::Entry as CompEntry;
 use crate::depth_blur;
@@ -253,18 +253,25 @@ exports! {
     // empty for an encoded document; `context` is a `Hosted<Walk>`; `acc` is the window `on` has one of.
     fn composite_level = drb_composite_level(
         edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
-        slice thresh: f32, val context: u64, val job: u64, val capturing: bool,
-        val from: usize, val to: usize, val depth: u32, val nest: u32);
+        slice thresh: f32, val context: u64, val job: u64, val capture: u64,
+        slice shallow: [f32; 4], slice deep: [f32; 4], val from: usize, val to: usize,
+        val depth: u32, val nest: u32);
+    fn composite_projection = drb_composite_projection(
+        edit acc: [f32; 4], edit ground: [f32; 4], slice entries: StackEntry,
+        slice on: StackWindow, slice decode: f32, slice thresh: f32, val context: u64,
+        val job: u64, val capture: u64, slice shallow: [f32; 4], slice deep: [f32; 4]);
     fn composite_entry = drb_composite_entry(
         edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
-        slice thresh: f32, val context: u64, val job: u64, val index: usize, val whole: bool);
-    fn composite_members = drb_composite_members(
-        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
-        slice thresh: f32, val context: u64, val job: u64, val base: usize, val end: usize,
-        slice footprint: f32);
+        slice thresh: f32, val context: u64, val job: u64, slice shallow: [f32; 4],
+        slice deep: [f32; 4]);
+    fn composite_clip_unit = drb_composite_clip_unit(
+        edit acc: [f32; 4], edit buf: [f32; 4], edit alone: [f32; 4], edit footprint: f32,
+        slice entries: StackEntry, slice on: StackWindow, slice decode: f32, slice thresh: f32,
+        val context: u64, val job: u64, val base: usize, val end: usize, val opacity: f32);
     fn composite_unit = drb_composite_unit(
         edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
-        slice thresh: f32, val context: u64, val job: u64);
+        slice thresh: f32, val context: u64, val job: u64, slice shallow: [f32; 4],
+        slice deep: [f32; 4]);
     fn composite_targets = drb_composite_targets(
         edit acc: [f32; 4], edit targets: [f32; 3], slice entries: StackEntry,
         slice on: StackWindow, slice decode: f32, slice thresh: f32, val context: u64,
@@ -273,10 +280,56 @@ exports! {
         edit acc: [f32; 4], slice targets: [f32; 3], slice entries: StackEntry,
         slice on: StackWindow, slice decode: f32, slice thresh: f32, val context: u64,
         val job: u64, val opacity: f32);
-    fn style_body = drb_style_body(
-        edit acc: [f32; 4], slice on: StackWindow, val pixels: u64, val mask: u64,
-        slice body: StyleBody, slice ranges: BlendIfRange, slice snapshot: [f32; 4],
-        slice decode: f32, slice thresh: f32, val job: u64);
+    // `blood/style_walk.blood`, for `style_composite` and `style_render`; a picture or a raster is its block, 0 for none.
+    fn style_rooms = drb_style_rooms(
+        slice on: StackWindow, slice of: Dressed, slice effects: Drawn, val shape: u64,
+        slice ranges: BlendIfRange, val run: u32, val opacity: f32, val shown: usize,
+        out rooms: Rooms);
+    fn style_composite = drb_style_composite(
+        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
+        slice thresh: f32, val context: u64, val job: u64, val base: usize, val end: usize,
+        val run: u32, slice of: Dressed, slice effects: Drawn, val shape: u64, val mask: u64,
+        slice ranges: BlendIfRange, val opacity: f32, slice shown: [f32; 4], val inks: u64,
+        edit strip: [f32; 4], edit ground: [f32; 4], edit seen: [f32; 4], edit bands: Kept,
+        edit rings: Kept, edit made: [f32; 4], edit alone: [f32; 4], edit alphas: f32,
+        edit cover: u8);
+    fn style_kept = drb_style_kept(
+        slice target: [f32; 4], slice on: StackWindow, slice of: Dressed, slice effects: Drawn,
+        val shape: u64, val ring: bool, slice shown: [f32; 4], edit out: Kept,
+        out count: usize, val job: u64);
+    fn style_shape = drb_style_shape(
+        val raster: u64, val mask: u64, val pad: u32, edit coverage: u8, edit bounds: i64,
+        val job: u64);
+    fn copy_rows = drb_copy_rows(
+        slice from: [f32; 4], val across: u32, slice rect: i64, edit out: [f32; 4], val job: u64);
+    // `blood/style_composite.blood`'s rectangles and `blood/style_knockout.blood`, for `style_composite`, `style_knockout` and `style_knockout_merge`.
+    fn occluding_fill = drb_occluding_fill(val fill: f32, val of: u32, out out: f32);
+    fn style_affected_window = drb_style_affected_window(
+        val x: i32, val y: i32, slice shape: ShapePlane, slice shifts: [i32; 2], edit out: i64);
+    fn style_below_landing = drb_style_below_landing(
+        val x: i32, val y: i32, slice shape: ShapePlane, slice shifts: [i32; 2], edit out: i64);
+    fn style_seen_rect = drb_style_seen_rect(
+        slice on: StackWindow, val x: i32, val y: i32, val width: u32, val height: u32,
+        slice rect: i64, edit out: i64);
+    fn style_grown = drb_style_grown(
+        edit rect: i64, val pad: u32, slice shifts: [i32; 2], val width: u32, val height: u32);
+    fn knockout_is_grouped = drb_knockout_is_grouped(val kind: u32, out out: bool);
+    fn knockout_wants_background = drb_knockout_wants_background(
+        slice entries: StackEntry, out out: bool);
+    fn knockout_level_wants_shallow = drb_knockout_level_wants_shallow(
+        slice entries: StackEntry, val from: usize, val to: usize, val depth: u32,
+        out out: bool);
+    fn knockout_reaching = drb_knockout_reaching(
+        slice entries: StackEntry, val from: usize, out out: usize);
+    fn knockout_is_background = drb_knockout_is_background(
+        slice entries: StackEntry, val width: u32, val height: u32, val of: u32, out out: bool);
+    fn knockout_snapshot_pixels = drb_knockout_snapshot_pixels(
+        slice entries: StackEntry, val width: u32, val height: u32, val of: u32, out out: u64);
+    fn knockout_merge_wants = drb_knockout_merge_wants(
+        slice entries: StackEntry, slice members: usize, out out: bool);
+    fn window_plane = drb_window_plane(
+        slice plane: [f32; 4], val at_x: i32, val at_y: i32, val w: u32, val h: u32, val x: i32,
+        val y: i32, val width: u32, edit out: [f32; 4]);
     fn style_laid = drb_style_laid(
         edit acc: [f32; 4], slice on: StackWindow, slice laid: Laid, slice shape: u8,
         slice plane: u8, slice half: u8, slice kept: Kept, val context: u64, val job: u64);
@@ -291,25 +344,12 @@ exports! {
         slice effects: region::Effect, slice decode: f32, slice thresh: f32, val context: u64,
         val first: u32, val end: u32, slice from: u32, slice to: u32, slice snapshot: [f32; 4],
         val x: i64, val y: i64, val step: i64);
-    fn style_routed = drb_style_routed(
-        edit acc: [f32; 4], slice on: StackWindow, slice made: [f32; 4],
-        slice backdrop: [f32; 4], val pixels: u64, val mask: u64, slice routed: Routed,
-        val job: u64);
-    fn style_interior = drb_style_interior(
-        edit acc: [f32; 4], slice on: StackWindow, val shape: u64, val mask: u64,
-        slice of: Interior, slice ranges: BlendIfRange, slice snapshot: [f32; 4],
-        slice members: [f32; 4], slice decode: f32, slice thresh: f32, val context: u64,
-        val job: u64);
     fn style_interior_codes = drb_style_interior_codes(
-        slice acc: [f32; 4], slice on: StackWindow, slice rect: i64, val shift_x: u32,
-        val shift_y: u32, slice decode: f32, slice thresh: f32, edit out: u8, val context: u64,
-        val job: u64);
+        slice acc: [f32; 4], slice on: StackWindow, slice rect: i64, slice decode: f32,
+        slice thresh: f32, edit out: u8, val context: u64, val job: u64);
     fn style_clip = drb_style_clip(
         edit acc: [f32; 4], val width: usize, slice on: ShapePlane, slice shape: u8, val x: i64,
         val y: i64, val step: i32, val job: u64);
-    fn style_package = drb_style_package(
-        edit acc: [f32; 4], val acc_w: usize, slice strip: [f32; 4], val width: usize,
-        val left: usize, val top: usize, val opacity: f32, val job: u64);
     fn composite_gate = drb_composite_gate(
         edit acc: [f32; 4], slice evaluated: [f32; 4], val width: usize, val mask: u64,
         val opacity: f32, val job: u64);
@@ -4435,6 +4475,9 @@ pub mod probe_effects;
 #[doc(hidden)]
 #[path = "blood_probe_region.rs"]
 pub mod probe_region;
+#[doc(hidden)]
+#[path = "blood_probe_styled.rs"]
+pub mod probe_styled;
 
 #[doc(hidden)]
 #[path = "blood_probe_stack.rs"]

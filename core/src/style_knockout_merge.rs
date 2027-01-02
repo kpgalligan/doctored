@@ -20,7 +20,7 @@
 //! immediately afterwards, BEFORE it would work on its half-rendered buffer:
 //! `rendered_group` answers `Ok(None)` before `encode_projection` and the mask
 //! crop, `composite_gated_pass` returns before its lerp loop, and
-//! `composite_walk.blood`'s `unit` returns after each `rendered_group` / `composite_walk::Walk::members`
+//! `composite_walk.blood`'s `unit` returns after each `rendered_group`
 //! and never reaches `composite_walk.blood`'s `clip_group`. The capture accumulator is
 //! never quantized. With `capture: None` — every ordinary composite, export,
 //! bake and thumbnail — each of those is one `Option` test.
@@ -81,10 +81,11 @@
 
 use std::cell::RefCell;
 
+use crate::blood;
+use crate::composite_walk::{Entry, Window};
 use crate::doc::{DrDocument, Layer};
-use crate::doc_group::{level_range, top_level, units, GroupCharge, RenderBudget, Unit};
-use crate::style::Knockout;
-use crate::style_composite::CompositeEnv;
+use crate::doc_group::{GroupCharge, RenderBudget};
+use crate::style_composite::{CompositeEnv, Cut};
 use crate::style_knockout::KnockoutBackdrop;
 
 /// The two planes one level of the projection held, with the accumulator they
@@ -100,7 +101,7 @@ pub(crate) struct CapturedBackdrop {
 /// The capture slot a merge puts into `CompositeEnv::capture`: "record the
 /// knockout backdrop of the level holding unit `at`, then stop".
 pub(crate) struct KnockoutCapture {
-    at: usize,
+    pub at: usize,
     slot: RefCell<Option<CapturedBackdrop>>,
 }
 
@@ -122,32 +123,27 @@ impl KnockoutCapture {
         self.slot.into_inner()
     }
 
-    /// Records `knockout` if this level holds the unit being merged. FIRST
+    /// Records `knockout`, the level in `on` holding the unit being merged. FIRST
     /// VISIT WINS, and a filled slot is left alone: the projection may reach
     /// the same level index again through an unrelated accumulator (a package
-    /// strip, a gated pass), and the first arrival is the one the screen made.
+    /// strip, a gated pass), and the first arrival is the one the screen made
+    /// (`composite_walk.blood`'s `offered` asks for both).
     pub(crate) fn offer(
         &self,
-        level: &[Unit],
         knockout: KnockoutBackdrop<'_>,
-        acc_w: u32,
-        acc_h: u32,
-        origin: (i32, i32),
+        on: Window,
         budget: &RenderBudget,
     ) -> Result<(), String> {
-        if self.is_filled() || !level.iter().any(|u| u.idx == self.at) {
-            return Ok(());
-        }
         let planes = u64::from(knockout.shallow.is_some()) + u64::from(knockout.deep.is_some());
         // The PEAK CHECK (module doc): held across the copies below, which is
         // the one moment the nest, its snapshots and these copies coexist.
-        let _charge = budget.charge(planes * u64::from(acc_w) * u64::from(acc_h))?;
+        let _charge = budget.charge(planes * u64::from(on.w) * u64::from(on.h))?;
         *self.slot.borrow_mut() = Some(CapturedBackdrop {
             shallow: knockout.shallow.map(<[[f32; 4]]>::to_vec),
             deep: knockout.deep.map(<[[f32; 4]]>::to_vec),
-            width: acc_w,
-            height: acc_h,
-            origin,
+            width: on.w,
+            height: on.h,
+            origin: on.origin.into(),
         });
         Ok(())
     }
@@ -183,43 +179,15 @@ impl MergeBackdrop<'_> {
     }
 }
 
-/// The layer's own knockout, or `None` when it renders no style — the same
-/// question `style_knockout` asks of every entry (a styled adjustment's
-/// included, `Layer::renders_any_style`).
-fn knockout_of(layer: &Layer) -> Knockout {
-    layer
-        .renders_any_style()
-        .map_or(Knockout::None, |style| style.knockout)
-}
-
 /// Whether this merge needs a real `B0` at all: some VISIBLE member's own
 /// rendered style has `knockout != none`, AND the lowest member is not clipped
 /// to a base outside the set (module doc). A nested knockout inside a member
 /// GROUP does not count — the group is rasterized with `NONE` (D4's hard stop),
 /// so it never reads the window.
 pub(crate) fn merge_wants_backdrop(layers: &[Layer], members: &[usize]) -> bool {
-    let Some(&lowest) = members.first() else {
-        return false;
-    };
-    let wants = members.iter().any(|&i| {
-        layers
-            .get(i)
-            .is_some_and(|l| l.visible && knockout_of(l) != Knockout::None)
-    });
-    wants && !clipped_to_outside_base(layers, lowest)
-}
-
-/// Whether `lowest` is clipped and some UNCLIPPED sibling lies below it in its
-/// level — i.e. its clip base is outside the merge set.
-fn clipped_to_outside_base(layers: &[Layer], lowest: usize) -> bool {
-    if !layers.get(lowest).is_some_and(|l| l.clipped) {
-        return false;
-    }
-    let depth = layers[lowest].depth;
-    units(layers, level_range(layers, lowest), depth)
-        .into_iter()
-        .take_while(|u| u.idx != lowest)
-        .any(|u| !layers[u.idx].clipped)
+    let mut out = false;
+    blood::knockout_merge_wants(&Entry::all(layers, Cut::NONE), members, &mut out);
+    out
 }
 
 /// `plane` — an accumulator of `plane_dims` whose pixel (0, 0) is canvas pixel
@@ -236,23 +204,18 @@ pub(crate) fn window_plane(
     origin: (i32, i32),
     dims: (u32, u32),
 ) -> Vec<[f32; 4]> {
-    let (uw, uh) = dims;
-    let dx = i64::from(origin.0) - i64::from(plane_origin.0);
-    let dy = i64::from(origin.1) - i64::from(plane_origin.1);
-    let mut out = Vec::with_capacity(uw as usize * uh as usize);
-    for y in 0..i64::from(uh) {
-        let py = y + dy;
-        for x in 0..i64::from(uw) {
-            let px = x + dx;
-            let inside =
-                px >= 0 && py >= 0 && px < i64::from(plane_dims.0) && py < i64::from(plane_dims.1);
-            out.push(if inside {
-                plane[(py * i64::from(plane_dims.0) + px) as usize]
-            } else {
-                [0.0; 4]
-            });
-        }
-    }
+    let mut out = vec![[0.0; 4]; dims.0 as usize * dims.1 as usize];
+    blood::window_plane(
+        plane,
+        plane_origin.0,
+        plane_origin.1,
+        plane_dims.0,
+        plane_dims.1,
+        origin.0,
+        origin.1,
+        dims.0,
+        &mut out,
+    );
     out
 }
 
@@ -289,13 +252,11 @@ impl DrDocument {
             // slot, and it is abandoned the instant it does.
             let _acc_charge = budget.charge(px)?;
             let mut acc = vec![[0.0f32; 4]; px as usize];
-            let level = top_level(&self.layers);
             crate::style_knockout::composite_projection_into(
                 &mut acc,
                 (self.width, self.height),
                 &self.layers,
                 self.background,
-                &level,
                 env,
                 budget,
             )?;

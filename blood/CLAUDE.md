@@ -58,10 +58,19 @@ tests it (the VM, or native code for a test that calls an extern service; then r
     channel goes into its record or its places, `doc_block_seal`, `doc_block_view`, and `blood_document.rs`'s odd values.
   - An operation on a document runs in `DrDocument::made`, and makes what the Rust's clone would be: every layer shared but the one changed
     (`with_layer`), the lists and names without room. What spare room it does leave it records as a `Room`. It asks first whether anything changes, and
-    answers `NOTHING`. One that changes a style or a description keeps the layer's `RENDERS` right.
+    answers `NOTHING`. One that changes a style or a description keeps the layer's `RENDERS` and its knockout's flags right (`composite_walk::knockout`).
   - `RUSTFLAGS="--cfg two_forms"` builds a core where every document that is read has been through its block since it was last written to: run any suite so.
   - A test of a new operation puts it in `block_faults.rs`'s list: a trap at each step, each block and allocation refused, a cancel at each
     checkpoint. Every test binary fails if a block is left at its end, so a test frees what it is handed.
+- **A walk that finds midway which buffers it needs** (`style_walk.blood`): it tells its host what it knows (`Walk.run_of`'s flags), the host dresses what is Rust's
+  and asks Blood how large each buffer is (`style_rooms`), and lends them all to one export that does the whole. So no rule of what is needed is written twice, and a trap
+  frees them. A zeroed buffer at its most costs nothing until it is written (`Kept::room`); one that several strips use is cleared between them. What the budget
+  charges midway is charged midway, by the walk (`Stack.charge`).
+  - Where its accumulator lies and what its knockouts show are the walk's, handed to the host with each question, so one host serves a canvas and its strips.
+  - Planes a Rust struct keeps as `Vec`s are lent as pictures of the borrowed slices, for the call (`composite_style::Effects`); a kernel that takes slices runs over them
+    through `block.blood` (`laid`, `clipped`).
+  - Two hosts in one call have a context each, and `Hosted::failed` of each is asked before the walk's own answer.
+  - A `mut` parameter can't be handed back as a view: one function fills it, another builds the struct from it (`Styled.keep_footprint`, `footprint`).
 - **A kernel reads through a closure** parameter, `read: (u64, mut [[f32; 4]]) -> () fails E`: a row's run
   from an index, or for scattered samples `([u64], mut …)`, a pixel's worth at once; never one sample.
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
@@ -233,7 +242,8 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (Phase 4b). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5), `suite_blood_12.rs` (Phase 4b) and
+  `suite_blood_14.rs` (Phase 5, lane B from B4). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

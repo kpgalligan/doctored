@@ -38,47 +38,72 @@ pub const MASKED: u32 = 16
 pub const META: u32 = 32
 /// It has a style; of a group, one that renders.
 pub const STYLED: u32 = 64
+/// Its style, which renders, punches through: to what its level began with, or to the Background (`style_knockout.blood`).
+/// A layer's block has the two as they are, beside flags of its own (`document.blood`).
+pub const SHALLOW_KNOCKOUT: u32 = 2048
+pub const DEEP_KNOCKOUT: u32 = 4096
 
-fn Entry.has(entry: Entry, flag: u32) -> bool { entry.facts.flags & flag != 0 }
+pub fn Entry.has(entry: Entry, flag: u32) -> bool { entry.facts.flags & flag != 0 }
 
 /// What an entry composites as, by `Stack.dress`.
 const AS_PIXELS: u32 = 0
 const AS_ADJUSTMENT: u32 = 1
 const AS_STYLED: u32 = 2
 
+/// What of a clipped run decides the buffers its unit takes: that there is one, that a member of it shows, and that one that shows has a knockout.
+pub const HAS_RUN: u32 = 1
+pub const OPENED: u32 = 2
+pub const KNOCKS: u32 = 4
+
 /// `context` is a `Hosted` of `core/src/blood_host.rs` around one walk, as an integer. Each answers 0 when the host refused or panicked; it keeps
-/// why, and the walk stops. An `index` is an entry's place in the stack; what a walk rendered of a group answers under the group's.
+/// why, and the walk stops. An `index` is an entry's place in the stack; what a walk rendered of a group answers under the group's. `on` is where `acc`
+/// lies; `shallow` and `deep` are the walk's own, which a host hands on to the walks it starts.
 pub extern service Stack {
-    /// A level begins: the entries `from..to` at `depth`, `nest` levels down. `stop`: a capture has what it came for.
-    fn level(context: u64, from: u64, to: u64, depth: u32, nest: u32, mut stop: bool) -> i32 = "drb_host_stack_level";
+    /// A level begins, `nest` levels down.
+    fn begin(context: u64, nest: u32) -> i32 = "drb_host_stack_begin";
+    /// A capture's level: what its knockouts show is kept.
+    fn offer(context: u64, on: Window, shallow: [[f32; 4]], deep: [[f32; 4]]) -> i32 = "drb_host_stack_offer";
     /// Whether a capture has what it came for since.
     fn captured(context: u64, mut stop: bool) -> i32 = "drb_host_stack_captured";
+    /// Charges the budget for `pixels` until the walk ends.
+    fn charge(context: u64, pixels: u64) -> i32 = "drb_host_stack_charge";
     /// A pass-through group's children `start..base`: composited by a walk of the host's where they need a copy or a snapshot of `acc`, or
     /// left to this one, `plain`.
-    fn pass(context: u64, start: u64, base: u64, nest: u32, mut acc: [[f32; 4]], mut plain: bool) -> i32 = "drb_host_stack_pass";
+    fn pass(
+        context: u64, on: Window, start: u64, base: u64, nest: u32, shallow: [[f32; 4]], deep: [[f32; 4]], mut acc: [[f32; 4]], mut plain: bool,
+    ) -> i32 = "drb_host_stack_pass";
     /// A group's children `start..base` rendered as a layer, which is kept under `base`; not `found` where nothing of it shows.
-    fn render(context: u64, start: u64, base: u64, nest: u32, mut found: bool) -> i32 = "drb_host_stack_render";
+    fn render(context: u64, on: Window, start: u64, base: u64, nest: u32, mut found: bool) -> i32 = "drb_host_stack_render";
     /// The layer rendered of group `index`: its pixels, and its `facts`; `.None` where there is none.
     fn rendered(context: u64, index: u64, mut facts: Facts) -> Option<doctored.block.Raster> = "drb_host_stack_rendered";
     /// The unit is done: what was rendered for it goes.
     fn done(context: u64) -> i32 = "drb_host_stack_done";
     /// What entry `index` composites as (`AS_PIXELS` and the rest), its style aside when not `styled`; an adjustment is kept for `guide` and `adjust`.
     fn dress(context: u64, index: u64, styled: bool, mut shows: u32) -> i32 = "drb_host_stack_dress";
-    /// A styled entry and its clipped run `base + 1..end` onto `acc`, whole.
-    fn styled(context: u64, base: u64, end: u64, opacity: f32, mut acc: [[f32; 4]]) -> i32 = "drb_host_stack_styled";
-    /// An unstyled entry and its clipped run onto `acc`: two buffers of the host's, `unit_base` and `unit_members` on them.
-    fn unit(context: u64, base: u64, end: u64, opacity: f32, mut acc: [[f32; 4]]) -> i32 = "drb_host_stack_unit";
+    /// A styled entry and its clipped run, which ends at `end` and has `run`'s flags, onto `acc`: the host dresses it, renders its effects and lends
+    /// `style_walk.blood` its buffers.
+    fn styled(
+        context: u64, on: Window, base: u64, end: u64, opacity: f32, run: u32, shallow: [[f32; 4]], deep: [[f32; 4]], mut acc: [[f32; 4]],
+    ) -> i32 = "drb_host_stack_styled";
+    /// An unstyled entry and its clipped run onto `acc`: the host lends `clip_unit` its buffers.
+    fn unit(context: u64, on: Window, base: u64, end: u64, opacity: f32, run: u32, mut acc: [[f32; 4]]) -> i32 = "drb_host_stack_unit";
     /// The enabled mask's plane aligned with the entry's pixels, good until the next is asked for; `.None` when refused too, which `answer` says.
     fn mask(context: u64, index: u64, mut answer: i32) -> Option<doctored.block.Raster> = "drb_host_stack_mask";
     /// Whether that mask shows past the entry's rectangle somewhere in the window; the plane `outside` reads is made.
-    fn reaches(context: u64, index: u64, mut outside: bool) -> i32 = "drb_host_stack_reaches";
+    fn reaches(context: u64, on: Window, index: u64, mut outside: bool) -> i32 = "drb_host_stack_reaches";
     /// What it shows from canvas pixel `(x, y)` on along the row.
     fn outside(context: u64, x: i64, y: i64, mut out: [u8]) -> i32 = "drb_host_stack_outside";
     /// The adjustment's guide over `acc`, if it reads one.
-    fn guide(context: u64, acc: [[f32; 4]]) -> i32 = "drb_host_stack_guide";
-    /// Encoded colours through the adjustment, those of accumulator pixels `at` of row `y`.
-    fn adjust(context: u64, mut rgb: [[f32; 3]], at: [u32], y: u32) -> i32 = "drb_host_stack_adjust";
+    fn guide(context: u64, on: Window, acc: [[f32; 4]]) -> i32 = "drb_host_stack_guide";
+    /// Encoded colours through the adjustment, those of pixels `at` of row `y` of the window its guide was made over, `on`.
+    fn adjust(context: u64, on: Window, mut rgb: [[f32; 3]], at: [u32], y: u32) -> i32 = "drb_host_stack_adjust";
+    /// A styled adjustment's shape with the pixels `acc` has there, adjusted and stored (`style_adjustment::framed`); the host's until the walk ends. Its guide was
+    /// made over `over`.
+    fn framed(context: u64, on: Window, over: Window, acc: [[f32; 4]], mut answer: i32) -> Option<doctored.block.Raster> = "drb_host_stack_framed";
 }
+
+/// No capture is on.
+pub const NO_CAPTURE: u64 = 0xFFFF_FFFF_FFFF_FFFF
 
 /// One walk: the stack, where the accumulator lies, the document's transfer, and who is asked.
 pub struct Walk {
@@ -87,15 +112,35 @@ pub struct Walk {
     on: Window
     context: u64
     job: doctored.job.JobContext
-    /// Whether a capture is on: a merge's render that stops once its backdrop is known.
-    capturing: bool
+    /// The entry a capture is for, a merge's render that stops once its backdrop is known (`style_knockout_merge`).
+    capture: u64
+    /// What a knockout shows (`style_knockout`, D4), each as large as the accumulator, or empty: transparent.
+    shallow: view [[f32; 4]]
+    deep: view [[f32; 4]]
+}
+
+/// The walk over another window, whose knockouts show `shallow` and `deep`.
+fn Walk.over(walk: Walk, on: Window, shallow: [[f32; 4]], deep: [[f32; 4]]) -> Walk from { walk, shallow, deep } {
+    Walk {
+        entries: walk.entries, transfer: walk.transfer, on, context: walk.context, job: walk.job, capture: NO_CAPTURE, shallow, deep,
+    }
 }
 
 fn Walk.stopped(walk: Walk) -> bool needs { Stack } fails { doctored.job.Cancelled } {
-    if !walk.capturing { return false }
+    if walk.capture == NO_CAPTURE { return false }
     let stop = false
     doctored.source.answered(Stack.captured(walk.context, mut stop))?
     stop
+}
+
+/// The level of the entries `from..to` at `depth`, offered to the capture if the unit it is for is one of its own. FIRST VISIT WINS: the render may
+/// reach the same index again through an accumulator of no concern. True: it has what it came for, and nothing may work on a half-composited buffer.
+fn Walk.offered(walk: Walk, from: u64, to: u64, depth: u32) -> bool needs { Stack } fails { doctored.job.Cancelled } {
+    if walk.capture == NO_CAPTURE { return false }
+    if !walk.stopped()? && walk.capture >= from && walk.capture < to && walk.entries[walk.capture].facts.depth == depth {
+        doctored.source.answered(Stack.offer(walk.context, walk.on, walk.shallow, walk.deep))?
+    }
+    walk.stopped()?
 }
 
 /// The unit that begins at `from`, of a level whose entries end at `to`: its own entry, the first at `depth`. One forward scan.
@@ -112,9 +157,8 @@ fn Walk.unit_at(walk: Walk, from: u64, to: u64, depth: u32) -> Option<u64> {
 fn level(walk: Walk, mut acc: [[f32; 4]], from: u64, to: u64, depth: u32, nest: u32)
     needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
 {
-    let stop = false
-    doctored.source.answered(Stack.level(walk.context, from, to, depth, nest, mut stop))?
-    if stop { return }
+    doctored.source.answered(Stack.begin(walk.context, nest))?
+    if walk.offered(from, to, depth)? { return }
     let start = from
     while walk.unit_at(start, to, depth) is .Some(base) {
         walk.job.check()?
@@ -147,14 +191,14 @@ fn unit(walk: Walk, mut acc: [[f32; 4]], start: u64, base: u64, end: u64, basele
         // PASS THROUGH: the children composite straight onto this accumulator, so an adjustment inside the group sees the document's
         // backdrop. No visible clipped member is waiting on this group's footprint, so nothing is lost by never rendering it.
         let plain = false
-        doctored.source.answered(Stack.pass(walk.context, start, base, nest, mut acc, mut plain))?
+        doctored.source.answered(Stack.pass(walk.context, walk.on, start, base, nest, walk.shallow, walk.deep, mut acc, mut plain))?
         if plain { level(walk, mut acc, start, base, entry.facts.depth + 1, nest + 1)? }
         return
     }
     walk.job.check()?
     if entry.has(GROUP) {
         let found = false
-        doctored.source.answered(Stack.render(walk.context, start, base, nest, mut found))?
+        doctored.source.answered(Stack.render(walk.context, walk.on, start, base, nest, mut found))?
         // Nothing visible inside: the whole unit contributes nothing, since its clipped members are confined to a footprint that does
         // not exist.
         if !found { return }
@@ -167,7 +211,7 @@ fn unit(walk: Walk, mut acc: [[f32; 4]], start: u64, base: u64, end: u64, basele
         let held = walk.entries[member]
         if held.has(GROUP) && held.has(SHOWN) {
             let found = false
-            doctored.source.answered(Stack.render(walk.context, from, member, nest, mut found))?
+            doctored.source.answered(Stack.render(walk.context, walk.on, from, member, nest, mut found))?
         }
         from = member + 1
     }
@@ -201,7 +245,7 @@ fn Walk.resolved(walk: Walk, index: u64) -> Option<Entry> needs { Stack } {
 }
 
 /// Composites a CLIP GROUP, `base` and the run above it that ends at `end`, onto the accumulator; with no run exactly `layer` on the base.
-/// A run composites as one unit, in a buffer that the base's footprint confines (`unit_base`, `unit_members`).
+/// A run composites as one unit, in a buffer that the base's footprint confines (`clip_unit`).
 fn clip_group(walk: Walk, mut acc: [[f32; 4]], base: u64, end: u64)
     needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
 {
@@ -212,11 +256,115 @@ fn clip_group(walk: Walk, mut acc: [[f32; 4]], base: u64, end: u64)
     if entry.has(STYLED) {
         let shows: u32 = AS_PIXELS
         doctored.source.answered(Stack.dress(walk.context, base, true, mut shows))?
-        if shows == AS_STYLED { return doctored.source.answered(Stack.styled(walk.context, base, end, opacity, mut acc))? }
+        if shows == AS_STYLED { return walk.styled(mut acc, base, end, opacity)? }
     }
     walk.job.check()?
-    doctored.source.answered(Stack.unit(walk.context, base, end, opacity, mut acc))?
+    doctored.source.answered(Stack.unit(walk.context, walk.on, base, end, opacity, walk.run_of(base, end), mut acc))?
 }
+
+fn Walk.styled(walk: Walk, mut acc: [[f32; 4]], base: u64, end: u64, opacity: f32) needs { Stack } fails { doctored.job.Cancelled } {
+    let run = walk.run_of(base, end)
+    doctored.source.answered(Stack.styled(walk.context, walk.on, base, end, opacity, run, walk.shallow, walk.deep, mut acc))?
+}
+
+/// The flags of the clipped run `base + 1..end`. Every member counts, shown or not: whether the run is empty chooses between the private buffer and the
+/// plain path, which are NOT equivalent for an adjustment base, whose footprint in a transparent buffer is nothing.
+fn Walk.run_of(walk: Walk, base: u64, end: u64) -> u32 needs { Stack } {
+    if end == base + 1 { return 0 }
+    let run = HAS_RUN
+    let from = base + 1
+    while walk.unit_at(from, end, walk.entries[base].facts.depth) is .Some(member) {
+        from = member + 1
+        let .Some(entry) = walk.resolved(member) else { continue }
+        if !entry.has(SHOWN) { continue }
+        run = run | OPENED
+        if entry.has(SHALLOW_KNOCKOUT | DEEP_KNOCKOUT) { run = run | KNOCKS }
+    }
+    run
+}
+
+/// What a clipped run's members are confined to: the alpha the base left, one a pixel, or the shape it has, a plane whose first pixel is the
+/// accumulator's `at`.
+struct Footprint {
+    alphas: view [f32]
+    plane: doctored.style_composite.ShapePlane
+    /// The shape's coverage, `lent` by a style's effects or `made` for the purpose.
+    lent: Option<doctored.block.Picture>
+    made: view [u8]
+    at: (i64, i64)
+}
+
+/// `none` is empty.
+fn by_alphas(alphas: [f32], none: [u8]) -> Footprint from { alphas, none } {
+    Footprint { alphas, plane: doctored.style_composite.ShapePlane { w: 0, h: 0, origin: [0, 0] }, lent: .None, made: none, at: (0, 0) }
+}
+
+/// One step of `clip_unit` over a unit's buffer, `width` across.
+fn Footprint.clip(
+    by: Footprint, mut buf: [[f32; 4]], width: u32, step: doctored.clip_unit.ClipStep, job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    if by.lent is .Some(shape) {
+        let answer = doctored.block.clipped(mut buf, width.to_u64(), by.plane, shape, by.at, step, job)
+        assert answer != 0
+        if answer == 2 { fail doctored.job.Cancelled {} }
+    } else if by.plane.w > 0 {
+        clip_by(mut buf, width.to_u64(), by.plane, by.made, by.at, step, job)?
+    } else {
+        for i in 0..by.alphas.len { buf[i][3] = doctored.clip_unit.clip_alpha(buf[i][3], by.alphas[i], step) }
+    }
+}
+
+/// The run `base + 1..end` clipped to entry `base`, onto the unit's buffer, opened: each visible member through the normal kernel with its own opacity,
+/// mode, mask and offset, the footprint then settled, so a member never extends or shrinks it. Invisible members are skipped. D4's clipped-member
+/// rule (`style_knockout`), in the ONE loop of every unit: both knockouts of `walk` show the buffer as it stood after the base alone, opened, or nothing where no
+/// member asks.
+fn members_into(walk: Walk, mut buf: [[f32; 4]], base: u64, end: u64, by: Footprint)
+    needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
+{
+    let from = base + 1
+    while walk.unit_at(from, end, walk.entries[base].facts.depth) is .Some(member) {
+        from = member + 1
+        let .Some(entry) = walk.resolved(member) else { continue }
+        if !entry.has(SHOWN) { continue }
+        walk.job.check()?
+        layer(walk, mut buf, member, entry)?
+        by.clip(mut buf, walk.on.w, .Settle, walk.job)?
+    }
+}
+
+/// The base as it enters a unit's buffer: at full opacity in Normal mode, without its style, its mask applied as usual.
+fn Entry.whole(entry: Entry) -> Entry {
+    let out = entry
+    out.facts.opacity = 1.0
+    out.facts.blend = 0
+    out.facts.flags = out.facts.flags & (MASKED | META)
+    out
+}
+
+/// An unstyled `base` and its clipped run onto `acc`: the base renders into `buf`, transparent, at full opacity in Normal mode, and its alpha after that, the
+/// base's footprint, is recorded in `footprint`. Each visible member then composites onto the base with its alpha FROZEN (`clip_unit`'s Open / Settle / Close, #2,
+/// measured against Photoshop: a member over a semi-transparent base mixes in at its own strength), and the finished buffer onto `acc`
+/// with the BASE's blend mode and opacity (Dissolve keeps its canvas-absolute dither). `alone` is empty where no member has a knockout.
+///
+/// One consequence of the TRANSPARENT buffer: an adjustment base has no footprint there, so a run over it contributes nothing.
+fn clip_unit(
+    walk: Walk, mut acc: [[f32; 4]], mut buf: [[f32; 4]], mut alone: [[f32; 4]], mut footprint: [f32], base: u64, end: u64, opacity: f32,
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let .Some(entry) = walk.resolved(base) else { return }
+    layer(walk, mut buf, base, entry.whole())?
+    for i in 0..buf.len() { footprint[i] = buf[i][3] }
+    let none: [u8; 0] = []
+    let by = by_alphas(footprint, none)
+    by.clip(mut buf, walk.on.w, .Open, walk.job)?
+    if !alone.is_empty() { copy_all(buf, mut alone) }
+    members_into(walk.over(walk.on, alone, alone), mut buf, base, end, by)?
+    by.clip(mut buf, walk.on.w, .Close, walk.job)?
+    walk.job.check()?
+    // Pixels a clipped layer touched outside the footprint carry color at forced alpha 0 and are skipped here.
+    doctored.blend.composite_buffer_into(mut acc, buf, walk.on.w, walk.on.h, (walk.on.x, walk.on.y), walk.kind(entry), opacity, walk.job)?
+}
+
+fn copy_all(from: [[f32; 4]], mut to: [[f32; 4]]) { for i in 0..to.len() { to[i] = from[i] } }
 
 /// Composites entry `index`, which `entry` is, onto `acc`, using the W3C compositing formula with its blend mode and opacity. An enabled mask scales the
 /// source alpha per pixel. Pixels outside the layer's extent are untouched.
@@ -228,11 +376,11 @@ fn layer(walk: Walk, mut acc: [[f32; 4]], index: u64, entry: Entry)
     if opacity <= 0.0 { return }
     let shows: u32 = AS_PIXELS
     if entry.has(META | STYLED) { doctored.source.answered(Stack.dress(walk.context, index, entry.has(STYLED), mut shows))? }
-    if shows == AS_STYLED { return doctored.source.answered(Stack.styled(walk.context, index, index + 1, opacity, mut acc))? }
+    if shows == AS_STYLED { return walk.styled(mut acc, index, index + 1, opacity)? }
     let kind = walk.kind(entry)
     let offset = (entry.facts.offset[0], entry.facts.offset[1])
     if shows == AS_ADJUSTMENT {
-        doctored.source.answered(Stack.guide(walk.context, acc))?
+        doctored.source.answered(Stack.guide(walk.context, walk.on, acc))?
         let under = walk.under(index, entry)?
         let none: [[f32; 3]; 0] = []
         return adjustment_into(mut acc, mut none, walk.on, under, opacity, kind, walk.transfer, .Mix, walk.context, walk.job)?
@@ -259,7 +407,7 @@ fn Walk.under(walk: Walk, index: u64, entry: Entry) -> Under
 {
     let mask = walk.mask(index, entry)?
     let outside = false
-    if mask.is_some() { doctored.source.answered(Stack.reaches(walk.context, index, mut outside))? }
+    if mask.is_some() { doctored.source.answered(Stack.reaches(walk.context, walk.on, index, mut outside))? }
     Under {
         offset: (entry.facts.offset[0], entry.facts.offset[1]),
         size: (entry.pixels.width(), entry.pixels.height()),
@@ -272,71 +420,90 @@ fn Walk.under(walk: Walk, index: u64, entry: Entry) -> Under
 // For `core/src/composite_walk.rs`. Each answers 1, 2 when the walk was cancelled or the host refused; a trap answers 0. A walk crosses as the
 // stack, the window, the transfer's two tables, the host's context and its job.
 
-fn walk_of(entries: [Entry], on: [Window], transfer: Transfer, context: u64, host: u64, capturing: bool) -> Walk
-    from { entries, transfer }
-{
-    Walk { entries, transfer, on: on[0], context, job: doctored.job.JobContext { host }, capturing }
+fn walk_of(
+    entries: [Entry], on: [Window], transfer: Transfer, context: u64, host: u64, capture: u64, shallow: [[f32; 4]], deep: [[f32; 4]],
+) -> Walk from { entries, transfer, shallow, deep } {
+    Walk { entries, transfer, on: on[0], context, job: doctored.job.JobContext { host }, capture, shallow, deep }
 }
 
+/// The entries `from..to`, the level at `depth`, `nest` levels down. `capture`: the entry a capture is for, or `NO_CAPTURE`.
 @export("drb_composite_level")
 pub fn export_level(
     mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64,
-    capturing: bool, from: u64, to: u64, depth: u32, nest: u32,
+    capture: u64, shallow: [[f32; 4]], deep: [[f32; 4]], from: u64, to: u64, depth: u32, nest: u32,
 ) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
     let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, capturing)
+    let walk = walk_of(entries, on, transfer, context, host, capture, shallow, deep)
     try { level(walk, mut acc, from, to, depth, nest)?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
 }
 
-/// Entry `index` alone; `whole` as the base of a clip unit enters its buffer: at full opacity in Normal mode, without its style.
-@export("drb_composite_entry")
-pub fn export_entry(
-    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, index: u64, whole: bool,
-) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
-    let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, false)
-    try {
-        let .Some(entry) = walk.resolved(index) else { return 1 }
-        if whole {
-            entry.facts.opacity = 1.0
-            entry.facts.blend = 0
-            entry.facts.flags = entry.facts.flags & (MASKED | META)
-        }
-        layer(walk, mut acc, index, entry)?
-        1
-    } catch { doctored.job.Cancelled { .. } => 2 }
+/// The document's own top-level composite. `ground`, as large as `acc`, where entry 0 is the Background (`style_knockout.is_background`) and something asks for
+/// it, else empty: then entry 0 draws first, and what every later one's knockouts punch to is the accumulator right after it. This is the ONE place a
+/// knockout backdrop is born from real pixels; every other accumulator starts with none, which is D4's rule for merges, bakes and isolated group buffers.
+fn projection(walk: Walk, mut acc: [[f32; 4]], mut ground: [[f32; 4]])
+    needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
+{
+    let count = walk.entries.len
+    // No Background: the whole root level, offered to a capture as it is, so a merge AT the root captures two transparent planes.
+    if ground.is_empty() { return level(walk, mut acc, 0, count, 0, 0)? }
+    // Entry 0 draws with NO capture: the Background's own composite must finish before anything may read the snapshot it produces.
+    level(walk.over(walk.on, walk.shallow, walk.deep), mut acc, 0, 1, 0, 0)?
+    doctored.source.answered(Stack.charge(walk.context, acc.len()))?
+    copy_all(acc, mut ground)
+    above_ground(walk, mut acc, ground)?
 }
 
-/// The run `base + 1..end` clipped to entry `base`, onto the unit's buffer, opened: each visible member through the normal kernel with its own opacity,
-/// mode, mask and offset, the footprint then settled, so a member never extends or shrinks it. Invisible members are skipped.
-@export("drb_composite_members")
-pub fn export_members(
-    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, base: u64, end: u64,
-    footprint: [f32],
+/// Shallow at the ROOT is Deep (D4), so both show the same plane.
+fn above_ground(walk: Walk, mut acc: [[f32; 4]], ground: [[f32; 4]])
+    needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled }
+{
+    let over = walk.over(walk.on, ground, ground)
+    over.capture = walk.capture
+    // The FULL root level is offered here rather than what is left of it, so a merge INTO the Background captures this snapshot rather than none.
+    let _ = over.offered(0, walk.entries.len, 0)?
+    level(over, mut acc, 1, walk.entries.len, 0, 0)?
+}
+
+@export("drb_composite_projection")
+pub fn export_projection(
+    mut acc: [[f32; 4]], mut ground: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, capture: u64,
+    shallow: [[f32; 4]], deep: [[f32; 4]],
 ) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
     let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, false)
-    try {
-        let from = base + 1
-        while walk.unit_at(from, end, entries[base].facts.depth) is .Some(member) {
-            from = member + 1
-            let .Some(entry) = walk.resolved(member) else { continue }
-            if !entry.has(SHOWN) { continue }
-            walk.job.check()?
-            layer(walk, mut acc, member, entry)?
-            for i in 0..footprint.len() { acc[i][3] = doctored.clip_unit.clip_alpha(acc[i][3], footprint[i], .Settle) }
-        }
-        1
-    } catch { doctored.job.Cancelled { .. } => 2 }
+    let walk = walk_of(entries, on, transfer, context, host, capture, shallow, deep)
+    try { projection(walk, mut acc, mut ground)?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// Entry 0 alone.
+@export("drb_composite_entry")
+pub fn export_entry(
+    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, shallow: [[f32; 4]],
+    deep: [[f32; 4]],
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
+    let transfer = Transfer.of(decode, thresh)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, shallow, deep)
+    try { layer(walk, mut acc, 0, entries[0])?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `clip_unit`, whose buffers the host lends: each as large as `acc`, `buf` transparent, `alone` empty for none.
+@export("drb_composite_clip_unit")
+pub fn export_clip_unit(
+    mut acc: [[f32; 4]], mut buf: [[f32; 4]], mut alone: [[f32; 4]], mut footprint: [f32], entries: [Entry], on: [Window], decode: [f32],
+    thresh: [f32], context: u64, host: u64, base: u64, end: u64, opacity: f32,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
+    let transfer = Transfer.of(decode, thresh)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, [], [])
+    try { clip_unit(walk, mut acc, mut buf, mut alone, mut footprint, base, end, opacity)?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
 }
 
 /// Entry 0 and, clipped to it, the rest: one unit, its base shown.
 @export("drb_composite_unit")
 pub fn export_unit(
-    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64,
+    mut acc: [[f32; 4]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64, shallow: [[f32; 4]],
+    deep: [[f32; 4]],
 ) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
     let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, false)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, shallow, deep)
     try { clip_group(walk, mut acc, 0, entries.len())?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
 }
 
@@ -347,9 +514,9 @@ pub fn export_targets(
     mut acc: [[f32; 4]], mut targets: [[f32; 3]], entries: [Entry], on: [Window], decode: [f32], thresh: [f32], context: u64, host: u64,
 ) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
     let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, false)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, [], [])
     try {
-        doctored.source.answered(Stack.guide(context, acc))?
+        doctored.source.answered(Stack.guide(context, on[0], acc))?
         let (entry, under) = (entries[0], walk.under(0, entries[0])?)
         adjustment_into(mut acc, mut targets, walk.on, under, 1.0, walk.kind(entry), walk.transfer, .Keep, context, walk.job)?
         1
@@ -363,7 +530,7 @@ pub fn export_by_targets(
     opacity: f32,
 ) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
     let transfer = Transfer.of(decode, thresh)
-    let walk = walk_of(entries, on, transfer, context, host, false)
+    let walk = walk_of(entries, on, transfer, context, host, NO_CAPTURE, [], [])
     try {
         let under = walk.under(0, entries[0])?
         targets_into(mut acc, targets, walk.on, under, opacity, walk.kind(entries[0]), context, walk.job)?

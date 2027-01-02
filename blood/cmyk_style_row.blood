@@ -245,7 +245,7 @@ pub fn land_unit(mut t: [[f32; 5]], row: RowAt, unit: [[f32; 5]], drawn: Drawn) 
     }
 }
 
-/// D3's landing (`style_knockout::composite_interior_unit_into`, the
+/// D3's landing (`style_walk.blood`'s `interior_unit`, the
 /// master): per pixel `K = over_mode(B0, U, q, M)` mixed into `t` by the shape × opacity.
 pub fn land_routed(
     mut t: [[f32; 5]],

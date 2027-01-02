@@ -508,7 +508,7 @@ pub(crate) fn composite_styled_into(
 }
 
 /// The four steps straight onto `acc`, every contribution and the pixels
-/// scaled by `opacity` (`style_composite::composite_direct_into`).
+/// scaled by `opacity` (`style_walk.blood`'s `onto_window`).
 #[allow(clippy::too_many_arguments)]
 fn composite_direct_into(
     acc: &mut [[f32; 4]],
@@ -529,7 +529,7 @@ fn composite_direct_into(
     );
     // Knockout / "Blend Interior Effects as Group" route step 3 through the
     // typed unit pass; everything else is untouched (the byte
-    // `style_composite::composite_direct_into` rule).
+    // `style_walk.blood`'s `onto_window` rule).
     let routed = crate::style_knockout::routes_unit(layer.style, planes);
     // A unit pass ALWAYS needs the full-rect Blend If snapshot, because its
     // pixel pass writes into a private buffer and would otherwise read
@@ -589,7 +589,7 @@ fn composite_direct_into(
         }
     }
 
-    // B0 for the inside bands (`style_composite::composite_direct_into`'s
+    // B0 for the inside bands (`style_walk.blood`'s `onto_window`'s
     // step 4): after the Below group, before the layer's own interior, once
     // over the union of every band.
     let band = planes
@@ -869,7 +869,7 @@ fn composite_package_into(
 
 /// The layer's pixels into `target` with `sa = checked_alpha(alpha,
 /// opacity, coverage) × fill × blend-if weight` and blend `mode` — the
-/// typed twin of `style_composite::composite_pixels_into` (the master
+/// typed twin of `style_walk.blood`'s `pixels_into` (the master
 /// copy): the same iteration and the same direct write of a fresh
 /// transparent pixel under Normal, with the mask read through the prepared
 /// typed mask at canvas coordinates and the weight through

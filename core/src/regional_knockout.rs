@@ -205,7 +205,7 @@ pub(crate) fn unit_pass_sample16(
 }
 
 /// D4's clipped-member backdrop, the ONE construction all six member loops
-/// share (`style_knockout::member_env`'s rule): the base-only sample as BOTH
+/// share (`composite_walk.blood`'s `members_into`'s rule): the base-only sample as BOTH
 /// planes when some member asks for it (`wants`), else `NONE`.
 pub(crate) fn base_only_backdrop(wants: bool, base_only: &[[f32; 4]; 1]) -> KnockoutBackdrop<'_> {
     if wants {

@@ -128,7 +128,8 @@ fn told_layer(at: usize, layer: &Layer, lent: &mut Lent) -> LayerTold {
                     | flag(*mask_enabled, MASK_ENABLED)
                     | flag(linked, MASK_LINKED)
                     | flag(*open, OPEN)
-                    | flag(style.is_some() && layer.renders_style().is_some(), RENDERS),
+                    | flag(style.is_some() && layer.renders_style().is_some(), RENDERS)
+                    | crate::composite_walk::knockout(layer),
             },
             id: *id,
             reference: (*reference).into(),

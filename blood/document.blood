@@ -26,7 +26,7 @@ pub struct LayerRecord {
     pub mask_outside: u32 = 0
 }
 
-// Beside `composite_walk.blood`'s flags.
+// Beside `composite_walk.blood`'s flags, of which a layer's knockout is its own too.
 const MASK_ENABLED: u32 = 128
 const MASK_LINKED: u32 = 256
 const OPEN: u32 = 512
@@ -168,7 +168,10 @@ fn with_opacity(nursery: doctored.block.Nursery, of: doctored.block.Document, in
 fn entry(layer: doctored.block.Layer, cut: bool) -> doctored.composite.Entry needs { doctored.block.Blocks } {
     let facts = layer.record().facts
     let own = facts.flags
-    let flags = own & (doctored.composite.VISIBLE | doctored.composite.CLIPPED | doctored.composite.GROUP)
+    let flags = own & (
+        doctored.composite.VISIBLE | doctored.composite.CLIPPED | doctored.composite.GROUP | doctored.composite.SHALLOW_KNOCKOUT
+            | doctored.composite.DEEP_KNOCKOUT
+    )
     if own & doctored.composite.VISIBLE != 0 && !cut { flags |= doctored.composite.SHOWN }
     if own & MASK_ENABLED != 0 && layer.has_mask() { flags |= doctored.composite.MASKED }
     let group = own & doctored.composite.GROUP != 0

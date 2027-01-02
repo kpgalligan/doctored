@@ -101,6 +101,7 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 | 5-5b | the regional compositor (`doc_regional_*`), what the canvas draws with, by runs of samples | shipped |
 | 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | shipped |
 | 5-4a | the stack's structural operations whole in Blood: group, ungroup, move, arrange, remove, duplicate | shipped |
+| B4 | a styled layer whole in Blood, in a composite and a merge; which entries punch through and to what | shipped |
 | 5-4b | the plain setters: blend, visible, clipped, offsets, locks, label, guides, samplers | waits for the owner's decision |
 | 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
 
@@ -118,6 +119,9 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
 - A stack is told as one `Entry` a layer, in the stack's own order (`composite_walk.blood`), which a document block can hold as it is. The walk has the
   order of a composite and its pixels; buffers, their budget, derived masks, an adjustment's parameters and a style's planes stay Rust's, asked for
   by the entry or the run of 256 pixels.
+- A styled entry is the walk's too (`style_walk.blood`): Rust dresses it (the style's numbers, its effects' planes and inks, the derived mask, a styled adjustment's shape
+  and frame) and lends its buffers, until B5 to B7 take those. The whole canvas has one member loop and one order of a style; a region's are `composite_region*`'s, by
+  samples, and B5's to join or to keep.
 - A region is a walk of its own (`composite_region.blood`) over the tree its admission resolved, told flat, and shares the whole canvas's runs
   (`over_run`, `landed`, `body_run`, `laid_run`, `routed_run`), not its order: the two differ for a few documents, in the original too, and a region keeps its
   own bytes. A run's samples are `Samples`, a step apart; `Window` has none. Plans, budgets, drivers, polls and reports are Rust's.

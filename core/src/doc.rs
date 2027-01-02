@@ -600,7 +600,6 @@ impl DrDocument {
         // a buffer (`doc_group::MAX_GROUP_BUFFER_PIXELS`): one projection,
         // one budget, so a nest of groups cannot ask for tens of gigabytes.
         let budget = doc_group::RenderBudget::new(group_pixels);
-        let level = doc_group::top_level(&self.layers);
         // The document's OWN projection is the one composite where a knockout
         // has a Background to punch to (`style_knockout`, D5); every other
         // accumulator in the crate starts transparent, which is D4's rule for
@@ -611,7 +610,6 @@ impl DrDocument {
             (self.width, self.height),
             &self.layers,
             self.background,
-            &level,
             env,
             &budget,
         )?;

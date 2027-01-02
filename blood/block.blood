@@ -57,6 +57,13 @@ pub extern service Blocks {
     // An export of this package over samples where they lie: an address and a length are what it takes for a slice, and nothing
     // else makes one of an address. It answers 1, and 0 when it trapped.
     priv fn flat_scan8(run: u64, n: u64, mut found: u32) -> i32 = "drb_flat_scan8";
+    priv fn laid(
+        mut acc: [[f32; 4]], on: [doctored.composite.Window], laid: [doctored.composite.Laid], shape: u64, shape_bytes: u64, plane: u64, plane_bytes: u64,
+        half: u64, half_bytes: u64, kept: [doctored.composite.Kept], context: u64, host: u64,
+    ) -> i32 = "drb_style_laid";
+    priv fn clipped(
+        mut acc: [[f32; 4]], width: u64, on: [doctored.style_composite.ShapePlane], shape: u64, shape_bytes: u64, x: i64, y: i64, step: i32, host: u64,
+    ) -> i32 = "drb_style_clip";
 }
 
 /// `block::Kind`.
@@ -776,6 +783,36 @@ pub fn Tile.matches_in(tile: Tile, at: u64, picture: Picture, from: u64, n: u64)
 pub fn Picture.flat_scan8(picture: Picture, at: u64, n: u64) -> u32 needs { Blocks } {
     assert picture.size() == 4 && at % 4 == 0 && n % 4 == 0
     Run { at: lent_span(picture, at, n), bytes: n }.flat_scan8()
+}
+
+/// The bytes of a plane that `of` has the size of, where they lie.
+fn coverage_of(picture: Picture, of: doctored.style_composite.ShapePlane) -> (u64, u64) needs { Blocks } {
+    assert picture.size() == 1
+    let n = of.w.to_u64() * of.h.to_u64()
+    (lent_span(picture, 0, n), n)
+}
+
+/// `composite_style.blood`'s `export_laid` over planes where they lie, all `laid.shape`'s size: 1, 2 when cancelled, or 0 when it trapped.
+pub fn laid(
+    mut acc: [[f32; 4]], on: [doctored.composite.Window], laid: [doctored.composite.Laid], shape: Picture, plane: Picture, half: Option<Picture>,
+    kept: [doctored.composite.Kept], context: u64, job: doctored.job.JobContext,
+) -> i32 needs { Blocks } {
+    let ((s, n), (p, _)) = (coverage_of(shape, laid[0].shape), coverage_of(plane, laid[0].shape))
+    let (h, m): (u64, u64) = match half {
+        .Some(outer) => coverage_of(outer, laid[0].shape),
+        .None => (0, 0),
+    }
+    Blocks.laid(mut acc, on, laid, s, n, p, n, h, m, kept, context, job.host)
+}
+
+/// Its `export_clip`, by a shape where it lies, whose first pixel is the buffer's `at`.
+pub fn clipped(
+    mut acc: [[f32; 4]], width: u64, of: doctored.style_composite.ShapePlane, shape: Picture, at: (i64, i64), step: doctored.clip_unit.ClipStep,
+    job: doctored.job.JobContext,
+) -> i32 needs { Blocks } {
+    let (s, n) = coverage_of(shape, of)
+    let code: i32 = match step { .Open => 0, .Settle => 1, .Close => 2 }
+    Blocks.clipped(mut acc, width, [of], s, n, at.0, at.1, code, job.host)
 }
 
 pub fn Raster.width(raster: Raster) -> u32 needs { Blocks } { facts(raster.raw, RASTER).width }

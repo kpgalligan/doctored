@@ -33,6 +33,9 @@ mod opacity_byte_oracle;
 #[path = "common/random_stacks.rs"]
 mod random_stacks;
 #[allow(dead_code)]
+#[path = "common/stack_parity.rs"]
+mod stack_parity;
+#[allow(dead_code)]
 #[path = "common/style_blend_if_oracle.rs"]
 mod style_blend_if_oracle;
 #[allow(dead_code)]
@@ -44,6 +47,9 @@ mod style_inside_layer_oracle;
 #[allow(dead_code)]
 #[path = "common/style_stroke_distance_oracle.rs"]
 mod style_stroke_distance_oracle;
+#[allow(dead_code)]
+#[path = "common/styled_compositor_oracle.rs"]
+mod styled_compositor_oracle;
 #[allow(dead_code)]
 #[path = "common/tile_store_oracle.rs"]
 mod tile_store_oracle;

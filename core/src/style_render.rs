@@ -66,9 +66,10 @@
 
 use crate::authored_color::{srgb_numbers, wide_into, AuthoredColors};
 use crate::blend::{blend_kind, BlendKind, BlendMode};
-use crate::doc::{Layer, MAX_PIXELS};
+use crate::blood;
+use crate::doc::{GrayRaster, Layer, MAX_PIXELS};
 use crate::doc_evaluation::ByteTransfer;
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::lab_blend::LabGrid;
 use crate::pattern_tile::PatternSampler;
 use crate::precision_evaluation::TypedTransfer;
@@ -121,36 +122,19 @@ impl Shape {
         }
         let (w, h) = (w as u32, h as u32);
         let mut coverage = vec![0u8; w as usize * h as usize];
-        let active_mask = layer.active_mask();
-        let mut mask_row = Vec::new();
-        let (mut bx0, mut by0, mut bx1, mut by1) = (i64::from(lw), i64::from(lh), 0i64, 0i64);
-        for y in 0..lh {
-            job.check()?;
-            let row = (y + pad) as usize * w as usize + pad as usize;
-            let mut row_min = lw;
-            let mut row_max = 0;
-            // The aligned mask's row, read in place (13B-4).
-            let mask = active_mask.as_ref().map(|m| m.row(y, 0, lw, &mut mask_row));
-            for (sx, run) in layer.pixels.row_segments(y, 0, lw) {
-                for (i, px) in run.iter().enumerate() {
-                    let x = sx + i as u32;
-                    let alpha = px[3];
-                    let c = Self::coverage_byte(alpha, mask.map(|m| m[x as usize]));
-                    coverage[row + x as usize] = c;
-                    if alpha != 0 {
-                        row_min = row_min.min(x);
-                        row_max = x;
-                    }
-                }
-            }
-            if row_min < lw {
-                bx0 = bx0.min(i64::from(row_min));
-                bx1 = bx1.max(i64::from(row_max) + 1);
-                by0 = by0.min(i64::from(y));
-                by1 = i64::from(y) + 1;
-            }
+        let (mask, mut lies) = (layer.active_mask(), [0; 4]);
+        let answer = blood::style_shape(
+            layer.pixels.number(),
+            mask.as_ref().map_or(0, GrayRaster::number),
+            pad,
+            &mut coverage,
+            &mut lies,
+            blood::host(&job),
+        );
+        if answer == blood::CANCELLED {
+            return Err(CANCELLED.into());
         }
-        let bounds = (bx1 > bx0).then_some((bx0, by0, bx1, by1));
+        let bounds = (lies[2] > lies[0]).then(|| lies.into());
         Ok(Some(Shape {
             lw,
             lh,
@@ -160,16 +144,6 @@ impl Shape {
             coverage,
             bounds,
         }))
-    }
-
-    /// `of_layer`'s pixel: `alpha`, or `round(alpha·mask/255)` with a mask.
-    /// The regional compositor's copy is `composite_region.blood`'s `shaped`.
-    #[inline]
-    pub(crate) fn coverage_byte(alpha: u8, mask: Option<u8>) -> u8 {
-        match mask {
-            None => alpha,
-            Some(m) => (f32::from(alpha) * f32::from(m) / 255.0).round() as u8,
-        }
     }
 
     /// Row-major index of plane pixel (x, y).

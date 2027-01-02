@@ -222,7 +222,7 @@ impl<'a> Walk<'a> {
                 }
             }
             // `composite_walk.blood`'s `unit`'s `None => return Ok(())` precedes
-            // `composite_walk::Walk::members`: under a base group with an empty extent the
+            // `composite_walk.blood`'s `resolved`: under a base group with an empty extent the
             // reference never renders a member, so none is collected.
             let empty_base = matches!(
                 base.contribution,
@@ -234,8 +234,8 @@ impl<'a> Walk<'a> {
             let mark = record.children.len();
             // A hidden member is dropped; a visible zero-opacity one is a
             // clamp-only step, never inspected; a contributing one is a
-            // member — always ISOLATED if it is a group (`composite_walk::Walk::members`).
-            // A CUT member is dropped as a hidden one is (`composite_walk::Walk::members`
+            // member — always ISOLATED if it is a group (`composite_walk.blood`'s `resolved`).
+            // A CUT member is dropped as a hidden one is (`composite_walk.blood`'s `resolved`
             // marks it invisible, 13A-5c-2b); the unit's structure above
             // keeps reading the document's flags.
             let mut steps = Vec::new();
@@ -264,7 +264,7 @@ impl<'a> Walk<'a> {
                     // STYLED base too (the styled-direct and routed member
                     // loops), except a PACKAGED one (`Styled::of`'s
                     // `package`: planes, opacity below 1, not Dissolve —
-                    // `composite_package_into` runs its members per strip),
+                    // `style_walk.blood`'s package runs its members per strip),
                     // which refuses (owner 13B); inside a materialized
                     // subtree the reference renders it (no stage). Staged or
                     // materialized, its row declares the guide's halo.

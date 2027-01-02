@@ -187,7 +187,7 @@ impl<'a> Level<'a> {
     /// raster (`rendered_group`, charged against `budget`), resolved once. A
     /// base group whose extent is empty drops its whole unit
     /// (`composite_walk.blood`'s `unit`'s `None => return`); a member group whose
-    /// extent is empty is dropped from the loop (`composite_walk::Walk::members` keeps it
+    /// extent is empty is dropped from the loop (`composite_walk.blood`'s `resolved` keeps it
     /// only as an INVISIBLE placeholder). Each mask's feather blur (13A-5a),
     /// each style's plane render (`Styled::of`, 13A-5b-i) and each
     /// `rendered_group` (13A-5b-ii-a, through the env's job) polls `job` —

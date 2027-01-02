@@ -24,7 +24,7 @@
 //! on effects-578 take1's `both_50`).
 //!
 //! Fill and Opacity quantize identically, which keeps
-//! `style_composite::composite_pixels_into`'s identity: a Fill edit and an
+//! `style_walk.blood`'s `pixels_into`'s identity: a Fill edit and an
 //! opacity edit of the same value composite byte for byte alike.
 //!
 //! The kernel is Blood's (`blood/opacity_byte.blood`, under the same names); this module is its Rust

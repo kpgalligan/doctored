@@ -1,5 +1,8 @@
 //! The styled-layer compositing path: how a layer with a style meets the
-//! accumulator. The plain path in `doc::composite_layer_into` is never
+//! accumulator. The order below is run in Blood (`blood/style_walk.blood`), for
+//! which this module dresses the layer, renders its effects and lends the
+//! buffers ([`composite_styled_into`]); the typed path runs it in Rust over the
+//! pieces this module shares. The plain path in `doc::composite_layer_into` is never
 //! touched for unstyled layers; a styled layer (or a styled clip BASE) is
 //! routed here and assembled in this order:
 //!
@@ -89,18 +92,17 @@
 //!
 //! # Knockout and "Blend Interior Effects as Group"
 //!
-//! Step 3 is ROUTED to `style_knockout::composite_interior_unit_into` when
+//! Step 3 is ROUTED to `style_walk.blood`'s `interior_unit` when
 //! the style carries `knockout != none`, or `blend_interior_as_group` with
 //! something to group — and only then. `style_knockout` owns every rule
 //! (the evaluation order D3, the boundary rule D4, the Background D5, the
 //! grouped interiors D6, what a merge bakes D7 and the cost D8); this file
-//! holds NO knockout arithmetic of its own. Three things here serve it: the
-//! routing above, the Blend If snapshot widened to the whole layer rect
+//! holds NO knockout arithmetic of its own. Two things in the order serve it: the
+//! routing above and the Blend If snapshot widened to the whole layer rect
 //! (the unit pass writes into a private buffer, so "Underlying" cannot be
-//! read from the target), and the styled clip BASE's member loop, which
-//! takes the base-only snapshot and substitutes it through
-//! `style_knockout::member_env` — D4's rule, shared with the other two
-//! member loops. `composite_package_into` windows the backdrop with each
+//! read from the target). A styled clip BASE's members run in
+//! `composite_walk.blood`'s `members_into`, D4's rule and the one loop of every
+//! clip unit. A package windows the backdrop with each
 //! strip, since a backdrop is accumulator-aligned.
 //!
 //! Fill opacity therefore never touches effects: a text layer at 0 % fill
@@ -175,20 +177,20 @@
 //! change invalidates nothing and the stored JSON is never rewritten).
 
 use crate::authored_color::AuthoredColors;
-use crate::blend::{blend_kind_byte, composite_buffer_into, composite_source_into, BlendMode};
+use crate::blend::{composite_source_into, BlendMode};
 use crate::blood;
-use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
-use crate::composite_style::{self, Kept, Way};
-use crate::composite_walk::Window;
-use crate::doc::{composite_layer_into, DrDocument, Layer};
+use crate::blood_host::Hosted;
+use crate::clip_unit::ClipStep;
+use crate::composite_style::{self, Dressed, Effects, Inks, Kept, Rooms, Way};
+use crate::composite_walk::{Walk, Window};
+use crate::doc::{DrDocument, GrayRaster, Layer};
 use crate::doc_evaluation::ByteTransfer;
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, CANCELLED};
 use crate::lab_blend::{fill_in, LabGrid};
 use crate::style::{BlendIf, Effect, GlobalLight, Knockout, LayerStyle, StrokePosition};
-use crate::style_adjustment::Adjusted;
+use crate::style_blend_if;
 use crate::style_effects::EffectKind;
-use crate::style_inside_layer::{composite_inside_layer, inside_layer_applies};
-use crate::style_knockout;
+use crate::style_knockout::{self, KnockoutBackdrop};
 use crate::style_render::{
     Contribution, Ink, InkDecode, Placement, RenderContext, RenderedEffects, Shape, StyleColors,
 };
@@ -238,6 +240,11 @@ pub(crate) struct CompositeEnv<'a> {
 }
 
 impl<'a> CompositeEnv<'a> {
+    /// The entry a capture is for, as a walk is told it: past every stack for none.
+    pub(crate) fn captured(&self) -> u64 {
+        self.capture.map_or(u64::MAX, |capture| capture.at as u64)
+    }
+
     /// How a contribution's authored colour becomes its ink here: the byte
     /// statements (`Encoded`), decoded per sample into the accumulator under
     /// `linear_light` (`Linear8`, `style_render::StyleColors`).
@@ -271,7 +278,7 @@ impl<'a> CompositeEnv<'a> {
 ///
 /// * [`doc_group::composite_level_into`] does not composite a cut unit;
 /// * `extent_of_level` does not count one toward a group's buffer extent;
-/// * `composite_walk::Walk::members` resolves one to an INVISIBLE placeholder, kept
+/// * `composite_walk.blood`'s `resolved` resolves one to an INVISIBLE placeholder, kept
 ///   positionally exactly as an invisible member already is;
 /// * and `has_visible_clipped_members`, [`doc_group::is_isolated`] and the
 ///   positional clip-run scan keep reading the document's own flags, so every
@@ -341,37 +348,47 @@ impl DrDocument {
     }
 }
 
-/// Rows per strip of the package path (module doc): 256 rows of a
-/// 5000 px wide window are 20 MB of f32 pixels, small enough to stay in
-/// cache-friendly memory and large enough that the per-strip pass over the
-/// planes is a small fraction of the work.
-const PACKAGE_STRIP_ROWS: i64 = 256;
-
-fn saturating_i32(v: i64) -> i32 {
-    v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+/// A styled or a clipped entry's place in its walk's stack, where the run clipped to it ends, and what of the run decides the buffers its unit takes
+/// (`blood/composite_walk.blood`'s `HAS_RUN` and the two after it).
+#[derive(Clone, Copy)]
+pub(crate) struct Run {
+    pub base: usize,
+    pub end: usize,
+    facts: u32,
 }
 
-/// The styled-layer path (module doc). `opacity` is the layer's, already
-/// sanitized and > 0; `group` is the clipped run above a clip BASE (empty
-/// for a plain styled layer). `adjusted` is `None` for every layer but a
-/// styled ADJUSTMENT (`style_adjustment`), whose `layer` is its shape
-/// and whose interior step 3 applies in place of a pixel pass.
+impl Run {
+    pub(crate) fn new(base: u64, end: u64, facts: u32) -> Self {
+        let (base, end) = (base as usize, end as usize);
+        Run { base, end, facts }
+    }
+
+    /// Whether a member that shows has a knockout.
+    pub(crate) fn knocks(self) -> bool {
+        self.facts & 4 != 0
+    }
+}
+
+/// The styled-layer path (module doc), whose order is `blood/style_walk.blood`'s: what it takes of Rust is the derived mask, the effects' planes and inks, and
+/// the buffers, each as large as Blood says (`style_rooms`) and lent once for every strip. `walk` has the stack, `run` the entry's place in it and its
+/// clipped run, and `layer` is the entry as it composites. `opacity` is the layer's, already
+/// sanitized and > 0. `adjusting` is `None` for every layer but a
+/// styled ADJUSTMENT (`style_adjustment`), whose `layer` is its shape: the walk that holds its adjustment, over `on`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_styled_into(
     acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
+    on: Window,
+    walk: &Walk<'_>,
+    run: Run,
     layer: &Layer,
-    group: &[Layer],
     style: &LayerStyle,
     opacity: f32,
-    env: CompositeEnv<'_>,
-    adjusted: Option<&Adjusted<'_>>,
+    knockout: KnockoutBackdrop<'_>,
+    adjusting: Option<&Walk<'_>>,
 ) -> Result<(), String> {
-    // Warm the layer's aligned mask under the job (Phase 13A-5b-ii-a): every
-    // later `active_mask()` reader of this layer is then a cache hit.
-    layer.active_mask_with_job(env.job.checkpoints_only())?;
+    let env = walk.env;
+    let job = env.job.checkpoints_only();
+    let mask = layer.active_mask_with_job(job)?;
     let ctx = RenderContext {
         light: env.light,
         canvas: env.canvas,
@@ -379,352 +396,103 @@ pub(crate) fn composite_styled_into(
         lab_tiles: false,
     };
     let planes = if style.has_enabled_effects() {
-        style.rendered_with_job(layer, &ctx, env.job.checkpoints_only())?
+        style.rendered_with_job(layer, &ctx, job)?
     } else {
         None
     };
-    match planes.as_deref() {
-        Some(planes) if opacity < 1.0 && layer.blend != BlendMode::Dissolve => {
-            composite_package_into(
-                acc, acc_w, acc_h, origin, layer, group, style, opacity, env, planes, adjusted,
-            )
-        }
-        planes => composite_direct_into(
-            acc, acc_w, acc_h, origin, layer, group, style, opacity, env, planes, adjusted,
-        ),
-    }
-}
-
-/// The four steps of the module doc straight onto `acc`, every
-/// contribution and the pixels scaled by `opacity`.
-#[allow(clippy::too_many_arguments)]
-fn composite_direct_into(
-    acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    group: &[Layer],
-    style: &LayerStyle,
-    opacity: f32,
-    env: CompositeEnv<'_>,
-    planes: Option<&RenderedEffects>,
-    adjusted: Option<&Adjusted<'_>>,
-) -> Result<(), String> {
-    let rel = (
-        saturating_i32(i64::from(layer.offset.0) - i64::from(origin.0)),
-        saturating_i32(i64::from(layer.offset.1) - i64::from(origin.1)),
-    );
-    // Knockout / "Blend Interior Effects as Group" route step 3 through
-    // `style_knockout`'s unit pass; everything else is untouched.
-    let routed = style_knockout::routes_unit(style, planes);
-    // Module doc, step 1: the snapshot covers only what the Below group
-    // can overwrite inside the layer rect; a plain layer with nothing
-    // Below reads the accumulator itself. A unit pass ALWAYS needs the full
-    // rect, because its pixel pass writes into a private buffer and would
-    // otherwise read "Underlying" from that buffer's transparency.
-    let snapshot_rect = match (group.is_empty() && !routed, planes) {
-        (true, None) => None,
-        (true, Some(p)) => below_landing(rel, &p.shape, &p.below),
-        (false, _) => Some((i64::MIN, i64::MIN, i64::MAX, i64::MAX)),
+    let planes = planes.as_deref();
+    let (colors, decode) = (env.style_colors(), env.style_colors().decode());
+    let drawn = || {
+        planes
+            .into_iter()
+            .flat_map(|p| p.below.iter().chain(&p.interior))
     };
-    let backdrop = style
-        .blend_if
-        .filter(|b| !b.is_identity())
-        .map(|b| {
-            Ok::<_, String>((
-                b,
-                snapshot_rect
-                    .map(|r| {
-                        BackdropSnapshot::of(
-                            acc,
-                            acc_w,
-                            acc_h,
-                            rel,
-                            layer.pixels.dimensions(),
-                            r,
-                            env.job,
-                        )
-                    })
-                    .transpose()?,
-            ))
-        })
-        .transpose()?;
-    let blend_if = backdrop.as_ref().map(|(b, s)| (b, s.as_ref()));
-    let occluding = occluding_fill(
-        style,
-        style.blend_if.as_ref(),
-        layer.blend,
-        false,
-        None,
-        adjusted.is_some(),
+    let inks: Vec<Ink> = drawn().map(|c| c.ink(colors)).collect();
+    let effects = planes.map(|p| Effects::of(&p.shape, drawn(), &inks, decode));
+    let tell = |id: u32, at: (i64, i64, i64), out: &mut [[f32; 3]]| {
+        composite_style::tell(&inks[id as usize], decode, at, out);
+    };
+    let inks_host = Hosted::<Inks<'_>>::new(&tell);
+    let adjusting_host = adjusting.map(Hosted::new);
+    let of = [Dressed {
+        pixels: layer.pixels.number(),
+        adjusting: adjusting_host.as_ref().map_or(0, Hosted::context),
+        over: on,
+        plane: planes
+            .map(|p| ShapePlane::from(&p.shape))
+            .unwrap_or_default(),
+        offset: layer.offset.into(),
+        blend: layer.blend.to_c(),
+        fill: style.fill_opacity,
+        knockout: style_knockout::place(style.knockout),
+        as_group: style.blend_interior_as_group.into(),
+        below: planes.map_or(0, |p| p.below.len() as u32),
+    }];
+    let (shape, drawn) = effects
+        .as_ref()
+        .map_or((0, &[][..]), |e| (e.shape(), &e.drawn[..]));
+    let blend_if = style.blend_if.as_ref().filter(|b| !b.is_identity());
+    let (ranges, count) = blend_if.map_or_else(Default::default, style_blend_if::ranges);
+    let ranges = &ranges[..count];
+    let shown = knockout.shown(style.knockout);
+    let (facts, mut rooms) = (run.facts, Rooms::default());
+    blood::style_rooms(
+        &[on],
+        &of,
+        drawn,
+        shape,
+        ranges,
+        facts,
+        opacity,
+        shown.len(),
+        &mut rooms,
     );
-
-    if let Some(planes) = planes {
-        for c in &planes.below {
-            env.job.check()?;
-            composite_contribution(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                rel,
-                &planes.shape,
-                c,
-                opacity,
-                occluding,
-                env.style_colors(),
-                env.job,
-            )?;
-        }
-    }
-
-    // Module doc, step 4: B0 for the inside bands, taken HERE — after the
-    // Below group, before anything of the layer's own interior draws — ONCE
-    // over the union of every band (stacked strokes replace in turn
-    // over the same B0).
-    let band = planes
-        .map(|p| (p.inside_bands(), p))
-        .filter(|(bands, _)| !bands.is_empty())
-        .map(|(bands, p)| {
-            let of: Vec<&Contribution> = bands.iter().map(|&j| &p.interior[j]).collect();
-            BandBackdrop::of(
-                acc,
-                acc_w,
-                acc_h,
-                rel,
-                &p.shape,
-                &of,
-                env.knockout,
-                style.knockout,
-                env.job,
-            )
-            .map(|b0| (bands, b0))
-        })
-        .transpose()?;
-    // T0 for the Inner Shadow's ring, taken beside B0 (module doc, step 4).
-    let ring = ring_backdrop(
-        acc,
-        acc_w,
-        acc_h,
-        rel,
-        planes.filter(|_| inside_layer_applies(layer.blend, adjusted.is_some())),
-        env.job,
-    )?;
-
-    env.job.check()?;
-    // A styled ADJUSTMENT's interior is read HERE, after its own Below
-    // group (POST), and applied in place (`style_adjustment`).
-    if routed {
-        let interior = adjusted
-            .map(|a| a.interior_layer(acc, acc_w, acc_h, origin, layer, env))
-            .transpose()?;
-        let pixels = interior.as_ref().unwrap_or(layer);
-        style_knockout::composite_interior_unit_into(
+    let pixels = |n: u64| vec![[0.0f32; 4]; n as usize];
+    let (mut strip, mut ground, mut seen) = (
+        pixels(rooms.strip),
+        pixels(rooms.ground),
+        pixels(rooms.seen),
+    );
+    let (mut bands, mut rings) = (Kept::room(rooms.bands), Kept::room(rooms.rings));
+    let (mut made, mut alone) = (pixels(rooms.made), pixels(rooms.alone));
+    let mut alphas = vec![0.0f32; rooms.alphas as usize];
+    let mut cover = vec![0u8; rooms.cover as usize];
+    let done = walk.run(|context, tables, thresh, job| {
+        blood::style_composite(
             acc,
-            acc_w,
-            acc_h,
-            origin,
-            pixels,
-            group,
-            style,
+            walk.entries(),
+            &[on],
+            tables,
+            thresh,
+            context,
+            job,
+            run.base,
+            run.end,
+            facts,
+            &of,
+            drawn,
+            shape,
+            mask.as_ref().map_or(0, GrayRaster::number),
+            ranges,
             opacity,
-            env,
-            planes,
-            blend_if,
-            adjusted.is_some(),
-        )?;
-    } else if group.is_empty() {
-        match adjusted {
-            Some(a) => a.interior_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                layer,
-                style.fill_opacity,
-                blend_if,
-                opacity,
-                None,
-                env,
-            )?,
-            None => composite_pixels_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                layer,
-                style.fill_opacity,
-                blend_if,
-                layer.blend,
-                opacity,
-                env.transfer,
-                env.job,
-            )?,
-        }
-    } else {
-        let mut buf = vec![[0.0f32; 4]; acc.len()];
-        // Only a visible member opens the unit: a run of hidden members
-        // leaves the base's pass exactly as it rendered.
-        let opened = group.iter().any(|l| l.visible);
-        // CL3 (`clip_unit::unit_fill`): an opened unit takes the base at Fill
-        // 1 and lands with the Fill.
-        let (fill_in, fill_out) = unit_fill(
-            crate::opacity_byte::composite(style.fill_opacity, false),
-            opened,
-        );
-        // An adjustment base puts no pixels in the unit: its interior meets
-        // the members' buffer below.
-        if adjusted.is_none() {
-            composite_pixels_into(
-                &mut buf,
-                acc_w,
-                acc_h,
-                origin,
-                layer,
-                fill_in,
-                blend_if,
-                BlendMode::Normal,
-                1.0,
-                env.transfer,
-                env.job,
-            )?;
-        }
-        // The footprint is the SHAPE: the effects' plane when there is
-        // one, else a pad-0 shape built for the purpose. Only a layer too
-        // large for even that (over MAX_PIXELS) falls back to the pixel
-        // pass's own alpha, the unstyled group's rule.
-        let local;
-        let footprint: Option<&Shape> = match planes {
-            Some(p) => Some(&p.shape),
-            None => {
-                local = Shape::of_layer(layer, 0, env.job)?;
-                local.as_ref()
-            }
-        };
-        let base_alpha: Vec<f32> = if footprint.is_none() {
-            buf.iter().map(|px| px[3]).collect()
-        } else {
-            Vec::new()
-        };
-        // `clip_unit`'s Open, then D4's clipped-member rule, the STYLED
-        // base's loop: the members punch to this buffer as it stands after
-        // the base's pixel pass (opened) and before any member, never to the
-        // enclosing backdrop. The clone happens only when a visible member
-        // actually asks for it.
-        let clip = |buf: &mut [[f32; 4]], step| match footprint {
-            Some(shape) => clip_pass_shape(buf, acc_w, rel, shape, step, env.job),
-            None => {
-                clip_pass(buf, &base_alpha, step);
-                Ok(())
-            }
-        };
-        if opened {
-            clip(&mut buf, ClipStep::Open)?;
-        }
-        let base_only = style_knockout::members_want_base_snapshot(group).then(|| buf.clone());
-        let members = style_knockout::member_env(env, base_only.as_deref());
-        for member in group.iter().filter(|l| l.visible) {
-            env.job.check()?;
-            composite_layer_into(&mut buf, acc_w, acc_h, origin, member, members)?;
-            clip(&mut buf, ClipStep::Settle)?;
-        }
-        if opened {
-            clip(&mut buf, ClipStep::Close)?;
-        }
-        env.job.check()?;
-        match adjusted {
-            Some(a) => a.interior_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                layer,
-                style.fill_opacity,
-                blend_if,
-                opacity,
-                Some(&buf),
-                env,
-            )?,
-            None => composite_buffer_into(
-                acc,
-                &buf,
-                acc_w,
-                acc_h,
-                origin,
-                blend_kind_byte(layer.blend, env.transfer.is_none()),
-                crate::opacity_byte::joint(fill_out, opacity, false),
-                env.job,
-            )?,
-        }
-    }
-
-    if let Some(planes) = planes {
-        // Under "Blend Interior Effects as Group" the five GROUPED
-        // contributions were already composited INSIDE the unit; only inner
-        // shadow, inside/centre stroke and bevel remain out here (D6).
-        let grouped = style_knockout::grouped_interior(style, Some(planes));
-        for (j, c) in planes
-            .interior
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| !(grouped && style_knockout::is_grouped_interior(c.kind)))
-        {
-            env.job.check()?;
-            match band.as_ref().filter(|(bands, _)| bands.contains(&j)) {
-                // An inside band REPLACES what lies under it (module doc,
-                // step 4): it composites over B0, not over the layer.
-                Some((_, b0)) => replace_under_band(
-                    acc,
-                    acc_w,
-                    acc_h,
-                    origin,
-                    rel,
-                    &planes.shape,
-                    c,
-                    outer_half(planes, c, style.knockout),
-                    b0,
-                    opacity,
-                    occluding,
-                    env.style_colors(),
-                    env.job,
-                )?,
-                // The Inner Shadow composites inside the layer on its ring
-                // (module doc, step 4).
-                None => match ring.as_ref().filter(|_| c.kind == EffectKind::InnerShadow) {
-                    Some(t0) => composite_inside_layer(
-                        acc,
-                        acc_w,
-                        acc_h,
-                        origin,
-                        rel,
-                        &planes.shape,
-                        c,
-                        t0,
-                        opacity,
-                        occluding,
-                        true,
-                        env.style_colors(),
-                        env.job,
-                    )?,
-                    None => composite_contribution(
-                        acc,
-                        acc_w,
-                        acc_h,
-                        origin,
-                        rel,
-                        &planes.shape,
-                        c,
-                        opacity,
-                        occluding,
-                        env.style_colors(),
-                        env.job,
-                    )?,
-                },
-            }
-        }
-    }
-    Ok(())
+            shown,
+            inks_host.context(),
+            &mut strip,
+            &mut ground,
+            &mut seen,
+            Kept::of_mut(&mut bands),
+            Kept::of_mut(&mut rings),
+            &mut made,
+            &mut alone,
+            &mut alphas,
+            &mut cover,
+        )
+    });
+    // What stopped it may be another host's.
+    let why = inks_host
+        .failed()
+        .or(adjusting_host.and_then(Hosted::failed));
+    why.map_or(done, Err)
 }
 
 /// The Inner Shadow ring's T0 store over `target` ([`BandBackdrop::of_ring`])
@@ -798,9 +566,12 @@ pub(crate) const BAND_BACKDROP_BYTES: u64 = 20;
 /// punch to. Stacked strokes share it: each band replaces over the
 /// same B0, in render order. The union lies inside the layer's shape, so the
 /// store is still at most one entry per layer pixel. The same store holds the
-/// Inner Shadow ring's T0 ([`BandBackdrop::of_ring`]).
+/// Inner Shadow ring's T0 ([`BandBackdrop::of_ring`]). A typed composite's: a
+/// byte one keeps both in Blood, by the same walk (`style_walk.blood`'s `kept_into`).
 pub(crate) struct BandBackdrop {
-    pixels: Vec<Kept>,
+    /// [`Kept::room`]'s, of which the first `count` are kept.
+    pixels: Vec<[u32; 5]>,
+    count: usize,
 }
 
 impl BandBackdrop {
@@ -812,42 +583,20 @@ impl BandBackdrop {
         rel: (i32, i32),
         shape: &Shape,
         bands: &[&Contribution],
-        knockout: style_knockout::KnockoutBackdrop<'_>,
+        knockout: KnockoutBackdrop<'_>,
         mode: Knockout,
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        let bands: Vec<&Contribution> = bands
-            .iter()
-            .copied()
-            .filter(|b| b.coverage.len() == shape.coverage.len())
-            .collect();
-        let Some(first) = bands.first() else {
-            return Ok(BandBackdrop { pixels: Vec::new() });
-        };
-        let banded = |i: usize| bands.iter().any(|b| b.coverage[i] != 0);
-        // The shift is applied as `replace_under_band` applies it, so the two
-        // loops visit the same pixels (always zero for an Interior band, so
-        // every band shares the first one's).
-        let b0 = |px: [f32; 4], ai: usize| style_knockout::backdrop_at(knockout, mode, px, ai);
-        Self::collect(
-            target,
-            (acc_w, acc_h),
-            rel,
-            shape,
-            first.shift,
-            banded,
-            b0,
-            job,
-        )
+        let shown = knockout.shown(mode);
+        let on = Window::new(acc_w, acc_h, (0, 0));
+        Self::kept_of(target, on, rel, shape, bands, false, (mode, shown), job)
     }
 
     /// T0 of the Inner Shadow's ring (module doc, step 4;
     /// `style_inside_layer`): `target[ai]` itself — never a knockout's
     /// backdrop — at every pixel where any of `shadows` has coverage and the
     /// shape is partial (`0 < shape < 255`), sorted by target index. Taken
-    /// where B0 is, after the Below group and before step 3. An Interior
-    /// contribution is visited unshifted (`composite_contribution`), so the
-    /// store is too.
+    /// where B0 is, after the Below group and before step 3.
     pub(crate) fn of_ring(
         target: &[[f32; 4]],
         acc_w: u32,
@@ -857,88 +606,52 @@ impl BandBackdrop {
         shadows: &[&Contribution],
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        let shadows: Vec<&Contribution> = shadows
-            .iter()
-            .copied()
-            .filter(|c| c.coverage.len() == shape.coverage.len())
-            .collect();
-        if shadows.is_empty() {
-            return Ok(BandBackdrop { pixels: Vec::new() });
-        }
-        let ring = |i: usize| {
-            let s = shape.coverage[i];
-            s != 0 && s != 255 && shadows.iter().any(|c| c.coverage[i] != 0)
-        };
-        Self::collect(
-            target,
-            (acc_w, acc_h),
-            rel,
-            shape,
-            (0, 0),
-            ring,
-            |px, _| px,
-            job,
-        )
+        let (on, none) = (Window::new(acc_w, acc_h, (0, 0)), (Knockout::None, &[][..]));
+        Self::kept_of(target, on, rel, shape, shadows, true, none, job)
     }
 
-    /// The store of `value(target[ai], ai)` at the plane pixels `keep`
-    /// holds, plane pixel `(px, py)` at window pixel `rel + shape.origin +
-    /// (px, py) + shift` (`composite_contribution`'s placement), sorted by
-    /// target index.
     #[allow(clippy::too_many_arguments)]
-    fn collect(
+    fn kept_of(
         target: &[[f32; 4]],
-        (acc_w, acc_h): (u32, u32),
+        on: Window,
         rel: (i32, i32),
         shape: &Shape,
-        shift: (i32, i32),
-        keep: impl Fn(usize) -> bool,
-        value: impl Fn([f32; 4], usize) -> [f32; 4],
+        effects: &[&Contribution],
+        ring: bool,
+        (mode, shown): (Knockout, &[[f32; 4]]),
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        let (sx, sy) = (i64::from(shift.0), i64::from(shift.1));
-        let base_x = i64::from(rel.0) + shape.origin.0 + sx;
-        let base_y = i64::from(rel.1) + shape.origin.1 + sy;
-        let px0 = (-base_x).max(0);
-        let py0 = (-base_y).max(0);
-        let px1 = (i64::from(acc_w) - base_x).min(i64::from(shape.w));
-        let py1 = (i64::from(acc_h) - base_y).min(i64::from(shape.h));
-        // Counted first, so the store is exactly `BAND_BACKDROP_BYTES` per
-        // stored pixel — what the scratch plans charge — and never a
-        // doubling growth's spare capacity.
-        let mut count = 0usize;
-        for py in py0..py1 {
-            job.check()?;
-            for px in px0..px1 {
-                count += usize::from(keep(shape.idx(px as u32, py as u32)));
-            }
+        // No more than the plane has, and no more than the window shows.
+        let most = u64::from(on.w.min(shape.w)) * u64::from(on.h.min(shape.h));
+        let lent = Effects::of(shape, effects.iter().copied(), &[], InkDecode::None);
+        let of = [Dressed {
+            plane: shape.into(),
+            offset: rel.into(),
+            knockout: style_knockout::place(mode),
+            ..Dressed::default()
+        }];
+        let (mut pixels, mut count) = (Kept::room(most), 0);
+        let answer = blood::style_kept(
+            target,
+            &[on],
+            &of,
+            &lent.drawn,
+            lent.shape(),
+            ring,
+            shown,
+            Kept::of_mut(&mut pixels),
+            &mut count,
+            blood::host(&job),
+        );
+        if answer == blood::CANCELLED {
+            return Err(CANCELLED.into());
         }
-        let mut pixels = Vec::with_capacity(count);
-        for py in py0..py1 {
-            job.check()?;
-            let ay = base_y + py;
-            for px in px0..px1 {
-                if !keep(shape.idx(px as u32, py as u32)) {
-                    continue;
-                }
-                let ai = (ay as u64 * u64::from(acc_w) + (base_x + px) as u64) as usize;
-                // An index past u32 is never stored, as `at` never finds one,
-                // so the store stays sorted and the pixel is untouched.
-                let Ok(key) = u32::try_from(ai) else {
-                    continue;
-                };
-                pixels.push(Kept {
-                    at: key,
-                    px: value(target[ai], ai),
-                });
-            }
-        }
-        Ok(BandBackdrop { pixels })
+        Ok(BandBackdrop { pixels, count })
     }
 
     /// Every pixel it holds, by rising index.
     pub(crate) fn kept(&self) -> &[Kept] {
-        &self.pixels
+        &Kept::of(&self.pixels)[..self.count]
     }
 }
 
@@ -1078,79 +791,6 @@ pub(crate) fn replace_under_band(
     )
 }
 
-/// The package path of the module doc: the direct path at opacity 1 over
-/// strips of a copy of the affected window, mixed back at `opacity`.
-#[allow(clippy::too_many_arguments)]
-fn composite_package_into(
-    acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    group: &[Layer],
-    style: &LayerStyle,
-    opacity: f32,
-    env: CompositeEnv<'_>,
-    planes: &RenderedEffects,
-    adjusted: Option<&Adjusted<'_>>,
-) -> Result<(), String> {
-    let rel = (
-        saturating_i32(i64::from(layer.offset.0) - i64::from(origin.0)),
-        saturating_i32(i64::from(layer.offset.1) - i64::from(origin.1)),
-    );
-    let (x0, y0, x1, y1) = affected_window(rel, &planes.shape, &planes.below);
-    let (x0, y0) = (x0.max(0), y0.max(0));
-    let (x1, y1) = (x1.min(i64::from(acc_w)), y1.min(i64::from(acc_h)));
-    if x1 <= x0 || y1 <= y0 {
-        return Ok(());
-    }
-    let width = (x1 - x0) as usize;
-    let mut top = y0;
-    while top < y1 {
-        let rows = (y1 - top).min(PACKAGE_STRIP_ROWS);
-        env.job.check()?;
-        let mut strip: Vec<[f32; 4]> = Vec::with_capacity(width * rows as usize);
-        for y in top..top + rows {
-            env.job.check()?;
-            let row = y as usize * acc_w as usize;
-            strip.extend_from_slice(&acc[row + x0 as usize..row + x1 as usize]);
-        }
-        let strip_origin = (
-            saturating_i32(i64::from(origin.0) + x0),
-            saturating_i32(i64::from(origin.1) + top),
-        );
-        // A knockout backdrop is accumulator-ALIGNED (D4), so a strip gets
-        // the same window of it that the strip itself is; without a knockout
-        // both planes are absent and nothing is copied.
-        let (shallow, deep) = style_knockout::windowed(env.knockout, acc_w, x0, x1, top, rows);
-        let strip_env = CompositeEnv {
-            knockout: style_knockout::KnockoutBackdrop {
-                shallow: shallow.as_deref(),
-                deep: deep.as_deref(),
-            },
-            ..env
-        };
-        composite_direct_into(
-            &mut strip,
-            width as u32,
-            rows as u32,
-            strip_origin,
-            layer,
-            group,
-            style,
-            1.0,
-            strip_env,
-            Some(planes),
-            adjusted,
-        )?;
-        env.job.check()?;
-        let at = (x0 as usize, top as usize);
-        composite_style::package(acc, acc_w, &strip, width, at, opacity, env.job)?;
-        top += rows;
-    }
-    Ok(())
-}
-
 /// The window (`(x0, y0, x1, y1)`, exclusive, in accumulator coordinates,
 /// UNCLIPPED) a styled layer at `rel` can touch: its plane — which covers
 /// the layer rect and every unshifted contribution — extended by the Below
@@ -1161,21 +801,13 @@ pub(crate) fn affected_window(
     shape: &Shape,
     below: &[Contribution],
 ) -> (i64, i64, i64, i64) {
-    let base_x = i64::from(rel.0) + shape.origin.0;
-    let base_y = i64::from(rel.1) + shape.origin.1;
-    let (mut min_sx, mut min_sy, mut max_sx, mut max_sy) = (0i64, 0i64, 0i64, 0i64);
-    for c in below {
-        min_sx = min_sx.min(i64::from(c.shift.0));
-        min_sy = min_sy.min(i64::from(c.shift.1));
-        max_sx = max_sx.max(i64::from(c.shift.0));
-        max_sy = max_sy.max(i64::from(c.shift.1));
-    }
-    (
-        base_x + min_sx,
-        base_y + min_sy,
-        base_x + i64::from(shape.w) + max_sx,
-        base_y + i64::from(shape.h) + max_sy,
-    )
+    let mut out = [0; 4];
+    blood::style_affected_window(rel.0, rel.1, &[shape.into()], &shifts(below), &mut out);
+    out.into()
+}
+
+fn shifts(below: &[Contribution]) -> Vec<[i32; 2]> {
+    below.iter().map(|c| c.shift.into()).collect()
 }
 
 /// The union `(x0, y0, x1, y1)` (window coordinates, exclusive, unclipped)
@@ -1186,15 +818,10 @@ pub(crate) fn below_landing(
     shape: &Shape,
     below: &[Contribution],
 ) -> Option<(i64, i64, i64, i64)> {
-    let base_x = i64::from(rel.0) + shape.origin.0;
-    let base_y = i64::from(rel.1) + shape.origin.1;
-    below
-        .iter()
-        .map(|c| {
-            let (x, y) = (base_x + i64::from(c.shift.0), base_y + i64::from(c.shift.1));
-            (x, y, x + i64::from(shape.w), y + i64::from(shape.h))
-        })
-        .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
+    let mut out = [0; 4];
+    let shape = [shape.into()];
+    let found = blood::style_below_landing(rel.0, rel.1, &shape, &shifts(below), &mut out);
+    (found == blood::DONE).then(|| out.into())
 }
 
 /// The premultiplied `lerp(backdrop, packaged, t)`, returned straight, with its colour clamp to [0, 1] as a parameter: a
@@ -1228,7 +855,7 @@ pub(crate) fn mix_premultiplied_planes<const N: usize>(
 
 /// `acc` inside (layer rect ∩ window ∩ `rect`), copied before the layer
 /// draws anything (module doc, step 1). `x0`/`y0` are window coordinates.
-/// Shared with the typed styled path, which hands in the layer's size.
+/// The typed styled path's, which hands in the layer's size.
 pub(crate) struct BackdropSnapshot {
     x0: i64,
     y0: i64,
@@ -1238,11 +865,6 @@ pub(crate) struct BackdropSnapshot {
 }
 
 impl BackdropSnapshot {
-    /// Where its first pixel was in the accumulator and its size, and its pixels.
-    pub(crate) fn lent(&self) -> ([i64; 4], &[[f32; 4]]) {
-        ([self.x0, self.y0, self.w as i64, self.h as i64], &self.px)
-    }
-
     pub(crate) fn of(
         acc: &[[f32; 4]],
         acc_w: u32,
@@ -1252,30 +874,15 @@ impl BackdropSnapshot {
         rect: (i64, i64, i64, i64),
         job: JobContext<'_>,
     ) -> Result<Self, String> {
-        let x0 = i64::from(rel.0).max(0).max(rect.0);
-        let y0 = i64::from(rel.1).max(0).max(rect.1);
-        let x1 = (i64::from(rel.0) + i64::from(lw))
-            .min(i64::from(acc_w))
-            .min(rect.2);
-        let y1 = (i64::from(rel.1) + i64::from(lh))
-            .min(i64::from(acc_h))
-            .min(rect.3);
-        if x1 <= x0 || y1 <= y0 {
-            return Ok(BackdropSnapshot {
-                x0,
-                y0,
-                w: 0,
-                h: 0,
-                px: Vec::new(),
-            });
+        let (on, mut lies) = ([Window::new(acc_w, acc_h, (0, 0))], [0; 4]);
+        let rect: [i64; 4] = rect.into();
+        blood::style_seen_rect(&on, rel.0, rel.1, lw, lh, &rect, &mut lies);
+        let [x0, y0, w, h] = lies;
+        let mut px = vec![[0.0; 4]; (w * h) as usize];
+        if blood::copy_rows(acc, acc_w, &lies, &mut px, blood::host(&job)) == blood::CANCELLED {
+            return Err(CANCELLED.into());
         }
-        let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
-        let mut px = Vec::with_capacity(w * h);
-        for ay in y0..y1 {
-            job.check()?;
-            let row = ay as usize * acc_w as usize;
-            px.extend_from_slice(&acc[row + x0 as usize..row + x1 as usize]);
-        }
+        let (w, h) = (w as usize, h as usize);
         Ok(BackdropSnapshot { x0, y0, w, h, px })
     }
 
@@ -1289,44 +896,6 @@ impl BackdropSnapshot {
         }
         Some(self.px[y as usize * self.w + x as usize])
     }
-}
-
-/// The layer's pixels into `target` with
-/// `sa = alpha x mask x blend-if weight x joint(fill_opacity, opacity)` (the
-/// two bytes' product rounded to a byte, `opacity_byte::joint`) and blend
-/// `mode`; the Blend If weight reads the backdrop snapshot where there is
-/// one and `target` itself (still the underlying composite there, read
-/// before the pixel is written) everywhere else; `None` = weight 1.
-/// Master copy of the iteration: `doc::composite_layer_into` —
-/// this is its variant with one extra multiply (the Blend If weight); the
-/// arithmetic is kept identical, and both values are the opacity byte (`opacity_byte::
-/// quantized`, #2), so a fill-opacity edit and a layer-opacity edit of the
-/// same value composite byte-identically. A fresh transparent target pixel is
-/// written directly as `[cs, sa]` under Normal (the kernel's `sa*cs/sa`
-/// would only add rounding), so the clip-base buffer holds the base pixels
-/// exactly.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn composite_pixels_into(
-    target: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    fill_opacity: f32,
-    blend_if: Option<(&BlendIf, Option<&BackdropSnapshot>)>,
-    mode: BlendMode,
-    opacity: f32,
-    transfer: Option<&ByteTransfer>,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    let fill = crate::opacity_byte::composite(fill_opacity, false);
-    if fill <= 0.0 || opacity <= 0.0 {
-        return Ok(());
-    }
-    let on = Window::new(acc_w, acc_h, origin);
-    let joint = crate::opacity_byte::joint(fill, opacity, false);
-    let weights = (fill, joint, opacity);
-    composite_style::body(target, on, layer, mode, weights, blend_if, transfer, job)
 }
 
 /// One contribution onto `target` with `sa = coverage x c.opacity x
@@ -1443,7 +1012,7 @@ pub(crate) fn contribution_alpha(
 }
 
 /// An effect stack's plane as Blood takes it: its size, and the layer pixel its first pixel is.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct ShapePlane {
     w: u32,
@@ -1531,18 +1100,18 @@ pub(crate) fn occluding_fill(
     adjusted: bool,
 ) -> f32 {
     let fill = crate::opacity_byte::composite(style.fill_opacity, float);
-    if adjusted
-        || blend_if.is_some_and(|b| !b.is_identity())
-        || mode == BlendMode::Dissolve
-        || fill <= 0.0
-    {
-        return 0.0;
-    }
-    if fill_in(mode, fill, float, lab).is_some() {
-        1.0
-    } else {
-        fill
-    }
+    // `Occludes`' place.
+    let of =
+        if adjusted || blend_if.is_some_and(|b| !b.is_identity()) || mode == BlendMode::Dissolve {
+            0
+        } else if fill_in(mode, fill, float, lab).is_some() {
+            2
+        } else {
+            1
+        };
+    let mut out = 0.0;
+    blood::occluding_fill(fill, of, &mut out);
+    out
 }
 
 /// `clip_unit`'s `step` over the whole buffer with the footprint read from
@@ -1589,25 +1158,9 @@ pub(crate) fn style_grown(
     style: &LayerStyle,
     env: CompositeEnv<'_>,
 ) -> (i64, i64, i64, i64) {
-    let pad = i64::from(style.pad());
-    let padded = (rect.0 - pad, rect.1 - pad, rect.2 + pad, rect.3 + pad);
-    let (x0, y0, x1, y1) = padded;
-    let mut out = padded;
-    for (dx, dy) in style.shadow_shifts(env.light) {
-        let (dx, dy) = (i64::from(dx), i64::from(dy));
-        let sx0 = (x0 + dx).max(0);
-        let sy0 = (y0 + dy).max(0);
-        let sx1 = (x1 + dx).min(i64::from(env.canvas.0));
-        let sy1 = (y1 + dy).min(i64::from(env.canvas.1));
-        if sx1 <= sx0 || sy1 <= sy0 {
-            continue;
-        }
-        out = (
-            out.0.min(sx0),
-            out.1.min(sy0),
-            out.2.max(sx1),
-            out.3.max(sy1),
-        );
-    }
-    out
+    let (mut out, shifts): ([i64; 4], Vec<_>) = (rect.into(), style.shadow_shifts(env.light));
+    let shifts: Vec<[i32; 2]> = shifts.into_iter().map(Into::into).collect();
+    let (w, h) = env.canvas;
+    blood::style_grown(&mut out, style.pad(), &shifts, w, h);
+    out.into()
 }

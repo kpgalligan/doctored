@@ -98,6 +98,9 @@ const NO_HANDLE: &str = "could not allocate a raster's handle";
 /// The same of a document's form (`doc_block`).
 const NO_BLOCK: &str = "could not allocate a document's block";
 
+/// What a styled layer's composite panics with when the picture of a plane is refused.
+const NO_PICTURE: &str = "could not allocate a style's picture";
+
 /// What an operation makes.
 enum Made {
     Plane(TilePlane<[u8; 4]>),
@@ -339,7 +342,7 @@ fn quiet() {
         let text = info.payload_as_str().unwrap_or_default();
         if !text.starts_with("blood trap")
             && text != "row"
-            && ![NO_HANDLE, NO_BLOCK].contains(&text)
+            && ![NO_HANDLE, NO_BLOCK, NO_PICTURE].contains(&text)
         {
             eprintln!("{info}");
         }
@@ -765,11 +768,14 @@ fn a_stack_stopped_anywhere_leaves_no_block() {
     quiet();
     let none = left();
     let (mut traps, mut cancels) = (0, 0);
-    for seed in STACKS {
-        let what = random_stacks::GROUPS
-            | random_stacks::MASKS
-            | random_stacks::ADJUSTMENTS
-            | random_stacks::STYLES;
+    let all = random_stacks::GROUPS
+        | random_stacks::MASKS
+        | random_stacks::ADJUSTMENTS
+        | random_stacks::STYLES;
+    // And styles that go through a unit: knockouts, interior effects as a group, effects that repeat.
+    let units = all | random_stacks::KNOCKOUTS | random_stacks::HEAVY;
+    let stacks = STACKS.map(|seed| (seed, all));
+    for (seed, what) in stacks.chain((94..110).map(|seed| (seed, units))) {
         let whole = document(seed, what).flattened().unwrap().into_raw();
         assert_eq!(left(), none, "document {seed}");
         for at in 1.. {

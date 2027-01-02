@@ -190,10 +190,10 @@ fn unit_pass(
         return
     }
     if style.has(GROUPED) { grouped(tree, mut made, index, on)? }
-    let routed = Routed { offset: [0, 0], code: 0, fill: fill_out, opacity, from: if style.knockout == 0 { 0 } else { 1 } }
     let kind = doctored.blend.blend_kind_byte(doctored.blend.mode_from(node.blend), tree.transfer.is_encoded())
+    let routed = Routed { offset: [0, 0], kind, fill: fill_out, opacity, from: if style.knockout == 0 { 0 } else { 1 } }
     let backdrop = if style.knockout == 1 { shallow } else { deep }
-    routed_run(mut acc[lo..hi], made[lo..hi], cut(backdrop, lo, hi), raw[lo * 4..hi * 4], gray[0..n], routed, kind, there)
+    routed_run(mut acc[lo..hi], made[lo..hi], cut(backdrop, lo, hi), raw[lo * 4..hi * 4], gray[0..n], routed, there)
 }
 
 /// The grouped interiors onto the unit: they recolour it, and its alpha is put back after each.

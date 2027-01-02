@@ -76,7 +76,7 @@ Detail belongs in the source file's own header comment.
 - `doc.rs` — layer model, the projection (its walk is `composite_walk.rs`), document ops, layer masks. **Full — no new concerns.** A new feature area gets a new module.
 - `composite_walk.rs` / `composite_walk_calls.rs` — the host of the byte compositor, one walk of a stack in `blood/composite_walk.blood`: a layer's record, buffers and budget, masks, adjustments.
 - `composite_region.rs` — the host of the byte REGIONAL compositor: a resolved tree told to `blood/composite_region.blood`, which walks it by runs; its adjustments, effects and held planes.
-- `composite_style.rs` — a layer style's planes onto an accumulator, each in one call of `blood/composite_style.blood`: the layer's body, an effect, a routed unit, a styled adjustment.
+- `composite_style.rs` — what Blood is told of a styled layer (`blood/style_walk.blood`): its style's numbers, its effects' planes and inks; and one effect in one call, for the typed path.
 - `document_clone.rs` — byte document deep-copy estimates (pixels, profiles, styles, masks `Arc`-shared; records and names copied) and bounded temporary capacity views for plans.
 - `blend.rs` — `BlendMode`, `LUMA_*` and the Rust face of the blend math in `blood/blend.blood`: `blend_kind_byte`, `lum_fixed`, the W3C step, source-over/erase, THE frozen-alpha rule.
 - `clip_unit.rs` — KERNEL: the clip unit's rule: CL2's Open / Settle / Close of the footprint-relative alpha; CL3's `unit_fill`, a base's Fill paid once by the opened unit.
@@ -380,7 +380,7 @@ Detail belongs in the source file's own header comment.
 - `mcp_versions.rs` — the MCP protocol versions and `negotiate`; std only, shared with `mcp-proxy/` by `#[path]`, so it names nothing of the crate.
 - `style.rs` — layer styles: `LayerStyle`, `scaled_style`/`quad_mean_scale`, the `impl DrDocument` block; its module doc IS the style JSON schema table. `style::` is the one public path.
 - `style_model.rs` / `style_effects.rs` — the model's value types (global light, Blend If, gradient fill, the enums, `Strictness`) and the nine effect structs with `EffectKind`/`Effect`.
-- `style_knockout.rs` — KNOCKOUT and "Blend Interior Effects as Group" at 8 bits (12E-3): its module doc IS the design; `style_composite` / `doc_group` / `doc.rs` only WIRE IT UP.
+- `style_knockout.rs` — KNOCKOUT and "Blend Interior Effects as Group" at 8 bits (12E-3): its module doc IS the design, `blood/style_knockout.blood` and `style_walk.blood` its code.
 - `doc_background.rs` / `background_native.rs` / `ffi_background.rs` — the BACKGROUND MARK (bottom layer Background or ordinary; D5's veto), native word 113 and `LBKG`, the role and pad queries.
 - `psd_background.rs` — the PSD side of the Background mark in every mode: the import role of record 0, and when export writes its record (the decision `blood/`'s).
 - `psd_comp_limits.rs` — what PSD comps and the model's cannot hold of each other: the three style keys, the export's narrowing, the import's weights (`blood/`).
@@ -407,7 +407,7 @@ Detail belongs in the source file's own header comment.
 - `style_json.rs` / `style_json_write.rs` / `style_names.rs` — the ONE strict/lenient parser (clamp table, four-decimal quantization), the canonical writer, and the name tables both read.
 - `style_json_keys.rs` — the style JSON key table and `unknown_key`: both style setters refuse a key the schema does not name, by its path.
 - `style_render.rs` — the padded shape plane (with sub-planes) and the per-effect dispatch. Its parts: `style_plane_ops.rs` (in `blood/`), `style_gradient.rs`, `style_cache.rs`, `style_reuse.rs`.
-- `style_composite.rs` — the styled-layer compositing path `doc.rs` routes to, and the ONE place a style's AUTHORED sRGB colour converts into the document's space.
+- `style_composite.rs` — the styled layer dressed for `blood/style_walk.blood`, what the typed path shares of it, and the ONE place a style's AUTHORED colour converts into the document's space.
 - `style_inside_layer.rs` — KERNEL: the Inner Shadow composited inside the layer on its partial-alpha ring (IK1): the walk; the weights, `X` and the delta are `blood/style_inside_layer.blood`.
 - `style_adjustment.rs` — a style / Blend If on an 8-bit adjustment layer: its shape (mask over the canvas) and the in-place interior `style_composite` applies after its Below effects.
 - `style_float.rs` — a style in a 32-bit float document: `FloatStyle`, sRGB → linear effect colour and the effect's float kind, measured in Photoshop.

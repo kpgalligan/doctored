@@ -50,7 +50,7 @@
 //! be sampling a document the user has never seen.
 //!
 //! The cut gates CONTRIBUTION (`composite_level_into`'s entry guards, `extent_of_level`,
-//! `composite_walk::Walk::members`) and never `visible`, because `is_isolated` reads visibility: hiding a clipped
+//! `composite_walk.blood`'s `resolved`) and never `visible`, because `is_isolated` reads visibility: hiding a clipped
 //! entry above the target would re-isolate its enclosing group and move pixels BELOW the target.
 //! `Cut::NONE` is every other caller and is byte-identical. "Above" excludes the target's own
 //! enclosing groups; only an adjustment ENTRY is cut, never a style, a Blend If or a tone blend

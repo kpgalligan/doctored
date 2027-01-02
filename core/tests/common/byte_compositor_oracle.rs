@@ -1,5 +1,5 @@
-//! The byte document's compositor as it was in Rust (`doc.rs`, `doc_group.rs` before batch 5-5a), for a stack without styles: the level walk, clip units,
-//! isolated and pass-through groups, masks, pointwise adjustments and the encode, over `blend_oracle`'s kernels. It reads a stack through [`Entry`], so a
+//! The byte document's compositor as it was in Rust (`doc.rs`, `doc_group.rs` before batch 5-5a): the level walk, clip units,
+//! isolated and pass-through groups, masks, pointwise adjustments and the encode, over `blend_oracle`'s kernels; a styled entry is `styled_compositor_oracle`'s. It reads a stack through [`Entry`], so a
 //! test says what each layer is, and counts checkpoints with `job_oracle`.
 
 use crate::blend_oracle::{
@@ -9,6 +9,7 @@ use crate::blend_oracle::{
 use crate::clip_unit_oracle::{clip_pass, ClipStep};
 use crate::job_oracle::JobContext;
 use crate::opacity_byte_oracle::quantized;
+use crate::styled_compositor_oracle::{self as styled, Shown, Style};
 use doctored_core::doc::BlendMode;
 
 pub type Pixel = [f32; 4];
@@ -61,7 +62,7 @@ impl Mask {
         Ok(out)
     }
 
-    fn reaches(&self, layer: &Entry) -> bool {
+    pub fn reaches(&self, layer: &Entry) -> bool {
         let end = |at: i32, size: u32| i64::from(at) + i64::from(size);
         self.outside == 255
             || self.offset.0 < layer.offset.0
@@ -88,8 +89,17 @@ pub struct Entry {
     /// An enabled mask.
     pub mask: Option<Mask>,
     pub op: Option<Op>,
+    pub style: Option<std::rc::Rc<Style>>,
+    /// A group whose description parses as an adjustment renders no style, until it is itself rendered as a layer.
+    pub mute: bool,
     /// Whether a layer's aligned mask was derived before, which the live side keeps.
     pub aligned: std::cell::RefCell<Option<Vec<u8>>>,
+}
+
+impl Entry {
+    pub fn shown_style(&self) -> Option<&Style> {
+        self.style.as_deref().filter(|_| !self.mute)
+    }
 }
 
 /// An accumulator: its size and the canvas pixel its first is.
@@ -133,7 +143,7 @@ fn units(stack: &[Entry], range: std::ops::Range<usize>, depth: u16) -> Vec<Unit
     out
 }
 
-fn aligned(layer: &Entry, job: JobContext) -> Result<Option<Vec<u8>>, String> {
+pub fn aligned(layer: &Entry, job: JobContext) -> Result<Option<Vec<u8>>, String> {
     let Some(mask) = &layer.mask else {
         return Ok(None);
     };
@@ -145,11 +155,20 @@ fn aligned(layer: &Entry, job: JobContext) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(plane))
 }
 
-fn layer_into(acc: &mut [Pixel], on: Window, layer: &Entry, job: JobContext) -> Result<(), String> {
+pub fn layer_into(
+    acc: &mut [Pixel],
+    on: Window,
+    layer: &Entry,
+    shown: Shown<'_>,
+    job: JobContext,
+) -> Result<(), String> {
     job.check()?;
     let opacity = quantized(layer.opacity);
     if opacity <= 0.0 {
         return Ok(());
+    }
+    if let Some(style) = &layer.style {
+        return styled::layer_into(acc, on, layer, &[], style, opacity, shown, job);
     }
     let kind = blend_kind_byte(layer.blend, true);
     if let Some(op) = &layer.op {
@@ -238,14 +257,18 @@ fn clip_group_into(
     on: Window,
     base: &Entry,
     group: &[Entry],
+    shown: Shown<'_>,
     job: JobContext,
 ) -> Result<(), String> {
     if group.is_empty() {
-        return layer_into(acc, on, base, job);
+        return layer_into(acc, on, base, shown, job);
     }
     let opacity = quantized(base.opacity);
     if opacity <= 0.0 {
         return Ok(());
+    }
+    if let Some(style) = &base.style {
+        return styled::layer_into(acc, on, base, group, style, opacity, shown, job);
     }
     job.check()?;
     let mut buf = vec![[0.0f32; 4]; acc.len()];
@@ -254,13 +277,14 @@ fn clip_group_into(
         blend: BlendMode::Normal,
         ..base.clone()
     };
-    layer_into(&mut buf, on, &full, job)?;
+    layer_into(&mut buf, on, &full, Shown::NONE, job)?;
     base.aligned.replace(full.aligned.take());
     let base_alpha: Vec<f32> = buf.iter().map(|px| px[3]).collect();
     clip_pass(&mut buf, &base_alpha, ClipStep::Open);
+    let alone = buf.clone();
     for layer in group.iter().filter(|l| l.visible) {
         job.check()?;
-        layer_into(&mut buf, on, layer, job)?;
+        layer_into(&mut buf, on, layer, Shown::both(&alone), job)?;
         clip_pass(&mut buf, &base_alpha, ClipStep::Settle);
     }
     clip_pass(&mut buf, &base_alpha, ClipStep::Close);
@@ -279,8 +303,13 @@ fn extent(stack: &[Entry], u: Unit) -> Option<[i64; 4]> {
         if !entry.visible {
             continue;
         }
+        let grown = |rect: [i64; 4]| entry.shown_style().map_or(rect, |style| style.grown(rect));
         let rect = if entry.group {
-            extent(stack, unit)
+            extent(stack, unit).map(grown)
+        } else if entry.op.is_none() {
+            let (x, y) = (i64::from(entry.offset.0), i64::from(entry.offset.1));
+            let (w, h) = (i64::from(entry.size.0), i64::from(entry.size.1));
+            Some(grown([x, y, x + w, y + h]))
         } else {
             let (x, y) = (i64::from(entry.offset.0), i64::from(entry.offset.1));
             Some([
@@ -339,7 +368,8 @@ fn rendered_group(
         origin: (x0 as i32, y0 as i32),
     };
     let children = units(stack, u.start..u.idx, entry.depth + 1);
-    level_into(&mut buf, on, stack, &children, depth + 1, budget, job)?;
+    let none = Shown::NONE;
+    level_into(&mut buf, on, stack, &children, none, depth + 1, budget, job)?;
     job.check()?;
     let quantized = encode(&buf, w, job)?;
     budget.used.set(budget.used.get() - pixels);
@@ -355,6 +385,7 @@ fn rendered_group(
             entry.blend
         },
         group: false,
+        mute: false,
         mask: plane.map(|coverage| Mask {
             offset: on.origin,
             size: (w, h),
@@ -368,11 +399,13 @@ fn rendered_group(
     }))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn level_into(
     acc: &mut [Pixel],
     on: Window,
     stack: &[Entry],
     level: &[Unit],
+    shown: Shown<'_>,
     depth: u16,
     budget: &Budget,
     job: JobContext,
@@ -401,6 +434,7 @@ fn level_into(
                 level[i],
                 members,
                 entry.clipped,
+                shown,
                 depth,
                 budget,
                 job,
@@ -419,12 +453,14 @@ fn unit_into(
     unit: Unit,
     members: &[Unit],
     baseless: bool,
+    shown: Shown<'_>,
     depth: u16,
     budget: &Budget,
     job: JobContext,
 ) -> Result<(), String> {
     let entry = &stack[unit.idx];
     let isolated = entry.blend != BlendMode::PassThrough
+        || entry.shown_style().is_some()
         || (entry.clipped && !baseless)
         || members.iter().any(|m| stack[m.idx].visible);
     if entry.group && !isolated {
@@ -434,8 +470,22 @@ fn unit_into(
         let mask = mask
             .map(|m| m.over(on.origin, (on.w, on.h), job))
             .transpose()?;
+        let of_level = children.iter().map(|u| &stack[u.idx]);
+        let wants_shallow = styled::wants_shallow(of_level);
         if opacity >= 1.0 && mask.is_none() {
-            return level_into(acc, on, stack, &children, depth + 1, budget, job);
+            if !wants_shallow {
+                return level_into(acc, on, stack, &children, shown, depth + 1, budget, job);
+            }
+            let pixels = acc.len() as u64;
+            budget.charge(pixels)?;
+            let snapshot = acc.to_vec();
+            let inner = Shown {
+                shallow: Some(&snapshot),
+                deep: shown.deep,
+            };
+            level_into(acc, on, stack, &children, inner, depth + 1, budget, job)?;
+            budget.used.set(budget.used.get() - pixels);
+            return Ok(());
         }
         if opacity <= 0.0 {
             return Ok(());
@@ -443,7 +493,24 @@ fn unit_into(
         budget.charge(acc.len() as u64)?;
         job.check()?;
         let mut buf = acc.to_vec();
-        level_into(&mut buf, on, stack, &children, depth + 1, budget, job)?;
+        let inner = Shown {
+            shallow: if wants_shallow {
+                Some(&*acc)
+            } else {
+                shown.shallow
+            },
+            deep: shown.deep,
+        };
+        level_into(
+            &mut buf,
+            on,
+            stack,
+            &children,
+            inner,
+            depth + 1,
+            budget,
+            job,
+        )?;
         for (i, out) in acc.iter_mut().enumerate() {
             if i % on.w as usize == 0 {
                 job.check()?;
@@ -478,7 +545,7 @@ fn unit_into(
         }));
     }
     job.check()?;
-    clip_group_into(acc, on, &base, &resolved, job)?;
+    clip_group_into(acc, on, &base, &resolved, shown, job)?;
     // The live side keeps an aligned mask with the layer.
     let kept = |made: &Entry, of: &Entry| {
         if !of.group {
@@ -519,15 +586,25 @@ pub fn flattened(
         h,
         origin: (0, 0),
     };
-    level_into(
-        &mut acc,
-        on,
-        stack,
-        &units(stack, 0..stack.len(), 0),
-        0,
-        budget,
-        job,
-    )?;
+    let level = units(stack, 0..stack.len(), 0);
+    if styled::wants_background(stack) && styled::is_background(stack, (w, h)) {
+        level_into(
+            &mut acc,
+            on,
+            stack,
+            &level[..1],
+            Shown::NONE,
+            0,
+            budget,
+            job,
+        )?;
+        budget.charge(acc.len() as u64)?;
+        let ground = acc.to_vec();
+        let shown = Shown::both(&ground);
+        level_into(&mut acc, on, stack, &level[1..], shown, 0, budget, job)?;
+    } else {
+        level_into(&mut acc, on, stack, &level, Shown::NONE, 0, budget, job)?;
+    }
     let bytes = encode(&acc, w, job)?;
     Ok((acc, bytes))
 }
