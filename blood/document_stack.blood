@@ -1,0 +1,419 @@
+// The operations that change what is in a byte document's stack, and where: group, ungroup, move, arrange, remove and duplicate, ported
+// from `core/src/doc_group_ops.rs`, `doc_structure.rs`, `doc_structure_sets.rs` and `doc.rs`, whose item docs have what each is for.
+//
+// Each settles the new stack in numbers first, one `Place` an entry, by the rules of `doc_group.blood`, and makes a block only for one that is
+// well formed: a malformed result is a NO-OP. An entry that stays as it was is the same block in both documents. The list keeps the room the
+// Rust's had, since a document's figures count it.
+namespace doctored.document
+
+const MAX_GROUP_DEPTH: i32 = doctored.doc_group.MAX_GROUP_DEPTH.to_i32()
+
+/// What a group or a copy asks of the host.
+pub extern service Identities {
+    /// A fresh layer identity, unique among every layer this process has minted (`doc_identity::mint_layer_id`).
+    fn mint() -> u64 = "drb_host_layer_id";
+}
+
+/// An entry of a stack that is being made.
+@derive(Copy)
+struct Place {
+    /// Its place in the stack the operation was given.
+    from: u64
+    /// As the rules take it, its new depth in it.
+    entry: u32
+    /// Its clip flag is cleared.
+    unclipped: bool
+    /// Of a copy, its own id; 0 for the entry itself.
+    copy: u64
+}
+
+fn Place.at(place: Place, depth: u32) -> Place { Place { entry: place.entry & doctored.doc_group.GROUP | depth, ..place } }
+
+fn Place.depth(place: Place) -> u32 { doctored.doc_group.depth_of(place.entry) }
+
+/// The stack as it is.
+fn places(of: doctored.block.Document) -> Vec<Place> needs { doctored.block.Blocks } {
+    let n = of.layers()
+    let out: Vec<Place> = Vec.with_capacity(n + 1)
+    for from in 0..n {
+        let facts = of.layer(from).record().facts
+        let group = if facts.flags & doctored.composite.GROUP != 0 { doctored.doc_group.GROUP } else { 0 }
+        out.push(Place { from, entry: facts.depth | group, unclipped: false, copy: 0 })
+    }
+    out
+}
+
+fn is_group(places: [Place], index: u64) -> bool { places[index].entry & doctored.doc_group.GROUP != 0 }
+
+fn is_clipped(of: doctored.block.Document, index: u64) -> bool needs { doctored.block.Blocks } {
+    of.layer(index).record().facts.flags & doctored.composite.CLIPPED != 0
+}
+
+fn well_formed(places: [Place]) -> bool {
+    let entries: Vec<u32> = Vec.with_capacity(places.len())
+    for place in places { entries.push(place.entry) }
+    doctored.doc_group.validate_structure(entries)
+}
+
+/// The entry of `of` that goes to `place`.
+fn settled(nursery: doctored.block.Nursery, of: doctored.block.Document, place: Place) -> doctored.block.Layer
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let layer = of.layer(place.from)
+    let record = layer.record()
+    if place.copy == 0 && !place.unclipped && record.facts.depth == place.depth() { return layer }
+    record.facts.depth = place.depth()
+    if place.unclipped { record.facts.flags &= ~doctored.composite.CLIPPED }
+    if place.copy != 0 {
+        record.id = place.copy
+        record.link = 0
+    }
+    nursery.layer(layer.parts(), record)?.done()
+}
+
+/// `of` with its entries where `places` puts them, in a list with `room`; `.None` where that is malformed.
+fn placed(nursery: doctored.block.Nursery, of: doctored.block.Document, places: [Place], room: u64) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if !well_formed(places) { return .None }
+    let made = beside(nursery, of, places.len(), room, [])?
+    for i in 0..places.len() { made.give(i, settled(nursery, of, places[i])?) }
+    .Some(made.done())
+}
+
+/// Moves the subtree `start..end` so that it sits at index `at` in the stack with
+/// that subtree ALREADY TAKEN OUT, re-basing every moved entry's depth by
+/// `shift`. This is the ONE splice every structural move performs: each op
+/// brings its own POLICY — `move_to` the depth the caller asked for,
+/// `arranged` the rule that a sibling reorder never
+/// leaves its level — and none of them owns a second copy of the move.
+///
+/// `.None` when the shift would take a depth outside `0..=MAX_GROUP_DEPTH`
+/// (which catches a negative shift as well as too deep a nest) or when the
+/// result would be malformed, so a bad `(at, shift)` pair is a no-op rather
+/// than a corrupt document.
+fn relocated(nursery: doctored.block.Nursery, of: doctored.block.Document, was: [Place], sub: (u64, u64), at: u64, shift: i32)
+    -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let (start, end) = sub
+    let moved: Vec<Place> = Vec.with_capacity(end - start)
+    for place in was[start..end] {
+        let depth = place.depth().to_i32() + shift
+        if depth < 0 || depth > MAX_GROUP_DEPTH { return .None }
+        moved.push(place.at(depth.to_u32()))
+    }
+    placed(nursery, of, spliced(without(was, start, end), at, moved), was.len())?
+}
+
+/// The stack without its entries `start..end`.
+fn without(was: [Place], start: u64, end: u64) -> Vec<Place> {
+    let out: Vec<Place> = Vec.with_capacity(was.len())
+    for place in was[0..start] { out.push(place) }
+    for place in was[end..was.len()] { out.push(place) }
+    out
+}
+
+/// `rest` with `block` at index `at`, or at the end.
+fn spliced(rest: [Place], at: u64, block: [Place]) -> Vec<Place> {
+    let slot = std.num.min(at, rest.len())
+    let out: Vec<Place> = Vec.with_capacity(rest.len() + block.len())
+    for place in rest[0..slot] { out.push(place) }
+    for place in block { out.push(place) }
+    for place in rest[slot..rest.len()] { out.push(place) }
+    out
+}
+
+/// `DrDocument::move_layer_to`.
+fn move_to(nursery: doctored.block.Nursery, of: doctored.block.Document, from: u64, to: u64, depth: u32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let was = places(of)
+    if from >= was.len() || to >= was.len() { return .None }
+    let start = doctored.doc_group.subtree(from, { i => was[i].entry })
+    let from_depth = was[from].depth()
+    if std.num.min(to, was.len() - (from + 1 - start)) == start && depth == from_depth { return .None }
+    // The subtree keeps its shape and is re-based on the new depth; its
+    // shallowest entry IS the moved entry itself, so `relocated`'s
+    // per-entry range check is exactly the cap check this needs.
+    relocated(nursery, of, was, (start, from + 1), to, depth.to_i32() - from_depth.to_i32())?
+}
+
+// `doc_structure::Arrange`.
+const FRONT: u32 = 0
+const FORWARD: u32 = 1
+const BACKWARD: u32 = 2
+
+/// `DrDocument::arrange_layer`.
+fn arranged(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, how: u32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let was = places(of)
+    if index >= was.len() { return .None }
+    let (low, high) = doctored.doc_group.level_range(was.len(), index, { i => was[i].entry })
+    let level = doctored.doc_group.units(low, high, was[index].depth(), { i => was[i].entry })
+    let pos: u64 = 0
+    while pos < level.len() && level[pos].idx != index { pos += 1 }
+    if pos == level.len() { return .None }
+    let top = level.len() - 1
+    let up = how == FRONT || how == FORWARD
+    if pos == (if up { top } else { 0 }) { return .None }
+    let target = if how == FRONT { top } else if how == FORWARD { pos + 1 } else if how == BACKWARD { pos - 1 } else { 0 }
+    let start = doctored.doc_group.subtree(index, { i => was[i].entry })
+    // `relocated` inserts into the stack with the subtree ALREADY TAKEN OUT, so
+    // the two directions index differently: moving UP lands above the
+    // target sibling's whole subtree, and everything above the entry
+    // has shifted down by the subtree's length; moving DOWN lands at the
+    // start of the target's subtree, which sits below and therefore
+    // has not moved at all.
+    let at = if up { level[target].idx + 1 - (index + 1 - start) } else { level[target].start }
+    relocated(nursery, of, was, (start, index + 1), at, 0)?
+}
+
+/// What a grouping or an ungrouping says beside the document, in NEW indices (`doc_group_ops::Regrouped`).
+@repr(C) @derive(Copy)
+pub struct Regrouped {
+    /// The new group.
+    group: u64 = 0
+    /// The entry whose clip flag was cleared, where `clears` is not 0.
+    cleared: u64 = 0
+    clears: u64 = 0
+    /// How many entries changed their relative order.
+    reordered: u64 = 0
+}
+
+/// `DrDocument::group_layers`: `reordered` has a place for each entry of the document.
+fn grouped(
+    nursery: doctored.block.Nursery,
+    of: doctored.block.Document,
+    idx: [u64],
+    name: [u8],
+    mut told: Regrouped,
+    mut reordered: [u64],
+) -> Option<doctored.block.Document> needs { doctored.block.Blocks, Identities } fails { doctored.block.NoMemory } {
+    let was = places(of)
+    let n = was.len()
+    let sorted = idx.to_vec()
+    sorted.sort_unstable()
+    sorted.dedup()
+    if sorted.len() == 0 || sorted[sorted.len() - 1] >= n { return .None }
+    let (first, last) = (sorted[0], sorted[sorted.len() - 1])
+    let depth = was[first].depth()
+    let parent_of_set = doctored.doc_group.parent(n, first, { i => was[i].entry })
+    for i in sorted {
+        if was[i].depth() != depth || doctored.doc_group.parent(n, i, { i => was[i].entry }) != parent_of_set { return .None }
+    }
+    let is_gathered: Vec<bool> = Vec.with_capacity(n)
+    for _ in 0..n { is_gathered.push(false) }
+    for i in sorted {
+        for k in doctored.doc_group.subtree(i, { i => was[i].entry })..i + 1 {
+            if was[k].depth() + 1 > doctored.doc_group.MAX_GROUP_DEPTH { return .None }
+            is_gathered[k] = true
+        }
+    }
+    let gathered: Vec<Place> = Vec.new()
+    let kept: Vec<Place> = Vec.with_capacity(n + 1)
+    // Of the entries kept, those below the group's slot.
+    let at: u64 = 0
+    for i in 0..n {
+        if is_gathered[i] {
+            // The bottom-most given entry has nothing below it inside the group to clip to.
+            let place = was[i].at(was[i].depth() + 1)
+            place.unclipped = i == first && is_clipped(of, first)
+            gathered.push(place)
+        } else {
+            kept.push(was[i])
+            if i < last { at += 1 }
+        }
+    }
+    let group = at + gathered.len()
+    // The CONTAINER is a new entry, so it mints; its members keep their own ids.
+    let id = Identities.mint()
+    let parts = nursery.blank()?
+    gathered.push(Place { from: n, entry: depth | doctored.doc_group.GROUP, unclipped: false, copy: 0 })
+    let all = spliced(kept, at, gathered)
+    if !well_formed(all) { return .None }
+    told = Regrouped { group }
+    let start = doctored.doc_group.subtree(first, { i => was[i].entry })
+    for i in 0..all.len() {
+        let Place { from, unclipped, .. } = all[i]
+        if unclipped {
+            told.cleared = i
+            told.clears = 1
+        }
+        if from > start && from < last && !is_gathered[from] {
+            reordered[told.reordered] = i
+            told.reordered += 1
+        }
+    }
+    let made = beside(nursery, of, n + 1, n + 1, [])?
+    for i in 0..all.len() {
+        if i == group {
+            let own = nursery.layer(parts, group_record(id, depth))?
+            own.rename(nursery.text(name)?)
+            made.give(i, own.done())
+        } else {
+            made.give(i, settled(nursery, of, all[i])?)
+        }
+    }
+    .Some(made.done())
+}
+
+/// A new group's: Pass Through, opacity 1, visible, open, unclipped,
+/// with no mask, no style, no locks and no link.
+fn group_record(id: u64, depth: u32) -> LayerRecord {
+    let flags = doctored.composite.VISIBLE | doctored.composite.GROUP | MASK_ENABLED | MASK_LINKED | OPEN
+    let facts = doctored.composite.Facts { offset: [0; 2], opacity: 1.0, blend: PASS_THROUGH, depth, flags }
+    LayerRecord { facts, id, mask_density: 1.0 }
+}
+
+/// `BlendMode.PassThrough`'s value.
+const PASS_THROUGH: i32 = 27
+
+/// `DrDocument::ungroup_layer`.
+fn ungrouped(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, mut told: Regrouped)
+    -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let was = places(of)
+    let n = was.len()
+    if index >= n || !is_group(was, index) || n == 1 { return .None }
+    let start = doctored.doc_group.subtree(index, { i => was[i].entry })
+    let depth = was[index].depth()
+    let out = without(was, index, index + 1)
+    for i in start..index { out[i] = out[i].at(out[i].depth() - 1) }
+    // The bottom-most CHILD, which is not `start` whenever that child is
+    // itself a group: `start` is then the deepest GRANDCHILD at the bottom
+    // of the subtree, whose clipping never changes here. Reading `start`
+    // instead both missed a clipped child group (it silently gained a clip
+    // base at the parent level) and cleared — and reported — the flag of a
+    // deep descendant that stayed baseless either way.
+    let children = doctored.doc_group.units(start, index, depth + 1, { i => was[i].entry })
+    if children.len() > 0 && is_clipped(of, children[0].idx) {
+        let bottom = children[0].idx
+        let (low, _) = doctored.doc_group.level_range(n, index, { i => was[i].entry })
+        for below in doctored.doc_group.units(low, start, depth, { i => was[i].entry }) {
+            if !is_clipped(of, below.idx) {
+                out[bottom].unclipped = true
+                // Removing the group shifts nothing below it, so this is
+                // already the entry's new address.
+                told = Regrouped { cleared: bottom, clears: 1 }
+                break
+            }
+        }
+    }
+    placed(nursery, of, out, n)?
+}
+
+/// `DrDocument::remove_layers`, and `removing_layer` of a set of one: `.None` when it would leave no entries at all, or a malformed stack
+/// on the way.
+fn removed(nursery: doctored.block.Nursery, of: doctored.block.Document, idx: [u64]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let left = places(of)
+    let Some(roots) = doctored.doc_group.independent_roots(left.len(), idx, { i => left[i].entry }) else { return .None }
+    let room = left.len()
+    // TOP-DOWN, so a removal above never renumbers the entries still to go.
+    for k in 0..roots.len() {
+        let root = roots[roots.len() - 1 - k]
+        let start = doctored.doc_group.subtree(root, { i => left[i].entry })
+        if root + 1 - start == left.len() { return .None }
+        room = left.len()
+        left = without(left, start, root + 1)
+        if !well_formed(left) { return .None }
+    }
+    placed(nursery, of, left, room)?
+}
+
+/// The room a list of `len` without any to spare has once `more` were pushed onto it, `least` where it had none: Rust's growth.
+fn grown(len: u64, more: u64, least: u64) -> u64 { std.num.max(std.num.max(len * 2, len + more), least) }
+
+/// `DrDocument::duplicating_layer`, of an entry the host has found room for in a file.
+fn duplicated(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks, Identities } fails { doctored.block.NoMemory }
+{
+    let was = places(of)
+    let n = was.len()
+    if index >= n { return .None }
+    let start = doctored.doc_group.subtree(index, { i => was[i].entry })
+    let copies: Vec<Place> = Vec.with_capacity(index + 1 - start)
+    // A copy is a NEW object, not a second reference to the
+    // original, and per COPIED ENTRY so a duplicated group's whole subtree
+    // comes back with fresh ids.
+    for i in start..index + 1 {
+        copies.push(Place { copy: Identities.mint(), ..was[i] })
+    }
+    let out = spliced(was, index + 1, copies)
+    if !well_formed(out) { return .None }
+    let last = index + (index + 1 - start)
+    let name: Vec<u8> = match of.layer(index).name() { .Some(name) => name.bytes(), .None => Vec.new() }
+    let room = Room { at: last, room: grown(name.len(), b" copy".len(), 8) }
+    name.push_bytes(b" copy")
+    let made = beside(nursery, of, out.len(), grown(n, index + 1 - start, 4), [room])?
+    for i in 0..out.len() {
+        if i == last {
+            let copy = out[i]
+            let layer = of.layer(copy.from)
+            let record = layer.record()
+            record.id = copy.copy
+            record.link = 0
+            let own = nursery.layer(layer.parts(), record)?
+            own.rename(nursery.text(name)?)
+            made.give(i, own.done())
+        } else {
+            made.give(i, settled(nursery, of, out[i])?)
+        }
+    }
+    .Some(made.done())
+}
+
+// ---- Exports --------------------------------------------------------------
+
+@export("drb_document_move")
+pub fn export_move(nursery: doctored.block.Nursery, document: doctored.block.Document, from: u64, to: u64, depth: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(move_to(nursery, document, from, to, depth)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_arrange")
+pub fn export_arrange(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, how: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(arranged(nursery, document, index, how)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_group")
+pub fn export_group(
+    nursery: doctored.block.Nursery,
+    document: doctored.block.Document,
+    idx: [u64],
+    name: [u8],
+    mut told: Regrouped,
+    mut reordered: [u64],
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks, Identities } {
+    try { answered(grouped(nursery, document, idx, name, mut told, mut reordered)?, mut out) } catch {
+        doctored.block.NoMemory { .. } => NO_MEMORY,
+    }
+}
+
+@export("drb_document_ungroup")
+pub fn export_ungroup(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, mut told: Regrouped, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(ungrouped(nursery, document, index, mut told)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// One entry and its subtree, or a set of them.
+@export("drb_document_remove")
+pub fn export_remove(nursery: doctored.block.Nursery, document: doctored.block.Document, idx: [u64], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(removed(nursery, document, idx)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_duplicate")
+pub fn export_duplicate(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, mut out: u64) -> i32
+    needs { doctored.block.Blocks, Identities }
+{
+    try { answered(duplicated(nursery, document, index)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}

@@ -100,7 +100,8 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 | 5-5a | the byte compositor in one walk of records Rust tells, before 5-3, which it does not need | shipped |
 | 5-5b | the regional compositor (`doc_regional_*`), what the canvas draws with, by runs of samples | shipped |
 | 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | shipped |
-| 5-4 | the stack's plain operations, whole in Blood | |
+| 5-4a | the stack's structural operations whole in Blood: group, ungroup, move, arrange, remove, duplicate | shipped |
+| 5-4b | the plain setters: blend, visible, clipped, offsets, locks, label, guides, samplers | waits for the owner's decision |
 | 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
 
 Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout and the counts: `core/src/block.rs`):
@@ -122,7 +123,10 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
   own bytes. A run's samples are `Samples`, a step apart; `Window` has none. Plans, budgets, drivers, polls and reports are Rust's.
 - A document is a `DocumentView` or a block or both (`doc_block.rs`), each made when first asked for, in a `OnceLock` of its own: of two threads that
   ask at once one makes it. A write drops the block. Names are text blocks; descriptions, packets, styles, sources, a mask's memos, comps and paths are foreign
-  blocks around their `Arc`. A name's room stands in the document's block, not the layer's, so that states share the layer. Names and opacity are whole in Blood.
+  blocks around their `Arc`. A name's room stands in the document's block, not the layer's, so that states share the layer. Names, opacity and what is in
+  the stack are whole in Blood (`document.blood`, `document_stack.blood`).
+- A rule of the stack's depths has one home, `doc_group.blood`, which Rust's readers ask through `doc_group.rs`; whether a file has room for what an edit
+  makes has one too, `drdc_capacity.rs`'s walks. A typed document's records have rules of their own (`precision_structure_ops`), as they always had.
 - Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
   size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
 

@@ -48,6 +48,8 @@ use crate::display_encoding::DodgeBurnRecord;
 use crate::doc_block::{
     ChannelTold, DocumentParts, DocumentRecord, GuideRecord, LayerTold, Room, SamplerRecord,
 };
+use crate::doc_group::Unit as StackUnit;
+use crate::doc_group_ops::Regrouped;
 use crate::doc_transform::SourceMap;
 use crate::drdc::LayerRecord;
 use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
@@ -3553,6 +3555,12 @@ exports! {
     fn native_ended = drb_native_ended(slice words: u32, val word: u32, val remaining: usize, val refusal: u64);
     /// What the reader and the editor both ask of a stack, a mask and a warp (`doctored.doc_group`, `doc_mask` and `warp`).
     fn group_structure = drb_group_structure(slice entries: u32, out valid: bool);
+    fn group_units = drb_group_units(
+        val stack: u64, val from: usize, val to: usize, val depth: u32, edit out: StackUnit, out count: usize);
+    fn group_subtree = drb_group_subtree(val stack: u64, val idx: usize, out start: usize);
+    fn group_parent = drb_group_parent(val stack: u64, val n: usize, val idx: usize, out group: usize);
+    fn group_level = drb_group_level(val stack: u64, val n: usize, val idx: usize, out from: usize, out to: usize);
+    fn group_roots = drb_group_roots(val stack: u64, val n: usize, slice idx: usize, edit roots: usize, out count: usize);
     fn mask_sigma = drb_mask_sigma(val feather: f32, out out: f32);
     fn mask_padded = drb_mask_padded(
         val feather: f32, val width: u32, val height: u32, edit out: u32, out found: bool);
@@ -4129,6 +4137,18 @@ exports! {
         val nursery: u64, val document: u64, val index: usize, slice name: u8, out out: u64);
     fn document_opacity = drb_document_opacity(
         val nursery: u64, val document: u64, val index: usize, val opacity: f32, out out: u64);
+    // `blood/document_stack.blood`, as the operations above.
+    fn document_move = drb_document_move(
+        val nursery: u64, val document: u64, val from: usize, val to: usize, val depth: u32, out out: u64);
+    fn document_arrange = drb_document_arrange(
+        val nursery: u64, val document: u64, val index: usize, val how: u32, out out: u64);
+    fn document_group = drb_document_group(
+        val nursery: u64, val document: u64, slice idx: usize, slice name: u8, out told: Regrouped,
+        edit reordered: usize, out out: u64);
+    fn document_ungroup = drb_document_ungroup(
+        val nursery: u64, val document: u64, val index: usize, out told: Regrouped, out out: u64);
+    fn document_remove = drb_document_remove(val nursery: u64, val document: u64, slice idx: usize, out out: u64);
+    fn document_duplicate = drb_document_duplicate(val nursery: u64, val document: u64, val index: usize, out out: u64);
     /// For the tests.
     fn document_entries = drb_document_entries(val document: u64, val cut: bool, edit pixels: u64, edit facts: StackFacts);
     fn document_copied = drb_document_copied(val nursery: u64, val document: u64, out out: u64);
@@ -4414,6 +4434,10 @@ pub mod probe_effects;
 #[doc(hidden)]
 #[path = "blood_probe_region.rs"]
 pub mod probe_region;
+
+#[doc(hidden)]
+#[path = "blood_probe_stack.rs"]
+pub mod probe_stack;
 
 #[doc(hidden)]
 #[path = "blood_probe_warp.rs"]

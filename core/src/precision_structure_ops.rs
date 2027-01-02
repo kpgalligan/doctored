@@ -259,7 +259,7 @@ pub(crate) fn independent_roots(flat: &[FlatRecord], idx: &[usize]) -> Result<Ve
 
 /// The ONE splice: move `sub` so it sits at `at` in the list with that
 /// subtree ALREADY taken out, re-basing every moved record's level by
-/// `shift` — `doc_group::relocated`.
+/// `shift` — `document_stack.blood`'s `relocated`.
 fn relocated(
     mut flat: Vec<FlatRecord>,
     sub: Range<usize>,

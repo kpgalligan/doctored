@@ -82,6 +82,11 @@ impl DrDocument {
         (answer == blood::DONE).then(|| Self::of_block(nursery.take(out, Kind::Document)))
     }
 
+    /// How many entries its stack has, by the block.
+    pub(crate) fn entries(&self) -> usize {
+        document_record(self.block()).layers as usize
+    }
+
     fn of_its_block(&self) -> DocumentView {
         view_of(self.block.get().expect("a document has one of its forms"))
     }

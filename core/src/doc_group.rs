@@ -204,6 +204,7 @@ use std::cell::Cell;
 use std::ops::Range;
 
 use crate::blend::BlendMode;
+use crate::blood;
 use crate::composite_walk::{self, Entry, Stack, Window};
 use crate::doc::{DrDocument, GrayRaster, Layer, LayerKind, LayerRaster, MAX_PIXELS};
 use crate::style_composite::{merge_extent, style_grown, CompositeEnv};
@@ -286,23 +287,45 @@ impl Drop for GroupCharge<'_> {
 /// One entry of a level together with the descendants that belong to it: the
 /// entry sits at `idx` and its children occupy `start..idx` (`start == idx`
 /// for a leaf and for an empty group).
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Unit {
     pub start: usize,
     pub idx: usize,
 }
 
-/// The units of the level spanning `range` at `depth`, bottom-first. One
-/// forward scan, no allocation per entry.
+/// An entry as the rules of `blood/doc_group.blood` take it: its depth, and its kind above.
+fn entry(l: &Layer) -> u32 {
+    u32::from(l.depth) | u32::from(l.kind == LayerKind::Group) << 16
+}
+
+/// A stack for those rules, which ask for an entry at a time, as far as they must. The number is good while `layers` is.
+pub(crate) fn told(layers: &&[Layer]) -> u64 {
+    std::ptr::from_ref(layers) as usize as u64
+}
+
+/// `doc_group.blood`'s `Entries.entry`.
+#[no_mangle]
+extern "C" fn drb_host_stack_entry(context: u64, index: u64) -> u32 {
+    // SAFETY: Blood has the number from the export's own parameter, for which the functions below pass `told`'s of a live slice.
+    let layers = unsafe { &*(context as usize as *const &[Layer]) };
+    // No rule asks past the stack; a panic may not cross Blood's frames.
+    layers.get(index as usize).map_or(u32::MAX, entry)
+}
+
+/// The units of the level spanning `range` at `depth`, bottom-first.
 pub(crate) fn units(layers: &[Layer], range: Range<usize>, depth: u16) -> Vec<Unit> {
-    let mut out = Vec::new();
-    let mut start = range.start;
-    for i in range {
-        if layers[i].depth == depth {
-            out.push(Unit { start, idx: i });
-            start = i + 1;
-        }
-    }
+    let (mut out, mut count) = (vec![Unit { start: 0, idx: 0 }; range.len()], 0);
+    let Range { start, end } = range;
+    blood::group_units(
+        told(&layers),
+        start,
+        end,
+        depth.into(),
+        &mut out,
+        &mut count,
+    );
+    out.truncate(count);
     out
 }
 
@@ -316,14 +339,11 @@ pub(crate) fn top_level(layers: &[Layer]) -> Vec<Unit> {
 /// out-of-range `idx` yields the empty range `idx..idx`, so callers that have
 /// already validated the index pay nothing and the rest cannot panic.
 pub(crate) fn subtree(layers: &[Layer], idx: usize) -> Range<usize> {
-    let Some(entry) = layers.get(idx) else {
+    if idx >= layers.len() {
         return idx..idx;
-    };
-    let depth = entry.depth;
-    let mut start = idx;
-    while start > 0 && layers[start - 1].depth > depth {
-        start -= 1;
     }
+    let mut start = idx;
+    blood::group_subtree(told(&layers), idx, &mut start);
     start..idx + 1
 }
 
@@ -331,14 +351,9 @@ pub(crate) fn subtree(layers: &[Layer], idx: usize) -> Range<usize> {
 /// valid forest the first entry ABOVE `idx` at a shallower depth is that
 /// group, because a group's own record closes its children's run.
 pub(crate) fn parent(layers: &[Layer], idx: usize) -> Option<usize> {
-    let depth = layers.get(idx)?.depth;
-    if depth == 0 {
-        return None;
-    }
-    layers[idx + 1..]
-        .iter()
-        .position(|l| l.depth < depth)
-        .map(|offset| idx + 1 + offset)
+    let (n, mut group) = (layers.len(), 0);
+    let found = idx < n && blood::group_parent(told(&layers), n, idx, &mut group) == blood::DONE;
+    found.then_some(group)
 }
 
 /// The ONE structural check: `false` for any malformed depth sequence (a child
@@ -350,9 +365,8 @@ pub(crate) fn parent(layers: &[Layer], idx: usize) -> Option<usize> {
 /// module doc says why, and [`validated`] is how every op applies it. The scan is Blood's
 /// (`blood/doc_group.blood`).
 pub(crate) fn validate_structure(layers: &[Layer]) -> bool {
-    let entry = |l: &Layer| u32::from(l.depth) | u32::from(l.kind == LayerKind::Group) << 16;
     let (entries, mut valid): (Vec<_>, _) = (layers.iter().map(entry).collect(), false);
-    crate::blood::group_structure(&entries, &mut valid);
+    blood::group_structure(&entries, &mut valid);
     valid
 }
 
@@ -368,41 +382,11 @@ pub(crate) fn validated(doc: DrDocument) -> Option<DrDocument> {
 /// derivation of "which entries are this entry's siblings", shared by
 /// `merging_down`, `arrange_layer` and `merge_layers`.
 pub(crate) fn level_range(layers: &[Layer], idx: usize) -> Range<usize> {
-    match parent(layers, idx) {
-        Some(group) => subtree(layers, group).start..group,
-        None => 0..layers.len(),
+    let Range { mut start, mut end } = 0..layers.len();
+    if idx < end {
+        blood::group_level(told(&layers), end, idx, &mut start, &mut end);
     }
-}
-
-/// Moves the subtree `sub` so that it sits at index `at` in the stack with
-/// that subtree ALREADY TAKEN OUT, re-basing every moved entry's depth by
-/// `shift`. This is the ONE splice every structural move performs: each op
-/// brings its own POLICY — `move_layer_to` the depth the caller asked for,
-/// `doc_structure::arrange_layer` the rule that a sibling reorder never
-/// leaves its level — and none of them owns a second copy of the move.
-///
-/// `None` when the shift would take a depth outside `0..=MAX_GROUP_DEPTH`
-/// (which catches a negative shift as well as too deep a nest) or when the
-/// result would be malformed, so a bad `(at, shift)` pair is a no-op rather
-/// than a corrupt document.
-pub(crate) fn relocated(
-    doc: &DrDocument,
-    sub: Range<usize>,
-    at: usize,
-    shift: i32,
-) -> Option<DrDocument> {
-    let mut out = doc.clone();
-    let mut block: Vec<Layer> = out.layers.drain(sub).collect();
-    for layer in &mut block {
-        let depth = i32::from(layer.depth).checked_add(shift)?;
-        if !(0..=i32::from(MAX_GROUP_DEPTH)).contains(&depth) {
-            return None;
-        }
-        layer.depth = depth as u16;
-    }
-    let at = at.min(out.layers.len());
-    out.layers.splice(at..at, block);
-    validated(out)
+    start..end
 }
 
 // ---------------------------------------------------------- the compositor --

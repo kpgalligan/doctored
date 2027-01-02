@@ -158,8 +158,8 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Found, in the all-Rust core as well, and since fixed from `main` (below): an 8-bit PNG stored uncompressed had a wrong IDAT length when its filtered rows come to a
     multiple of 65,535 bytes (64 × 255 RGBA), since fdeflate's `compressed_size` leaves out a last full block. Such a document did not reopen.
 - 4b-2, the core's own pixel buffers (`core/src/pixels.rs`): `RgbaImage`, `GrayImage`, `Rgba`, `Luma`, whole turns, flips, crop and paste,
-  `Orientation` and `FilterType` in place of the `image` crate's, whose resize, blur and codecs read them where they lie
-  (`pixels_image.rs`). Rust; the counts stay. A buffer takes 32 bytes where `image`'s took 40, and is counted at 40.
+  `Orientation` and `FilterType` in place of the `image` crate's, whose resize, blur and codecs read them where they lie.
+  Rust; the counts stay. A buffer takes 32 bytes where `image`'s took 40, and is counted at 40.
   - Tested: `core/tests/blood_pixels.rs`, each method, panic and room against `image`'s. As the commit before and the all-Rust core:
     nine suites' records, whole files, documents in every mode, and 1,350 random stacks turned, cropped, resized, filtered, saved and
     exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
@@ -248,3 +248,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Tested: `blood_codec_picture.rs` against `image`: every format and orientation, every call of readers and writers, cuts, spoilings, limits; resizes and blurs. As
     the commit before and the all-Rust core: 6,300 whole opens with cancels, 760,000 files cut or spoilt, 400 documents saved and exported in each format.
   - Peak memory of 24 MP opens, resizes and blurs, and of 12 MP saves: level. A vast header still aborts (#525).
+
+- 5-4a, what is in the byte stack (`document_stack.blood`): group, ungroup, move, arrange, remove and duplicate, block to block, and the depths' rules
+  (`doc_group.blood`) for Rust's readers too.
+  - Still Rust: whether a file has room for a copy, so the loop over a set's copies; a new group's raster and memos; the id counter.
+  - Tested: `blood_document_stack.rs` (each at every index, malformed stacks, 1,030 entries, threads; 43 planted faults), `block_faults.rs`, the suite by
+    `two_forms`. 79,000 edits of random documents, and nine suites, as the original Rust's.
+  - Core Rust 297 lines less and 148 more, Blood 412 more. Time with the next read by the original's (busy Mac, 2 to 1,000 layers): 0.7 to 3; 1.6 to 5 after
+    a Rust edit, which the seal costs. `doc_op`'s own checks read every result, so its view is always built.

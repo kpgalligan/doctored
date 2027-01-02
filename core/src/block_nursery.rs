@@ -28,7 +28,7 @@ thread_local! {
 }
 
 /// What `make` answers for a trap: no address, and no refusal.
-const TRAP: u64 = u64::MAX;
+pub(crate) const TRAP: u64 = u64::MAX;
 
 impl Nursery {
     pub(crate) fn new() -> Self {
@@ -60,7 +60,8 @@ impl Nursery {
         self.steps.get()
     }
 
-    fn make(&self, asked: Asked) -> u64 {
+    /// Holds what `make` makes, and answers its number; 0 when memory is refused.
+    pub(crate) fn hold(&self, make: impl FnOnce() -> Option<Block>) -> u64 {
         let step = self.step();
         if step == self.plan.trap {
             return TRAP;
@@ -69,7 +70,7 @@ impl Nursery {
         if step == self.plan.refuse || made.try_reserve(1).is_err() {
             return 0;
         }
-        let Some(block) = Block::make(asked) else {
+        let Some(block) = make() else {
             return 0;
         };
         let number = block.number();
@@ -94,7 +95,7 @@ impl Nursery {
 ///
 /// # Safety
 /// `number` is [`Nursery::number`]'s of one that outlives the call.
-unsafe fn nursery<'a>(number: u64) -> &'a Nursery {
+pub(crate) unsafe fn nursery<'a>(number: u64) -> &'a Nursery {
     // SAFETY: the caller's.
     unsafe { &*(number as usize as *const Nursery) }
 }
@@ -104,7 +105,7 @@ unsafe fn nursery<'a>(number: u64) -> &'a Nursery {
 #[no_mangle]
 extern "C" fn drb_block_make(at: u64, asked: &Asked) -> u64 {
     // SAFETY: Blood has the number from the export's own parameter, for which the adapter passes a live nursery's.
-    unsafe { nursery(at) }.make(*asked)
+    unsafe { nursery(at) }.hold(|| Block::make(*asked))
 }
 
 #[no_mangle]

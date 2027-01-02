@@ -1,13 +1,93 @@
-// Whether a stack's depths make groups, ported from `core/src/doc_group.rs`, whose module doc has the structure and what rests on it.
+// What a stack's depths say of its groups, ported from `core/src/doc_group.rs`, whose module doc has the structure and what rests on it.
+//
+// An entry is read through a closure, from the block by an operation of `document_stack.blood` and from the host where Rust asks
+// (`Entries`): a scan reads no further than it must, and there is one of each for both.
 namespace doctored.doc_group
 
 /// The deepest an entry may sit.
 pub const MAX_GROUP_DEPTH: u32 = 10
 
-/// An entry as `validate_structure` takes it: its depth, and this more for a group.
-const GROUP: u32 = 1 << 16
+/// An entry as the rules take it: its depth, and this more for a group.
+pub const GROUP: u32 = 1 << 16
 
-fn depth_of(entry: u32) -> u32 { entry & 0xFFFF }
+pub extern service Entries {
+    /// Entry `index` of the stack behind `context`, a list of layers of Rust's (`doc_group::told`).
+    fn entry(context: u64, index: u64) -> u32 = "drb_host_stack_entry";
+}
+
+pub fn depth_of(entry: u32) -> u32 { entry & 0xFFFF }
+
+/// One entry of a level together with the descendants that belong to it: the
+/// entry sits at `idx` and its children occupy `start..idx` (`start == idx`
+/// for a leaf and for an empty group).
+@repr(C) @derive(Copy)
+pub struct Unit { pub start: u64, pub idx: u64 }
+
+/// The units of the level spanning `from..to` at `depth`, bottom-first. One
+/// forward scan.
+pub fn units(from: u64, to: u64, depth: u32, entry: (u64) -> u32) -> Vec<Unit> {
+    let out: Vec<Unit> = Vec.new()
+    let start = from
+    for i in from..to {
+        if depth_of(entry(i)) == depth {
+            out.push(Unit { start, idx: i })
+            start = i + 1
+        }
+    }
+    out
+}
+
+/// Where the subtree of entry `idx` starts; it ends with the entry itself.
+pub fn subtree(idx: u64, entry: (u64) -> u32) -> u64 {
+    let depth = depth_of(entry(idx))
+    let start = idx
+    while start > 0 && depth_of(entry(start - 1)) > depth { start -= 1 }
+    start
+}
+
+/// The index of `idx`'s enclosing group in a stack of `n`, or `.None` at the top level. In a
+/// valid forest the first entry ABOVE `idx` at a shallower depth is that
+/// group, because a group's own record closes its children's run.
+pub fn parent(n: u64, idx: u64, entry: (u64) -> u32) -> Option<u64> {
+    let depth = depth_of(entry(idx))
+    if depth == 0 { return .None }
+    for i in idx + 1..n {
+        if depth_of(entry(i)) < depth { return .Some(i) }
+    }
+    .None
+}
+
+/// The half-open range of the LEVEL entry `idx` sits in: its enclosing
+/// group's children at any depth, the whole stack at the top level. The one
+/// derivation of "which entries are this entry's siblings".
+pub fn level_range(n: u64, idx: u64, entry: (u64) -> u32) -> (u64, u64) {
+    match parent(n, idx, entry) {
+        .Some(group) => (subtree(group, entry), group),
+        .None => (0, n),
+    }
+}
+
+/// The given indices with every entry SUBSUMED by another given entry's
+/// subtree dropped, ascending. `.None` for an empty set and for any index past
+/// the end of `n` — a caller that named a layer that is not there has miscounted, and
+/// silently doing less than it asked is worse than refusing.
+pub fn independent_roots(n: u64, idx: [u64], entry: (u64) -> u32) -> Option<Vec<u64>> {
+    let sorted = idx.to_vec()
+    sorted.sort_unstable()
+    sorted.dedup()
+    if sorted.len() == 0 || sorted[sorted.len() - 1] >= n { return .None }
+    // A subtree ENDS with its own entry, so an ancestor always has the HIGHER
+    // index: walking down from the top, an entry is subsumed exactly when it
+    // falls inside a root already kept.
+    let roots: Vec<u64> = Vec.new()
+    for k in 0..sorted.len() {
+        let i = sorted[sorted.len() - 1 - k]
+        if std.slice.any(roots, { kept => subtree(kept, entry) <= i && i <= kept }) { continue }
+        roots.push(i)
+    }
+    roots.reverse()
+    .Some(roots)
+}
 
 /// The ONE structural check: `false` for any malformed depth sequence (a child
 /// with no enclosing group, a leaf closing a non-empty run, a depth past the
@@ -16,7 +96,7 @@ fn depth_of(entry: u32) -> u32 { entry & 0xFFFF }
 ///
 /// This is a HARD RUNTIME CHECK; the
 /// module doc there says why, and `validated` is how every op applies it.
-fn validate_structure(entries: [u32]) -> bool {
+pub fn validate_structure(entries: [u32]) -> bool {
     if std.slice.any(entries, { e => depth_of(e) > MAX_GROUP_DEPTH }) { return false }
     valid_level(entries, 0, entries.len(), 0)
 }
@@ -47,5 +127,46 @@ fn valid_level(entries: [u32], from: u64, end: u64, depth: u32) -> bool {
 @export("drb_group_structure")
 pub fn export_structure(entries: [u32], mut valid: bool) -> i32 {
     valid = validate_structure(entries)
+    1
+}
+
+// The rules for Rust's own readers of a stack, of indices that are in it.
+
+@export("drb_group_units")
+pub fn export_units(stack: u64, from: u64, to: u64, depth: u32, mut out: [Unit], mut count: u64) -> i32 needs { Entries } {
+    let found = units(from, to, depth, { i => Entries.entry(stack, i) })
+    count = found.len()
+    for i in 0..count { out[i] = found[i] }
+    1
+}
+
+@export("drb_group_subtree")
+pub fn export_subtree(stack: u64, idx: u64, mut start: u64) -> i32 needs { Entries } {
+    start = subtree(idx, { i => Entries.entry(stack, i) })
+    1
+}
+
+/// Answers 4 at the top level.
+@export("drb_group_parent")
+pub fn export_parent(stack: u64, n: u64, idx: u64, mut group: u64) -> i32 needs { Entries } {
+    let .Some(found) = parent(n, idx, { i => Entries.entry(stack, i) }) else { return 4 }
+    group = found
+    1
+}
+
+@export("drb_group_level")
+pub fn export_level(stack: u64, n: u64, idx: u64, mut from: u64, mut to: u64) -> i32 needs { Entries } {
+    let (start, end) = level_range(n, idx, { i => Entries.entry(stack, i) })
+    from = start
+    to = end
+    1
+}
+
+/// The roots to the first `count` of `roots`, which is as long as `idx`; 4 for a set that is refused.
+@export("drb_group_roots")
+pub fn export_roots(stack: u64, n: u64, idx: [u64], mut roots: [u64], mut count: u64) -> i32 needs { Entries } {
+    let .Some(found) = independent_roots(n, idx, { i => Entries.entry(stack, i) }) else { return 4 }
+    count = found.len()
+    for i in 0..count { roots[i] = found[i] }
     1
 }

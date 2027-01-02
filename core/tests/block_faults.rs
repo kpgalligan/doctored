@@ -29,7 +29,8 @@ use std::sync::{Arc, Mutex};
 
 use doctored_core::block::live;
 use doctored_core::block::probe::{faulty, forget_keys, tile_of, PlaneProbe};
-use doctored_core::doc::DrDocument;
+use doctored_core::doc::{DrDocument, LayerKind};
+use doctored_core::doc_structure::Arrange;
 use doctored_core::ffi_regional::dr_doc_render_region;
 use doctored_core::gray_raster::GrayRaster;
 use doctored_core::job_control::DrJobControl;
@@ -914,12 +915,48 @@ fn a_region_stopped_anywhere_leaves_no_block() {
 type Form = fn(&DrDocument) -> DrDocument;
 
 /// What makes blocks of a document: a seal, and the operations that are whole in Blood, on one that is sealed and one that is not.
-const FORMS: [(&str, Form); 4] = [
+const FORMS: [(&str, Form); 11] = [
     ("sealed", |d| d.p_through()),
     ("made again", |d| d.p_copied()),
     ("renamed", |d| d.with_layer_name(0, "another").unwrap()),
     ("opacity", |d| d.with_layer_opacity(0, 0.123).unwrap()),
+    ("arranged", |d| {
+        told(d, d.arrange_layer(top(d), Arrange::Back))
+    }),
+    ("moved", |d| told(d, d.move_layer_to(0, top(d), 0))),
+    (GROUPED, |d| {
+        told(d, d.group_layers(&[top(d)], "New").map(|made| made.0))
+    }),
+    ("ungrouped", |d| {
+        let group = d.layers.iter().position(|l| l.kind == LayerKind::Group);
+        told(d, group.and_then(|i| Some(d.ungroup_layer(i)?.0)))
+    }),
+    ("removed", |d| told(d, d.removing_layer(top(d)))),
+    ("two removed", |d| told(d, d.remove_layers(&[0, top(d)]))),
+    ("duplicated", |d| told(d, d.duplicating_layer(top(d)))),
 ];
+
+/// Its new group is made by a raster's constructor, which a nursery's plan stops too: what it says is then the refusal's.
+const GROUPED: &str = "grouped";
+
+fn top(d: &DrDocument) -> usize {
+    d.layers.len() - 1
+}
+
+/// What an operation made of `d`, or `d` copied where it refuses, with what is new each time it is made, ids and a group's pixels and memos, the same.
+fn told(d: &DrDocument, made: Option<DrDocument>) -> DrDocument {
+    let mut made = made.unwrap_or_else(|| d.p_copied());
+    for (i, layer) in (1..).zip(&mut made.layers) {
+        if d.layer_index_by_id(layer.id).is_none() {
+            layer.id = u64::MAX - i;
+            if layer.kind == LayerKind::Group && layer.name == "New" {
+                layer.pixels = d.layers[0].pixels.clone();
+                layer.mask_properties = d.layers[0].mask_properties.clone();
+            }
+        }
+    }
+    made
+}
 
 /// With a trap at each thing a form asks of its nursery, with each of its blocks refused, Blood's and Rust's, no block is left, the document is
 /// as it was, and the same call then makes what it does when nothing goes wrong.
@@ -944,6 +981,8 @@ fn a_document_stopped_anywhere_leaves_no_block() {
                     d
                 };
                 let whole = make(&fresh());
+                // Read now, so that all its blocks are there to count (`--cfg two_forms`).
+                assert!(!whole.layers.is_empty());
                 let before = left();
                 let stopped = |plan: &dyn Fn(&DrDocument) -> DrDocument, said: &str| {
                     let d = fresh();
@@ -959,7 +998,8 @@ fn a_document_stopped_anywhere_leaves_no_block() {
                     };
                     let text = payload.downcast_ref::<String>().map(String::as_str);
                     let text = text.or(payload.downcast_ref::<&str>().copied()).unwrap();
-                    assert!(text.starts_with(said), "{name} of {seed}: {text}");
+                    let inside = name == GROUPED && text.starts_with(NO_BLOCK);
+                    assert!(inside || text.starts_with(said), "{name} of {seed}: {text}");
                     drop(payload);
                     assert_eq!(left(), before, "{name} of {seed}");
                     true
@@ -988,7 +1028,76 @@ fn a_document_stopped_anywhere_leaves_no_block() {
     }
     let _ = std::panic::take_hook();
     println!("{traps} traps, {refusals} refusals");
-    assert!(traps > 5000 && refusals > 2000, "{traps}, {refusals}");
+    assert!(traps > 30_000 && refusals > 20_000, "{traps}, {refusals}");
+}
+
+/// An operation draws an id for each new entry and none where it refuses before it has one, as the Rust did: the counter is the process's, and only
+/// here does nobody else draw.
+#[test]
+fn a_refusal_draws_no_id() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    let one = DrDocument::from_pixels(RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255])));
+    let next = || one.duplicating_layer(0).unwrap().layers[1].id;
+    let mut nest = one.duplicating_layer(0).unwrap();
+    for _ in 0..10 {
+        nest = nest.group_layers(&[0], "nest").unwrap().0;
+        assert_eq!(nest.layers[1].id + 1, next());
+    }
+    let drawn = |d: &DrDocument, op: &dyn Fn(&DrDocument) -> bool| {
+        let before = next();
+        (op(d), next() - before - 1)
+    };
+    // Ten deep already; of two levels; past the end; and every move, whose entries are not new.
+    for set in [&[0][..], &[1, 11], &[0, 1], &[12], &[]] {
+        assert_eq!(
+            drawn(&nest, &|d| d.group_layers(set, "x").is_some()),
+            (false, 0)
+        );
+    }
+    assert_eq!(
+        drawn(&nest, &|d| d.group_layers(&[10, 11], "x").is_some()),
+        (false, 0)
+    );
+    assert_eq!(
+        drawn(&nest, &|d| d.group_layers(&[11], "x").is_some()),
+        (true, 1)
+    );
+    assert_eq!(
+        drawn(&nest, &|d| d.duplicating_layer(10).is_some()),
+        (true, 11)
+    );
+    assert_eq!(
+        drawn(&nest, &|d| d.duplicating_layer(12).is_some()),
+        (false, 0)
+    );
+    assert_eq!(drawn(&nest, &|d| d.ungroup_layer(10).is_some()), (true, 0));
+    assert_eq!(
+        drawn(&nest, &|d| d.move_layer_to(11, 0, 0).is_some()),
+        (true, 0)
+    );
+    let mut full = one.clone();
+    for i in 1..1020 {
+        let mut layer = one.layers[0].clone();
+        layer.id = u64::MAX - i;
+        full.layers.push(layer);
+    }
+    let group = full.group_layers(&[0, 1, 2], "three").unwrap().0;
+    let fits = |d: &DrDocument| d.duplicating_layer(3).is_some();
+    assert_eq!(drawn(&group, &fits), (false, 0));
+    assert_eq!(
+        drawn(&group.removing_layer(1000).unwrap(), &fits),
+        (true, 4)
+    );
+    // A malformed stack is refused last, when the copy has its id.
+    full.layers[0].depth = 1;
+    assert_eq!(
+        drawn(&full, &|d| d.duplicating_layer(5).is_some()),
+        (false, 1)
+    );
+    assert_eq!(
+        drawn(&full, &|d| d.group_layers(&[5], "x").is_some()),
+        (false, 1)
+    );
 }
 
 /// What the second form takes: for each layer its block, its name's and its memos', once for all the states of a document that share it, and a

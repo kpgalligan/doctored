@@ -101,6 +101,12 @@ pub(crate) fn mint_layer_id() -> u64 {
     NEXT_LAYER_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// [`mint_layer_id`] as `blood/document_stack.blood` asks it, one id at a time in the order its entries stand.
+#[no_mangle]
+extern "C" fn drb_host_layer_id() -> u64 {
+    mint_layer_id()
+}
+
 /// Raises the counter past `max`, so the next mint is above every id a file
 /// just handed this process. Called by the `LIDS` readers at both depths
 /// (`identity_native`): ids are unique per DOCUMENT, and this is what keeps a

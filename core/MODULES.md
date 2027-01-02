@@ -132,10 +132,10 @@ Detail belongs in the source file's own header comment.
 - `doc_identity.rs` / `ffi_identity.rs` — STABLE LAYER IDENTITY at both depths: `NEXT_LAYER_ID`, the minting rule, the id lookups, and the content and mask storage identities.
 - `identity_native.rs` — PERSISTED LAYER IDENTITY at both depths (Phase 12E-1) and the ONE table the native format ALWAYS writes: version 45 (byte) / 46 (typed) and its `LIDS` table.
 - `precision_structure_ops.rs` — the TYPED twins of the four pure structure operations (Phase 12E-1), over the ONE flat postorder record model the typed merges and locks share.
-- `doc_group.rs` / `doc_group_ops.rs` / `ffi_group.rs` — layer GROUPS: nesting, its ONE invariant, the compositor, group/ungroup, `move_layer_to`; the FFI of groups, locks and set ops.
+- `doc_group.rs` / `doc_group_ops.rs` / `ffi_group.rs` — layer GROUPS: nesting, its ONE invariant, the compositor; group/ungroup, `move_layer_to` are Blood's; the FFI of groups, locks, set ops.
 - `doc_group_query.rs` — per-entry queries over the layer forest: content bounds (`layer_bounds`), the Move tool's hit test (`layer_at`) and the link-group helpers the set ops expand with.
 - `doc_lock.rs` — layer LOCKS: the three `Layer::locks` bits (Lock All is all three), what each forbids, and `lock_block`, the query a host phrases a refusal from; the ops refuse regardless.
-- `doc_structure.rs` — the byte structure ops over a set: `arrange_layer`, Merge Layers, Merge Visible, Stamp Visible and Layer Via Copy / Via Cut.
+- `doc_structure.rs` — the byte structure ops over a set: `arrange_layer` (Blood's), Merge Layers, Merge Visible, Stamp Visible and Layer Via Copy / Via Cut.
 - `doc_align.rs` — moving a SET of entries: link groups, the translate and affine every Move drag and Free Transform commit folds into one call, align / distribute.
 - `doc_structure_sets.rs` — the byte set DUPLICATE and DELETE, `duplicate_layers` / `remove_layers` (`dr_doc_duplicate_layers` / `dr_doc_remove_layers`).
 - `doc_delete_cropped.rs` / `ffi_delete_cropped.rs` — Crop's Delete Cropped Pixels: eligible rasters trimmed to the canvas; the typed twin is Straighten's `delete_cropped`.

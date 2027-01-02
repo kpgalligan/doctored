@@ -16,12 +16,11 @@
 //! moves the entries below it, so every root still to go keeps the number it
 //! was given.
 //!
-//! Its module doc holds the subsumption rule (a given entry inside another given entry's subtree is
-//! dropped, through `doc_structure::independent_roots`, which stays in `doc_structure` because
-//! `doc_align` shares it) and why each internal loop runs TOP-DOWN.
+//! A removal is whole in Blood, loop and all (`blood/document_stack.blood`). A duplicate's loop is here: before each copy the
+//! document is asked whether a file has room for it (`drdc_capacity`), which reads its retained sources.
 
+use crate::blood;
 use crate::doc::DrDocument;
-use crate::doc_group::{subtree, validated};
 use crate::doc_structure::independent_roots;
 
 impl DrDocument {
@@ -33,13 +32,13 @@ impl DrDocument {
     /// module doc). `None` for an empty or out-of-range set.
     pub fn duplicate_layers(&self, idx: &[usize]) -> Option<Self> {
         let roots = independent_roots(&self.layers, idx)?;
-        let mut doc = self.clone();
+        let mut doc = None;
         // TOP-DOWN: a duplicate inserted above `i` never moves an index below
         // it, so every remaining root keeps the number it was given.
         for &i in roots.iter().rev() {
-            doc = doc.duplicating_layer(i)?;
+            doc = Some(doc.as_ref().unwrap_or(self).duplicating_layer(i)?);
         }
-        validated(doc)
+        doc
     }
 
     /// Removes every given entry (a group with its whole subtree). Entries
@@ -48,21 +47,6 @@ impl DrDocument {
     /// leave the document with no entries at all — the same floor
     /// [`DrDocument::removing_layer`] enforces.
     pub fn remove_layers(&self, idx: &[usize]) -> Option<Self> {
-        let roots = independent_roots(&self.layers, idx)?;
-        let total: usize = roots
-            .iter()
-            .map(|&i| subtree(&self.layers, i).len())
-            .sum::<usize>();
-        if total >= self.layers.len() {
-            return None;
-        }
-        let mut doc = self.clone();
-        // TOP-DOWN, so a removal above never renumbers the entries still to
-        // go; the floor above guarantees no intermediate step empties the
-        // document, so `removing_layer`'s own refusal can never fire here.
-        for &i in roots.iter().rev() {
-            doc = doc.removing_layer(i)?;
-        }
-        validated(doc)
+        self.made(|nursery, document, out| blood::document_remove(nursery, document, idx, out))
     }
 }

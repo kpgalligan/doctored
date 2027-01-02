@@ -1,6 +1,6 @@
 //! The structural OPERATIONS over a set of entries: the sibling reorder
 //! (`arrange_layer`), Merge Layers, Merge Visible, Stamp Visible and Layer Via
-//! Copy / Via Cut. The set duplicate and delete live in `doc_structure_sets`.
+//! Copy / Via Cut. The set duplicate and delete live in `doc_structure_sets`; the reorder is Blood's (`blood/document_stack.blood`).
 //!
 //! `doc_group` owns the layout, the invariant and the compositor; `doc_group_ops`
 //! the two ops that create and dissolve the shape (`group_layers` /
@@ -30,11 +30,11 @@
 //!   does: merging across levels has no defined slot for the result.
 
 use crate::adjust::Adjustment;
+use crate::blood;
 use crate::comps_geometry::merged_comps;
 use crate::doc::{BlendMode, DrDocument, Layer, LayerKind};
 use crate::doc_group::{
-    composite_level_into, level_range, materialized, parent, relocated, subtree, top_level, units,
-    validated, Unit,
+    composite_level_into, materialized, parent, subtree, told, top_level, units, validated, Unit,
 };
 use crate::doc_lock::EditKind;
 use crate::style_composite::{merge_extent, CompositeEnv};
@@ -76,31 +76,9 @@ impl DrDocument {
     /// `how` would put it (the core's no-op rule), so Bring Forward on the
     /// topmost sibling is a refusal rather than an identical copy.
     pub fn arrange_layer(&self, idx: usize, how: Arrange) -> Option<Self> {
-        let depth = self.layers.get(idx)?.depth;
-        let level = units(&self.layers, level_range(&self.layers, idx), depth);
-        let pos = level.iter().position(|u| u.idx == idx)?;
-        let top = level.len().checked_sub(1)?;
-        let target = match how {
-            Arrange::Front | Arrange::Forward if pos == top => return None,
-            Arrange::Front => top,
-            Arrange::Forward => pos + 1,
-            Arrange::Backward | Arrange::Back if pos == 0 => return None,
-            Arrange::Backward => pos - 1,
-            Arrange::Back => 0,
-        };
-        let sub = subtree(&self.layers, idx);
-        // `relocated` inserts into the stack with `sub` ALREADY TAKEN OUT, so
-        // the two directions index differently: moving UP lands above the
-        // target sibling's whole subtree, and everything at or above `sub.end`
-        // has shifted down by the subtree's length; moving DOWN lands at the
-        // start of the target's subtree, which sits below `sub` and therefore
-        // has not moved at all.
-        let at = if target > pos {
-            level[target].idx + 1 - sub.len()
-        } else {
-            level[target].start
-        };
-        relocated(self, sub, at, 0)
+        self.made(|nursery, document, out| {
+            blood::document_arrange(nursery, document, idx, how as u32, out)
+        })
     }
 
     /// Merge Layers over a multi-selection: the given entries —
@@ -543,24 +521,10 @@ impl DrDocument {
 /// the end — a caller that named a layer that is not there has miscounted, and
 /// silently doing less than it asked is worse than refusing.
 pub(crate) fn independent_roots(layers: &[Layer], idx: &[usize]) -> Option<Vec<usize>> {
-    let mut sorted = idx.to_vec();
-    sorted.sort_unstable();
-    sorted.dedup();
-    if sorted.is_empty() || *sorted.last()? >= layers.len() {
-        return None;
-    }
-    // A subtree ENDS with its own entry, so an ancestor always has the HIGHER
-    // index: walking down from the top, an entry is subsumed exactly when it
-    // falls inside a root already kept.
-    let mut roots: Vec<usize> = Vec::new();
-    for &i in sorted.iter().rev() {
-        if roots.iter().any(|&kept| subtree(layers, kept).contains(&i)) {
-            continue;
-        }
-        roots.push(i);
-    }
-    roots.reverse();
-    Some(roots)
+    let (mut roots, mut count) = (vec![0; idx.len()], 0);
+    let answer = blood::group_roots(told(&layers), layers.len(), idx, &mut roots, &mut count);
+    roots.truncate(count);
+    (answer == blood::DONE).then_some(roots)
 }
 
 /// Which entries CONTRIBUTE to the projection: their own `visible` true and

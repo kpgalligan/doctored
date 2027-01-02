@@ -2,20 +2,23 @@
 //!
 //! Each struct is taken apart whole, so a new field does not compile until it is told.
 
+use std::panic::catch_unwind;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::block::{Block, Kind, Nursery};
+use crate::block::{nursery, Block, Kind, Nursery, TRAP};
 use crate::blood;
 use crate::composite_walk::{Facts, CLIPPED, GROUP, VISIBLE};
-use crate::doc::{DocumentView, GrayRaster, Layer, LayerKind};
+use crate::doc::{DocumentView, GrayRaster, Layer, LayerKind, LayerRaster};
 use crate::doc_background::BackgroundMark;
 use crate::doc_block::*;
 use crate::doc_channel::Channel;
 use crate::doc_guide::Guide;
+use crate::doc_mask::MaskCaches;
 use crate::doc_path::DocPaths;
 use crate::doc_sampler::ColorSampler;
 use crate::metadata::{Metadata, Resolution};
+use crate::pixels::RgbaImage;
 use crate::spot_channel::SpotInk;
 use crate::style::GlobalLight;
 
@@ -264,4 +267,27 @@ pub(crate) fn sealed(document: &DocumentView) -> Block {
     );
     assert!(answer == blood::DONE, "{NO_BLOCK}");
     nursery.take(out, Kind::Document)
+}
+
+/// What of a new group is Rust's to make (`block.Blank`), each a number the call's nursery holds.
+#[repr(C)]
+struct Blank {
+    pixels: u64,
+    mask_caches: u64,
+}
+
+/// `block.blood`'s `Blocks.blank`: 0 when memory is refused, -1 where a test wants a trap.
+#[no_mangle]
+extern "C" fn drb_block_blank(at: u64, own: &mut Blank) -> i32 {
+    // SAFETY: Blood has the number from the export's own parameter, for which the adapter passes a live nursery's.
+    let nursery = unsafe { nursery(at) };
+    // A raster refused is a panic, which may not cross Blood's frames.
+    let pixels = || LayerRaster::new(RgbaImage::new(1, 1)).into_block();
+    own.pixels = nursery.hold(|| catch_unwind(pixels).ok());
+    own.mask_caches = nursery.hold(|| Block::foreign(Arc::<MaskCaches>::default()));
+    match (own.pixels, own.mask_caches) {
+        (0, _) | (_, 0) => 0,
+        (TRAP, _) | (_, TRAP) => -1,
+        _ => 1,
+    }
 }

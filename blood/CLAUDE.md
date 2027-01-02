@@ -44,6 +44,14 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   - A place in a block's body that changes after the call is atomic, last in the body and Rust's alone (`raster::Once`); no copy here reaches it.
   - Only a `NewTile` or a `NewPlane`, made by this call, can be written. What a caller holds is read-only.
   - Never turn a slice Blood owns into an address: its buffer is freed after its last use. The copies take the slice.
+  - An operation that changes what is in a stack settles it in numbers first (`document_stack.Place`) and asks `doc_group.blood`'s rules about those;
+    blocks are made only of a result that is well formed. An entry that stays as it was is the same block in both documents.
+  - A rule of the stack that Rust's own readers ask too is one function, which reads an entry through a closure and so no further than it must:
+    an operation passes its `Place`s, an export asks the host (`Entries`, Rust's side `doc_group::told`).
+  - What of a new entry is Rust's to make comes from the host, held by the nursery (`Nursery.blank`), and its id from `Identities.mint`, one at a time where
+    the Rust drew it: before the last check, so a malformed stack uses ids up as it did.
+  - A list of the document's keeps the room the Rust's growth left (`grown`). A loop of operations in Rust starts from the document itself, never from a clone,
+    which has no block yet.
   - What the Rust dropped part-way through a call, the kernel gives back with `discard` at the same point.
   - A byte document has two forms, its block (`document.blood`) and the Rust struct as a view of it (`core/src/doc_block.rs`). Rust reads through
     `Deref`, writes through `DerefMut`, which drops the block, and makes one of a `DocumentView { .. }.into()`. A new field of a document, a layer or a

@@ -938,48 +938,21 @@ impl DrDocument {
         self.layer(idx)?;
         let sub = doc_group::subtree(&self.layers, idx);
         if !self.native_layers_fit_dimensions(
-            self.layers.iter().map(|l| l.pixels.dimensions()).chain(
-                self.layers[sub.clone()]
-                    .iter()
-                    .map(|l| l.pixels.dimensions()),
-            ),
+            self.layers
+                .iter()
+                .map(|l| l.pixels.dimensions())
+                .chain(self.layers[sub].iter().map(|l| l.pixels.dimensions())),
         ) {
             return None;
         }
-        let at = sub.end;
-        let mut copies: Vec<Layer> = self.layers[sub]
-            .iter()
-            .map(|l| Layer {
-                link: 0,
-                // A copy is a NEW object, not a second reference to the
-                // original — the same rule `Channel::duplicated` follows, and
-                // per COPIED ENTRY so a duplicated group's whole subtree
-                // comes back with fresh ids (`doc_identity`).
-                id: crate::doc_identity::mint_layer_id(),
-                ..l.clone()
-            })
-            .collect();
-        copies
-            .last_mut()
-            .expect("a subtree always contains its own entry")
-            .name
-            .push_str(" copy");
-        let mut doc = self.clone();
-        doc.layers.splice(at..at, copies);
-        doc_group::validated(doc).filter(|out| self.native_edit_fits(out))
+        self.made(|nursery, document, out| blood::document_duplicate(nursery, document, idx, out))
+            .filter(|out| self.native_edit_fits(out))
     }
 
     /// Removes entry `idx` and, for a GROUP, its whole subtree; `None` when
     /// that would leave the document with no entries at all.
     pub fn removing_layer(&self, idx: usize) -> Option<Self> {
-        self.layer(idx)?;
-        let sub = doc_group::subtree(&self.layers, idx);
-        if sub.len() == self.layers.len() {
-            return None;
-        }
-        let mut doc = self.clone();
-        doc.layers.drain(sub);
-        doc_group::validated(doc)
+        self.remove_layers(&[idx])
     }
 
     /// Merges entry `idx` into the previous SIBLING — the entry immediately

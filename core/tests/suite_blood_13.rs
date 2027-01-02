@@ -3,6 +3,8 @@
 
 mod common;
 
+#[path = "common/document_stack_oracle.rs"]
+mod document_stack_oracle;
 #[path = "common/full_stacks.rs"]
 mod full_stacks;
 #[path = "common/random_stacks.rs"]
@@ -10,3 +12,5 @@ mod random_stacks;
 
 #[path = "blood_document.rs"]
 mod blood_document;
+#[path = "blood_document_stack.rs"]
+mod blood_document_stack;

@@ -26,6 +26,8 @@ pub extern service Blocks {
     priv fn release(block: u64) -> i32 = "drb_block_release";
     /// Takes a block back from its nursery before the call ends.
     priv fn discard(nursery: Nursery, tile: Tile) -> i32 = "drb_block_discard";
+    /// What a new group has of its own, held by `nursery`; 0 when memory is refused.
+    priv fn blank(nursery: Nursery, mut own: Blank) -> i32 = "drb_block_blank";
 
     // The system's copies and comparisons, between a block and a value or slice here, or between two blocks.
     priv fn facts(mut to: Facts, from: u64, n: u64) -> u64 = "memcpy";
@@ -76,6 +78,7 @@ const MASK: u64 = 1
 const NAME: u64 = 2
 const META: u64 = 3
 const STYLE: u64 = 4
+const MEMOS: u64 = 8
 /// Of a channel (`doc_block::ChannelBody`): its plane and its name.
 const CHANNEL_PLACES: [u32; 2] = [RASTER, TEXT]
 /// Of a document before its layers and its channels (`doc_block::DocumentParts`): all of them Rust's.
@@ -362,7 +365,7 @@ fn Nursery.bodied(nursery: Nursery, kind: u32, children: u64, plain: u64) -> (u6
 }
 
 /// The places a layer, a channel and a document can't have empty: pixels and memos, a plane, and a profile and two lists of paths.
-const LAYER_FULL: [u64; 2] = [PIXELS, 8]
+const LAYER_FULL: [u64; 2] = [PIXELS, MEMOS]
 const CHANNEL_FULL: [u64; 1] = [0]
 const DOCUMENT_FULL: [u64; 3] = [0, 3, 4]
 
@@ -375,6 +378,22 @@ fn hold_child(nursery: Nursery, parent: Facts, place: u64, child: Child, kind: u
     if child.raw == 0 { return }
     let _ = facts(child.raw, kind)
     hold(nursery, parent, place, child.raw)
+}
+
+/// What a new entry has before anyone draws on it: a raster of one clear pixel and a mask's memos, no other entry's.
+@repr(C) @derive(Copy)
+struct Blank { pixels: u64, memos: u64 }
+
+/// The places of a new group.
+pub fn Nursery.blank(nursery: Nursery) -> [Child; 9] needs { Blocks } fails { NoMemory } {
+    let own = Blank { pixels: 0, memos: 0 }
+    let made = Blocks.blank(nursery, mut own)
+    if made == 0 { fail NoMemory {} }
+    assert made == 1
+    let parts = [Child { raw: 0 }; 9]
+    parts[PIXELS] = Child { raw: own.pixels }
+    parts[MEMOS] = Child { raw: own.memos }
+    parts
 }
 
 /// A name of its own; `.None` of no bytes, which a place has as none.

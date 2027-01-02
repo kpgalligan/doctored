@@ -146,6 +146,11 @@ impl<S: Sample, const N: usize> Raster<S, N> {
         Self::of(block.clone())
     }
 
+    /// The block alone, with this handle.
+    pub(crate) fn into_block(self) -> Block {
+        self.block
+    }
+
     /// The raster a call answers, `None` for one the tile store would not make.
     fn made(make: impl FnOnce(u64, &mut u64) -> i32) -> Option<Self> {
         let nursery = Nursery::new();

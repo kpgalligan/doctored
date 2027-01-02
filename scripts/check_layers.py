@@ -23,6 +23,8 @@ system's memory calls or a host call of the block module (`BY_ADDRESS`), outside
 Every third-party codec is behind the crate `codecs/` (`designs/blood-port-codecs.md`): `core/Cargo.toml`'s `[dependencies]` are
 `CORE_DEPENDENCIES` and no more, and its `[dev-dependencies]` ask of a library that crate has too for the same features, since
 cargo builds one library for both and the tests would else run another than the app. Only `core/src/codecs*.rs` call it.
+
+Every file under `core/src` is a module of the crate: one that no `mod` names is never compiled, and nothing else would say so.
 """
 
 from __future__ import annotations
@@ -332,7 +334,7 @@ def check(root: Path) -> list[str]:
 
 
 BLOCK_MODULE = "block.blood"
-BY_ADDRESS = re.compile(r'std\.Unsafe\b|std\.ffi\b|@indirect\b|"(?:mem(?:cpy|move|cmp|set)|drb_block_(?:make|retain|release|discard))"')
+BY_ADDRESS = re.compile(r'std\.Unsafe\b|std\.ffi\b|@indirect\b|"(?:mem(?:cpy|move|cmp|set)|drb_block_(?:make|retain|release|discard|blank))"')
 
 
 def without_comment(line: str) -> str:
@@ -386,15 +388,37 @@ def check_codecs(root: Path) -> list[str]:
     return errors
 
 
+MODULE = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*)?(?:pub(?:\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;')
+
+
+def check_modules(root: Path) -> list[str]:
+    source = root / "core/src"
+    named, waiting = set(), [source / "lib.rs"]
+    while waiting:
+        path = waiting.pop()
+        if path in named or not path.is_file():
+            continue
+        named.add(path)
+        folder = path.parent if path.name in ("lib.rs", "mod.rs") else path.parent / path.stem
+        text = path.read_text(encoding="utf-8")
+        # Without its comments; a `#[path]`'s own string stays.
+        code = "\n".join(line if "path" in line and not line.lstrip().startswith("//") else blanked
+                         for line, (_, blanked) in zip(text.split("\n"), code_lines(text)))
+        for at, name in MODULE.findall(code):
+            waiting += [path.parent / at] if at else [folder / f"{name}.rs", folder / name / "mod.rs"]
+    return [f"error: {path.relative_to(root)}: no `mod` names it, so it is not compiled"
+            for path in sorted(source.rglob("*.rs")) if path not in named]
+
+
 def main() -> int:
-    errors = check(ROOT) + check_blood(ROOT) + check_codecs(ROOT)
+    errors = check(ROOT) + check_blood(ROOT) + check_codecs(ROOT) + check_modules(ROOT)
     for message in errors:
         print(message)
     if errors:
         print(f"check_layers: {len(errors)} failures")
         return 1
     print(f"check_layers: ok ({len(KERNEL_MODULES)} kernel modules; memory by address in blood/{BLOCK_MODULE} alone; "
-          "the codecs behind codecs/)")
+          "the codecs behind codecs/; every file of core/src a module)")
     return 0
 
 

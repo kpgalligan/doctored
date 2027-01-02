@@ -1,6 +1,6 @@
 // The byte document as blocks: the plain data of a document, a layer and a channel, how each is made, and the stack's operations that are
-// whole here, ported from `core/src/doc.rs`. `core/src/doc_block.rs` has the other form and why there are two; `block.blood` has the places
-// and how they are reached.
+// whole here, ported from `core/src/doc.rs`; those that change what is in the stack are in `document_stack.blood`. `core/src/doc_block.rs`
+// has the other form and why there are two; `block.blood` has the places and how they are reached.
 //
 // No block here is ever changed: an operation makes a document that shares every layer but those it changes, and a layer that
 // shares every part but the one. What it makes is as a clone of the Rust document would be, its lists and names without room to spare.
@@ -112,9 +112,9 @@ fn seal(nursery: doctored.block.Nursery, parts: [doctored.block.Child; 8], recor
 // ---- What an operation makes ----------------------------------------------
 
 /// A document that is `of` but for its layers, of which it has places for `layers` and none yet: what it shares and its channels are the
-/// same, its lists copied, all without room to spare.
-fn beside(nursery: doctored.block.Nursery, of: doctored.block.Document, layers: u64) -> doctored.block.NewDocument
-    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+/// same, its lists copied, all without room to spare but for the layers' list, which has `room`, and the names of `rooms`.
+fn beside(nursery: doctored.block.Nursery, of: doctored.block.Document, layers: u64, room: u64, rooms: [Room])
+    -> doctored.block.NewDocument needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
 {
     let record = of.record()
     let guides: Vec<GuideRecord> = Vec.with_capacity(record.guides.to_u64())
@@ -122,10 +122,10 @@ fn beside(nursery: doctored.block.Nursery, of: doctored.block.Document, layers: 
     let samplers: Vec<SamplerRecord> = Vec.with_capacity(record.samplers.to_u64())
     for i in 0..record.samplers.to_u64() { samplers.push(of.sampler(i)) }
     record.layers = layers.to_u32()
-    record.rooms = 0
-    record.list_room = [layers, record.channels.to_u64(), record.guides.to_u64(), record.samplers.to_u64()]
+    record.rooms = rooms.len().to_u32()
+    record.list_room = [room, record.channels.to_u64(), record.guides.to_u64(), record.samplers.to_u64()]
     let made = nursery.document(of.parts(), record)?
-    made.list(guides, samplers, [])
+    made.list(guides, samplers, rooms)
     for i in 0..record.channels.to_u64() { made.give_channel(i, of.channel(i)) }
     made
 }
@@ -135,7 +135,7 @@ fn with_layer(nursery: doctored.block.Nursery, of: doctored.block.Document, inde
     -> doctored.block.Document needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
 {
     let layers = of.layers()
-    let made = beside(nursery, of, layers)?
+    let made = beside(nursery, of, layers, layers, [])?
     for i in 0..layers { made.give(i, if i == index { layer } else { of.layer(i) }) }
     made.done()
 }
@@ -247,7 +247,7 @@ fn copied(nursery: doctored.block.Nursery, of: doctored.block.Document) -> docto
     needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
 {
     let layers = of.layers()
-    let made = beside(nursery, of, layers)?
+    let made = beside(nursery, of, layers, layers, [])?
     for i in 0..layers {
         let layer = of.layer(i)
         let LayerRecord { facts, id, reference, locks, link, label, mask_offset, mask_density, mask_feather, mask_outside } = layer.record()

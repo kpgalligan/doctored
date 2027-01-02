@@ -664,7 +664,7 @@ impl Drop for WeakBlock {
 
 #[path = "block_nursery.rs"]
 mod nursery;
-pub(crate) use nursery::Nursery;
+pub(crate) use nursery::{nursery, Nursery, TRAP};
 
 #[doc(hidden)]
 #[path = "block_probe.rs"]
