@@ -28,7 +28,7 @@ library type is used outside the crate. `serde`, `serde_json`, `tiny_http` and `
 - **Cancel** is the writer's or the reader's: `cancel_io::Polled` is lent as it was, so the polls and their count do not change.
   The codecs take no job of their own.
 - **Limits** are arguments, in the library's own units.
-- **Callers.** Rust calls the crate only through `core/src/codecs.rs`, Blood only through the service in `blood/codecs.blood`. Blood's tests are
+- **Callers.** Rust calls the crate only through `core/src/codecs.rs` and, for PNG and pictures, `codecs_png.rs`, Blood only through the service in `blood/codecs.blood`. Blood's tests are
   not linked with the crate, so a kernel that calls it is tested from `core/tests`.
 - **The replaced `image` buffers** are the core's own type (`core/src/pixels.rs`), not the crate's: a codec takes slices and hands over a
   `Vec<u8>`, which `from_raw` adopts.
@@ -39,14 +39,13 @@ library type is used outside the crate. `serde`, `serde_json`, `tiny_http` and `
 |---|---|---|
 | 4b-1, shipped | the crate; `miniz_oxide`, `fdeflate`, `crc32fast`, `gif`, `zune-jpeg`, `zune-jpegxl` | `psd_zip`, `zip_store`, `tile_pool_codec`, `metadata`, `gray_io`, `png_rows8`, `precision_png`, `indexed_io`, `indexed_encode`, `cmyk_jpeg`, `jxl_encode` |
 | 4b-2, shipped | `pixels.rs`: `Buffer<C, N>` over a `Vec<C>` with `image`'s method names and no `Deref`, `RgbaImage`, `GrayImage`, `Rgba`, `Luma`; turns, flips, crop and replace; our own `Orientation` and `FilterType`. `pixels_image.rs` is the one bridge to `image`'s buffers, resize and blur, and lends or hands over, never copies; each later batch takes its callers away and 4b-7 removes it. Tests cross by `tests/common/image_crate.rs`, which needs nothing of the core's | 150 files, mostly an import, and 444 test and example files |
-| 4b-3 | PNG, `png` and `image`'s, both ways; `DrcSource` with what `BufRead` needs; rows, those of full stored blocks (`decode_stored`) too | `png_rows8_read`, `precision_png_rows`, `precision_codec`, `flat_png`, `gray_io`, `gray_encode`, `bitmap_codec`, `indexed_io`, `indexed_encode`, `drdc_read`, `native_sources_assets`, `gen_variations` |
+| 4b-3, shipped | PNG both ways: by `png`, a file's own samples by rows or whole, and samples of any depth written (`png.rs`); by `image`, a picture at 8 or 16 bits or converted to RGBA8 or gray, and its encoder (`picture.rs`), whose decoder a gray JPEG takes too; `DrcSource` with what `BufRead` needs; the rows of full stored blocks, in Blood | `png_rows8_read`, `precision_png_rows`, `precision_codec`, `flat_png`, `gray_io`, `gray_encode`, `bitmap_codec`, `indexed_io`, `indexed_encode`, `drdc_read`, `native_sources_assets`, `gen_variations` |
 | 4b-4, shipped | TIFF, reading: a handle with its limits, colour, tags by number (one, a list, the bytes of any type), the next image, and the image or a strip or tile into the caller's buffer; `DrcSource`; the colour kinds and sample types every picture codec shares (`codecs/src/lib.rs`) | `precision_codec`, `gray_io`, `cmyk_io`, `cmyk_source`, `cmyk_tiff_read`, `lab_tiff_read`, `indexed_tiff`, `bitmap_codec`, `tiff_float`, `tiff_spot_samples`, `open_profile`, `flat_open` |
 | 4b-5 | TIFF, writing: strips, tags by number and type, the extra directories | `tiff_encode`, `tiff_float`, `metadata_tiff` |
 | 4b-6 | OpenEXR, Radiance, half floats | `exr_float`, `radiance_hdr`, `tiff_float`, `develop_inspect`, `float_view` |
-| 4b-7 | the flat open (sniffing, orientation, conversion to RGBA8) and save (JPEG, BMP, GIF, WebP), `image`'s resize and blur; `core/Cargo.toml` names no codec | `dr_image`, `open_profile`, `gray_encode`, `gray_io`, `precision_codec`, `sampling`, `thumbnail_reduce`, `doc_mask`, `doc_channel`, `selected_filter`, `blood_host` |
+| 4b-7 | the flat open (sniffing, orientation, conversion to RGBA8) and save (JPEG, BMP, GIF, WebP), `image`'s resize and blur; `core/Cargo.toml` names no codec | `dr_image`, `open_profile`, `gray_encode` (JPEG), `sampling`, `thumbnail_reduce`, `doc_mask`, `doc_channel`, `selected_filter`, `blood_host` |
 
-4b-2 comes second because Phase 5's 8-bit document waits for it. 4b-3, 4b-4 and 4b-6 can follow in any order, but not 4b-3 beside 4b-4, which
-share `gray_io`, `bitmap_codec` and `precision_codec`.
+4b-5 and 4b-6 can come in either order, but not side by side: they share `tiff_float`.
 
 ## What to watch
 
@@ -55,7 +54,12 @@ share `gray_io`, `bitmap_codec` and `precision_codec`.
 - The flat open's picture comes in the file's own kind of samples, and the gray path reads them before they are RGBA8: the crate hands
   over the samples and their kind, and the conversion is a second call.
 - `tiff`'s typed tag and sample values cross as a type code and numbers.
-- A decoder that was on the stack is in a handle on the heap: `zune-jpeg`'s is 29 KB, `tiff`'s 520 bytes. No plan counts it.
+- A decoder that was on the stack is in a handle on the heap: `zune-jpeg`'s is 29 KB, `tiff`'s 520 bytes, `png`'s about 1 KB. No plan counts it.
+- A decoder that looks into its reader's buffer (`BufRead`) asks for it with `fill` and `consume`, never through a second buffer: how much
+  one `fill` lends is the reader's choice, which the polls follow. A JPEG decoder reads its file with `read_to_end`, which a lent file answers in one piece; through a
+  caller's reader it grows the buffer as a reader of unknown length does, so the flat open (4b-7) should lend its bytes.
+- A conversion follows the decode as a call of its own (`drc_picture_decode`, then `drc_picture_as`), so that the reader's 1 MiB buffer is gone
+  before the second picture is made.
 - A buffer to decode into is laid out by one call and lent to the next, so a limit refuses before the caller allocates, in the library's words
   and order. The TIFF library refuses a depth or a sample format where it makes that buffer, so the crate has those two refusals.
 - Blood walks a TIFF's tags through the handle itself (`codecs.tiff_count`, inside `codecs::Tiff::walked`, after which a panic of the reader's

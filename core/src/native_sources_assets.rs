@@ -4,18 +4,18 @@ use super::{
 };
 use crate::blood;
 use crate::blood_host::refusable;
+use crate::codecs_png::{Picture, PictureLimits, PNG};
 use crate::drdc::MAX_DRDC_PNG_LEN;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::{NativeSink, Payload, RasterRef};
+use crate::pixels::RgbaImage;
 use crate::precision_codec::{
     decode_native_png, inspect_native_payload, native_png_band_scratch, native_png_decode_scratch,
     put_native_png,
 };
 use crate::precision_image::pixel_count;
 use crate::retained_source::{SourceAsset, SourceLink, SourcePixels};
-use image::codecs::png::PngDecoder;
-use image::ImageDecoder;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -40,9 +40,9 @@ impl Master {
     }
 }
 
-/// The most the `image` crate lets a decoder allocate.
+/// The most the `image` crate lets a decoder allocate by itself.
 pub(crate) fn decoder_cap() -> u64 {
-    image::Limits::default().max_alloc.unwrap_or(u64::MAX)
+    PictureLimits::default().bytes
 }
 
 /// The masters' RGBA8-equivalent pixels, and the pixels of the 32-bit float ones.
@@ -339,22 +339,14 @@ impl PendingSources<'_> {
                     return Err("embedded source dimensions differ from its PNG".into());
                 }
             } else {
-                let decoder = PngDecoder::with_limits(asset.png.reader(), image::Limits::default())
+                let mut picture = Picture::read(asset.png.reader(), PictureLimits::default())
                     .map_err(|e| format!("failed to inspect embedded source PNG: {e}"))?;
-                if decoder.dimensions() != asset.dimensions
-                    || decoder.color_type() != image::ColorType::Rgba8
-                {
-                    return Err(
-                        "embedded source must preserve its declared RGBA8 dimensions and depth"
-                            .into(),
-                    );
-                }
-                if image::Limits::default()
-                    .max_alloc
-                    .is_some_and(|cap| decoder.total_bytes() > cap)
-                {
-                    return Err("embedded source exceeds decoder allocation limit".into());
-                }
+                let master = [Master::new(asset.dimensions, asset.depth.into())];
+                picture.walked(|picture| {
+                    refusable(|refusal| {
+                        blood::native_byte_source(picture, &master, decoder_cap(), refusal)
+                    })
+                })?;
             }
             // The established RGBA16 codec estimate safely covers the smaller
             // RGBA8 decoder as well; encoded bounds and retained bytes use the
@@ -433,23 +425,21 @@ impl PendingSources<'_> {
                     // Any other stored PNG decodes whole: a slice as it always
                     // did, a file span through the same PNG decoder over its
                     // section (`native_stream`).
-                    let decoded = match pending.png {
-                        Payload::Bytes(bytes) => {
-                            image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-                        }
-                        Payload::File { .. } => {
-                            image::load(pending.png.reader(), image::ImageFormat::Png)
-                        }
-                    };
-                    let pixels = decoded
-                        .map_err(|e| format!("failed to decode embedded source: {e}"))?
-                        .into_rgba8();
-                    job.check()?;
-                    if pixels.dimensions() != pending.dimensions {
-                        return Err("embedded source dimensions changed after preflight".into());
+                    let failed = |e: String| format!("failed to decode embedded source: {e}");
+                    let limits = PictureLimits::default();
+                    let picture = match pending.png {
+                        Payload::Bytes(bytes) => Picture::open(PNG, bytes, limits),
+                        Payload::File { .. } => Picture::read(pending.png.reader(), limits),
                     }
+                    .map_err(failed)?;
+                    let (width, height) = picture.info().size();
+                    let pixels = picture.rgba8().map_err(failed)?;
+                    job.check()?;
+                    let pixels = RgbaImage::from_raw(width, height, pixels)
+                        .filter(|pixels| pixels.dimensions() == pending.dimensions)
+                        .ok_or("embedded source dimensions changed after preflight")?;
                     SourcePixels::Rgba8 {
-                        pixels: crate::layer_raster::LayerRaster::unseeded(pixels.into()),
+                        pixels: crate::layer_raster::LayerRaster::unseeded(pixels),
                         profile,
                     }
                 };

@@ -165,8 +165,8 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     exported. No difference; a 24 MP picture's peak memory is the same in 23 operations.
   - Drives: 34 pass; PSD exchange (AUTHORED) and 12F-1b (e3, e7) fail as the all-Rust app does; 8C lacks its camera files.
 - **The fix of a stored PNG's length, from `main` (465422bf).** The recognition of the damage, the mending of a flat PNG, the
-  stored size and the step through full blocks are `blood/png_rows8_read.blood` and `precision_png.blood`; the rows' read into tiles
-  stays in `png_rows8_read.rs` for 4b-3. Tested: `blood_png_stored.rs`, `stored_png_length.rs`; 4,000 random documents and flat PNGs
+  stored size and the step through full blocks are `blood/png_rows8_read.blood` and `precision_png.blood`; the rows' read came
+  with 4b-3. Tested: `blood_png_stored.rs`, `stored_png_length.rs`; 4,000 random documents and flat PNGs
   as the commit before.
 - 5-1, counted blocks (`block.rs`, `block.blood`) and nurseries; `tile_store`'s operations over them, one body for the six sample types.
   The pool's memo and the view cache know a tile and a plane by weak blocks. 24 bytes a plane, 8 a tile; no caller changed.
@@ -184,6 +184,16 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     with a byte spoilt, 85,000 spoilt at random, a cancel at each checkpoint, limits. No difference.
   - Peak memory of 20 MP opens in each mode: as before, and 520 bytes of decoder on the heap.
   - Found and left: many a planar RGB TIFF in tiles panics in the library inside the flat open (an internal error).
+
+- 4b-3, PNG both ways behind the codec crate (`codecs/src/png.rs`, `picture.rs`), but for the flat open and save (4b-7). `png` has left the
+  core's dependencies. The steps of a native plane's decode, a short IDAT's stored rows and the check of an embedded 8-bit source are
+  Blood's, which asks the decoder itself. The counts stay.
+  - Tested: `blood_codec_png.rs`, `blood_png_rows8.rs`, against `png` and `image` called directly. Whole runs as the commit before and,
+    most of them, as the all-Rust core: 1,500 forms and fixtures, 208,000 cut or with a byte spoilt, 122,000 spoilt at random, 100,000
+    native files with a PNG replaced, every export, cancels, limits. No difference.
+  - Peak memory: as before, and about 1 KB of decoder on the heap.
+  - Found and left: the flat open aborts on a PNG whose header states a vast size, since it makes the whole picture's buffer with no limit.
+
 - 5-2, rasters (`raster.rs`, `raster.blood`): `LayerRaster` and `GrayRaster` are one generic handle of 8 bytes (they were 40 and 32) over a plane
   or, for a picture in one piece, a foreign block that lends Blood its samples. Identity, keys and alpha facts are the block's.
   - Still Rust: what lends samples in place, the view cache, a contiguous write's copy, the alpha facts' one-time cell.

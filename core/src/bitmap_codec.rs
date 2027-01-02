@@ -44,14 +44,14 @@
 //! The headers both ways, a BMP's rows and the pad bits are Blood's (`blood/bitmap_codec.blood`); the codecs, a
 //! profile's check and the stream a file is written through are here.
 
-use std::borrow::Cow;
-use std::io::{Cursor, Write};
+use std::io::Write;
 
 use crate::bitmap_method::stride;
 use crate::blood;
 use crate::blood_host::reading;
 use crate::cancel_io::{settle, Polled};
-use crate::codecs::{Samples, Tiff, TiffLimits};
+use crate::codecs::{self, Samples, Tiff, TiffLimits};
+use crate::codecs_png::{png_encode, Png, PngForm};
 use crate::dr_image::Format;
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::job_control::JobContext;
@@ -290,31 +290,20 @@ pub(crate) fn decode(bytes: &[u8], facts: &BitmapFacts, path: &str) -> Result<Ve
 /// A 1-bit gray PNG's rows, which are the plane's rows.
 fn png_rows(bytes: &[u8], facts: &BitmapFacts, line: usize, path: &str) -> Result<Vec<u8>, String> {
     let fail = |what: String| format!("failed to decode {path}: {what}");
-    let mut decoder = png::Decoder::new_with_limits(
-        Cursor::new(bytes),
-        png::Limits {
-            bytes: usize::MAX / 2,
-        },
-    );
-    decoder.set_transformations(png::Transformations::IDENTITY);
-    let mut reader = decoder.read_info().map_err(|e| fail(e.to_string()))?;
-    let size = reader
-        .output_buffer_size()
-        .ok_or_else(|| fail("the image is too large".into()))?;
+    let mut png = Png::open(bytes, usize::MAX / 2).map_err(fail)?;
+    let size = png.info().bytes;
     let mut raw = crate::precision_image::reserved_vec(size)?;
     raw.resize(size, 0u8);
-    let info = reader
-        .next_frame(&mut raw)
-        .map_err(|e| fail(e.to_string()))?;
-    if (info.width, info.height) != (facts.width, facts.height) || info.line_size < line {
+    let frame = png.frame(&mut raw).map_err(fail)?;
+    if (frame.width, frame.height) != (facts.width, facts.height) || frame.line < line {
         return Err(fail("the decoded size differs from the header".into()));
     }
-    if info.line_size == line {
+    if frame.line == line {
         raw.truncate(line * facts.height as usize);
         return Ok(raw);
     }
     let mut out = crate::precision_image::reserved_vec(line * facts.height as usize)?;
-    for row in raw.chunks_exact(info.line_size).take(facts.height as usize) {
+    for row in raw.chunks_exact(frame.line).take(facts.height as usize) {
         out.extend_from_slice(&row[..line]);
     }
     Ok(out)
@@ -387,21 +376,10 @@ pub(crate) fn encode_png(
     if packed.len() as u64 != stride(dims.0) as u64 * u64::from(dims.1) {
         return Err("encoding failed: the Bitmap plane does not match the dimensions".into());
     }
-    let mut info = png::Info::with_size(dims.0, dims.1);
-    info.color_type = png::ColorType::Grayscale;
-    info.bit_depth = png::BitDepth::One;
-    info.icc_profile = side.icc.map(|icc| Cow::Owned(icc.to_vec()));
-    info.exif_metadata = side.exif.clone().map(Cow::Owned);
+    let form = PngForm::of(dims, codecs::GRAY, 1).with(side);
     let mut injected = crate::gray_encode::injector(Format::Png, side);
-    let fail = |e: png::EncodingError| format!("encoding failed: {e}");
-    let written = (|| {
-        let encoder =
-            png::Encoder::with_info(Polled::new(&mut injected, job), info).map_err(fail)?;
-        let mut writer = encoder.write_header().map_err(fail)?;
-        writer.write_image_data(packed).map_err(fail)?;
-        writer.finish().map_err(fail)
-    })();
-    settle(job, written)?;
+    let written = png_encode(&form, packed, &mut Polled::new(&mut injected, job));
+    settle(job, written.map_err(|e| format!("encoding failed: {e}")))?;
     Ok(injected.finish()?.into_inner())
 }
 

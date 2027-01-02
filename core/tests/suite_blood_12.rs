@@ -9,6 +9,17 @@ mod cmyk_jpeg_builder;
 #[path = "common/inflate_oracle.rs"]
 mod inflate_oracle;
 #[allow(dead_code)]
+#[path = "common/job_oracle.rs"]
+mod job_oracle;
+#[allow(dead_code)]
+#[path = "common/png_forms.rs"]
+mod png_forms;
+#[path = "common/png_rows8_decode_oracle.rs"]
+mod png_rows8_decode_oracle;
+#[allow(dead_code)]
+#[path = "common/png_rows8_read_oracle.rs"]
+mod png_rows8_read_oracle;
+#[allow(dead_code)]
 #[path = "common/random_bits.rs"]
 mod random_bits;
 
@@ -19,9 +30,13 @@ mod tiff_forms;
 #[path = "common/tiff_inputs.rs"]
 mod tiff_inputs;
 
+#[path = "blood_codec_png.rs"]
+mod blood_codec_png;
 #[path = "blood_codec_tiff.rs"]
 mod blood_codec_tiff;
 #[path = "blood_codecs.rs"]
 mod blood_codecs;
 #[path = "blood_pixels.rs"]
 mod blood_pixels;
+#[path = "blood_png_rows8.rs"]
+mod blood_png_rows8;

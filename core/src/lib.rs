@@ -124,6 +124,7 @@ mod cmyk_tone_analysis;
 mod cmyk_trim;
 mod cmyk_warp;
 mod codecs;
+mod codecs_png;
 mod color_range_band;
 mod color_range_gamut;
 mod composite_style;

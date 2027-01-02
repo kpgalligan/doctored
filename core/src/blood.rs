@@ -86,6 +86,7 @@ use crate::path_native::Outline;
 use crate::pattern_tile::{LatticeRecord, Placed};
 use crate::perspective_mesh::PlaneTriangle;
 use crate::perspective_plane::{LayoutSize, PlaneQuad, Straighten};
+use crate::png_rows8_read::StoredAt;
 use crate::precision_blend_native::Blended;
 use crate::precision_clipboard_codec::Head as ClipboardHead;
 use crate::precision_native::{Pending as TypedPending, Plan as TypedPlan, Record as TypedRecord};
@@ -3379,7 +3380,15 @@ exports! {
         val length: u64, val channels: u8, out out: u32, val context: u64, val job: u64);
     fn png_mend_flat = drb_png_mend_flat(
         val length: u64, out at: u64, out size: u32, val context: u64, val job: u64);
-    fn png_stored_step = drb_png_stored_step(out left: usize, val wanted: usize, out header: usize, out take: usize);
+    // Of a plane's decode, `png` the handle a `codecs_png::Png` lends.
+    fn png_same_header = drb_png_same_header(
+        val png: u64, val width: u32, val height: u32, val channels: u8, val refusal: u64);
+    fn png_next_row = drb_png_next_row(val png: u64, edit row: u8, val refusal: u64);
+    fn png_no_more = drb_png_no_more(val png: u64, val refusal: u64);
+    fn png_stored_open = drb_png_stored_open(
+        val length: u64, val width: u32, val height: u32, val channels: u8, out from: StoredAt,
+        val context: u64, val refusal: u64);
+    fn png_stored_run = drb_png_stored_run(out from: StoredAt, edit out: u8, val context: u64);
     fn png_around = drb_png_around(slice probe: u8, edit out: usize, out found: bool);
 
     // `blood/precision_png.blood`, `blood/precision_png_rows.blood`, `blood/precision_codec.blood`, `blood/gray16_import.blood`,
@@ -3404,8 +3413,11 @@ exports! {
         val refusal: u64);
     fn native_png_head = drb_native_png_head(val width: u32, val height: u32, val length: u64, edit out: u8);
     fn native_png_row = drb_native_png_row(slice run: [u16; 4], edit out: u8, val from: usize, val job: u64);
-    fn native_png_samples = drb_native_png_samples(
-        slice data: u8, edit row: [u16; 4], val from: usize, val job: u64, val refusal: u64);
+    fn native_png_same_header = drb_native_png_same_header(
+        val png: u64, val width: u32, val height: u32, val refusal: u64);
+    fn native_png_next_row = drb_native_png_next_row(
+        val png: u64, edit line: u8, edit row: [u16; 4], val from: usize, val job: u64, val refusal: u64);
+    fn native_png_no_more = drb_native_png_no_more(val png: u64, val refusal: u64);
     fn idat_final = drb_idat_final(val held: usize, val at_end: bool, out count: usize);
     fn idat_place = drb_idat_place(
         val base: u64, val end: u64, val start: u64, val by: i64, out at: u64, out found: bool);
@@ -3803,6 +3815,8 @@ exports! {
         val length: usize, slice references: usize, val fields: u64);
     fn native_pool = drb_native_pool(slice lengths: usize, val fields: u64);
     /// `doctored.native_sources_assets`: what the sources are counted as.
+    fn native_byte_source = drb_native_byte_source(
+        val picture: u64, slice master: Master, val decoder: u64, val refusal: u64);
     fn native_plane_capacity = drb_native_plane_capacity(
         slice master: Master, out total: u64, val cap: u64, val decoder: u64, val refusal: u64);
     fn native_single_image = drb_native_single_image(slice master: Master, val decoder: u64, val refusal: u64);
@@ -4268,6 +4282,11 @@ pub mod probe_flat_open;
 #[doc(hidden)]
 #[path = "blood_probe_codecs.rs"]
 pub mod probe_codecs;
+
+/// The codec crate's PNG, for its tests.
+#[doc(hidden)]
+#[path = "blood_probe_png.rs"]
+pub mod probe_png;
 
 /// The native file's streams, its retained sources' tables and its caps, for their tests.
 #[doc(hidden)]

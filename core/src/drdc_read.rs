@@ -15,13 +15,11 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use image::codecs::png::PngDecoder;
-use image::ImageDecoder;
-
 use super::*;
 use crate::blend::BlendMode;
 use crate::blood_host::{refusable, Lists};
 use crate::cancel_io::Polled;
+use crate::codecs_png::{Picture, PictureLimits};
 use crate::doc::{GrayRaster, LayerRaster};
 use crate::doc_channel::Channel;
 use crate::doc_guide::{normalized, Guide};
@@ -817,10 +815,11 @@ pub(crate) fn guides_of(list: Lists) -> Vec<Guide> {
 /// Read PNG dimensions without inflating its pixels. Match the decoder's
 /// existing allocation limit while inspecting any auxiliary PNG chunks too.
 fn png_dimensions(png: &Payload<'_>, what: &str) -> Result<(u32, u32), String> {
-    let decoder = PngDecoder::with_limits(png.reader(), image::Limits::default())
+    let picture = Picture::read(png.reader(), PictureLimits::default())
         .map_err(|e| format!("failed to inspect {what}: {e}"))?;
-    capacity::decoded_bytes(decoder.total_bytes())?;
-    Ok(decoder.dimensions())
+    let info = picture.info();
+    capacity::decoded_bytes(info.bytes)?;
+    Ok(info.size())
 }
 
 /// Whether a plane of `dimensions` takes a row path: the tile store refuses
@@ -830,11 +829,10 @@ fn tiles_fit((w, h): (u32, u32)) -> bool {
     w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS
 }
 
-/// `png` decoded whole through `image`, polled as it reads its span: a
+/// `png` opened to be decoded whole through `image`, polled as it reads its span: a
 /// stored PNG that is not in the writer's form.
-fn decode_whole(png: &Payload<'_>, job: JobContext<'_>) -> image::ImageResult<image::DynamicImage> {
-    image::ImageReader::with_format(Polled::new(png.reader(), job), image::ImageFormat::Png)
-        .decode()
+fn whole<'a>(png: &Payload<'a>, job: JobContext<'a>) -> Result<Picture<'a>, String> {
+    Picture::read(Polled::new(png.reader(), job), PictureLimits::default())
 }
 
 /// One layer plane (the module doc): the writer's form by rows into tiles,
@@ -853,13 +851,12 @@ fn layer_pixels(
                 .map_err(prefix);
         }
     }
-    let pixels: RgbaImage = decode_whole(png, job)
-        .map_err(|e| prefix(e.to_string()))?
-        .into_rgba8()
-        .into();
-    if pixels.dimensions() != dims {
-        return Err("decoded layer dimensions changed after preflight".to_string());
-    }
+    let picture = whole(png, job).map_err(prefix)?;
+    let (width, height) = picture.info().size();
+    let pixels = picture.rgba8().map_err(prefix)?;
+    let pixels = RgbaImage::from_raw(width, height, pixels)
+        .filter(|pixels| pixels.dimensions() == dims)
+        .ok_or("decoded layer dimensions changed after preflight")?;
     Ok(LayerRaster::unseeded(pixels))
 }
 
@@ -899,10 +896,8 @@ fn channel_plane(
     if let Some(form) = writer_form(png, 1, job)? {
         return decode_gray8(png, form, dimensions, job).map(GrayRaster::from_tile_plane);
     }
-    Ok(GrayRaster::new(
-        decode_whole(png, job)
-            .map_err(|e| e.to_string())?
-            .to_luma8()
-            .into(),
-    ))
+    let picture = whole(png, job)?;
+    let (width, height) = picture.info().size();
+    let gray = GrayImage::from_raw(width, height, picture.gray8()?);
+    Ok(GrayRaster::new(gray.expect("a decoded picture's gray")))
 }

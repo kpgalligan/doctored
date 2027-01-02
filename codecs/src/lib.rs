@@ -30,6 +30,8 @@ mod flate;
 mod gif;
 mod jpeg;
 mod jxl;
+mod picture;
+mod png;
 mod png_stream;
 mod sink;
 mod source;
@@ -40,6 +42,15 @@ pub use flate::{drc_crc32, drc_deflate, drc_inflate, drc_inflate_grown, RAW, ZLI
 pub use gif::{drc_gif_encode, drc_gif_free, drc_gif_open, DrcFrame, DrcGif};
 pub use jpeg::{drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo};
 pub use jxl::drc_jxl_encode;
+pub use picture::{
+    drc_picture_as, drc_picture_decode, drc_picture_free, drc_picture_icc, drc_picture_info,
+    drc_picture_open, drc_picture_orientation, drc_picture_samples, drc_png_write, DrcPicture,
+    DrcPictureInfo, DrcPictureLimits, JPEG, PNG,
+};
+pub use png::{
+    drc_png_encode, drc_png_frame, drc_png_free, drc_png_info, drc_png_open, drc_png_row, DrcPng,
+    DrcPngForm, DrcPngFrame, DrcPngInfo,
+};
 pub use png_stream::{
     drc_fast_clear, drc_fast_finish, drc_fast_free, drc_fast_new, drc_fast_pending, drc_fast_write,
     drc_stored_finish, drc_stored_free, drc_stored_new, drc_stored_size, drc_stored_write, DrcFast,
@@ -73,6 +84,7 @@ pub const GRAY_ALPHA: u32 = 6;
 pub const RGB_ALPHA: u32 = 7;
 pub const CMYK_ALPHA: u32 = 8;
 pub const BANDS: u32 = 9;
+pub const PALETTE: u32 = 10;
 
 /// A sample's type, in the machine's byte order. [`F16`]'s is the 16 bits of a half.
 pub const U8: u32 = 1;
@@ -101,6 +113,22 @@ unsafe fn lent<'a>(data: *const u8, len: usize) -> &'a [u8] {
         &[]
     } else {
         unsafe { std::slice::from_raw_parts(data, len) }
+    }
+}
+
+/// A buffer a caller lends with others, inside a struct. NULL is none, which an empty one is not.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct DrcLent {
+    pub data: *const u8,
+    pub len: usize,
+}
+
+impl DrcLent {
+    /// # Safety
+    /// As [`lent`]'s.
+    unsafe fn get<'a>(&self) -> Option<&'a [u8]> {
+        (!self.data.is_null()).then(|| unsafe { lent(self.data, self.len) })
     }
 }
 

@@ -33,6 +33,7 @@ use crate::blood;
 use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
 use crate::codecs;
+use crate::codecs_png::{png_encode, PngForm};
 use crate::dr_image::Format;
 use crate::indexed_palette::Rgb;
 use crate::job_control::JobContext;
@@ -75,33 +76,20 @@ pub(crate) fn encode_png(
     check_plane(palette, indices, dims)?;
     let (mut depth, mut line) = (0, 0);
     blood::indexed_png_form(palette.len(), dims.0 as usize, &mut depth, &mut line);
-    let mut info = png::Info::with_size(dims.0, dims.1);
-    info.color_type = png::ColorType::Indexed;
-    info.bit_depth = match depth {
-        1 => png::BitDepth::One,
-        2 => png::BitDepth::Two,
-        4 => png::BitDepth::Four,
-        _ => png::BitDepth::Eight,
-    };
-    info.palette = Some(Cow::Owned(palette.concat()));
-    info.trns = transparent.map(|t| {
+    let alphas = transparent.map(|t| {
         let mut alphas = vec![255u8; usize::from(t) + 1];
         alphas[usize::from(t)] = 0;
-        Cow::Owned(alphas)
+        alphas
     });
-    info.icc_profile = side.icc.map(|icc| Cow::Owned(icc.to_vec()));
-    info.exif_metadata = side.exif.clone().map(Cow::Owned);
+    let form = PngForm {
+        palette: Some(palette.as_flattened()),
+        alphas: alphas.as_deref(),
+        ..PngForm::of(dims, codecs::PALETTE, depth).with(side)
+    };
     let data = packed_rows(indices, dims, depth, line)?;
     let mut injected = crate::gray_encode::injector(Format::Png, side);
-    let fail = |e: png::EncodingError| format!("encoding failed: {e}");
-    let written = (|| {
-        let encoder =
-            png::Encoder::with_info(Polled::new(&mut injected, job), info).map_err(fail)?;
-        let mut writer = encoder.write_header().map_err(fail)?;
-        writer.write_image_data(&data).map_err(fail)?;
-        writer.finish().map_err(fail)
-    })();
-    settle(job, written)?;
+    let written = png_encode(&form, &data, &mut Polled::new(&mut injected, job));
+    settle(job, written.map_err(|e| format!("encoding failed: {e}")))?;
     Ok(injected.finish()?.into_inner())
 }
 

@@ -14,10 +14,9 @@
 //! packet, and none of `png`'s chunk rules is restated here. Where they lie
 //! among its chunks is Blood's to find (`blood/flat_png.blood`).
 
-use image::codecs::png::PngEncoder;
-use image::{ExtendedColorType, ImageEncoder};
-
 use crate::blood;
+use crate::codecs::RGB_ALPHA;
+use crate::codecs_png::{png_write, PngForm};
 use crate::job_control::JobContext;
 use crate::metadata_write::EncodeSidecar;
 use crate::native_stream::NativeSink;
@@ -57,20 +56,9 @@ pub(crate) fn encode_png8(
 /// what `PngEncoder` writes between IHDR and its first IDAT; and what it
 /// writes between its last IDAT and IEND (module doc).
 fn chunks(side: &EncodeSidecar<'_>) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let unsupported = |e: image::error::UnsupportedError| format!("encoding failed: {e}");
     let mut probe = Vec::new();
-    let mut encoder = PngEncoder::new(&mut probe);
-    if let Some(icc) = side.icc {
-        encoder.set_icc_profile(icc.to_vec()).map_err(unsupported)?;
-    }
-    if let Some(exif) = &side.exif {
-        encoder
-            .set_exif_metadata(exif.clone())
-            .map_err(unsupported)?;
-    }
-    encoder
-        .write_image(&[0; 4], 1, 1, ExtendedColorType::Rgba8)
-        .map_err(|e| format!("encoding failed: {e}"))?;
+    let form = PngForm::of((1, 1), RGB_ALPHA, 8).with(side);
+    png_write(&form, false, &[0; 4], &mut probe).map_err(|e| format!("encoding failed: {e}"))?;
     let (mut places, mut found) = ([0; 4], false);
     blood::png_around(&probe, &mut places, &mut found);
     if !found {

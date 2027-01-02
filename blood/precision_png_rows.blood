@@ -1,5 +1,5 @@
 // A native PNG's rows as samples, ported from `core/src/precision_png_rows.rs`, whose module doc has why a plane is decoded by rows.
-// The decoder is the `png` crate's and the tiles are the document's, so both are there; the walk of the chunks and what is held
+// The decoder is asked through the handle that file lends, and the tiles are there; the walk of the chunks and what is held
 // beside a plane are `precision_png.blood`'s.
 namespace doctored.precision_png_rows
 
@@ -17,16 +17,65 @@ fn samples(data: [u8], mut row: [[u16; 4]], from: u64, job: doctored.job.JobCont
     }
 }
 
-/// For `core/src/precision_png_rows.rs`. Answers 1, 2 when the host stopped it, or 3 for data that is no row; a trap answers 0.
-@export("drb_native_png_samples")
-pub fn export_samples(data: [u8], mut row: [[u16; 4]], from: u64, job: u64, refusal: u64) -> i32
-    needs { doctored.job.Host, doctored.source.Source }
-{
-    if data.len() != 8 * row.len() {
-        return doctored.refusal.told(refusal, "high-depth native: layer PNG row length differs")
+/// What every sentence here starts with.
+const PLANE: str = "high-depth native: layer PNG "
+
+fn refused(why: str) -> doctored.refusal.Refused { doctored.refusal.Refused { why: "$PLANE$why" } }
+
+/// Refuses a PNG, its decoder opened, that is interlaced or of another size or kind than the document's planes.
+fn same_header(png: u64, width: u32, height: u32) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let info = doctored.codecs.png_info(png)
+    if info.interlaced != 0 { fail refused("must not be interlaced") }
+    if info.width != width || info.height != height || info.bits != 16 || info.kind != doctored.codecs.RGB_ALPHA {
+        fail refused("dimensions changed")
     }
+}
+
+/// The next row's bytes into `line`: how many it has, or `None` after the last one, past which `png` advances over the rest of the
+/// image data, as its whole-frame read does. Its error is worded as a PNG decode failure (HEAD's image-crate
+/// errors named the format; callers and tests read that).
+fn decoded(png: u64, mut line: [u8]) -> Option<u64> needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    doctored.codecs.png_row(png, mut line) catch {
+        doctored.codecs.Unread { why } => fail refused("decode failed: $why"),
+    }
+}
+
+/// The next row as pixels, the first of `row` the plane's pixel `from`. `line` is lent for the row's bytes.
+fn next_row(png: u64, mut line: [u8], mut row: [[u16; 4]], from: u64, job: doctored.job.JobContext)
+    needs { doctored.job.Host, doctored.codecs.Codecs }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let .Some(count) = decoded(png, mut line)? else { fail refused("is truncated") }
+    if count != 8 * row.len() || count > line.len() { fail refused("row length differs") }
+    samples(line[0..count], mut row, from, job)?
+}
+
+/// For `core/src/precision_png_rows.rs`, as the next two. Answers 1, 2 when the host stopped it, or 3 with its sentence told.
+@export("drb_native_png_same_header")
+pub fn export_same_header(png: u64, width: u32, height: u32, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    doctored.refusal.checked(try same_header(png, width, height), refusal)
+}
+
+@export("drb_native_png_next_row")
+pub fn export_next_row(png: u64, mut line: [u8], mut row: [[u16; 4]], from: u64, job: u64, refusal: u64) -> i32
+    needs { doctored.job.Host, doctored.source.Source, doctored.codecs.Codecs }
+{
     try {
-        samples(data, mut row, from, doctored.job.JobContext { host: job })?
+        next_row(png, mut line, mut row, from, doctored.job.JobContext { host: job })?
         1
-    } catch { doctored.job.Cancelled { .. } => 2 }
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_native_png_no_more")
+pub fn export_no_more(png: u64, refusal: u64) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    try {
+        let none: Vec<u8> = []
+        if decoded(png, mut none)? is .Some(_) { fail refused("has extra rows") }
+        1
+    } catch { doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why) }
 }

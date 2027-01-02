@@ -37,21 +37,19 @@
 //! [`band_scratch8`] is what one plane holds beside its tiles, the 8-bit
 //! reopen plan's transient (`drdc_reopen_plan`).
 //!
-//! The walks that tell the form and mend a flat PNG, and what a row takes of a stored block, are Blood's
-//! (`blood/png_rows8_read.blood`), a chunk's head or a block a read.
+//! The walks that tell the form and mend a flat PNG, a chunk's head or a block a read, and each step of a plane's decode, asked of the
+//! decoder itself or read out of the stored blocks, are Blood's (`blood/png_rows8_read.blood`).
 
+use std::cell::RefCell;
 use std::io::Read;
 
 use crate::blood;
-use crate::blood_host::{Hosted, Stored};
+use crate::blood_host::{refusable, Hosted, Stored};
 use crate::cancel_io::Polled;
+use crate::codecs_png::Png;
 use crate::job_control::JobContext;
 use crate::native_stream::Payload;
-use crate::png_rows8::Png8;
 use crate::tile_store::{Sample, TilePlane};
-
-/// The bytes before a writer's-form PNG's first stored block: the signature, IHDR, the IDAT's length and type and the zlib header.
-const STREAM_HEAD_BYTES: usize = 33 + 8 + 2;
 
 /// How a PNG in the writer's form is stored (module doc).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,8 +133,8 @@ pub(crate) fn decode_rgba8(
     dimensions: (u32, u32),
     job: JobContext<'_>,
 ) -> Result<TilePlane<[u8; 4]>, String> {
-    decode(png, form, dimensions, 4, false, job, |data, row| {
-        row.copy_from_slice(data.as_chunks::<4>().0);
+    decode(png, form, dimensions, 4, false, job, |row| {
+        row.as_flattened_mut()
     })
 }
 
@@ -149,9 +147,7 @@ pub(crate) fn decode_gray8(
     dimensions: (u32, u32),
     job: JobContext<'_>,
 ) -> Result<TilePlane<u8>, String> {
-    decode(png, form, dimensions, 1, true, job, |data, row| {
-        row.copy_from_slice(data);
-    })
+    decode(png, form, dimensions, 1, true, job, |row| row)
 }
 
 /// A raw mask span (`w·h` bytes, row 0 first) as a tiled plane, one
@@ -176,8 +172,9 @@ pub(crate) fn raw_gray8(
 
 /// The row decode both PNG planes share: png's reader over the span through
 /// `cancel_io::Polled`, limited to [`band_scratch8`], the header checked
-/// against the form and `dimensions` the caller preflighted, each row handed
-/// to `unpack`, then the end of the frame. A [`Form::ShortIdat`] plane's rows
+/// against the form and `dimensions` the caller preflighted, each row decoded
+/// into its samples' `bytes`, then the end of the frame. The steps and their
+/// sentences are Blood's. A [`Form::ShortIdat`] plane's rows
 /// come from [`decode_stored`] instead.
 fn decode<S: Sample>(
     png: &Payload<'_>,
@@ -186,51 +183,26 @@ fn decode<S: Sample>(
     channels: u8,
     share: bool,
     job: JobContext<'_>,
-    unpack: impl Fn(&[u8], &mut [S]),
+    bytes: impl Fn(&mut [S]) -> &mut [u8],
 ) -> Result<TilePlane<S>, String> {
     job.check()?;
     if form == Form::ShortIdat {
-        return decode_stored(png, (width, height), channels, share, job, unpack);
+        return decode_stored(png, (width, height), channels, share, job, bytes);
     }
     let limit = usize::try_from(band_scratch8(width, channels))
         .map_err(|_| "PNG exceeds the decoder limit")?;
-    let mut decoder =
-        png::Decoder::new_with_limits(Polled::new(png.reader(), job), png::Limits { bytes: limit });
-    decoder.set_transformations(png::Transformations::IDENTITY);
-    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
-    let info = reader.info();
-    let colour = if channels == 4 {
-        png::ColorType::Rgba
-    } else {
-        png::ColorType::Grayscale
-    };
-    if info.interlaced
-        || (info.width, info.height) != (width, height)
-        || info.bit_depth != png::BitDepth::Eight
-        || info.color_type != colour
-    {
-        return Err("PNG header changed after preflight".into());
-    }
+    let mut reader = Png::read(Polled::new(png.reader(), job), limit)?;
+    reader.walked(|png| {
+        refusable(|refusal| blood::png_same_header(png, width, height, channels, refusal))
+    })?;
     job.check()?;
-    let row_bytes = usize::from(channels) * width as usize;
     let fill = |_: u32, row: &mut [S]| -> Result<(), String> {
-        let data = reader
-            .next_row()
-            .map_err(|e| e.to_string())?
-            .ok_or("PNG is truncated")?
-            .data();
-        if data.len() != row_bytes {
-            return Err("PNG row length differs".into());
-        }
-        unpack(data, row);
-        Ok(())
+        reader
+            .walked(|png| refusable(|refusal| blood::png_next_row(png, bytes(row), refusal)))
+            .map(|_| ())
     };
     let plane = tiled((width, height), share, job, fill)?;
-    // The end of the frame: png advances over the rest of the image data,
-    // checking its CRCs, as its whole-frame read does.
-    if reader.next_row().map_err(|e| e.to_string())?.is_some() {
-        return Err("PNG has extra rows".into());
-    }
+    reader.walked(|png| refusable(|refusal| blood::png_no_more(png, refusal)))?;
     job.check()?;
     Ok(plane)
 }
@@ -250,7 +222,7 @@ fn tiled<S: Sample>(
 }
 
 /// The rows of a [`Form::ShortIdat`] plane: the stored blocks read in order,
-/// each row's filter byte (0, which `short_idat` checked) and the block
+/// each row's filter byte and the block
 /// headers stepped over. Holds one row beside the reader.
 fn decode_stored<S: Sample>(
     png: &Payload<'_>,
@@ -258,68 +230,91 @@ fn decode_stored<S: Sample>(
     channels: u8,
     share: bool,
     job: JobContext<'_>,
-    unpack: impl Fn(&[u8], &mut [S]),
+    bytes: impl Fn(&mut [S]) -> &mut [u8],
 ) -> Result<TilePlane<S>, String> {
-    let row_bytes = usize::from(channels) * width as usize;
-    let form = Png8 {
-        width,
-        height,
-        channels,
-        after_ihdr: &[],
-        before_iend: &[],
-    };
-    if form.length(form.stored_len()?) != png.len() {
-        return Err("PNG header changed after preflight".into());
-    }
+    let mut blocks = StoredBlocks::new(Polled::new(png.reader(), job));
+    blocks.open(png.len(), (width, height), channels)?;
     let mut line = Vec::new();
-    line.try_reserve_exact(row_bytes + 1)
+    let length = usize::from(channels) * width as usize + 1;
+    line.try_reserve_exact(length)
         .map_err(|_| "could not allocate native input")?;
-    line.resize(row_bytes + 1, 0_u8);
-    let mut blocks = StoredBlocks {
-        input: Polled::new(png.reader(), job),
-        left: 0,
-    };
-    // Up to the first block: the PNG's head and the zlib header.
-    blocks
-        .input
-        .read_exact(&mut [0_u8; STREAM_HEAD_BYTES])
-        .map_err(|e| e.to_string())?;
+    line.resize(length, 0_u8);
     let plane = tiled((width, height), share, job, |_, row: &mut [S]| {
-        blocks.fill(&mut line).map_err(|e| e.to_string())?;
-        unpack(&line[1..], row);
+        blocks.fill(&mut line)?;
+        bytes(row).copy_from_slice(&line[1..]);
         Ok(())
     })?;
     job.check()?;
     Ok(plane)
 }
 
-/// The data of full stored blocks, one after another.
+/// Where a reader of stored blocks is: the file's next byte, and what is left of the block at hand (`Stored` of
+/// `blood/png_rows8_read.blood`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct StoredAt {
+    at: u64,
+    left: u64,
+}
+
+/// The data of full stored blocks, one after another, out of a reader that Blood has go on from where it is.
 struct StoredBlocks<R> {
-    input: R,
-    /// What is left of the block at hand.
-    left: usize,
+    input: RefCell<R>,
+    from: StoredAt,
 }
 
 impl<R: Read> StoredBlocks<R> {
-    fn fill(&mut self, mut out: &mut [u8]) -> std::io::Result<()> {
-        while !out.is_empty() {
-            let (mut header, mut take) = (0, 0);
-            blood::png_stored_step(&mut self.left, out.len(), &mut header, &mut take);
-            self.input.read_exact(&mut [0_u8; 8][..header])?;
-            let (run, rest) = out.split_at_mut(take);
-            self.input.read_exact(run)?;
-            out = rest;
-        }
-        Ok(())
+    fn new(input: R) -> Self {
+        let (input, from) = (RefCell::new(input), StoredAt::default());
+        Self { input, from }
+    }
+
+    /// Up to the first block of a plane `length` bytes long with its PNG around it.
+    fn open(
+        &mut self,
+        length: u64,
+        (width, height): (u32, u32),
+        channels: u8,
+    ) -> Result<(), String> {
+        self.read(|from, context| {
+            refusable(|refusal| {
+                blood::png_stored_open(length, width, height, channels, from, context, refusal)
+            })
+        })
+    }
+
+    fn read(
+        &mut self,
+        kernel: impl FnOnce(&mut StoredAt, u64) -> Result<i32, String>,
+    ) -> Result<(), String> {
+        let next = |_: u64, out: &mut [u8]| {
+            let mut input = self.input.borrow_mut();
+            input.read_exact(out).map_err(|e| e.to_string())
+        };
+        let hosted = Hosted::<Stored>::new(&next);
+        let answer = kernel(&mut self.from, hosted.context());
+        // A read that failed stopped the kernel, and says why.
+        hosted.failed().map_or(answer.map(|_| ()), Err)
+    }
+
+    fn fill(&mut self, out: &mut [u8]) -> Result<(), String> {
+        self.read(|from, context| Ok(blood::png_stored_run(from, out, context)))
     }
 }
 
+/// Whether a plane of `size` with its PNG, `length` bytes long, opens when its reader has only `held`: the parity test's.
+pub(crate) fn stored_opened(
+    held: &[u8],
+    length: u64,
+    size: (u32, u32),
+    channels: u8,
+) -> Result<(), String> {
+    StoredBlocks::new(held).open(length, size, channels)
+}
+
 /// The rows of `lengths` that `StoredBlocks` reads out of `blocks`: the parity test's.
-pub(crate) fn stored_rows(blocks: &[u8], lengths: &[usize]) -> std::io::Result<Vec<Vec<u8>>> {
-    let mut blocks = StoredBlocks {
-        input: blocks,
-        left: 0,
-    };
+pub(crate) fn stored_rows(blocks: &[u8], lengths: &[usize]) -> Result<Vec<Vec<u8>>, String> {
+    let mut blocks = StoredBlocks::new(blocks);
     let read = |&length| {
         let mut row = vec![0; length];
         blocks.fill(&mut row).map(|()| row)
