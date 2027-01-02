@@ -315,7 +315,7 @@ impl<'a, T: ?Sized> Hosted<'a, T> {
         }
     }
 
-    fn call(&self, work: impl FnOnce(&T) -> Result<(), String>) -> i32 {
+    pub(crate) fn call(&self, work: impl FnOnce(&T) -> Result<(), String>) -> i32 {
         let failure = match catch_unwind(AssertUnwindSafe(|| work(self.calls))) {
             Ok(Ok(())) => return 1,
             Ok(Err(why)) => Failure::Refused(why),
@@ -354,7 +354,7 @@ pub(crate) unsafe fn lent_mut<'a, T>(at: *mut T, len: usize) -> &'a mut [T] {
 ///
 /// # Safety
 /// `context` came from [`Hosted::context`] of a `Hosted<T>` that outlives the call.
-unsafe fn hosted<'a, 'b: 'a, T: ?Sized + 'b>(context: u64) -> &'a Hosted<'b, T> {
+pub(crate) unsafe fn hosted<'a, 'b: 'a, T: ?Sized + 'b>(context: u64) -> &'a Hosted<'b, T> {
     unsafe { &*(context as usize as *const Hosted<T>) }
 }
 

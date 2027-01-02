@@ -29,6 +29,7 @@ use std::sync::Arc;
 use crate::blend::{blend_kind_byte, composite_source_into, BlendMode};
 use crate::blend_fill::fill_blend_byte;
 use crate::clip_unit::{clip_alpha, unit_fill, ClipStep};
+use crate::composite_walk::{Entry, Stack};
 use crate::doc::Layer;
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_group::{self, RenderBudget};
@@ -644,8 +645,12 @@ pub(crate) fn resolve_materialized<'a>(
         job: run.range(job, node.prep.materialization),
         ..env
     };
+    let stack = Stack {
+        layers,
+        entries: &Entry::all(layers, chain.cut),
+    };
     let rendered =
-        doc_group::rendered_group(layers, node.at, chain, window, node.layer.depth, budget)?;
+        doc_group::rendered_group(stack, node.at, chain, window, node.layer.depth, budget)?;
     run.advance(job, node.prep.materialization)?;
     let Some(synthetic) = rendered else {
         return Ok(None);

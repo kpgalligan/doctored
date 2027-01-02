@@ -51,7 +51,7 @@
 //!
 //! A MASKED ADJUSTMENT gates the whole frame, reading its mask's
 //! `outside_coverage` beyond its plane, as the byte merge's does
-//! (`doc::walk_adjustment_coverage`).
+//! (`composite_layer.blood`'s `weights`).
 //!
 //! The structural half runs over `precision_structure_ops`' flat postorder list; the PIXEL half
 //! clones the members into a derived document through `rebuilt` and renders it through the ORDINARY

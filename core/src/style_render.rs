@@ -357,6 +357,19 @@ impl PlaneColor {
             }
         }
     }
+
+    /// [`Self::at`] from `(lx, ly)` on along the row, in one call.
+    pub(crate) fn run(&self, lx: i64, ly: i64, out: &mut [[f32; 3]]) {
+        match self {
+            PlaneColor::Solid(_) | PlaneColor::Wide(_) => out.fill(self.at(lx, ly)),
+            PlaneColor::Gradient(sampler) => {
+                let color = |i: usize| unit_color(sampler.fill.stops[i].color);
+                sampler.run(lx, ly, color, out);
+            }
+            PlaneColor::LinearGradient(sampler, stops) => sampler.run(lx, ly, |i| stops[i], out),
+            PlaneColor::Pattern(sampler) => sampler.run(lx, ly, out),
+        }
+    }
 }
 
 /// How a composite turns a contribution's AUTHORED colour and blend into what

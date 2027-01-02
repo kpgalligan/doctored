@@ -238,6 +238,11 @@ impl CubeLut {
         })
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::lut_apply(&self.record(), &self.table, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple, lerped from the original by `strength`
     /// (1 = the LUT alone, 0 = the identity). THE Color Lookup entry at every
     /// depth: 8 and 16 bits hand it encoded values in [0, 1], a 32-bit float

@@ -1,0 +1,409 @@
+// One entry of a byte document's stack onto an accumulator, a whole window of it in one call: the loops of `core/src/doc.rs`'s
+// `composite_layer_into` and `composite_adjustment_into`, of a group's gate (`doc_group.rs`) and of the encoders both end in
+// (`doc.rs`, `doc_evaluation.rs`). `composite_walk.blood` says which entry, and in what order.
+//
+// A loop takes a row in runs of up to `RUN` pixels: it reads a run's samples and its mask, then composites pixel by pixel in the order the
+// Rust did. What it asks of the host, it asks for a run.
+namespace doctored.composite
+
+/// Pixels taken together, a tile's width.
+pub const RUN: u64 = 256
+
+/// Where an accumulator lies: its size, and the canvas pixel its first pixel is.
+///
+/// A window that steps over the canvas (`doc_regional`'s divisor) needs a step here, `place` and `span` to read it, and `Lines.read` to
+/// take one sample in `step`; nothing else here knows how far apart two pixels are.
+@repr(C) @derive(Copy)
+pub struct Window { pub w: u32, pub h: u32, pub x: i32, pub y: i32 }
+
+/// The canvas pixel of accumulator pixel `(ax, ay)`.
+fn Window.place(on: Window, ax: u64, ay: u64) -> (i64, i64) { (ax.to_i64() + on.x.to_i64(), ay.to_i64() + on.y.to_i64()) }
+
+/// What of a picture at `offset` a window shows: accumulator pixels `x0..x1` by `y0..y1`, and the window's pixel `rel` its
+/// first pixel would be. Empty spans have `x1 <= x0`.
+@derive(Copy)
+pub struct Span { pub x0: i64, pub y0: i64, pub x1: i64, pub y1: i64, pub rel: (i64, i64) }
+
+pub fn Window.span(on: Window, offset: (i32, i32), size: (u32, u32)) -> Span {
+    let rel = (offset.0.to_i64() - on.x.to_i64(), offset.1.to_i64() - on.y.to_i64())
+    Span {
+        x0: std.num.max(rel.0, 0),
+        y0: std.num.max(rel.1, 0),
+        x1: std.num.min(rel.0 + size.0.to_i64(), on.w.to_i64()),
+        y1: std.num.min(rel.1 + size.1.to_i64(), on.h.to_i64()),
+        rel,
+    }
+}
+
+/// A `linear_light` document's transfer (`doc_evaluation::ByteTransfer`), one channel's table after another: the linear value of
+/// each stored code, and the encoder's thresholds. Both empty is the encoded policy.
+@derive(Copy)
+pub struct Transfer { decode: view [f32], thresh: view [f32] }
+
+pub fn Transfer.of(decode: [f32], thresh: [f32]) -> Transfer from { decode, thresh } { Transfer { decode, thresh } }
+
+pub fn Transfer.is_encoded(transfer: Transfer) -> bool { transfer.decode.is_empty() }
+
+/// One straight encoded RGB triple in [0, 1] as LINEAR components: the table's entry on a stored byte's value, between two of them
+/// along the line that joins them.
+pub fn Transfer.linear(transfer: Transfer, rgb: [f32; 3]) -> [f32; 3] {
+    let out = rgb
+    for c in 0..3 {
+        let position = std.f32.clamp(rgb[c], 0.0, 1.0) * 255.0
+        let low = transfer.decode[256 * c + std.num.min(position.floor().to_u64(), 255)]
+        let high = transfer.decode[256 * c + std.num.min(position.ceil().to_u64(), 255)]
+        out[c] = low + (high - low) * (position - position.floor())
+    }
+    out
+}
+
+/// Channel `c`'s linear value as its stored code.
+fn Transfer.code(transfer: Transfer, c: u64, linear: f32) -> u8 {
+    doctored.icc_transform.tone_code(transfer.thresh[255 * c..255 * c + 255], linear)
+}
+
+/// One LINEAR triple as the value in [0, 1] its stored codes have: what the encoded path shows the same kernel.
+pub fn Transfer.encoded(transfer: Transfer, linear: [f32; 3]) -> [f32; 3] {
+    let out = linear
+    for c in 0..3 { out[c] = transfer.code(c, linear[c]).to_f32() / 255.0 }
+    out
+}
+
+// -------------------------------------------------------------------- a raster --
+
+/// Composites the pixels of `raster` at `offset` onto `acc`, scaled by `mask` (aligned with them, if any) and `opacity`. Polled once a row.
+pub fn raster_into(
+    mut acc: [[f32; 4]],
+    on: Window,
+    raster: doctored.block.Raster,
+    offset: (i32, i32),
+    mask: Option<doctored.block.Raster>,
+    opacity: f32,
+    kind: doctored.blend.BlendKind,
+    transfer: Transfer,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let span = on.span(offset, (raster.width(), raster.height()))
+    let pixels = doctored.raster.Lines.of(raster)
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let raw: [u8; 1024] = [0; 1024]
+    let gray: [u8; 256] = [0; 256]
+    for ay in span.y0..span.y1 {
+        job.check()?
+        let ly = (ay - span.rel.1).to_u64()
+        let row = ay.to_u64() * on.w.to_u64()
+        let ax = span.x0
+        while ax < span.x1 {
+            let lx = (ax - span.rel.0).to_u64()
+            let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
+            pixels.read(lx, ly, mut raw[0..n * 4])
+            if cover is .Some(lines) { lines.read(lx, ly, mut gray[0..n]) }
+            let at = row + ax.to_u64()
+            let held: u64 = if mask.is_some() { n } else { 0 }
+            over_run(mut acc[at..at + n], raw[0..n * 4], gray[0..held], opacity, kind, transfer, on.place(ax.to_u64(), ay.to_u64()))
+            ax += n.to_i64()
+        }
+    }
+}
+
+/// A run of stored pixels onto as many of an accumulator, the first at canvas pixel `place`; `mask` is empty for none. The MASTER per-pixel body
+/// of a raster; `doc::composite_layer_sample` is the regional sampler's copy until its own walk moves.
+fn over_run(
+    mut acc: [[f32; 4]],
+    raw: [u8],
+    mask: [u8],
+    opacity: f32,
+    kind: doctored.blend.BlendKind,
+    transfer: Transfer,
+    place: (i64, i64),
+) {
+    match kind {
+        .Dissolve => {
+            for i in 0..acc.len() {
+                let sa = source_alpha(raw, mask, i, opacity)
+                if sa <= 0.0 || doctored.blend.dissolve_threshold(place.0 + i.to_i64(), place.1) >= sa { continue }
+                let cs = source(raw, i, transfer)
+                acc[i] = [cs[0], cs[1], cs[2], 1.0]
+            }
+        },
+        .Separable(f) => {
+            for i in 0..acc.len() {
+                let sa = source_alpha(raw, mask, i, opacity)
+                if sa <= 0.0 { continue }
+                let (cs, bg) = (source(raw, i, transfer), acc[i])
+                acc[i] = doctored.blend.blended_over(bg, cs, [f(bg[0], cs[0]), f(bg[1], cs[1]), f(bg[2], cs[2])], sa)
+            }
+        },
+        .NonSeparable(f) => {
+            for i in 0..acc.len() {
+                let sa = source_alpha(raw, mask, i, opacity)
+                if sa <= 0.0 { continue }
+                let (cs, bg) = (source(raw, i, transfer), acc[i])
+                acc[i] = doctored.blend.blended_over(bg, cs, f([bg[0], bg[1], bg[2]], cs), sa)
+            }
+        },
+    }
+}
+
+/// Pixel `i`'s stored alpha scaled by its coverage and the opacity.
+@inline(always)
+fn source_alpha(raw: [u8], mask: [u8], i: u64, opacity: f32) -> f32 {
+    let coverage = if mask.is_empty() { 1.0f32 } else { mask[i].to_f32() / 255.0 }
+    raw[i * 4 + 3].to_f32() / 255.0 * coverage * opacity
+}
+
+/// Its colour. Under `linear_light` the accumulator holds LINEAR components, so it is decoded here, the one place a stored byte enters the
+/// projection.
+@inline(always)
+fn source(raw: [u8], i: u64, transfer: Transfer) -> [f32; 3] {
+    let (r, g, b) = (raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2])
+    if transfer.is_encoded() { return [r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0] }
+    transfer.linear([r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0])
+}
+
+// -------------------------------------------------------------- an adjustment --
+
+/// The layer of an adjustment as its walk reads it: its rectangle, the mask plane aligned with that, if it has one, and whether the mask can show
+/// past it, where the host reads it. Its pixels are ignored.
+@derive(Copy)
+pub struct Under { pub offset: (i32, i32), pub size: (u32, u32), pub mask: Option<doctored.block.Raster>, pub outside: bool }
+
+/// Whether the whole row `ly` of the layer is outside the mask's extent: coverage 0.
+fn Under.misses(under: Under, ly: i64) -> bool {
+    under.mask.is_some() && !under.outside && (ly < 0 || ly >= under.size.1.to_i64())
+}
+
+/// The coverage of accumulator pixels `x0..x0 + k.len()` of row `ay` times `opacity`. With no mask (or a disabled one) the adjustment reaches the WHOLE
+/// accumulator, whatever its own pixels' extent; an enabled mask confines it to the layer's rectangle or, where it can show past that
+/// (`Layer::mask_reaches_outside`), gates it everywhere, so the layer covers a canvas that grew.
+fn weights(
+    mut k: [f32],
+    on: Window,
+    x0: u64,
+    ay: u64,
+    span: Span,
+    under: Under,
+    opacity: f32,
+    context: u64,
+) needs { doctored.block.Blocks, Stack } fails { doctored.job.Cancelled } {
+    let n = k.len()
+    let .Some(mask) = under.mask else {
+        for i in 0..n { k[i] = opacity }
+        return
+    }
+    let gray: [u8; 256] = [0; 256]
+    let (lx, ly) = (x0.to_i64() - span.rel.0, ay.to_i64() - span.rel.1)
+    let (from, to) = if ly < 0 || ly >= under.size.1.to_i64() {
+        (0i64, 0i64)
+    } else {
+        (std.num.clamp(0 - lx, 0, n.to_i64()), std.num.clamp(under.size.0.to_i64() - lx, 0, n.to_i64()))
+    }
+    if under.outside && (from > 0 || to < n.to_i64()) {
+        let (x, y) = on.place(x0, ay)
+        doctored.source.answered(Stack.outside(context, x, y, mut gray[0..n]))?
+    }
+    if from < to {
+        doctored.raster.Lines.of(mask).read((lx + from).to_u64(), ly.to_u64(), mut gray[from.to_u64()..to.to_u64()])
+    }
+    for i in 0..n { k[i] = gray[i].to_f32() / 255.0 * opacity }
+}
+
+/// Whether an adjustment's walk moves a pixel of `acc` toward its target, or keeps the target and leaves `acc` as it is.
+@derive(Copy, Eq)
+pub enum Landing { Mix, Keep }
+
+/// Composites the adjustment the host holds onto `acc`: each covered pixel that is not transparent moves toward the adjusted colour,
+/// pushed through the blend as the SOURCE (Normal therefore leaves it as it is), by `coverage * opacity`:
+///
+///   out_rgb = backdrop_rgb + (effective_rgb - backdrop_rgb) * k
+///
+/// Alpha is NEVER changed, and a fully transparent backdrop pixel is left entirely untouched. Coverage honours the layer's offset as a raster's does, but
+/// gates differently (`weights`). To `Keep`, each of those pixels' targets goes into `targets`, a pixel for each of the accumulator. Polled
+/// once a row.
+///
+/// The TRANSCODE rule (`doc_evaluation.rs`): a pointwise kernel is defined on ENCODED numbers, so under `linear_light` the backdrop is
+/// re-encoded for it, to a LATTICE value, which is exactly what the encoded path shows the same kernel, and its answer decoded straight back. The lerp
+/// by `k` then happens in linear, which is the part the policy is for.
+pub fn adjustment_into(
+    mut acc: [[f32; 4]],
+    mut targets: [[f32; 3]],
+    on: Window,
+    under: Under,
+    opacity: f32,
+    kind: doctored.blend.BlendKind,
+    transfer: Transfer,
+    landing: Landing,
+    context: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let span = on.span(under.offset, under.size)
+    let k: [f32; 256] = [0.0; 256]
+    let rgb: [[f32; 3]; 256] = [[0.0, 0.0, 0.0]; 256]
+    let at: [u32; 256] = [0; 256]
+    let width = on.w.to_u64()
+    for ay in 0..on.h.to_u64() {
+        job.check()?
+        if under.misses(ay.to_i64() - span.rel.1) { continue }
+        let x0: u64 = 0
+        while x0 < width {
+            let n = std.num.min(RUN, width - x0)
+            weights(mut k[0..n], on, x0, ay, span, under, opacity, context)?
+            let first = ay * width + x0
+            let count: u64 = 0
+            for i in 0..n {
+                let bg = acc[first + i]
+                if k[i] <= 0.0 || bg[3] <= 0.0 { continue }
+                let cb: [f32; 3] = [bg[0], bg[1], bg[2]]
+                rgb[count] = if transfer.is_encoded() { cb } else { transfer.encoded(cb) }
+                at[count] = (x0 + i).to_u32()
+                count += 1
+            }
+            if count > 0 { doctored.source.answered(Stack.adjust(context, mut rgb[0..count], at[0..count], ay.to_u32()))? }
+            for j in 0..count {
+                let i = ay * width + at[j].to_u64()
+                let adjusted = if transfer.is_encoded() { rgb[j] } else { transfer.linear(rgb[j]) }
+                let target = pushed([acc[i][0], acc[i][1], acc[i][2]], adjusted, kind)
+                if landing == .Keep {
+                    targets[i] = target
+                } else {
+                    mix(mut acc[i], target, k[i - first], kind, on.place(at[j].to_u64(), ay))
+                }
+            }
+            x0 += n
+        }
+    }
+}
+
+/// The same walk over the targets an `adjustment_into` kept of the same backdrop: each pixel it visits moves toward its own.
+pub fn targets_into(
+    mut acc: [[f32; 4]],
+    targets: [[f32; 3]],
+    on: Window,
+    under: Under,
+    opacity: f32,
+    kind: doctored.blend.BlendKind,
+    context: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let span = on.span(under.offset, under.size)
+    let k: [f32; 256] = [0.0; 256]
+    let width = on.w.to_u64()
+    for ay in 0..on.h.to_u64() {
+        job.check()?
+        if under.misses(ay.to_i64() - span.rel.1) { continue }
+        let x0: u64 = 0
+        while x0 < width {
+            let n = std.num.min(RUN, width - x0)
+            weights(mut k[0..n], on, x0, ay, span, under, opacity, context)?
+            for i in 0..n {
+                let to = ay * width + x0 + i
+                if k[i] <= 0.0 || acc[to][3] <= 0.0 { continue }
+                mix(mut acc[to], targets[to], k[i], kind, on.place(x0 + i, ay))
+            }
+            x0 += n
+        }
+    }
+}
+
+/// What the backdrop colour `cb` moves toward. Dissolve, which has no blend function, answers the adjusted colour itself; every other kind the
+/// adjusted colour pushed through the blend as the SOURCE against `cb`.
+fn pushed(cb: [f32; 3], adjusted: [f32; 3], kind: doctored.blend.BlendKind) -> [f32; 3] {
+    match kind {
+        .Dissolve => adjusted,
+        .Separable(f) => [f(cb[0], adjusted[0]), f(cb[1], adjusted[1]), f(cb[2], adjusted[2])],
+        .NonSeparable(f) => f(cb, adjusted),
+    }
+}
+
+/// `px` (alpha above 0) moved toward `target` by `k`. Dissolve keeps its all-or-nothing dither: the pixel takes the target with
+/// probability `k`, otherwise stays.
+fn mix(mut px: [f32], target: [f32; 3], k: f32, kind: doctored.blend.BlendKind, place: (i64, i64)) {
+    if kind is .Dissolve {
+        if doctored.blend.dissolve_threshold(place.0, place.1) < k {
+            for c in 0..3 { px[c] = target[c] }
+        }
+        return
+    }
+    doctored.blend.mix_adjusted_rgb(mut px, target, k)
+}
+
+// ------------------------------------------------------- a group's gate, its encode --
+
+/// A pass-through group's children, composited onto the copy `evaluated`, lerped back into `acc` by `mask / 255 * opacity`, the mask's window
+/// lying on the accumulator index for index. Polled once a row.
+pub fn gate_into(
+    mut acc: [[f32; 4]],
+    evaluated: [[f32; 4]],
+    width: u64,
+    mask: Option<doctored.block.Raster>,
+    opacity: f32,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    // A zero-width accumulator has nothing to gate.
+    if width == 0 { return }
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let gray: [u8; 256] = [0; 256]
+    for row in 0..acc.len() / width {
+        job.check()?
+        let x0: u64 = 0
+        while x0 < width {
+            let n = std.num.min(RUN, width - x0)
+            if cover is .Some(lines) { lines.read(x0, row, mut gray[0..n]) }
+            for i in 0..n {
+                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
+                let at = row * width + x0 + i
+                doctored.blend.gate_planes(mut acc[at], evaluated[at], coverage * opacity)
+            }
+            x0 += n
+        }
+    }
+}
+
+/// The straight accumulator as stored RGBA8: an encoded document's numbers rounded, a `linear_light` one's colour through its encoder and its alpha,
+/// which is coverage and never colour, rounded. Polled once a row. The MASTER of `doc::quantize_sample` and `doc_evaluation::encode_sample`.
+pub fn encode(acc: [f32], width: u64, transfer: Transfer, mut out: [u8], job: doctored.job.JobContext)
+    needs { doctored.job.Host } fails { doctored.job.Cancelled }
+{
+    if width == 0 { return }
+    let row = width * 4
+    for y in 0..acc.len() / row {
+        job.check()?
+        let line = acc[y * row..(y + 1) * row]
+        if transfer.is_encoded() { stored(line, mut out[y * row..(y + 1) * row]) } else { coded(line, transfer, mut out[y * row..(y + 1) * row]) }
+    }
+}
+
+fn stored(line: [f32], mut out: [u8]) requires line.len() == out.len() {
+    for i in 0..line.len() { out[i] = byte(line[i]) }
+}
+
+@inline(always)
+fn byte(v: f32) -> u8 { doctored.float.rounded32(std.f32.clamp(v, 0.0, 1.0) * 255.0).to_u8() }
+
+fn coded(line: [f32], transfer: Transfer, mut out: [u8]) requires line.len() == out.len() {
+    for c in 0..3 {
+        let thresh = transfer.thresh[255 * c..255 * c + 255]
+        for i in 0..line.len() / 4 { out[i * 4 + c] = doctored.icc_transform.tone_code(thresh, line[i * 4 + c]) }
+    }
+    for i in 0..line.len() / 4 { out[i * 4 + 3] = byte(line[i * 4 + 3]) }
+}
+
+// --------------------------------------------------------------------- the exports --
+// For `core/src/composite_walk.rs`. Each answers 1, 2 when cancelled; a trap answers 0.
+
+@export("drb_composite_gate")
+pub fn export_gate(mut acc: [[f32; 4]], evaluated: [[f32; 4]], width: u64, mask: Option<doctored.block.Raster>, opacity: f32, host: u64) -> i32
+    needs { doctored.block.Blocks, doctored.job.Host }
+{
+    try { gate_into(mut acc, evaluated, width, mask, opacity, doctored.job.JobContext { host })?; 1 } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_composite_encode")
+pub fn export_encode(acc: [f32], width: u64, decode: [f32], thresh: [f32], mut out: [u8], host: u64) -> i32
+    needs { doctored.job.Host }
+{
+    try {
+        encode(acc, width, Transfer.of(decode, thresh), mut out, doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

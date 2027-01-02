@@ -230,6 +230,11 @@ impl HueSaturation {
         &self.table
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::hue_saturation_apply(self.sliders(), &self.table, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple in [0, 1] through R0 (module doc), or
     /// Colorize's `C16`. An identity setting returns its input exactly.
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {

@@ -394,6 +394,13 @@ impl MatrixTrc {
         out
     }
 
+    /// [`Self::decode_rgb`] of each of `rgb`, in one call.
+    pub(crate) fn decode_run(&self, rgb: &[[f64; 3]], out: &mut [[f64; 3]]) {
+        let (curves, [r, g, b]) = self.curves();
+        let (rgb, out) = (rgb.as_flattened(), out.as_flattened_mut());
+        blood::icc_decode_rgb(&curves, r, g, b, rgb, out);
+    }
+
     /// `inv(dst.to_pcs) · self.to_pcs`, row-major: the matrix a conversion
     /// from `self` to `dst` applies to linear RGB.
     pub(crate) fn combined_with(&self, dst: &MatrixTrc) -> [[f64; 3]; 3] {
@@ -477,6 +484,11 @@ pub(crate) struct ToneEncoder {
 }
 
 impl ToneEncoder {
+    /// Each channel's 255 thresholds, one channel after another.
+    pub(crate) fn thresholds(&self) -> &[f32] {
+        self.thresh.as_flattened()
+    }
+
     pub(crate) fn new(dst: &MatrixTrc) -> Self {
         let mut thresh = [[0.0f32; 255]; 3];
         for (channel, curve) in thresh.iter_mut().zip(&dst.trc) {
@@ -496,5 +508,11 @@ impl ToneEncoder {
         let mut out = [0.0; 3];
         blood::icc_tone_rgb(self.thresh.as_flattened(), &linear, &mut out);
         out
+    }
+
+    /// [`Self::rgb`] of each of `linear`, in one call.
+    pub(crate) fn rgb_run(&self, linear: &[[f64; 3]], out: &mut [[f32; 3]]) {
+        let thresh = self.thresh.as_flattened();
+        blood::icc_tone_rgb(thresh, linear.as_flattened(), out.as_flattened_mut());
     }
 }

@@ -42,7 +42,7 @@
 //! landed `Layer.pixels` / `Layer.mask` Arcs and its `profile` the assembled document's, so
 //! `detach_invalid_sources` drops nothing. A MASKED adjustment lands on a canvas-sized transparent
 //! plane, because a byte adjustment's mask covers only its pixel extent
-//! (`doc::composite_adjustment_into`); an unmasked one keeps 1×1. Every float raster carries a
+//! (`composite_layer.blood`'s `adjustment_into`); an unmasked one keeps 1×1. Every float raster carries a
 //! rendering-difference row (tone-mapped BEFORE compositing); `extended_range` is discarded; the
 //! u16 result is `linear_light`. The byte result passes `native_save_preflight` as a backstop.
 //! A float text or shape layer keeps its description (measured against Photoshop
@@ -380,7 +380,7 @@ impl PrecisionDocument {
                     .scratch
                     .saturating_add((description.len() as u64).saturating_mul(64));
                 // A byte adjustment's MASK covers its pixel extent, and past it
-                // only at outside coverage 255 (`doc::composite_adjustment_into`),
+                // only at outside coverage 255 (`composite_layer.blood`'s `adjustment_into`),
                 // so a masked one gets the
                 // canvas-sized transparent plane a byte host creates; an
                 // unmasked one reads no extent and keeps 1×1.

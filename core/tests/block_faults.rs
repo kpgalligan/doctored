@@ -13,6 +13,8 @@ mod job_oracle;
 #[allow(dead_code)]
 #[path = "common/layer_raster_oracle.rs"]
 mod layer_raster_oracle;
+#[path = "common/random_stacks.rs"]
+mod random_stacks;
 #[allow(dead_code)]
 #[path = "common/tile_store_oracle.rs"]
 mod tile_store_oracle;
@@ -31,6 +33,7 @@ use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
 use doctored_core::raster::probe::RasterProbe;
 use doctored_core::tile_store::{Sample, TilePlane};
 use job_oracle::{controlled, Job, JobContext};
+use random_stacks::document;
 use tile_store_oracle as oracle;
 
 thread_local! {
@@ -316,7 +319,7 @@ fn picture(seed: u32) -> Vec<[u8; 4]> {
 fn quiet() {
     std::panic::set_hook(Box::new(|info| {
         let text = info.payload_as_str().unwrap_or_default();
-        if !text.starts_with("blood trap") && text != "row" {
+        if !text.starts_with("blood trap") && text != "row" && text != NO_HANDLE {
             eprintln!("{info}");
         }
     }));
@@ -728,4 +731,75 @@ fn each_operation_holds_what_the_old_one_held() {
     same_memory("cmyka16", [1u16, 2, 3, 4, 5]);
     same_memory("rgba32f", [0.5f32; 4]);
     same_raster_memory();
+}
+
+/// The stacks a walk is stopped in: groups in groups, masks it derives, clip runs, adjustments and styles.
+const STACKS: std::ops::Range<u64> = 70..94;
+
+/// The walk of a stack makes its blocks in Rust, a rendered group's raster and a derived mask's, and keeps them for the unit they are of: with a trap at
+/// each of them, with each refused and with a cancel at each checkpoint they go with it, and the same document then composites whole.
+#[test]
+fn a_stack_stopped_anywhere_leaves_no_block() {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    quiet();
+    let none = left();
+    let (mut traps, mut cancels) = (0, 0);
+    for seed in STACKS {
+        let what = random_stacks::GROUPS
+            | random_stacks::MASKS
+            | random_stacks::ADJUSTMENTS
+            | random_stacks::STYLES;
+        let whole = document(seed, what).flattened().unwrap().into_raw();
+        assert_eq!(left(), none, "document {seed}");
+        for at in 1.. {
+            // A document of its own each time, since it keeps the masks a walk derives.
+            let doc = document(seed, what);
+            let answer = catch_unwind(AssertUnwindSafe(|| faulty(at, 0, || doc.flattened())));
+            let trapped = answer.is_err();
+            assert!(
+                doc.flattened().unwrap().into_raw() == whole,
+                "document {seed}"
+            );
+            drop((answer, doc));
+            assert_eq!(left(), none, "document {seed}: trap {at}");
+            if !trapped {
+                break;
+            }
+            traps += 1;
+            // A block refused there instead: a picture is kept whole, a tile store's sentence said, or a raster's constructor panics.
+            let doc = document(seed, what);
+            let answer = catch_unwind(AssertUnwindSafe(|| faulty(0, at, || doc.flattened())));
+            if let Ok(Ok(made)) = answer {
+                assert!(made.into_raw() == whole, "document {seed}: refusal {at}");
+            }
+            drop(doc);
+            assert_eq!(left(), none, "document {seed}: refusal {at}");
+        }
+        let run = |at: u64| {
+            let doc = document(seed, what);
+            let at_doc = doc.0 as usize;
+            let (made, control) = controlled(at, |control| unsafe {
+                let mut err = std::ptr::null_mut();
+                let doc = at_doc as *const doctored_core::doc::DrDocument;
+                let made = doctored_core::ffi_doc::dr_doc_flattened(doc, 0, control, &mut err);
+                doctored_core::ffi::dr_string_free(err);
+                doctored_core::ffi::dr_image_free(made);
+                !made.is_null()
+            });
+            (made, control.checkpoints())
+        };
+        let (made, all) = run(0);
+        assert!(made, "document {seed}");
+        for at in (1..=all).step_by(1 + all as usize / 150) {
+            assert_eq!(run(at), (false, at), "document {seed}: cancel {at}");
+            assert_eq!(left(), none, "document {seed}: cancel {at}");
+            cancels += 1;
+        }
+    }
+    let _ = std::panic::take_hook();
+    println!("{traps} traps, {cancels} cancels");
+    assert!(
+        traps > 40 && cancels > 1000,
+        "{traps} traps, {cancels} cancels"
+    );
 }

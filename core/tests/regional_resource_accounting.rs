@@ -402,7 +402,7 @@ fn a_clip_unit_holds_its_buffer_and_a_group_members_synthetic() {
         clip_top(raster(&doc, pattern(10, 10, 4), (35, 35), 0.9))
     });
     assert_nest(&doc, A, 20 * A, "a raster member");
-    // The member a GROUP over a 10×10 raster: `resolved_member` renders it
+    // The member a GROUP over a 10×10 raster: `composite_walk::Walk::members` renders it
     // (charged: A + 100) and its 10×10 synthetic lives through the unit.
     let doc = nest(|doc| {
         let doc = raster(&doc, pattern(20, 20, 2), (30, 30), 1.0);

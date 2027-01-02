@@ -303,8 +303,10 @@ pub fn export_codes8(stages: [LevelsStage], mut codes: [Codes8]) -> i32
 pub fn export_apply(stages: [LevelsStage], codes: [Codes8], mut rgb: [f32]) -> i32
     needs { doctored.libm.Libm }
 {
-    let out = apply(stages, codes, [rgb[0], rgb[1], rgb[2]])
-    for c in 0..3 { rgb[c] = out[c] }
+    for i in 0..rgb.len() / 3 {
+        let out = apply(stages, codes, [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]])
+        for c in 0..3 { rgb[i * 3 + c] = out[c] }
+    }
     1
 }
 

@@ -20,8 +20,8 @@
 //! immediately afterwards, BEFORE it would work on its half-rendered buffer:
 //! `rendered_group` answers `Ok(None)` before `encode_projection` and the mask
 //! crop, `composite_gated_pass` returns before its lerp loop, and
-//! `composite_unit_into` returns after each `rendered_group` / `resolved_member`
-//! and never reaches `composite_clip_group_into`. The capture accumulator is
+//! `composite_walk.blood`'s `unit` returns after each `rendered_group` / `composite_walk::Walk::members`
+//! and never reaches `composite_walk.blood`'s `clip_group`. The capture accumulator is
 //! never quantized. With `capture: None` — every ordinary composite, export,
 //! bake and thumbnail — each of those is one `Option` test.
 //!
@@ -73,8 +73,8 @@
 //! materialization, 13A-5b-ii-a) and records the knockout backdrop of the level holding the merged
 //! unit; every arm that can recurse into `composite_level_into` returns the instant it is filled,
 //! BEFORE it would work on its half-rendered buffer (`rendered_group` before `encode_projection`,
-//! `composite_gated_pass` before its lerp, `composite_unit_into` before
-//! `composite_clip_group_into`), and the capture accumulator is never quantized. `merge_backdrop`
+//! `composite_gated_pass` before its lerp, `composite_walk.blood`'s `unit` before
+//! `composite_walk.blood`'s `clip_group`), and the capture accumulator is never quantized. `merge_backdrop`
 //! windows the captured planes onto the merge's union extent (transparent outside the captured
 //! accumulator) and returns them inside a `MergeBackdrop` that HOLDS their budget charge for as
 //! long as they live (decision x's D8-style accounting, with ONE peak check inside `offer`).

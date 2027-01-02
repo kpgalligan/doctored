@@ -103,6 +103,13 @@ impl ReplaceColor {
         out
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        let (edit, table) = (self.edit.sliders(), self.edit.table());
+        let rgb = rgb.as_flattened_mut();
+        blood::replace_color_apply(&self.colors, self.fuzziness, edit, table, rgb);
+    }
+
     /// One straight RGB triple in [0, 1]: `w` of the way to its
     /// Hue/Saturation edit. Full weight takes the edit verbatim and zero
     /// weight returns the input untouched, so neither end is a lerp's

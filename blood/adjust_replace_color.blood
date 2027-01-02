@@ -56,15 +56,17 @@ pub fn export_apply(
     table: [f32],
     mut rgb: [f32],
 ) -> i32 {
-    let given = doctored.adjust_math.triple(rgb)
-    let w = weight(colors, fuzziness, given)
-    if w <= 0.0 { return 1 }
-    let edited = edit[0].apply(table, given)
-    if w >= 1.0 {
-        doctored.adjust_math.put(edited, mut rgb)
-        return 1
+    for i in 0..rgb.len() / 3 {
+        let given = doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3])
+        let w = weight(colors, fuzziness, given)
+        if w <= 0.0 { continue }
+        let edited = edit[0].apply(table, given)
+        if w >= 1.0 {
+            doctored.adjust_math.put(edited, mut rgb[i * 3..i * 3 + 3])
+            continue
+        }
+        for c in 0..3 { rgb[i * 3 + c] = given[c] + w * (edited[c] - given[c]) }
     }
-    for c in 0..3 { rgb[c] = given[c] + w * (edited[c] - given[c]) }
     1
 }
 

@@ -232,11 +232,26 @@ fn b_divide(cb: f32, cs: f32) -> f32 {
 /// sums over them in f64, so a grey's luma is the grey itself.
 pub const LUM100: [u32; 3] = [30, 59, 11]
 
+@inline(always)
 pub fn lum(c: [f32; 3]) -> f32 { 0.3f32 * c[0] + 0.59f32 * c[1] + 0.11f32 * c[2] }
 
+@inline(always)
 fn min3(c: [f32; 3]) -> f32 { doctored.float.min32(doctored.float.min32(c[0], c[1]), c[2]) }
 
+@inline(always)
 fn max3(c: [f32; 3]) -> f32 { doctored.float.max32(doctored.float.max32(c[0], c[1]), c[2]) }
+
+@inline(always)
+fn least(c: [f32; 3]) -> f32 {
+    let low = if c[1] < c[0] { c[1] } else { c[0] }
+    if c[2] < low { c[2] } else { low }
+}
+
+@inline(always)
+fn greatest(c: [f32; 3]) -> f32 {
+    let high = if c[1] > c[0] { c[1] } else { c[0] }
+    if c[2] > high { c[2] } else { high }
+}
 
 /// Which branches of `clip_color_within` fired: `low` when the triple's
 /// minimum was below 0, `high` when its maximum was above the ceiling. Black
@@ -254,11 +269,13 @@ pub struct Clipped {
 /// luminosity (at least 0), so `n < 0` implies `l - n > 0`, and the high
 /// branch runs only when `x > l` as well — a neutral triple that rounding
 /// left a hair above the ceiling has `x == l` and nothing to scale.
+@inline(always)
 pub fn clip_color_within(given: [f32; 3], ceiling: f32) -> ([f32; 3], Clipped) {
     let c = given
     let l = lum(c)
-    let n = min3(c)
-    let x = max3(c)
+    // A NaN among the three is one in `l`, and only then does it matter that `min3` and `max3` pass one over; what they say of two zeros never does,
+    // since a channel counts here only below 0 or above the ceiling.
+    let (n, x) = if l.is_nan() { (min3(c), max3(c)) } else { (least(c), greatest(c)) }
     let clipped = Clipped {}
     if n < 0.0 {
         clipped.low = true
@@ -273,12 +290,14 @@ pub fn clip_color_within(given: [f32; 3], ceiling: f32) -> ([f32; 3], Clipped) {
 
 /// SetLum with ClipColor's upper bound at `ceiling`: shifts the triple to
 /// luminosity `l`, then clips (see `clip_color_within`).
+@inline(always)
 pub fn set_lum_within(c: [f32; 3], l: f32, ceiling: f32) -> ([f32; 3], Clipped) {
     let d = l - lum(c)
     clip_color_within([c[0] + d, c[1] + d, c[2] + d], ceiling)
 }
 
 /// SetLum: shifts the triple to luminosity `l`, then clips into gamut.
+@inline(always)
 pub fn set_lum(c: [f32; 3], l: f32) -> [f32; 3] { set_lum_within(c, l, 1.0).0 }
 
 pub fn sat(c: [f32; 3]) -> f32 { max3(c) - min3(c) }
@@ -329,7 +348,7 @@ fn b_lighter_color(cb: [f32; 3], cs: [f32; 3]) -> [f32; 3] { if lum(cs) > lum(cb
 /// A straight [0, 1] component as its 8-bit code, rounded: the one quantizer
 /// of the 8-bit kinds (`lum8` and the code kernels below), which read the
 /// backdrop and the source as the codes the document stores.
-fn code8(v: f32) -> u32 { (std.f32.clamp(v, 0.0, 1.0) * 255.0).round().to_u32() }
+fn code8(v: f32) -> u32 { doctored.float.rounded32(std.f32.clamp(v, 0.0, 1.0) * 255.0) }
 
 /// `n / d` rounded half up, on codes (`d > 0`).
 fn rdiv(n: u32, d: u32) -> u32 { (2 * n + d) / (2 * d) }
@@ -542,12 +561,21 @@ pub fn composite_source_into(
     composite_blended(mut acc[ai], cs, blended, sa)
 }
 
+/// `composite_blended` of one RGBA pixel in place of `dst`, by value: the same statements in the same order.
+@inline(always)
+pub fn blended_over(dst: [f32; 4], cs: [f32; 3], blended: [f32; 3], sa: f32) -> [f32; 4] {
+    let out = dst
+    composite_blended(mut out, cs, blended, sa)
+    out
+}
+
 /// The W3C compositing step over ANY channel count, once the blend function
 /// has been evaluated — `composite_source_into`'s arithmetic, the MASTER
 /// copy (it delegates here): `dst` is straight colour planes then alpha,
 /// `cs` the source colour and `blended` `B(Cb, Cs)` per plane
 /// (`cs.len() == blended.len() == dst.len() - 1`), `sa` > 0 the source's
 /// effective alpha. `cmyk_composite` runs it on the four inks.
+@inline(always)
 pub fn composite_blended(mut dst: [f32], cs: [f32], blended: [f32], sa: f32) {
     let n = cs.len()
     let ab = dst[n]
@@ -705,7 +733,7 @@ pub fn paint_pixel(mut dp: [u8], sp: [u8; 4], erase: bool, a: f32) {
 pub fn erase_alpha(destination: f32, coverage: f32) -> f32 { destination * (1.0 - coverage) }
 
 /// Shared adjustment-opacity interpolation, extracted unchanged from
-/// doc::composite_adjustment_into. Alpha stays exact. Callers skip k<=0 and
+/// `composite_layer.blood`'s `adjustment_into`. Alpha stays exact. Callers skip k<=0 and
 /// noncontributing backdrop pixels; destructive edits pass k=1.
 ///
 /// Full strength copies verbatim: cb+(effective-cb)*1 can round one ULP below

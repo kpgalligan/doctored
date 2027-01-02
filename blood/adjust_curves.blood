@@ -182,6 +182,14 @@ pub fn export_value(points: [[f64; 2]], m: [f64], float: bool, x: f64, mut out: 
     1
 }
 
+/// `value` of each of `x`.
+@export("drb_spline_run")
+pub fn export_value_run(points: [[f64; 2]], m: [f64], mut x: [f64]) -> i32 {
+    let s = Spline { points, m }
+    for i in 0..x.len() { x[i] = s.value(x[i]) }
+    1
+}
+
 @export("drb_composed_map_table")
 pub fn export_composed(master: [u8], channel: [u8], mut out: [u16]) -> i32 {
     composed_map_table(master, channel, mut out)
@@ -191,5 +199,12 @@ pub fn export_composed(master: [u8], channel: [u8], mut out: [u16]) -> i32 {
 @export("drb_read_map_table")
 pub fn export_read_map(table: [u16], v: f32, mut out: f32) -> i32 {
     out = read_map_table(table, v)
+    1
+}
+
+/// `read_map_table` of channel `c` of each triple of `rgb`.
+@export("drb_read_map_run")
+pub fn export_read_map_run(table: [u16], c: u64, mut rgb: [f32]) -> i32 {
+    for i in 0..rgb.len() / 3 { rgb[i * 3 + c] = read_map_table(table, rgb[i * 3 + c]) }
     1
 }

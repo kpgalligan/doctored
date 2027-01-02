@@ -54,7 +54,7 @@ enum LayerStyleKnockoutRows {
 extension RasterDocument {
     /// Whether entry `idx` is a CLIPPING BASE whose run holds a layer the
     /// document marks visible — the isolation question, asked the way
-    /// `doc_group::composite_unit_into` asks it: the consecutive run of
+    /// `composite_walk.blood`'s `unit` asks it: the consecutive run of
     /// CLIPPED siblings immediately above `idx` in its own level, and never
     /// across a group boundary. A clipped entry is never a base itself (a
     /// clipped entry at the bottom of its level is baseless and composites as

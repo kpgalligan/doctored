@@ -6,7 +6,8 @@
 // what keeps it honest is here:
 //
 // - A handle can't be made out of a number: the field is `priv`, and one comes only from an export's own parameters, from
-//   `Nursery`, or from a block that holds it. None is stored anywhere but in a block (`hold`).
+//   `Nursery`, from a block that holds it, or from the host, which keeps what it lends until the next is asked for (`composite_walk.blood`).
+//   None is stored anywhere but in a block (`hold`).
 // - Every read asks the block its kind first, and every copy its length. A freed head says it is freed.
 // - What a Rust object lends (`Picture`) says where it is, how long and of what size, and a read asks that too.
 // - Only what this call made can be written: `NewTile` and `NewPlane`. What they become, `Tile` and `Plane`, is read-only.

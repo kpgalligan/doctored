@@ -209,3 +209,12 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     that fail for good or once at any call, 4 GiB, 400,000 EXIF blobs. 41,000 whole saves and exports, with
     cancels, as the commit before and the all-Rust core; 400,000 cut or spoilt TIFFs as the commit before, a sixth also as that core.
   - Peak memory of 12 MP saves in each mode: level; 8 MB less with 25 MB of packets. 368 bytes of encoder on the heap.
+
+- 5-5a, the byte compositor (`composite_walk`, `composite_layer`, `composite_style`.blood): one call walks a stack, its groups, clip runs, masks, adjustments,
+  styles, and the encode. An adjustment's export takes a run of colours.
+  - Still Rust: buffers and budget, derived masks, a guide's backdrop, a style's planes, `BandBackdrop`; a gradient's or a pattern's ink is told a run at a time.
+  - Tested: `blood_compositor.rs` (the old walk: numbers, bytes, cancels, budgets), `block_faults.rs`; 2.3 million random documents, and nine suites, as the
+    original Rust's. 24 MP peaks as before.
+  - Time of a flatten by the original's (busy Mac): 0.5 to 1.3, where it was 3 to 9; Hue/Saturation 1.4 (`float.min32`) and a
+    Classic Gradient Map 1.6 to 1.9 (its closures). `scripts/compositor_bench.py`.
+  - Found: the region render differs from the whole canvas for a few routed styles in ten thousand, in the original too.

@@ -97,9 +97,10 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 |---|---|---|
 | 5-1 | counted blocks, nurseries, `TilePlane` over them | shipped |
 | 5-2 | `LayerRaster` and `GrayRaster` as one handle each: identity, alpha facts, tiled or contiguous | shipped |
+| 5-5a | the byte compositor in one walk of records Rust tells, before 5-3, which it does not need | shipped |
+| 5-5b | the regional compositor (`doc_regional_*`) the same way | |
 | 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | |
 | 5-4 | the stack's plain operations, whole in Blood | |
-| 5-5 | the byte compositor in one walk over the blocks | |
 | 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
 
 Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout and the counts: `core/src/block.rs`):
@@ -113,6 +114,11 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
   them a home.
 - A raster is one block over a plane or a picture, and `raster.rs` is both kinds of raster: a layer block takes one through `block.blood`'s
   `hold`, as a plane takes a tile. `Layer`, `Channel` and `SourceAsset` are smaller than they were and are counted at their old sizes.
+- A stack is told as one `Entry` a layer, in the stack's own order (`composite_walk.blood`), which a document block can hold as it is. The walk has the
+  order of a composite and its pixels; buffers, their budget, derived masks, an adjustment's parameters and a style's planes stay Rust's, asked for
+  by the entry or the run of 256 pixels.
+- Until 5-5b the regional sampler runs the replaced statements a pixel at a time (`composite_layer_sample` and its siblings). It needs a step in
+  `Window`, every mask, guide and plane resolved before the walk, and the walk's host as a trait.
 - Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
   size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
 
@@ -135,8 +141,8 @@ them:
   one's blocks, flags and rectangle, and the facts its preflight is told (`psd_export_preflight::Entries`).
 - **Phase 5, a layered import's build** (`psd`, `psd_import*`): each layer from its record (an open asks `psd_import_rules`), what the report is
   told of it (`psd_import_report::Importer`), and whether its document holds a `LayerStyle` or an adjustment.
-- **Phase 5, a style contribution's landing on the canvas** (`style_inside_layer`), one pixel at a time over the band's stored
-  backdrop, and Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
+- **Phase 5, a style contribution's landing in the sampler** (`style_inside_layer`), one pixel at a time; the whole canvas's is a plane
+  (`composite_style.blood`). And Generative Expand's `65535 − alpha` (`gen_fill`), called from `doc_gen_expand`'s loop.
 - **Phase 5, numbers that sit in a walk of a document:** `raw_source_geometry` (`MapPlan`'s checks, taps and work and both maps' pixels, 330 lines),
   `raw_local_effective`'s feathered plane, `pool_skeleton` (DRSK), the charges of a typed clipboard's window, trim and conversion
   (`precision_clipboard*`) and `doc_tiff_pages`' stack of pages.

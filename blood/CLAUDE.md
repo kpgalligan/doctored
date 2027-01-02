@@ -52,6 +52,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
   Rust side wraps its closure in `blood_host::Hosted` and settles the answer with it, so its error or
   panic comes back as it was. Rust's threads stay Rust's: a kernel takes one band or tile.
+- **The byte compositor is one walk** (`composite_walk.blood`), its host `core/src/composite_walk.rs`. A buffer needed midway is made by the host, which
+  starts a walk of its own onto it, so it is charged and freed where it was. An export over samples takes a run of them (`[f32]`, three a colour), and
+  the one-colour form is a run of one. A byte document's transfer is two tables, lent (`Transfer`).
+- **Hoist a choice, not a statement**: a blend's kind is matched once a run. `round` is a dozen instructions: `float.rounded32` rounds and converts a code. A closure
+  called at several places can't be inlined, and costs a call each.
 - **A document's transfer stays in Rust** and is asked for a row or a batch at a time: `source.recolour` (`blood_host`'s
   `Recolour`) takes straight samples through it in place, each alpha kept. What two closures of one call
   share is a `std.cell.Cell`; a `mut` capture in both is refused.
@@ -210,7 +215,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the
   typed file's writer), `suite_blood_6.rs` (4.13), `suite_blood_7.rs` (4.19, the typed file's reader), `suite_blood_8.rs` (4.14,
-  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (4b-1, 4b-2). A suite's limit is 600 s. Another program that flushes the disk
+  4.15), `suite_blood_9.rs` (4.17a), `suite_blood_10.rs` (4.16, 4.17b, 4.17c), `suite_blood_11.rs` (Phase 5) and `suite_blood_12.rs` (Phase 4b). A suite's limit is 600 s. Another program that flushes the disk
   holds up every write, so a test with thousands of files shares them among threads, each rewriting one of its own (`Openers`).
 - **Cancellation** is the host's: a kernel checks its `doctored.job.JobContext` at the points the
   Rust kernel polled, and answers 2 when told to stop. The core tests compare the poll counts.

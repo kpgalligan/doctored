@@ -139,25 +139,27 @@ pub fn export_gain(stops: f32, mut out: f32) -> i32 needs { doctored.libm.Libm }
 
 @export("drb_exposure_apply")
 pub fn export_exposure(op: [Exposure], mut rgb: [f32]) -> i32 needs { doctored.libm.Libm } {
-    for c in 0..3 { rgb[c] = op[0].apply(rgb[c]) }
+    for c in 0..rgb.len() { rgb[c] = op[0].apply(rgb[c]) }
     1
 }
 
 @export("drb_exposure_apply_linear")
 pub fn export_exposure_linear(op: [Exposure], mut rgb: [f64]) -> i32 needs { doctored.libm.Libm } {
-    for c in 0..3 { rgb[c] = op[0].apply_linear(rgb[c]) }
+    for c in 0..rgb.len() { rgb[c] = op[0].apply_linear(rgb[c]) }
     1
 }
 
 @export("drb_shadows_highlights_apply")
 pub fn export_shadows_highlights(
     op: [ShadowsHighlights],
-    guide: f32,
+    guide: [f32],
     float: bool,
     mut rgb: [f32],
 ) -> i32 needs { doctored.libm.Libm } {
-    let given = doctored.adjust_math.triple(rgb)
-    let moved = if float { op[0].apply_float(given, guide) } else { op[0].apply(given, guide) }
-    doctored.adjust_math.put(moved, mut rgb)
+    for i in 0..rgb.len() / 3 {
+        let given = doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3])
+        let moved = if float { op[0].apply_float(given, guide[i]) } else { op[0].apply(given, guide[i]) }
+        doctored.adjust_math.put(moved, mut rgb[i * 3..i * 3 + 3])
+    }
     1
 }

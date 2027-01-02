@@ -16,7 +16,7 @@
 //! DRDC37/schema7 adds NO mode: its whitelist is exactly schema6's twenty-six.
 //! What it adds is a TARGET — an adjustment record (kind 3) may carry a mode,
 //! evaluated by `precision_render.rs` as the byte
-//! `doc.rs::composite_adjustment_into` rule
+//! `composite_layer.blood`'s `adjustment_into` rule
 //! (designs/phase-10d-adjustment-blending-status.md). 37 is required only when
 //! some nondefault record is an adjustment; a raster/group-only document keeps
 //! the oldest sufficient of 26/27/30/31/33/34. Schemas 1-6 keep refusing a

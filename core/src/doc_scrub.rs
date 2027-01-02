@@ -24,7 +24,7 @@
 //! The FAST PATH applies when the unit is a single raster entry whose meta is
 //! an adjustment bound to the profile, with no style (`renders_adjustment_style`
 //! is the styled path) and an unclipped unit (or none) above: the ordinary
-//! composite of that entry is `doc::composite_adjustment_into`, whose
+//! composite of that entry is `composite_layer.blood`'s `adjustment_into`, whose
 //! per-pixel body splits into `doc::adjusted_target` (a function of the
 //! backdrop, the guide and the position) and `doc::mix_adjusted_target` (the
 //! `k` lerp), so the targets plane (`doc::adjustment_targets`) replaces the map
@@ -432,7 +432,7 @@ impl DrScrubCache {
                 )?;
                 let targets = match &plan.fast {
                     Some(adjustment) if fits_targets => Some(crate::doc::adjustment_targets(
-                        &below, w, h, layer, adjustment, transfer, job,
+                        &mut below, w, h, layer, adjustment, env,
                     )?),
                     _ => None,
                 };
@@ -456,7 +456,7 @@ impl DrScrubCache {
                 let opacity = crate::opacity_byte::quantized(layer.opacity);
                 if layer.visible && opacity > 0.0 {
                     crate::doc::composite_adjustment_targets_into(
-                        &mut acc, w, h, layer, targets, opacity, transfer, job,
+                        &mut acc, w, h, layer, targets, opacity, env,
                     )?;
                 }
                 plan.unit + 1

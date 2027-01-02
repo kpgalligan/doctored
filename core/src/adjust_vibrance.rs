@@ -29,6 +29,7 @@ use std::sync::{Arc, OnceLock};
 use crate::adjust_calibrated::{precision_model, Encoder};
 use crate::adjust_color::Vibrance;
 use crate::adjust_photo_filter::srgb_model;
+use crate::blood;
 use crate::icc::IccProfile;
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, ToneEncoder};
 use crate::resources::Inventory;
@@ -148,12 +149,31 @@ impl BoundVibrance {
     /// One ENCODED straight RGB triple in [0, 1] (module doc): decoded once,
     /// both stages, encoded once. Identity returns `rgb` bit for bit.
     pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let mut run = [rgb];
+        self.apply_run(&mut run);
+        run[0]
+    }
+
+    /// [`Self::apply`] of every colour of a run, in one call on a byte basis.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
         if self.op.is_identity() {
-            return rgb;
+            return;
         }
         let basis = &*self.basis;
-        let linear = self.op.vibrance_linear(basis.decode(rgb));
-        basis.encode(self.op.saturation_linear(linear))
+        if let TrcBasis::Model {
+            source,
+            encoder: Encoder::Byte(encoder),
+        } = basis
+        {
+            let (curves, [r, g, b]) = source.curves();
+            let (op, thresh) = (std::slice::from_ref(&self.op), encoder.thresholds());
+            blood::vibrance_run(op, &curves, r, g, b, thresh, rgb.as_flattened_mut());
+            return;
+        }
+        for px in rgb {
+            let linear = self.op.vibrance_linear(basis.decode(*px));
+            *px = basis.encode(self.op.saturation_linear(linear));
+        }
     }
 
     /// An ADMISSION input (`PrecisionAdjustment::record_resources`): the

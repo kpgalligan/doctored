@@ -263,7 +263,7 @@
 //! `Adjustment::from_op` plus `adjust_math::apply_to_image` — the same code
 //! the compositor runs — so a filter and an adjustment layer with the same
 //! params can never drift. At full strength (opacity 1, no mask) the two
-//! are BYTE-identical, not merely close: `doc::composite_adjustment_into`
+//! are BYTE-identical, not merely close: `composite_layer.blood`'s `adjustment_into`
 //! takes the blended value VERBATIM there rather than lerping to it, since
 //! `cb + (e - cb) * 1.0` is not the floating-point identity and a value on
 //! an exact half-code (30.5/255) quantizes one step apart. Pinned by
@@ -328,10 +328,10 @@ use crate::adjust_hue_saturation::HueSaturation;
 use crate::adjust_levels::Levels;
 use crate::adjust_lut::{self, CubeLut, MEMO_MIN_META_LEN};
 use crate::adjust_map::GradientMap;
-use crate::adjust_math::{luma, posterize, threshold};
+use crate::adjust_math::{posterize_run, threshold_run};
 use crate::adjust_mix::{
-    brightness_contrast_modern, brightness_contrast_saturation, BlackAndWhite, ChannelMixer,
-    PhotoFilter, SelectiveColor,
+    brightness_contrast_modern_run, brightness_contrast_saturation_run, BlackAndWhite,
+    ChannelMixer, PhotoFilter, SelectiveColor,
 };
 use crate::adjust_parse::boolean;
 use crate::adjust_photo_filter::BoundPhotoFilter;
@@ -339,6 +339,7 @@ use crate::adjust_replace_color::ReplaceColor;
 use crate::adjust_tone::{tone_plane_with_job, Exposure, GuidePlane, ShadowsHighlights};
 use crate::adjust_vibrance::BoundVibrance;
 use crate::adjust_white_balance::WhiteBalance;
+use crate::blend::{LUMA_B, LUMA_G, LUMA_R};
 use crate::job_control::JobContext;
 use crate::ops_filters::hue_rotate_matrix;
 
@@ -697,6 +698,8 @@ impl Adjustment {
     /// matching destructive filter per component (worked in normalized [0, 1]
     /// space, so the two can differ by at most one 8-bit rounding step).
     ///
+    /// One pixel of [`Self::apply_row`].
+    ///
     /// `guide` is this pixel's value in the plane [`Adjustment::guide`]
     /// built for the whole image, and is read ONLY by an op whose `guide`
     /// returned `Some` — every caller passes 0.0 for the others, which
@@ -705,81 +708,120 @@ impl Adjustment {
     /// and the IMAGE position on the destructive one, the same convention
     /// `blend::dissolve_threshold` already uses for Dissolve.
     pub(crate) fn apply_at(&self, rgb: [f32; 3], guide: f32, xy: (i64, i64)) -> [f32; 3] {
-        let rgb = [
-            rgb[0].clamp(0.0, 1.0),
-            rgb[1].clamp(0.0, 1.0),
-            rgb[2].clamp(0.0, 1.0),
-        ];
-        let out = match self {
-            Adjustment::Calibrated(op) => op.apply(rgb),
+        let mut row = [rgb];
+        self.apply_run(&mut row, &[guide], &[0], xy);
+        row[0]
+    }
+
+    /// [`Self::apply_at`] over pixels `at` of row `y` of an image (a canvas window), `guide` its plane. `origin` is where the row's first pixel
+    /// lies.
+    pub(crate) fn apply_row(
+        &self,
+        rgb: &mut [[f32; 3]],
+        guide: Option<&GuidePlane>,
+        at: &[u32],
+        y: u32,
+        origin: (i64, i64),
+    ) {
+        let mut guides = Vec::new();
+        if let Some(plane) = guide {
+            guides.resize(at.len(), 0.0);
+            plane.row(at, y, &mut guides);
+        }
+        self.apply_run(rgb, &guides, at, origin);
+    }
+
+    /// The colours `rgb` of pixels `at` along the row that starts at `origin`. `guides` has one for each, or none for an op that reads none.
+    fn apply_run(&self, rgb: &mut [[f32; 3]], guides: &[f32], at: &[u32], origin: (i64, i64)) {
+        let hold = |rgb: &mut [[f32; 3]]| {
+            for v in rgb.as_flattened_mut() {
+                *v = v.clamp(0.0, 1.0);
+            }
+        };
+        hold(rgb);
+        match self {
+            Adjustment::Calibrated(op) => op.apply_run(rgb),
             // `ops::adjust`: brightness, then contrast about 0.5, then
             // luma-anchored saturation.
             Adjustment::Bcs {
                 brightness,
                 contrast_slope,
                 saturation_scale,
-            } => {
-                brightness_contrast_saturation(rgb, *brightness, *contrast_slope, *saturation_scale)
-            }
+            } => brightness_contrast_saturation_run(
+                rgb,
+                *brightness,
+                *contrast_slope,
+                *saturation_scale,
+            ),
             // `adjust_mix`: brightness power, contrast S-curve, then the same
             // luma-anchored saturation.
             Adjustment::BcsModern {
                 gamma,
                 contrast_power,
                 saturation_scale,
-            } => brightness_contrast_modern(rgb, *gamma, *contrast_power, *saturation_scale),
+            } => brightness_contrast_modern_run(rgb, *gamma, *contrast_power, *saturation_scale),
             // `adjust_levels`: each channel's stage, then the master's.
-            Adjustment::Levels(levels) => levels.apply(rgb),
+            Adjustment::Levels(levels) => levels.apply_run(rgb),
             // `ops_filters::hue_rotate`: one matrix multiply.
             Adjustment::HueRotate { matrix } => {
-                matrix.map(|row| row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2])
+                for px in rgb.iter_mut() {
+                    *px = matrix.map(|row| row[0] * px[0] + row[1] * px[1] + row[2] * px[2]);
+                }
             }
             // `adjust_math::threshold`: the 30/59/11 luma against the level.
-            Adjustment::Threshold { level, top } => [threshold(rgb, *level, *top); 3],
+            Adjustment::Threshold { level, top } => threshold_run(rgb, *level, *top),
             // `adjust_math::posterize`: Photoshop's bins at this depth.
-            Adjustment::Posterize { levels, top } => rgb.map(|v| posterize(v, *levels, *top)),
+            Adjustment::Posterize { levels, top } => posterize_run(rgb, *levels, *top),
             // `adjust_curves`: the per-channel table, then the master one.
-            Adjustment::Curves(luts) => luts.apply(rgb),
+            Adjustment::Curves(luts) => luts.apply_run(rgb),
             // Floating-point twin of the byte kernel `ops::invert`.
-            Adjustment::Invert => rgb.map(|v| 1.0 - v),
+            Adjustment::Invert => {
+                for v in rgb.as_flattened_mut() {
+                    *v = 1.0 - *v;
+                }
+            }
             // `ops::grayscale`: Rec. 709 luma on every channel.
             Adjustment::Grayscale => {
-                let v = luma(rgb);
-                [v, v, v]
+                for px in rgb.iter_mut() {
+                    *px = [LUMA_R * px[0] + LUMA_G * px[1] + LUMA_B * px[2]; 3];
+                }
             }
             // `ops::sepia`: the classic sepia matrix, clamped high side only
             // (the coefficients are all non-negative).
             Adjustment::Sepia => {
-                SEPIA.map(|row| (row[0] * rgb[0] + row[1] * rgb[1] + row[2] * rgb[2]).min(1.0))
+                for px in rgb.iter_mut() {
+                    *px = SEPIA
+                        .map(|row| (row[0] * px[0] + row[1] * px[1] + row[2] * px[2]).min(1.0));
+                }
             }
             // `adjust_tone`: linearize, gain, offset, gamma, re-encode.
-            Adjustment::Exposure(e) => e.apply(rgb),
+            Adjustment::Exposure(e) => e.apply_run(rgb),
             // `adjust_vibrance`: decode, Vibrance then Saturation, encode.
-            Adjustment::Vibrance(v) => v.apply(rgb),
+            Adjustment::Vibrance(v) => v.apply_run(rgb),
             // `adjust_hue_saturation`: Photoshop's R0 form.
-            Adjustment::HueSaturation(hs) => hs.apply(rgb),
+            Adjustment::HueSaturation(hs) => hs.apply_run(rgb),
             // `adjust_color_balance`: one Levels curve per channel.
-            Adjustment::ColorBalance(cb) => cb.apply(rgb),
+            Adjustment::ColorBalance(cb) => cb.apply_run(rgb),
             // `adjust_mix`: the hue decomposition weighted to a grey.
-            Adjustment::BlackAndWhite(bw) => bw.apply(rgb),
+            Adjustment::BlackAndWhite(bw) => bw.apply_run(rgb),
             // `adjust_photo_filter`: the multiply in D50 PCS, encode, then
             // the Luminosity blend.
-            Adjustment::PhotoFilter(pf) => pf.apply(rgb),
+            Adjustment::PhotoFilter(pf) => pf.apply_run(rgb),
             // `adjust_mix`: one matrix multiply on the encoded values.
-            Adjustment::ChannelMixer(cm) => cm.apply(rgb),
+            Adjustment::ChannelMixer(cm) => cm.apply_run(rgb),
             // `adjust_mix`: the CMYK round trip with per-range nudges.
-            Adjustment::SelectiveColor(sc) => sc.apply(rgb),
+            Adjustment::SelectiveColor(sc) => sc.apply_run(rgb),
             // `adjust_tone`: the one op that reads the guide plane.
-            Adjustment::ShadowsHighlights(sh) => sh.apply(rgb, guide),
+            Adjustment::ShadowsHighlights(sh) => sh.apply_run(rgb, guides),
             // `adjust_white_balance`: one linear-RGB matrix.
-            Adjustment::WhiteBalance(wb) => wb.apply(rgb),
+            Adjustment::WhiteBalance(wb) => wb.apply_run(rgb),
             // `adjust_map`: the ONE op that reads the pixel's position.
-            Adjustment::GradientMap(map) => map.apply_at(rgb, xy),
+            Adjustment::GradientMap(map) => map.apply_run(rgb, at, origin),
             // `adjust_lut`: tetrahedral (or linear) table lookup.
-            Adjustment::ColorLookup(lut) => lut.apply(rgb),
+            Adjustment::ColorLookup(lut) => lut.apply_run(rgb),
             // `adjust_replace_color`: the colour-distance weighted HSL edit.
-            Adjustment::ReplaceColor(rc) => rc.apply(rgb),
+            Adjustment::ReplaceColor(rc) => rc.apply_run(rgb),
         };
-        out.map(|v| v.clamp(0.0, 1.0))
+        hold(rgb);
     }
 }

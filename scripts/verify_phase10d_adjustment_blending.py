@@ -6,7 +6,7 @@ gate IS the receipt.
 
 - **A1 appearance.** The rendered 16-bit copy is within 1 code of an
   independent f64 oracle written from the byte rule the slice migrated
-  (`core/src/doc.rs::composite_adjustment_into`): the ADJUSTED colour is the
+  (`core/src/`composite_layer.blood`'s `adjustment_into``): the ADJUSTED colour is the
   source against the backdrop, lerped back by `k = opacity x coverage`, so an
   opaque pixel is `cb + (B(cb, 1 - cb) - cb) · k` for an `invert` adjustment;
   alpha is never touched, an alpha-0 backdrop pixel stays `(0, 0, 0, 0)`, and

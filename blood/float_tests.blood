@@ -41,3 +41,12 @@ test "next_down32 steps to the value before and stays at negative infinity and N
     assert doctored.float.next_down32(std.f32.NEG_INFINITY) == std.f32.NEG_INFINITY
     assert doctored.float.next_down32(std.f32.NAN).is_nan()
 }
+
+test "a code is rounded half up, in binary64 so that just under a half stays under" {
+    assert rounded32(0.0) == 0 && rounded32(0.49999997f32) == 0 && rounded32(0.5) == 1 && rounded32(1.5) == 2
+    assert rounded32(254.49998f32) == 254 && rounded32(254.5) == 255 && rounded32(255.0) == 255
+    for i in 0..4096 {
+        let v = i.to_f32() * 0.0625 + 0.03125f32
+        assert rounded32(v) == v.round().to_u32()
+    }
+}

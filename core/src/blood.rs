@@ -18,6 +18,7 @@ use crate::adjust_guide::Grid;
 use crate::adjust_hue_saturation::Sliders;
 use crate::adjust_levels::{Codes8, LevelsStage};
 use crate::adjust_lut::{CubeFacts, LutRecord};
+use crate::adjust_map::Settings as MapRecord;
 use crate::adjust_math::Decomposition;
 use crate::adjust_mix::{BlackAndWhite, ChannelMixer, PhotoFilter, SelectiveColor};
 use crate::adjust_tone::{Exposure, ShadowsHighlights};
@@ -38,6 +39,8 @@ use crate::brush_texture::Texture;
 use crate::closed_form_matting;
 use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
+use crate::composite_style::{Body as StyleBody, Interior, Kept, Laid, Routed};
+use crate::composite_walk::{Entry as StackEntry, Window as StackWindow};
 use crate::comps_native::Entry as CompEntry;
 use crate::depth_blur;
 use crate::display_encoding::DodgeBurnRecord;
@@ -238,6 +241,63 @@ exports! {
     fn mix_adjusted_rgb = drb_mix_adjusted_rgb(edit out: f32, slice effective: f32, val k: f32);
     fn gate_planes = drb_gate_planes(edit out: f32, slice evaluated: f32, val t: f32);
 
+    // `blood/composite_walk.blood` and `blood/composite_layer.blood`, for `composite_walk`. `decode` and `thresh` are a `ByteTransfer`'s,
+    // empty for an encoded document; `context` is a `Hosted<Walk>`; `acc` is the window `on` has one of.
+    fn composite_level = drb_composite_level(
+        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
+        slice thresh: f32, val context: u64, val job: u64, val capturing: bool,
+        val from: usize, val to: usize, val depth: u32, val nest: u32);
+    fn composite_entry = drb_composite_entry(
+        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
+        slice thresh: f32, val context: u64, val job: u64, val index: usize, val whole: bool);
+    fn composite_members = drb_composite_members(
+        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
+        slice thresh: f32, val context: u64, val job: u64, val base: usize, val end: usize,
+        slice footprint: f32);
+    fn composite_unit = drb_composite_unit(
+        edit acc: [f32; 4], slice entries: StackEntry, slice on: StackWindow, slice decode: f32,
+        slice thresh: f32, val context: u64, val job: u64);
+    fn composite_targets = drb_composite_targets(
+        edit acc: [f32; 4], edit targets: [f32; 3], slice entries: StackEntry,
+        slice on: StackWindow, slice decode: f32, slice thresh: f32, val context: u64,
+        val job: u64);
+    fn composite_by_targets = drb_composite_by_targets(
+        edit acc: [f32; 4], slice targets: [f32; 3], slice entries: StackEntry,
+        slice on: StackWindow, slice decode: f32, slice thresh: f32, val context: u64,
+        val job: u64, val opacity: f32);
+    fn style_body = drb_style_body(
+        edit acc: [f32; 4], slice on: StackWindow, val pixels: u64, val mask: u64,
+        slice body: StyleBody, slice ranges: BlendIfRange, slice snapshot: [f32; 4],
+        slice decode: f32, slice thresh: f32, val job: u64);
+    fn style_laid = drb_style_laid(
+        edit acc: [f32; 4], slice on: StackWindow, slice laid: Laid, slice shape: u8,
+        slice plane: u8, slice half: u8, slice kept: Kept, val context: u64, val job: u64);
+    fn style_routed = drb_style_routed(
+        edit acc: [f32; 4], slice on: StackWindow, slice made: [f32; 4],
+        slice backdrop: [f32; 4], val pixels: u64, val mask: u64, slice routed: Routed,
+        val job: u64);
+    fn style_interior = drb_style_interior(
+        edit acc: [f32; 4], slice on: StackWindow, val shape: u64, val mask: u64,
+        slice of: Interior, slice ranges: BlendIfRange, slice snapshot: [f32; 4],
+        slice members: [f32; 4], slice decode: f32, slice thresh: f32, val context: u64,
+        val job: u64);
+    fn style_interior_codes = drb_style_interior_codes(
+        slice acc: [f32; 4], slice on: StackWindow, slice rect: i64, val shift_x: u32,
+        val shift_y: u32, slice decode: f32, slice thresh: f32, edit out: u8, val context: u64,
+        val job: u64);
+    fn style_clip = drb_style_clip(
+        edit acc: [f32; 4], val width: usize, slice on: ShapePlane, slice shape: u8, val x: i64,
+        val y: i64, val step: i32, val job: u64);
+    fn style_package = drb_style_package(
+        edit acc: [f32; 4], val acc_w: usize, slice strip: [f32; 4], val width: usize,
+        val left: usize, val top: usize, val opacity: f32, val job: u64);
+    fn composite_gate = drb_composite_gate(
+        edit acc: [f32; 4], slice evaluated: [f32; 4], val width: usize, val mask: u64,
+        val opacity: f32, val job: u64);
+    fn composite_encode = drb_composite_encode(
+        slice acc: f32, val width: usize, slice decode: f32, slice thresh: f32,
+        edit out: u8, val job: u64);
+
     // `blood/blend_fill.blood`, `blood/fade.blood`, `blood/opacity_byte.blood`, `blood/clip_unit.blood`.
     fn fill_is_special = drb_fill_is_special(val code: i32, val fill: f32, out found: bool);
     fn fill_composite = drb_fill_composite(
@@ -313,6 +373,8 @@ exports! {
     fn srgb_to_linear = drb_srgb_to_linear(val v: f32, out out: f32);
     fn linear_to_srgb = drb_linear_to_srgb(val u: f32, out out: f32);
     fn posterize = drb_posterize(val v: f32, val levels: u32, val top: u32, out out: f32);
+    fn posterize_run = drb_posterize_run(edit rgb: f32, val levels: u32, val top: u32);
+    fn threshold_run = drb_threshold_run(edit rgb: f32, val level: f32, val top: u32);
     fn threshold = drb_threshold(slice rgb: f32, val level: f32, val top: u32, out out: f32);
     fn rgb_to_hsl = drb_rgb_to_hsl(slice rgb: f32, edit out: f32);
     fn hsl_to_rgb = drb_hsl_to_rgb(slice hsl: f32, edit out: f32);
@@ -320,6 +382,16 @@ exports! {
     fn oklab = drb_oklab(slice v: f32, val back: bool, edit out: f32);
 
     // The adjustments, each in the `blood/` file its Rust module names. An op is a slice of one.
+    fn vibrance_run = drb_vibrance_run(
+        slice op: Vibrance, slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16,
+        slice thresh: f32, edit rgb: f32);
+    fn photo_filter_run = drb_photo_filter_run(
+        slice op: PhotoFilter, slice ratio: f64, slice to_pcs: [f64; 3], slice from_pcs: [f64; 3],
+        slice curves: CurveRecord, slice r: u16, slice g: u16, slice b: u16, slice thresh: f32,
+        edit rgb: f32);
+    fn gradient_map = drb_gradient_map(
+        slice map: MapRecord, slice stops: Stop, slice oklab: Stop, slice at: u32, val x: i64,
+        val y: i64, edit rgb: f32);
     fn vibrance = drb_vibrance(slice op: Vibrance, val stage: i32, slice rgb: f32, edit out: f32);
     fn color_balance_new = drb_color_balance_new(
         slice amounts: f64, val preserve: bool, edit op: ColorBalance);
@@ -338,7 +410,7 @@ exports! {
     fn exposure_apply = drb_exposure_apply(slice op: Exposure, edit rgb: f32);
     fn exposure_apply_linear = drb_exposure_apply_linear(slice op: Exposure, edit rgb: f64);
     fn shadows_highlights_apply = drb_shadows_highlights_apply(
-        slice op: ShadowsHighlights, val guide: f32, val float: bool, edit rgb: f32);
+        slice op: ShadowsHighlights, slice guide: f32, val float: bool, edit rgb: f32);
     fn black_and_white_apply = drb_black_and_white_apply(
         slice op: BlackAndWhite, val float: bool, edit rgb: f32);
     fn black_and_white_gray = drb_black_and_white_gray(
@@ -604,6 +676,9 @@ exports! {
         val style: u32, val angle: f32, val scale: f32, slice area: f32, out out: SamplerNumbers);
     fn gradient_t = drb_gradient_t(
         slice sampler: SamplerNumbers, slice field: u16, val x: f32, val y: f32, out out: f32);
+    fn gradient_sampler_row = drb_gradient_sampler_row(
+        slice sampler: SamplerNumbers, slice stops: Stop, slice field: u16, val x: i64,
+        val y: i64, edit out: [f32; 3]);
     fn gradient_sampler_color = drb_gradient_sampler_color(
         slice sampler: SamplerNumbers, slice stops: Stop, val t: f32, edit color: f32, out opacity: f32);
     fn gradient_color = drb_gradient_color(
@@ -745,6 +820,8 @@ exports! {
     fn ink_maps_are_identity = drb_ink_maps_are_identity(slice maps: u8, out out: bool);
     fn composed_map_table = drb_composed_map_table(
         slice master: u8, slice channel: u8, edit out: u16);
+    fn spline_run = drb_spline_run(slice points: [f64; 2], slice m: f64, edit x: f64);
+    fn read_map_run = drb_read_map_run(slice table: u16, val c: usize, edit rgb: f32);
     fn read_map_table = drb_read_map_table(slice table: u16, val v: f32, out out: f32);
     fn ink_tone = drb_ink_tone(slice inks: [f32; 4], edit out: f32);
     fn ink_mixer = drb_ink_mixer(slice rows: [f32; 5], edit inks: [f32; 4]);
@@ -936,6 +1013,8 @@ exports! {
         slice mask: u8, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
     fn coverage_bounds16 = drb_coverage_bounds16(
         slice mask: u16, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
+    fn pattern_row = drb_pattern_row(
+        slice level: Placed, slice px: f32, val x: i64, val y: i64, edit out: [f32; 3]);
     fn pattern_sample = drb_pattern_sample(
         slice level: Placed, slice px: f32, val x: f64, val y: f64, edit out: f32);
     fn pattern_level_dims = drb_pattern_level_dims(
@@ -1430,6 +1509,10 @@ exports! {
     fn guide_grid = drb_guide_grid(val w: u32, val h: u32, val radius: f32, out out: Grid);
     fn guide_at_u8 = drb_guide_at_u8(
         slice plane: u8, slice grid: Grid, val x: u32, val y: u32, out out: f32);
+    fn guide_row_u8 = drb_guide_row_u8(
+        slice plane: u8, slice grid: Grid, slice at: u32, val y: u32, edit out: f32);
+    fn guide_row_f32 = drb_guide_row_f32(
+        slice plane: f32, slice grid: Grid, slice at: u32, val y: u32, edit out: f32);
     fn guide_at_f32 = drb_guide_at_f32(
         slice plane: f32, slice grid: Grid, val x: u32, val y: u32, out out: f32);
     fn guide_u8 = drb_guide_u8(

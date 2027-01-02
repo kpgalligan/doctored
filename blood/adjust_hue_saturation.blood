@@ -290,8 +290,10 @@ pub fn export_prepare(mut op: [HueSaturation], mut table: [f32], mut has_table: 
 
 @export("drb_hue_saturation_apply")
 pub fn export_apply(op: [HueSaturation], table: [f32], mut rgb: [f32]) -> i32 {
-    let moved = op[0].apply(table, doctored.adjust_math.triple(rgb))
-    doctored.adjust_math.put(moved, mut rgb)
+    for i in 0..rgb.len() / 3 {
+        let moved = op[0].apply(table, doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3]))
+        doctored.adjust_math.put(moved, mut rgb[i * 3..i * 3 + 3])
+    }
     1
 }
 

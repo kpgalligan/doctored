@@ -557,6 +557,19 @@ impl PatternSampler {
         )
     }
 
+    /// The colours of [`Self::at`] from `(lx, ly)` on along the row, in one call.
+    pub(crate) fn run(&self, lx: i64, ly: i64, out: &mut [[f32; 3]]) {
+        let unclamped = self.linear && self.level.extended;
+        let placed = [Placed::new(&self.level, self.origin, unclamped)];
+        blood::pattern_row(
+            &placed,
+            self.level.premultiplied.as_flattened(),
+            lx,
+            ly,
+            out,
+        );
+    }
+
     /// This sampler read as a 32-bit float document reads it ([`Self::linear`]).
     pub fn linear(&self) -> Self {
         Self {

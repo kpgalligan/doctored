@@ -220,6 +220,35 @@ impl CurveLuts {
             None => None,
         }
     }
+
+    /// [`Self::apply`] of every colour of a run, a channel at a time.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        match &self.precision {
+            Some(Continuous::Points(channels)) => {
+                let mut x = vec![0.0; rgb.len()];
+                for c in 0..3 {
+                    for (x, px) in x.iter_mut().zip(&*rgb) {
+                        *x = f64::from(px[c]) * 255.0;
+                    }
+                    channels[c].value_run(&mut x);
+                    channels[3].value_run(&mut x);
+                    for (x, px) in x.iter().zip(&mut *rgb) {
+                        px[c] = (x / 255.0) as f32;
+                    }
+                }
+            }
+            Some(Continuous::Maps(tables)) => {
+                for (c, table) in tables.iter().enumerate() {
+                    blood::read_map_run(table, c, rgb.as_flattened_mut());
+                }
+            }
+            None => {
+                for px in rgb {
+                    *px = self.apply(*px);
+                }
+            }
+        }
+    }
     /// One straight RGB triple in [0, 1]: quantize to a table index, the
     /// per-channel table first, then the master `rgb` table.
     pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
@@ -358,6 +387,11 @@ impl Spline {
         let mut out = 0.0;
         blood::spline_value(&self.points, &self.m, false, x, &mut out);
         out
+    }
+
+    /// [`Self::value`] of each of `x`, in one call.
+    fn value_run(&self, x: &mut [f64]) {
+        blood::spline_run(&self.points, &self.m, x);
     }
 
     /// The 32-bit curve (module doc): `S` inside the points with no clamp,

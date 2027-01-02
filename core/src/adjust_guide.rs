@@ -22,7 +22,7 @@ use crate::job_control::JobContext;
 ///
 /// Holding it small is
 /// what keeps the op affordable at the sizes the app supports — the plane is
-/// rebuilt on EVERY composite (`doc::composite_adjustment_into` has no
+/// rebuilt on EVERY composite (`composite_layer.blood`'s `adjustment_into` has no
 /// cache, deliberately: the plane is a function of the backdrop, which a
 /// live stroke changes on every tick, so a cache keyed on anything cheaper
 /// than the backdrop's contents would hand back a stale guide). At 10000 x
@@ -73,6 +73,15 @@ impl GuidePlane {
             Storage::Floats(plane) => blood::guide_at_f32(plane, grid, x, y, &mut out),
         };
         out
+    }
+
+    /// [`Self::at`] of the pixels `at` of row `y`, in one call.
+    pub(crate) fn row(&self, at: &[u32], y: u32, out: &mut [f32]) {
+        let grid = std::slice::from_ref(&self.grid);
+        match &self.plane {
+            Storage::Bytes(plane) => blood::guide_row_u8(plane, grid, at, y, out),
+            Storage::Floats(plane) => blood::guide_row_f32(plane, grid, at, y, out),
+        };
     }
 
     /// The plane of f32 coverage and its grid, for a kernel that reads the guide itself.

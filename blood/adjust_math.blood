@@ -355,6 +355,23 @@ pub fn export_posterize(v: f32, levels: u32, top: u32, mut out: f32) -> i32 {
     1
 }
 
+/// `posterize` of every number of `rgb`.
+@export("drb_posterize_run")
+pub fn export_posterize_run(mut rgb: [f32], levels: u32, top: u32) -> i32 {
+    for i in 0..rgb.len() { rgb[i] = posterize(rgb[i], levels, top) }
+    1
+}
+
+/// `threshold` of every triple of `rgb`, on its three channels.
+@export("drb_threshold_run")
+pub fn export_threshold_run(mut rgb: [f32], level: f32, top: u32) -> i32 {
+    for i in 0..rgb.len() / 3 {
+        let v = threshold(triple(rgb[i * 3..i * 3 + 3]), level, top)
+        for c in 0..3 { rgb[i * 3 + c] = v }
+    }
+    1
+}
+
 @export("drb_threshold")
 pub fn export_threshold(rgb: [f32], level: f32, top: u32, mut out: f32) -> i32 {
     out = threshold(triple(rgb), level, top)

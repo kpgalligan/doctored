@@ -12,7 +12,7 @@
 //! LBLD → MOUT → LCLP`). Any record kind may carry the flag; empty/noncanonical tables refuse
 //! before PNG decode; releasing the last flag restores the prior writer's exact bytes. Clip units
 //! render in `precision_render.rs` through `PrecisionLayer::with_clipped_members` with the byte
-//! `composite_clip_group_into` rule, derived per level in `precision_document::render_layers` from
+//! `composite_walk.blood`'s `clip_group` rule, derived per level in `precision_document::render_layers` from
 //! `clipped` alone.
 use crate::blood;
 use crate::drdc::Reader;

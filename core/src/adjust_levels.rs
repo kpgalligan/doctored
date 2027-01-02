@@ -242,6 +242,12 @@ impl Levels {
         self.eight_bit = None;
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        let codes = self.eight_bit.as_deref().map_or(&[][..], |codes| codes);
+        blood::levels_apply(&self.stages, codes, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple in [0, 1]: each channel's stage, then the
     /// master's (the module doc's measured order), through
     /// [`LevelsStage::apply8`] in the 8-bit form (its [`Codes8`] memo), the

@@ -189,9 +189,9 @@ pub fn export_new(amounts: [f64], preserve: bool, mut op: [ColorBalance]) -> i32
 pub fn export_apply(op: [ColorBalance], float: bool, mut rgb: [f32]) -> i32
     needs { doctored.libm.Libm }
 {
-    for c in 0..3 {
-        let x = rgb[c].to_f64()
-        rgb[c] = if float {
+    for i in 0..rgb.len() {
+        let (c, x) = (i % 3, rgb[i].to_f64())
+        rgb[i] = if float {
             op[0].curves[c].value_float(x).to_f32()
         } else {
             op[0].curves[c].value(std.f64.clamp(x, 0.0, 1.0)).to_f32()

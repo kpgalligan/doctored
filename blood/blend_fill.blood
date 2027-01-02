@@ -110,7 +110,7 @@ pub fn fill_blend_byte(
 
 /// One source pixel `cs` at `sa` (alpha × coverage × weight × opacity,
 /// WITHOUT the Fill) onto the straight pixel `dst` (`[r, g, b, a]`).
-fn FillBlend.composite(special: FillBlend, mut dst: [f32], cs: [f32; 3], sa: f32) {
+pub fn FillBlend.composite(special: FillBlend, mut dst: [f32], cs: [f32; 3], sa: f32) {
     let f = special.f
     let blended = f([dst[0], dst[1], dst[2]], cs, special.fill)
     if special.split {
