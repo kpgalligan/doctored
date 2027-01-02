@@ -5,9 +5,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use doctored_codecs as c;
 
-use crate::codecs_png::{
-    png_encode, png_write, Picture, PictureLimits, Png, PngForm, PngFrame, PngInfo, PNG,
-};
+use crate::codecs_picture::{Picture, PictureLimits, PNG};
+use crate::codecs_png::{png_encode, png_write, Png, PngForm, PngFrame, PngInfo};
 
 fn caught(run: impl FnOnce() -> String) -> String {
     catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| "panicked".into())
@@ -122,7 +121,7 @@ pub enum Wanted {
     Gray8,
 }
 
-/// Each answer of a `codecs_png::Picture` of `format` about `bytes`, or a PNG that `reader` reads, under limits of a width, a height and bytes.
+/// Each answer of a `codecs_picture::Picture` of `format` about `bytes`, or a PNG that `reader` reads, under limits of a width, a height and bytes.
 pub fn picture_told<'a>(
     format: u32,
     bytes: Option<&'a [u8]>,

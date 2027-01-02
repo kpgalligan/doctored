@@ -22,7 +22,8 @@
 use crate::blood;
 use crate::blood_host::refusable;
 use crate::codecs::RGB_ALPHA;
-use crate::codecs_png::{png_write, Picture, PictureLimits, PngForm, PNG};
+use crate::codecs_picture::{Picture, PictureLimits, PNG};
+use crate::codecs_png::{png_write, PngForm};
 use std::sync::Arc;
 
 /// The most variations one layer keeps: eight generated sets of three.

@@ -5,21 +5,21 @@
 //! `dr_image`, not `image`, to avoid ambiguity with the `image` crate.)
 
 use std::fs::File;
-use std::io::{BufWriter, Seek, Write};
+use std::io::{BufRead, BufWriter, Seek, Write};
 
-use image::codecs::bmp::BmpEncoder;
-use image::codecs::gif::GifEncoder;
-use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
-use image::codecs::webp::WebPEncoder;
-use image::{ExtendedColorType, ImageDecoder, ImageEncoder};
+use doctored_codecs::DrcBytes;
 
+use crate::blood;
+use crate::blood_host::refusable;
 use crate::cancel_io::{settle, Polled};
+use crate::codecs::{taken, written};
+use crate::codecs_picture::{Picture, PictureLimits, BMP, GIF, WEBP};
 use crate::doc::MAX_PIXELS;
 use crate::job_control::JobContext;
 use crate::metadata::{self, Metadata, Resolution};
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
 use crate::open_profile::{self, CmykContainer, OpenProfile, ProfileAction, SourceSamples};
-use crate::pixels::{Orientation, RgbaImage};
+use crate::pixels::{oriented, Orientation, RgbaImage};
 
 /// Opaque image handle exposed through the FFI. Holds a non-premultiplied
 /// RGBA8 buffer (row-major, no row padding).
@@ -143,7 +143,7 @@ impl DrImage {
     /// the gate refuses is an `Err`, so the host's platform decode reads it.
     ///
     /// A TIFF whose alpha is associated (ExtraSamples 1) has its colour
-    /// divided out at the decoded depth ([`straightened`]).
+    /// divided out at the decoded depth (`straighten` of `blood/dr_image.blood`).
     ///
     /// An OpenEXR or Radiance RGBE signature is refused by name: both are
     /// float containers that open only through `open_preserving`, and
@@ -193,14 +193,13 @@ impl DrImage {
                 },
             ));
         }
-        let decode_err = |e: image::ImageError| format!("failed to decode {path}: {e}");
         // A CMYK TIFF `image` cannot decode — transparency, extra samples,
         // planar (#1 phase 3) — is read by THE CMYK TIFF reader alone.
         if open_profile::cmyk_tiff_beyond_image(bytes) {
             return cmyk_tiff_flat(bytes, path);
         }
-        let mut decoder = match flat_decoder(bytes, path, job) {
-            Ok(decoder) => decoder,
+        let mut picture = match flat_picture(bytes, path, job) {
+            Ok(picture) => picture,
             // `tiff` refuses a planar file short of a strip set a sample
             // before it knows the colour type; the CMYK gate's sentence
             // names it.
@@ -217,16 +216,18 @@ impl DrImage {
         // unchanged — `metadata_write::exif_normalized` resets its
         // Orientation to 1 on every save, which is what keeps this safe.
         let orientation = crate::metadata_tiff::orientation_of_file(bytes).unwrap_or_else(|| {
-            decoder
+            picture
                 .orientation()
-                .map_or(Orientation::NoTransforms, Orientation::from)
+                .ok()
+                .and_then(Orientation::from_exif)
+                .unwrap_or(Orientation::NoTransforms)
         });
         let mut scan = metadata::scan(bytes);
-        // The last questions the live decoder answers before it is consumed:
+        // The last questions the decoder answers before the picture is decoded:
         // its profile (a corrupt one is absence, not a failure to open the
         // file) and its sample kind, which together decide what the open
         // does with the colour (`open_profile`).
-        let (icc, source, decision) = embedded_color(&mut decoder, bytes, scan.icc.take());
+        let (icc, source, decision) = embedded_color(&mut picture, bytes, scan.icc.take());
         if let SourceSamples::Cmyk(container) = source {
             open_profile::cmyk_gate(bytes, path, container)?;
         }
@@ -237,7 +238,7 @@ impl DrImage {
                 // time it hands samples over, so the file's own samples are
                 // read again — with `tiff`, or with `zune-jpeg` asked for
                 // the raw planes.
-                drop(decoder);
+                drop(picture);
                 job.check()?;
                 let rgba = match container {
                     CmykContainer::Tiff => open_profile::cmyk_tiff_to_srgb8(bytes, path, profile)?,
@@ -249,22 +250,15 @@ impl DrImage {
                     )?,
                 };
                 job.check()?;
-                let mut img = image::DynamicImage::ImageRgba8(rgba.into());
-                img.apply_orientation(orientation.into());
-                img.into_rgba8().into()
+                oriented(rgba, orientation)
             }
             ProfileAction::ConvertGray(curve) => {
-                let mut img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
-                job.check()?;
-                img.apply_orientation(orientation.into());
-                open_profile::gray_to_srgb8(&img, curve, path)?
+                let size = decoded(&mut picture, associated, orientation, path, job)?;
+                open_profile::gray_to_srgb8(&mut picture, size, curve, path)?
             }
             ProfileAction::Keep | ProfileAction::Ignore => {
-                let img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
-                job.check()?;
-                let mut img = straightened(img, associated);
-                img.apply_orientation(orientation.into());
-                img.to_rgba8().into()
+                let size = decoded(&mut picture, associated, orientation, path, job)?;
+                rgba8(&mut picture, size, false)?
             }
         };
         // The file states its resolution for the picture as STORED; the
@@ -317,31 +311,34 @@ impl DrImage {
     }
 }
 
-/// `img` with its colour divided out when the file declared its alpha
-/// associated (`metadata_tiff::associated_alpha_of_file`: a TIFF's
-/// ExtraSamples 1, the colour stored multiplied by alpha), at the decoded
-/// depth through `unpremultiply`, so the 8-bit and 16-bit opens read the
-/// same straight colour the typed open does. Only an RGBA image has an alpha
-/// to divide by: `image` decodes no gray + alpha TIFF (a Grayscale document
-/// opens one, `gray_io`), and any other image is returned as decoded.
-fn straightened(mut img: image::DynamicImage, associated: bool) -> image::DynamicImage {
-    use crate::unpremultiply::{straighten_u16, straighten_u8};
-    if associated {
-        match &mut img {
-            image::DynamicImage::ImageRgba8(buffer) => buffer
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|px| straighten_u8(px)),
-            image::DynamicImage::ImageRgba16(buffer) => buffer
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|px| straighten_u16(px)),
-            _ => {}
-        }
-    }
-    img
+/// Decodes an opened picture, makes it straight and turns it upright (`blood/dr_image.blood`), and answers its size.
+pub(crate) fn decoded(
+    picture: &mut Picture<'_>,
+    associated: bool,
+    orientation: Orientation,
+    path: &str,
+    job: JobContext<'_>,
+) -> Result<(u32, u32), String> {
+    let (turn, mut size) = (orientation.to_exif().into(), [0; 2]);
+    let answer = picture.walked(|picture| {
+        refusable(|refusal| {
+            let (path, job) = (path.as_bytes(), blood::host(&job));
+            blood::flat_decode(picture, associated, turn, path, &mut size, job, refusal)
+        })
+    })?;
+    blood::finished(answer)?;
+    Ok((size[0], size[1]))
+}
+
+/// The decoded picture as RGBA8: itself or its conversion, or with `keep` a copy that leaves it its own samples.
+pub(crate) fn rgba8(
+    picture: &mut Picture<'_>,
+    (w, h): (u32, u32),
+    keep: bool,
+) -> Result<RgbaImage, String> {
+    let mut out = DrcBytes::default();
+    picture.walked(|picture| blood::flat_rgba8(picture, keep, &mut out));
+    RgbaImage::from_raw(w, h, taken(out)).ok_or_else(|| "a decoded picture lacks samples".into())
 }
 
 /// The flat open of a CMYK TIFF `image`'s decoder does not read
@@ -359,14 +356,12 @@ fn cmyk_tiff_flat(bytes: &[u8], path: &str) -> Result<(DrImage, Sidecar), String
     let orientation =
         crate::metadata_tiff::orientation_of_file(bytes).unwrap_or(Orientation::NoTransforms);
     let rgba = open_profile::cmyk_tiff_to_srgb8(bytes, path, profile)?;
-    let mut img = image::DynamicImage::ImageRgba8(rgba.into());
-    img.apply_orientation(orientation.into());
     let resolution = scan
         .resolution
         .map(|r| r.transposed_if(quarter_turned(orientation)));
     Ok((
         DrImage {
-            pixels: img.into_rgba8().into(),
+            pixels: oriented(rgba, orientation),
         },
         Sidecar {
             icc: None,
@@ -376,27 +371,36 @@ fn cmyk_tiff_flat(bytes: &[u8], path: &str) -> Result<(DrImage, Sidecar), String
     ))
 }
 
-/// The `image` decoder behind every flat open, chosen by content sniffing.
-/// A TIFF (classic or BigTIFF, `metadata_tiff::is_tiff`) is named
-/// explicitly: `image`'s own sniffing does not recognise the BigTIFF magic.
-/// It reads through `cancel_io::Polled`, a pass-through under
+/// The picture behind every flat open, its format chosen by content sniffing
+/// (`open` of `blood/dr_image.blood`), under the library's own limits.
+/// It is read through `cancel_io::Polled`, a pass-through under
 /// `JobContext::NONE`.
-fn flat_decoder<'a>(
+fn flat_picture<'a>(
     bytes: &'a [u8],
     path: &str,
     job: JobContext<'a>,
-) -> Result<impl ImageDecoder + 'a, String> {
-    let source = Polled::new(std::io::Cursor::new(bytes), job);
-    let reader = if crate::metadata_tiff::is_tiff(bytes) {
-        image::ImageReader::with_format(source, image::ImageFormat::Tiff)
-    } else {
-        image::ImageReader::new(source)
-            .with_guessed_format()
-            .map_err(|e| format!("failed to read {path}: {e}"))?
-    };
-    reader
-        .into_decoder()
-        .map_err(|e| format!("failed to decode {path}: {e}"))
+) -> Result<Picture<'a>, String> {
+    let tiff = crate::metadata_tiff::is_tiff(bytes);
+    opened(
+        Polled::new(std::io::Cursor::new(bytes), job),
+        tiff,
+        PictureLimits::default(),
+        path,
+    )
+}
+
+/// The same through any reader, which is at the file's start, and under `limits`.
+pub(crate) fn opened<'a>(
+    reader: impl BufRead + Seek + 'a,
+    tiff: bool,
+    limits: PictureLimits,
+    path: &str,
+) -> Result<Picture<'a>, String> {
+    let (mut picture, limits) = (Picture::closed(reader), [limits]);
+    picture.walked(|picture| {
+        refusable(|refusal| blood::flat_open(picture, tiff, &limits, path.as_bytes(), refusal))
+    })?;
+    Ok(picture)
 }
 
 /// What the flat open does with the file's colour (`open_profile::decide`):
@@ -410,12 +414,12 @@ fn flat_decoder<'a>(
 /// is ignored under its clause (`open_profile::declaration_ignored`). The
 /// profile rides beside the decision for the kept case.
 fn embedded_color(
-    decoder: &mut impl ImageDecoder,
+    picture: &mut Picture<'_>,
     bytes: &[u8],
     scan_icc: Option<Vec<u8>>,
 ) -> (Option<Vec<u8>>, SourceSamples, OpenProfile) {
-    let decoded = decoder.icc_profile().ok().flatten();
-    let source = SourceSamples::of(decoder, bytes);
+    let decoded = picture.icc().ok().flatten();
+    let source = SourceSamples::of(picture, bytes);
     let mut icc = scan_icc.or(decoded);
     if icc.is_none() && bytes.starts_with(&metadata::PNG_SIGNATURE) {
         let gray = source == SourceSamples::Gray;
@@ -464,8 +468,8 @@ pub(crate) fn embedded_profile_report(bytes: &[u8], scan_icc: Option<Vec<u8>>) -
             _ => None,
         };
     }
-    let mut decoder = flat_decoder(bytes, "the file", JobContext::NONE).ok()?;
-    embedded_color(&mut decoder, bytes, scan_icc).2.sentence
+    let mut picture = flat_picture(bytes, "the file", JobContext::NONE).ok()?;
+    embedded_color(&mut picture, bytes, scan_icc).2.sentence
 }
 
 /// The profile embedded in an encoded flat image, header work only: the
@@ -479,9 +483,9 @@ pub(crate) fn embedded_icc(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     metadata::scan(bytes).icc.or_else(|| {
-        flat_decoder(bytes, "the file", JobContext::NONE)
+        flat_picture(bytes, "the file", JobContext::NONE)
             .ok()
-            .and_then(|mut decoder| decoder.icc_profile().ok().flatten())
+            .and_then(|mut picture| picture.icc().ok().flatten())
     })
 }
 
@@ -599,11 +603,34 @@ pub(crate) fn save_flat(
     })
 }
 
+/// What a flat file's encoder is given of an [`EncodeSidecar`], as it crosses: an absent packet is empty, and `stated` has bit 0 for
+/// the profile, bit 1 for the EXIF packet and bit 2 for the density.
+pub(crate) struct Stated<'a> {
+    pub icc: &'a [u8],
+    pub exif: &'a [u8],
+    pub dpi: [f32; 2],
+    pub stated: u32,
+}
+
+impl<'a> Stated<'a> {
+    pub(crate) fn of(side: &'a EncodeSidecar<'_>) -> Self {
+        let dpi = side.dpi.unwrap_or_default();
+        Self {
+            icc: side.icc.unwrap_or_default(),
+            exif: side.exif.as_deref().unwrap_or_default(),
+            dpi: [dpi.x, dpi.y],
+            stated: u32::from(side.icc.is_some())
+                | u32::from(side.exif.is_some()) << 1
+                | u32::from(side.dpi.is_some()) << 2,
+        }
+    }
+}
+
 /// The per-format encoders — the ONE dispatch.
 ///
-/// `W: Write + Seek` rather than `Write` because `TiffEncoder` is
-/// `impl<W: Write + Seek>` (the `tiff` crate seeks to backpatch IFD
-/// offsets), while PNG, JPEG, BMP, GIF and WebP need only `Write`.
+/// `W: Write + Seek` rather than `Write` because a TIFF is written by
+/// seeking back to patch its directories' offsets (the `tiff` crate), while PNG,
+/// JPEG, BMP, GIF and WebP need only `Write`.
 /// `BufWriter<File>` satisfies both, and `MetadataInjector`'s `Seek` impl
 /// refuses a seek on a spliced stream rather than corrupting the file.
 pub(crate) fn encode_into<W: Write + Seek>(
@@ -613,58 +640,39 @@ pub(crate) fn encode_into<W: Write + Seek>(
     jpeg_quality: u8,
     side: &EncodeSidecar<'_>,
 ) -> Result<(), String> {
-    let (w, h) = pixels.dimensions();
-    let raw = pixels.as_raw();
-    let err = |e: image::ImageError| format!("encoding failed: {e}");
-    let unsupported = |e: image::error::UnsupportedError| format!("encoding failed: {e}");
+    let ((w, h), raw) = (pixels.dimensions(), pixels.as_raw());
+    let size = [w, h];
+    let Stated {
+        icc,
+        exif,
+        dpi,
+        stated,
+    } = Stated::of(side);
+    // Blood's calls, whose sentences start "encoding failed: ".
+    let mut encode = |format: u32| {
+        written(writer, |sink| {
+            refusable(|refusal| {
+                blood::flat_encode(format, &size, raw, icc, exif, stated, sink, refusal)
+            })
+        })
+        .map(|_| ())
+    };
     match format {
         // Both callers write the 8-bit PNG through `flat_png` (13C-5).
         Format::Png => Err(PNG_ROWS_ONLY.into()),
-        Format::Jpeg => {
-            // Alpha is flattened over white BEFORE encoding, on the
-            // document's own pixels, and the profile is embedded unchanged:
-            // white is white in every RGB space this crate supports, so no
-            // conversion belongs around this and adding one would be wrong.
-            let rgb = composite_over_white(pixels);
-            let mut enc = JpegEncoder::new_with_quality(writer, jpeg_quality.clamp(1, 100));
-            if let Some(icc) = side.icc {
-                enc.set_icc_profile(icc.to_vec()).map_err(unsupported)?;
-            }
-            if let Some(exif) = &side.exif {
-                enc.set_exif_metadata(exif.clone()).map_err(unsupported)?;
-            }
-            if let Some(dpi) = side.dpi {
-                // Per axis: `PixelDensity::dpi` takes ONE u16 and could not
-                // express a 300 x 150 ppi document.
-                enc.set_pixel_density(PixelDensity {
-                    density: (clamp_jfif_density(dpi.x), clamp_jfif_density(dpi.y)),
-                    unit: PixelDensityUnit::Inches,
-                });
-            }
-            enc.write_image(rgb.as_raw(), w, h, ExtendedColorType::Rgb8)
-                .map_err(err)
-        }
+        Format::Jpeg => written(writer, |sink| {
+            refusable(|refusal| {
+                let (pixels, quality) = (raw.as_chunks().0, jpeg_quality.into());
+                blood::flat_jpeg(
+                    &size, pixels, quality, icc, exif, &dpi, stated, sink, refusal,
+                )
+            })
+        })
+        .map(|_| ()),
         Format::Tiff => crate::tiff_encode::encode(pixels, writer, side),
-        Format::Bmp => BmpEncoder::new(writer)
-            .write_image(raw, w, h, ExtendedColorType::Rgba8)
-            .map_err(err),
-        Format::Gif => {
-            let mut encoder = GifEncoder::new_with_speed(writer, 10);
-            encoder
-                .encode(raw, w, h, ExtendedColorType::Rgba8)
-                .map_err(err)
-        }
-        Format::Webp => {
-            let mut enc = WebPEncoder::new_lossless(writer);
-            if let Some(icc) = side.icc {
-                enc.set_icc_profile(icc.to_vec()).map_err(unsupported)?;
-            }
-            if let Some(exif) = &side.exif {
-                enc.set_exif_metadata(exif.clone()).map_err(unsupported)?;
-            }
-            enc.write_image(raw, w, h, ExtendedColorType::Rgba8)
-                .map_err(err)
-        }
+        Format::Bmp => encode(BMP),
+        Format::Gif => encode(GIF),
+        Format::Webp => encode(WEBP),
         Format::Heic => Err(HEIC_HOST_ONLY.into()),
         Format::Avif => Err(AVIF_HOST_ONLY.into()),
         // No 8-bit encoder writes a float container (`doc_export_float`).
@@ -676,15 +684,6 @@ pub(crate) fn encode_into<W: Write + Seek>(
             .write_all(&crate::jxl_encode::encode_rgba8(pixels)?)
             .map_err(|e| format!("encoding failed: {e}")),
     }
-}
-
-/// The JFIF density field is a u16 per axis. The document's own resolution
-/// is already sanitized to [1, 30000], so this rounds and bounds rather than
-/// corrects.
-pub(crate) fn clamp_jfif_density(ppi: f32) -> u16 {
-    let mut out = 0;
-    crate::blood::jfif_density(ppi, &mut out);
-    out
 }
 
 /// Writes a file atomically — the ONE helper behind every save path
@@ -745,11 +744,10 @@ pub(crate) fn save_bytes_atomically(
 }
 
 /// Alpha-composites the image over an opaque white background, producing RGB8
-/// (used for JPEG output, which has no alpha channel).
-pub(crate) fn composite_over_white(img: &RgbaImage) -> image::RgbImage {
+/// samples: a gray JPEG's first step (`gray_export`), as an RGB one's is `blood/dr_image.blood`'s.
+pub(crate) fn composite_over_white(img: &RgbaImage) -> Vec<u8> {
     let (w, h) = img.dimensions();
-    let mut out = image::RgbImage::new(w, h);
-    let pixels = img.as_raw().as_chunks::<4>().0;
-    crate::blood::over_white(pixels, out.as_chunks_mut::<3>().0);
+    let mut out = vec![0; w as usize * h as usize * 3];
+    blood::over_white(img.as_raw().as_chunks().0, &mut out);
     out
 }

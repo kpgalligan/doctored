@@ -242,7 +242,7 @@ fn bytes(
     mut plane: [u8],
     job: doctored.job.JobContext,
     read: (u64, mut [[f32; 4]]) -> () fails E,
-) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled, E }
 {
     let grid = Grid.of(w, h, radius)
@@ -325,7 +325,7 @@ pub fn export_u8(
     mut plane: [u8],
     context: u64,
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     let host = doctored.job.JobContext { host: job }
     try {
         bytes(w, h, radius, [ranges[0], ranges[1]], mut plane, host, { start, mut row =>

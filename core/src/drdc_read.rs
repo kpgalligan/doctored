@@ -19,7 +19,7 @@ use super::*;
 use crate::blend::BlendMode;
 use crate::blood_host::{refusable, Lists};
 use crate::cancel_io::Polled;
-use crate::codecs_png::{Picture, PictureLimits};
+use crate::codecs_picture::{Picture, PictureLimits};
 use crate::doc::{GrayRaster, LayerRaster};
 use crate::doc_channel::Channel;
 use crate::doc_guide::{normalized, Guide};

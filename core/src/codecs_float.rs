@@ -1,5 +1,5 @@
-//! `codecs.rs` for the two float formats: OpenEXR ([`Exr`], [`exr_written`]) and Radiance RGBE ([`Radiance`],
-//! [`radiance_written`]). What is asked of a file and every word of an answer is Blood's (`blood/exr_float.blood`,
+//! `codecs.rs` for the two float formats, OpenEXR ([`Exr`], [`exr_written`]) and Radiance RGBE ([`Radiance`]), and for a blur of
+//! floats ([`blurred`]). What is asked of a file and every word of an answer is Blood's (`blood/exr_float.blood`,
 //! `blood/radiance_hdr.blood`), which calls the crate through the handles and the addresses lent here. Here are the pixels' two
 //! ends and what a panic leaves to free.
 
@@ -8,13 +8,13 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::io::{Seek, Write};
 use std::marker::PhantomData;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Mutex;
 
 use doctored_codecs as c;
-use doctored_codecs::{DrcRuns, DrcSink};
+use doctored_codecs::DrcRuns;
 
-use crate::codecs::{Lent, Number};
+use crate::codecs::{going_on, status, Lent, Number};
 
 type Panic = Box<dyn Any + Send>;
 
@@ -62,13 +62,6 @@ impl Drop for Exr<'_> {
         // SAFETY: made by `new`, freed once.
         unsafe { c::drc_exr_free(self.held) };
     }
-}
-
-fn going_on<T>(panic: Option<Panic>, answer: T) -> T {
-    if let Some(panic) = panic {
-        resume_unwind(panic);
-    }
-    answer
 }
 
 /// What takes a decoder's pixels, and its panic.
@@ -144,13 +137,12 @@ pub(crate) fn exr_written<N: Number, T, F: Fn(usize, usize, &mut [N]) + Sync>(
     };
     let lent = Lent::new(to);
     let sink = lent.seeking();
-    let answer = walk(std::ptr::from_ref(&runs) as u64, address(&sink));
+    let answer = walk(
+        std::ptr::from_ref(&runs) as u64,
+        std::ptr::from_ref(&sink) as u64,
+    );
     let panic = given.panic.into_inner().unwrap_or_else(|e| e.into_inner());
     going_on(panic.or_else(|| lent.panic()), answer)
-}
-
-fn address(sink: &DrcSink) -> u64 {
-    std::ptr::from_ref(sink) as u64
 }
 
 /// A Radiance file that Blood reads through its handle (`radiance_*` of `blood/codecs.blood`).
@@ -179,10 +171,38 @@ impl Drop for Radiance<'_> {
     }
 }
 
-/// Lends `walk`, which is Blood's, the writer `to` for a Radiance file (`codecs.radiance_write`). Its panic goes on after it.
-pub(crate) fn radiance_written<T>(to: &mut impl Write, walk: impl FnOnce(u64) -> T) -> T {
-    let lent = Lent::new(to);
-    let sink = lent.forward();
-    let answer = walk(address(&sink));
-    going_on(lent.panic(), answer)
+/// A picture of straight or premultiplied floats, 4 a pixel, blurred by the `image` crate's Gaussian of `sigma`, each channel for itself. `from`
+/// fills row after row, and `to` is then given each blurred one; a panic of either goes on after it.
+pub(crate) fn blurred(
+    (width, height): (u32, u32),
+    sigma: f32,
+    from: impl Fn(usize, &mut [f32]) + Sync,
+    mut to: impl FnMut(usize, &[[f32; 4]]),
+) {
+    fn asked<F: Fn(usize, usize, &mut [f32]) + Sync>(given: &Given<F>) -> DrcRuns {
+        DrcRuns {
+            context: std::ptr::from_ref(given).cast_mut().cast(),
+            run: give::<f32, F>,
+        }
+    }
+    fn handed<F: FnMut(usize, usize, &[[f32; 4]])>(taken: &Taken<F>) -> DrcRuns {
+        DrcRuns {
+            context: std::ptr::from_ref(taken).cast_mut().cast(),
+            run: take::<F>,
+        }
+    }
+    let given = Given {
+        give: |_, y, row: &mut [f32]| from(y, row),
+        panic: Mutex::new(None),
+    };
+    let taken = Taken {
+        store: RefCell::new(|_, y, row: &[[f32; 4]]| to(y, row)),
+        panic: Cell::new(None),
+    };
+    let (asked, handed) = (asked(&given), handed(&taken));
+    // SAFETY: two sets of this module's own calls, whose contexts outlive this one.
+    let answer = unsafe { c::drc_blur(width, height, sigma, &asked, &handed) };
+    let panic = given.panic.into_inner().unwrap_or_else(|e| e.into_inner());
+    let answer = going_on(panic.or_else(|| taken.panic.take()), answer);
+    assert!(status(answer) == c::DONE, "a blur was refused its pixels");
 }

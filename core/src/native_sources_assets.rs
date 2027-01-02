@@ -4,7 +4,7 @@ use super::{
 };
 use crate::blood;
 use crate::blood_host::refusable;
-use crate::codecs_png::{Picture, PictureLimits, PNG};
+use crate::codecs_picture::{Picture, PictureLimits, PNG};
 use crate::drdc::MAX_DRDC_PNG_LEN;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;

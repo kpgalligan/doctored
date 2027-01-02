@@ -51,7 +51,7 @@ fn matte(
     m: [f64],
     mut soft: [u8],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     job.check()?
@@ -78,7 +78,7 @@ pub fn render(
     m: [f64],
     mut plane: [u8],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     let n = coverage.len()
@@ -144,7 +144,7 @@ pub fn export_render(
     m: [f64],
     mut plane: [u8],
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     let host = doctored.job.JobContext { host: job }
     try {
         render(fx[0], contour[0], invert, coverage, m, mut plane, host)?

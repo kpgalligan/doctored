@@ -7,12 +7,13 @@ Detail belongs in the source file's own header comment.
 - `precision_clipboard.rs` / `precision_clipboard_codec.rs` / `precision_clipboard_convert.rs` / `precision_clipboard_promote.rs` — the typed clipboard: ops, payload, RZCB (`blood/`), convert, promote
 - `precision_clipboard_group.rs` / `precision_clipboard_host.rs` / `precision_clipboard_trim.rs` / `ffi_clipboard.rs` — typed clipboard: group Copy, host-stage admission, trim, FFI.
 - `lib.rs` — module declarations and re-exports only. No implementation code.
-- `dr_image.rs` — flat `DrImage`, format sniffing, file open/save/encode, and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
-- `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
+- `dr_image.rs` — flat `DrImage`, file open/save/encode (the codec's calls are `blood/`'s), and `from_rgba` (the in-memory twin of `open`, for pixels only the host can decode).
+- `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore; its sentences, the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
-- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`), a TIFF to write (`tiff_written`).
-- `codecs_png.rs` — the same for a PNG read by rows or whole and written (`png`), and a picture file as `image` decodes, converts or writes it (`Picture`, `png_write`).
-- `codecs_float.rs` — the same for OpenEXR and Radiance: the files' handles, and the pixels taken and given a run of a row at a time (`Exr`, `exr_written`, `radiance_written`).
+- `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`), a file to write (`written`, `tiff_written`).
+- `codecs_png.rs` — the same for a PNG read by rows or whole and written (`png`), and written by `image` (`png_write`).
+- `codecs_picture.rs` — the same for a file of any format `image` reads (`Picture`), and its resize and blur of bytes (`resize`, `blur8`).
+- `codecs_float.rs` — the same for OpenEXR and Radiance: the files' handles, pixels taken and given by runs of a row (`Exr`, `exr_written`, `Radiance`); a blur of floats (`blurred`).
 - `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `codecs.rs` (`zune-jpeg`, set as `image` sets it); the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
@@ -623,7 +624,6 @@ Detail belongs in the source file's own header comment.
 - `raw_float_develop.rs` — the f32 arm of the RAW local develop: blend, tone (rule L), linear-gain vignette and range sample over a scene-linear base, unclamped; `float_document`.
 - `raw_source_geometry.rs` / `raw_local_remap.rs` / `ffi_raw_geometry.rs` — strict inverse EXIF/affine/lens maps, exact permutation copies, f64 u16 image/mask sampling, plans; normalised mask resize.
 - `pixels.rs` — LEAF: the pixel buffers (`Buffer<C, N>`: `RgbaImage`, `GrayImage`), `Rgba`, `Luma`; turns, flips, `crop`, `replace` of whole ones; `Orientation`, `FilterType`.
-- `pixels_image.rs` — where `pixels.rs` meets the `image` crate, no copy: `lent`, `taken`, `From` both ways, its `resize`; goes with 4b-7.
 - `host_pixels.rs` / `pixel_orientation.rs` / `ffi_host_pixels.rs` — `blood/`: RGBA8/16, RGB, BGRA, RGBX, ARGB16 BE, 10:10:10, rgba32f (HDR); alpha policy, padded rows, EXIF.
 - `unpremultiply.rs` — KERNEL: THE integer unpremultiply, `round(v · max / a)` capped, 0 at alpha 0: host layouts, CMYK TIFF inks, RGB/gray/Lab TIFF of ExtraSamples 1 (`blood/`).
 - `heif_container.rs` / `ffi_heif_container.rs` — the primary item's colour facts and `prem` reference from a HEIF file's own boxes, no decode; the walk is `blood/`'s.

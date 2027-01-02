@@ -167,6 +167,6 @@ pub(crate) fn box_reduced_rows<'a, T: Copy + 'a, R: Iterator<Item = (u32, &'a [T
 /// dimension is zero. The tail every plane and mask thumbnail shares.
 pub(crate) fn gray_resized(buffer: Vec<u8>, w: u32, h: u32, tw: u32, th: u32) -> Option<RgbaImage> {
     let source = GrayImage::from_raw(w, h, buffer)?;
-    let small = crate::pixels_image::resize(&source, tw, th, FilterType::Triangle);
+    let small = crate::codecs_picture::resize(&source, tw, th, FilterType::Triangle);
     gray_image(small.as_raw(), tw, th)
 }

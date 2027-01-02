@@ -1,5 +1,6 @@
-// What the flat open makes of gray and CMYK samples, and which CMYK TIFFs it reads, ported from `core/src/open_profile.rs`, whose module doc has
-// the decision. The profiles, the conversion through one with its memo, the decoders and every sentence that names a profile are there.
+// What the flat open does with a file's profile and the sentence that says so, what it makes of gray and CMYK samples, and which CMYK TIFFs
+// it reads, ported from `core/src/open_profile.rs`, whose module doc has the decision. The profiles, which it asks what the decision needs of
+// them, and the conversion through one with its memo are there.
 namespace doctored.open_profile
 
 const INKS: u64 = 4
@@ -165,12 +166,135 @@ fn layout(w: u32, h: u32, most: u64, tiff: u64) -> Layout
     }
 }
 
-/// A gray code of the file as sRGB's byte, for every pixel: R, G and B, the alpha left as it is. `channels` are a stored pixel's.
+/// What is done with the pixels: the profile, if any, becomes the document's; gray samples are converted through its curve, or CMYK ones
+/// through the profile; or the numbers are read as sRGB's.
+const KEEP: u32 = 0
+const CONVERT_GRAY: u32 = 1
+const CONVERT_CMYK: u32 = 2
+const IGNORE: u32 = 3
+
+/// Where a sentence has the profile's name, which may be as long as the file, so the host puts it there (`blood_host.rs`, `Lists::naming`).
+const NAME: str = "{name}"
+
+const READ_AS_SRGB: str = "so it was ignored and the image's colour numbers were read as sRGB."
+
+/// A profile no document can keep: what it is (`core/src/icc.rs`'s `Inspect` by number), the space it is in by its signature, its stated length, and what it says as a proof profile: its device (`GRAY` or `CMYK`, else 0) and whether it has what its
+/// conversion needs, a Gray one its curve, a CMYK one its relative colorimetric table.
+struct Profile {
+    kind: u32
+    space: str
+    length: u64
+    device: u32
+    able: bool
+}
+
+const NOT_ICC: u32 = 0
+const NOT_RGB: u32 = 1
+const NOT_IMAGE_PROFILE: u32 = 2
+const GRAY: u32 = 1
+const CMYK: u32 = 2
+
+/// The sentence for a profile the image was converted FROM. The typed
+/// 16-bit open's Gray conversion (`precision_codec`)
+/// words its warning through this too, so both opens of one file say the same
+/// thing and the Assign Profile sheet can show it verbatim. In its pieces (`psd_paths.pieced`), as every sentence here: a document keeps
+/// that warning, and counts its room.
+fn converted_sentence(kind: str) -> Vec<u8> {
+    doctored.psd_paths.pieced([
+        "The embedded colour profile “", NAME, "” is a ", kind.clone(),
+        " profile, so the image was converted from it to sRGB as it was read.",
+    ])
+}
+
+/// What a profile that no document keeps does to an image of `source` samples (`GRAY`, `CMYK`, else 0), and the sentence.
+fn decided(profile: Profile, source: u32) -> (u32, Vec<u8>) {
+    if profile.kind == NOT_ICC {
+        return (IGNORE, doctored.psd_paths.pieced([
+            "The embedded colour profile is not an ICC profile Doctored can read, ", READ_AS_SRGB,
+        ]))
+    }
+    if profile.kind == NOT_IMAGE_PROFILE {
+        return (IGNORE, doctored.psd_paths.pieced([
+            "The embedded colour profile “", NAME,
+            "” is a device link, an abstract profile or a named-colour list, not a colour space, ", READ_AS_SRGB,
+        ]))
+    }
+    if profile.kind != NOT_RGB {
+        let length = "${profile.length}"
+        return (IGNORE, doctored.psd_paths.pieced([
+            "The embedded colour profile “", NAME, "” is ", length,
+            " bytes, over the 16 MiB a Doctored document can carry, ", READ_AS_SRGB,
+        ]))
+    }
+    if profile.able && profile.device == source {
+        if source == GRAY { return (CONVERT_GRAY, converted_sentence("Gray")) }
+        if source == CMYK { return (CONVERT_CMYK, converted_sentence("CMYK")) }
+    }
+    // A profile of a space this open cannot convert THIS image from.
+    let space = if profile.space == "GRAY" { "Gray" } else { profile.space.clone() }
+    (IGNORE, doctored.psd_paths.pieced([
+        "The embedded colour profile “", NAME, "” is a ", space, " profile that Doctored cannot convert this image from, ",
+        READ_AS_SRGB,
+    ]))
+}
+
+/// The sentence for an untagged CMYK image: converted from the
+/// working CMYK profile, where one is `set`, or read without
+/// colour management.
+fn untagged_cmyk(set: bool) -> Vec<u8> {
+    if set {
+        return doctored.psd_paths.pieced([
+            "The image is CMYK with no embedded colour profile, so it was converted to sRGB from the working CMYK profile “",
+            NAME, "” as it was read.",
+        ])
+    }
+    doctored.psd_paths.pieced([
+        "The image is CMYK with no embedded colour profile and no working CMYK profile is set, so its colours were converted to sRGB without colour management as it was read.",
+    ])
+}
+
+/// The sentence of a platform-decoded image, by its model, that Doctored converts from no profile itself.
+fn platform_sentence(model: u32) -> Vec<u8> {
+    let name = if model == 0 { "Gray" } else if model == 1 { "CMYK" } else { "Lab" }
+    doctored.psd_paths.pieced([
+        "The image is ", name,
+        ", with no embedded colour profile Doctored can convert from, so it was converted to sRGB as it was read.",
+    ])
+}
+
+/// A gray picture's batch of codes as sRGB's bytes: R, G and B, the alpha left as it is. `channels` are a stored pixel's.
 fn overwrite<T: Place + Copy>(samples: [T], channels: u64, table: [u8], mut out: [[u8; 4]]) {
     for i in 0..out.len() {
         let code = table[Place.place(samples[i * channels])]
         out[i] = [code, code, code, out[i][3]]
     }
+}
+
+/// The pixels that cross at once.
+const BATCH: u64 = 2048
+
+/// The decoded gray picture's own codes over `out`, its RGBA8 copy, through a `table` of every code of its samples. None for a picture that is not
+/// gray.
+fn gray_through(picture: u64, table: [u8], mut out: [[u8; 4]]) -> bool needs { doctored.codecs.Codecs } {
+    let info = doctored.codecs.picture_info(picture)
+    let channels: u64 = if info.kind == doctored.codecs.GRAY { 1 } else if info.kind == doctored.codecs.GRAY_ALPHA { 2 } else { return false }
+    let bytes = info.sample == doctored.codecs.U8
+    let (held8, held16) = ([0u8; 4096], [0u16; 4096])
+    let at: u64 = 0
+    let count = out.len()
+    while at < count {
+        let n = std.num.min(count - at, BATCH)
+        let samples = n * channels
+        if bytes {
+            doctored.codecs.picture_get8(picture, at * channels, mut held8[0..samples])
+            overwrite(held8[0..samples], channels, table, mut out[at..at + n])
+        } else {
+            doctored.codecs.picture_get16(picture, at * channels, mut held16[0..samples])
+            overwrite(held16[0..samples], channels, table, mut out[at..at + n])
+        }
+        at += n
+    }
+    true
 }
 
 /// A sample's place in a table of every code.
@@ -238,16 +362,47 @@ pub fn export_gray_table(
     1
 }
 
-@export("drb_gray_open_u8")
-pub fn export_gray8(samples: [u8], channels: u64, table: [u8], mut out: [[u8; 4]]) -> i32 {
-    overwrite(samples, channels, table, mut out)
-    1
+/// Answers 3 for a picture that is not gray. `picture` is a `codecs_picture::Picture`'s handle, decoded, and `table` has 256 codes of a picture of
+/// bytes, else 65536.
+@export("drb_gray_open")
+pub fn export_gray(picture: u64, table: [u8], mut out: [[u8; 4]]) -> i32 needs { doctored.codecs.Codecs } {
+    if gray_through(picture, table, mut out) { 1 } else { 3 }
 }
 
-@export("drb_gray_open_u16")
-pub fn export_gray16(samples: [u16], channels: u64, table: [u8], mut out: [[u8; 4]]) -> i32 {
-    overwrite(samples, channels, table, mut out)
-    1
+/// What is done with an image of `source` samples and a profile that no document keeps (`decided`): `action`, and the sentence into `context`.
+/// `space` is the profile's signature of it.
+@export("drb_profile_decided")
+pub fn export_decided(
+    kind: u32,
+    space: [u8],
+    length: u64,
+    device: u32,
+    able: bool,
+    source: u32,
+    mut action: u32,
+    context: u64,
+) -> i32 needs { doctored.source.Source } {
+    let signature = std.text.from_utf8_lossy(space)
+    let (made, sentence) = decided(Profile { kind, space: signature, length, device, able }, source)
+    action = made
+    doctored.refusal.bytes_handed(context, sentence)
+}
+
+/// `kind` is what the profile is, as a word.
+@export("drb_profile_converted")
+pub fn export_converted(kind: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, converted_sentence(std.text.from_utf8_lossy(kind)))
+}
+
+@export("drb_untagged_cmyk")
+pub fn export_untagged(set: bool, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, untagged_cmyk(set))
+}
+
+/// `model` is a `DR_PLATFORM_SOURCE_*`.
+@export("drb_platform_sentence")
+pub fn export_platform(model: u32, context: u64) -> i32 needs { doctored.source.Source } {
+    doctored.refusal.bytes_handed(context, platform_sentence(model))
 }
 
 /// A batch of CMYKA16 samples as the keys and the device values of the file's own codes, 8-bit ones for an 8-bit file, and the alpha as a byte.

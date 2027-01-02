@@ -28,7 +28,7 @@ pub fn render(
     m: [f64],
     mut plane: [u8],
     job: doctored.job.JobContext,
-) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+) -> bool needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     let lut = doctored.style_contour.effect_lut(contour, .None)
@@ -105,7 +105,7 @@ pub fn export_render(
     mut plane: [u8],
     mut found: bool,
     job: u64,
-) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source } {
+) -> i32 needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs } {
     try {
         found = render(fx[0], contour[0], coverage, m, mut plane, doctored.job.JobContext { host: job })?
         1

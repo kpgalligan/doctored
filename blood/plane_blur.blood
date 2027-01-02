@@ -62,7 +62,7 @@ fn area(size: [u32; 2]) -> u64 { size[0].to_u64() * size[1].to_u64() }
 /// The byte blur, in place, polling `job`: the byte twin of `floats`, step for step but for the
 /// resize.
 pub fn bytes(mut plane: [u8], w: u32, h: u32, sigma: f32, job: doctored.job.JobContext)
-    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.codecs.Codecs }
     fails { doctored.job.Cancelled }
 {
     job.check()?
@@ -89,10 +89,9 @@ fn resize_bytes(
     to: [u32; 2],
     mut out: [u8],
     job: doctored.job.JobContext,
-) needs { doctored.job.Host, doctored.source.Source } fails { doctored.job.Cancelled } {
+) needs { doctored.job.Host, doctored.codecs.Codecs } fails { doctored.job.Cancelled } {
     job.check()?
-    let sizes: [u32; 4] = [from[0], from[1], to[0], to[1]]
-    doctored.source.answered(doctored.source.Source.resize8(source, sizes, mut out))?
+    doctored.codecs.resize_plane(source, from, to, mut out)
     job.check()?
 }
 
@@ -135,7 +134,7 @@ fn resize_floats(
 
 @export("drb_plane_blur_u8")
 pub fn export_bytes(mut plane: [u8], w: u32, h: u32, sigma: f32, job: u64) -> i32
-    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source }
+    needs { doctored.job.Host, doctored.libm.Libm, doctored.source.Source, doctored.codecs.Codecs }
 {
     try {
         bytes(mut plane, w, h, sigma, doctored.job.JobContext { host: job })?

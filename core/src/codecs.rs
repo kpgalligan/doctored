@@ -1,6 +1,6 @@
 //! The codec crate's one caller in the core's Rust: safe forms of the `doctored-codecs` calls (`../codecs`, whose head
-//! has the contract; decisions in `designs/blood-port-codecs.md`), PNG's and the picture decoders' in `codecs_png.rs`, the
-//! float formats' in `codecs_float.rs`. `blood/codecs.blood` is the same for the Blood half.
+//! has the contract; decisions in `designs/blood-port-codecs.md`), PNG's in `codecs_png.rs`, the picture files', the
+//! resize's and the blur's in `codecs_picture.rs`, the float formats' in `codecs_float.rs`. `blood/codecs.blood` is the same for the Blood half.
 //! Nothing here knows a format's rules or words: each caller makes its own sentence of an answer.
 //!
 //! A library's panic comes back as a panic, so the FFI answers it "internal error" as it always did; and one of a
@@ -498,6 +498,23 @@ impl Drop for TiffWriter {
 
 // ---- a writer or a reader lent to a codec -------------------------------------
 
+/// Lends `walk`, which is Blood's, the writer `to` for a codec that only writes forward, as the address of a `DrcSink`. Its panic goes on
+/// after it.
+pub(crate) fn written<T>(to: &mut impl Write, walk: impl FnOnce(u64) -> T) -> T {
+    let lent = Lent::new(to);
+    let sink = lent.forward();
+    let answer = walk(std::ptr::from_ref(&sink) as u64);
+    going_on(lent.panic(), answer)
+}
+
+/// `answer`, unless there is a panic of the caller's that goes on.
+pub(crate) fn going_on<T>(panic: Option<Box<dyn Any + Send>>, answer: T) -> T {
+    if let Some(panic) = panic {
+        resume_unwind(panic);
+    }
+    answer
+}
+
 /// A writer or a reader while a codec has it, its own or borrowed: the context of its [`DrcSink`] or [`DrcSource`], looked
 /// at only through the cells, since the codec calls back while this value is borrowed. Its first panic is kept, and answered
 /// as a failed call until [`Lent::settled`] lets it go on.
@@ -548,10 +565,7 @@ impl<'a> Kept<'a> {
     /// A walk of Blood's that asks the handle itself, after which a panic of the reader's goes on.
     pub(crate) fn walked<T>(&self, walk: impl FnOnce() -> T) -> T {
         let answer = walk();
-        if let Some(panic) = self.panic() {
-            resume_unwind(panic);
-        }
-        answer
+        going_on(self.panic(), answer)
     }
 }
 

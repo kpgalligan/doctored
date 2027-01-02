@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check core/CLAUDE.md's "Layers" rule for the kernel modules, and where `blood/` may reach memory by its address. A step of `make lint`.
+"""Check core/CLAUDE.md's "Layers" rule for the kernel modules, where `blood/` may reach memory by its address, and that the codecs are
+behind their crate. A step of `make lint`.
 
 Standard library only. It reads source text, nothing else:
 
@@ -18,12 +19,17 @@ A new kernel module is added to `KERNEL_MODULES`.
 `blood/block.blood` is the one file of the Blood package that turns a number into memory (blood/CLAUDE.md, "Blocks"), so
 the check also fails on any other file under `blood/` that names `std.Unsafe`, `std.ffi`, an `@indirect` call, one of the
 system's memory calls or a host call of the block module (`BY_ADDRESS`), outside a comment.
+
+Every third-party codec is behind the crate `codecs/` (`designs/blood-port-codecs.md`): `core/Cargo.toml`'s `[dependencies]` are
+`CORE_DEPENDENCIES` and no more, and its `[dev-dependencies]` ask of a library that crate has too for the same features, since
+cargo builds one library for both and the tests would else run another than the app. Only `core/src/codecs*.rs` call it.
 """
 
 from __future__ import annotations
 
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -351,14 +357,44 @@ def check_blood(root: Path) -> list[str]:
     return errors
 
 
+CORE_DEPENDENCIES = {"doctored-codecs", "serde", "serde_json", "tiny_http", "libc"}
+CODEC_CALL = re.compile(r"\bdrc_\w+")
+
+
+def form(wanted: str | dict) -> tuple[bool, list[str]]:
+    """Whether a dependency takes its library's default features, and which others."""
+    if isinstance(wanted, str):
+        return True, []
+    return wanted.get("default-features", True), sorted(wanted.get("features", []))
+
+
+def check_codecs(root: Path) -> list[str]:
+    core = tomllib.loads((root / "core/Cargo.toml").read_text(encoding="utf-8"))
+    codecs = tomllib.loads((root / "codecs/Cargo.toml").read_text(encoding="utf-8"))["dependencies"]
+    errors = [f"error: core/Cargo.toml: [dependencies] names {name}; a third-party codec goes in codecs/Cargo.toml "
+              "(designs/blood-port-codecs.md)" for name in core["dependencies"] if name not in CORE_DEPENDENCIES]
+    for name, wanted in core["dev-dependencies"].items():
+        if name in codecs and form(wanted) != form(codecs[name]):
+            errors.append(f"error: core/Cargo.toml: [dev-dependencies] asks for other features of {name} than codecs/Cargo.toml")
+    for path in sorted((root / "core/src").rglob("*.rs")):
+        # `blood_probe_png.rs` is the tests' way to the calls themselves.
+        if path.name.startswith("codecs") or path.name == "blood_probe_png.rs":
+            continue
+        for number, line in code_lines(path.read_text(encoding="utf-8")):
+            for call in dict.fromkeys(CODEC_CALL.findall(line)):
+                errors.append(f"error: {path.relative_to(root)}:{number}: calls {call}; only core/src/codecs*.rs do")
+    return errors
+
+
 def main() -> int:
-    errors = check(ROOT) + check_blood(ROOT)
+    errors = check(ROOT) + check_blood(ROOT) + check_codecs(ROOT)
     for message in errors:
         print(message)
     if errors:
         print(f"check_layers: {len(errors)} failures")
         return 1
-    print(f"check_layers: ok ({len(KERNEL_MODULES)} kernel modules; memory by address in blood/{BLOCK_MODULE} alone)")
+    print(f"check_layers: ok ({len(KERNEL_MODULES)} kernel modules; memory by address in blood/{BLOCK_MODULE} alone; "
+          "the codecs behind codecs/)")
     return 0
 
 

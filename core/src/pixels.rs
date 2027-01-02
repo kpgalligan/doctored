@@ -422,6 +422,41 @@ fn overlap(at: i64, top: u32, bottom: u32) -> (std::ops::Range<u32>, u32) {
 
 // ---- plain choices -------------------------------------------------------
 
+/// Each row the other way round, in place.
+fn mirror<C: Copy + Default, const N: usize>(picture: &mut Buffer<C, N>)
+where
+    [C; N]: Channels,
+{
+    let width = (picture.width as usize).max(1);
+    let rows = picture.pixels_mut().into_slice().chunks_exact_mut(width);
+    rows.for_each(<[_]>::reverse);
+}
+
+/// `source` turned as `orientation` says: a quarter turn into a new buffer, anything else in place.
+pub fn oriented<C: Copy + Default, const N: usize>(
+    mut source: Buffer<C, N>,
+    orientation: Orientation,
+) -> Buffer<C, N>
+where
+    [C; N]: Channels,
+{
+    use Orientation::*;
+    match orientation {
+        Rotate90 | Rotate90FlipH => source = rotate90(&source),
+        Rotate270 | Rotate270FlipH => source = rotate270(&source),
+        // Every pixel the other way round; for a flip, each row then back.
+        Rotate180 | FlipVertical => source.pixels_mut().into_slice().reverse(),
+        NoTransforms | FlipHorizontal => {}
+    }
+    if matches!(
+        orientation,
+        FlipHorizontal | FlipVertical | Rotate90FlipH | Rotate270FlipH
+    ) {
+        mirror(&mut source);
+    }
+    source
+}
+
 /// A resize's filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FilterType {

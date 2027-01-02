@@ -94,8 +94,6 @@ pub extern service Source {
     /// names by their top, and a row's extents by their left end (`artwork_coverage`).
     fn sort_tops(edges: [[[f64; 2]; 2]], mut order: [u32]) -> i32 = "drb_host_sort_tops";
     fn sort_extents(mut extents: [doctored.artwork_coverage.Extent]) -> i32 = "drb_host_sort_extents";
-    /// The `image` crate's Triangle resize of 8-bit samples; `sizes` are both widths and heights.
-    fn resize8(source: [u8], sizes: [u32], mut out: [u8]) -> i32 = "drb_host_resize8";
 }
 
 /// The kernel's stop when the host answered 0.

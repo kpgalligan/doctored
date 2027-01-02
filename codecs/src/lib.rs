@@ -33,9 +33,11 @@ mod gif;
 mod jpeg;
 mod jxl;
 mod picture;
+mod picture_write;
 mod png;
 mod png_stream;
 mod radiance;
+mod resample;
 mod sink;
 mod source;
 mod tiff;
@@ -51,10 +53,13 @@ pub use gif::{drc_gif_encode, drc_gif_free, drc_gif_open, DrcFrame, DrcGif};
 pub use jpeg::{drc_jpeg_free, drc_jpeg_open, drc_jpeg_samples, DrcJpeg, DrcJpegInfo};
 pub use jxl::drc_jxl_encode;
 pub use picture::{
-    drc_picture_as, drc_picture_decode, drc_picture_free, drc_picture_icc, drc_picture_info,
-    drc_picture_open, drc_picture_orientation, drc_picture_samples, drc_png_write, DrcPicture,
-    DrcPictureInfo, DrcPictureLimits, JPEG, PNG,
+    drc_picture_as, drc_picture_copied, drc_picture_decode, drc_picture_free, drc_picture_get16,
+    drc_picture_get8, drc_picture_icc, drc_picture_info, drc_picture_new, drc_picture_open,
+    drc_picture_orientation, drc_picture_put16, drc_picture_put8, drc_picture_samples,
+    drc_picture_sniff, drc_picture_turn, DrcPicture, DrcPictureInfo, DrcPictureLimits, BMP, GIF,
+    JPEG, PNG, TIFF, UNKNOWN, WEBP,
 };
+pub use picture_write::{drc_picture_write, drc_png_write, DrcPictureForm};
 pub use png::{
     drc_png_encode, drc_png_frame, drc_png_free, drc_png_info, drc_png_open, drc_png_row, DrcPng,
     DrcPngForm, DrcPngFrame, DrcPngInfo,
@@ -68,6 +73,9 @@ pub use radiance::{
     drc_radiance_free, drc_radiance_new, drc_radiance_open, drc_radiance_samples,
     drc_radiance_write, DrcRadiance, DrcRadianceInfo,
 };
+pub use resample::{
+    drc_blur, drc_blur8, drc_resize8, CATMULL_ROM, GAUSSIAN, LANCZOS3, NEAREST, TRIANGLE,
+};
 pub use sink::{
     DrcFailure, DrcSeek, DrcSink, END_OF_FILE, FROM_END, FROM_HERE, FROM_START, INTERRUPTED,
 };
@@ -75,7 +83,7 @@ pub use source::DrcSource;
 pub use tiff::{
     drc_tiff_bytes, drc_tiff_chunk, drc_tiff_chunk_layout, drc_tiff_chunks, drc_tiff_colour,
     drc_tiff_entry, drc_tiff_free, drc_tiff_image, drc_tiff_image_layout, drc_tiff_info,
-    drc_tiff_kept, drc_tiff_limit, drc_tiff_next, drc_tiff_numbers, drc_tiff_octets, drc_tiff_open,
+    drc_tiff_kept, drc_tiff_limit, drc_tiff_numbers, drc_tiff_octets, drc_tiff_open,
     drc_tiff_open_from, DrcTiff, DrcTiffColour, DrcTiffInfo, DrcTiffLayout, DrcTiffLimits,
 };
 pub use tiff_write::{

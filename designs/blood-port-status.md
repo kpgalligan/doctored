@@ -25,7 +25,7 @@ Nothing from it ships in a release. Rules: `blood/CLAUDE.md`.
 2. Pilot kernels: Blood's pixel buffer types, then `blend.rs`, `adjust_levels.rs` and `poisson.rs`.
    The main decision point.
 3. The remaining kernels, by family.
-4. Doctored's own formats (ICC, metadata, DRDC, PSD, TIFF) and the `psd` crate; 4b, the codec wrapper.
+4. Doctored's own formats (ICC, metadata, DRDC, PSD, TIFF) and the `psd` crate; 4b, the codec wrapper (done).
 5. Document state, tile storage first.
 6. The exports, jobs and the agent server.
 7. The tests, then removal of the Rust core and `mcp-proxy`.
@@ -135,10 +135,10 @@ changes a record's layout. 5-1 is worth keeping alone; 5-3 without 5-4 is not. T
 `blood-port.md`, "What later phases take", has the per-pixel crossings and the walks of Phase 5 and the two sorts of Phase 7. Beside
 them:
 
-- **Phase 4b, the codec crate:** [blood-port-codecs.md](blood-port-codecs.md) has its decisions, its batches and which files each touches.
-  Deflate, CRC-32, the PNG writers' streams, an indexed GIF, a CMYK JPEG's planes, JPEG XL and a TIFF are behind it. Blood calls
-  it from `psd_zip`, `metadata`, `gray_io`, `png_rows8`, `tiff_float`, `precision_codec` and `open_profile`, and writes every flat TIFF. The pixel buffers are the core's own (`pixels.rs`), still Rust, its turns, flips, crop and paste
-  included; `pixels_image.rs` is where they meet `image`'s until 4b-7.
+- **Phase 4b, the codec crate, is done:** [blood-port-codecs.md](blood-port-codecs.md) has its decisions and what to watch. Every codec is behind it,
+  with `image`'s resize, blur, turns and conversions, and nothing of them is ported. The pixel buffers are the core's own (`pixels.rs`), still Rust, their
+  turns, flips, crop and paste included. Left in Rust around the codecs: the sinks with their splices, the polled readers, the planes lent to a decoder,
+  the order of the flat open's steps (it hands on profiles and packets that are Rust's types), and the bands of the byte blur and of the typed sharpen.
 - **Phase 5, the tile pool's files.** `tile_pool` keeps every file, flush, lock and map in Rust. What they need, an exclusive create
   with a mode, a positioned read, an append, the barrier flush and a rename, `std.os` has (tried with 0.0.30).
 - **Phase 5, the walks of a layered export** (`psd_export`, `psd_export16`, `psd_export_cmyk`): which records a document becomes, each
