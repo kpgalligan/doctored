@@ -1,7 +1,8 @@
-// The time of whole flattens of a byte document, one line a case: `name<TAB>megapixels<TAB>milliseconds`, the least of several runs.
+// The time of whole flattens of a byte document, or of the views a canvas draws of it, one line a case: `name<TAB>megapixels<TAB>milliseconds`, the least of
+// several runs.
 // scripts/compositor_bench.py compiles it against each core library it compares and runs them in turn.
 //
-//     compositor_bench <canvas width> <canvas height> <rounds> [part of a case's name]
+//     compositor_bench <canvas width> <canvas height> <rounds> [part of a case's name, or "" for all] [views]
 
 #include <math.h>
 #include <setjmp.h>
@@ -212,10 +213,48 @@ static void flatten(const Stack *s) {
     dr_image_free(image);
 }
 
+// What a canvas asks for: a window of 2000 x 1300 of its pixels at four zooms, and a small rectangle that changed.
+typedef struct { const char *name; uint32_t w, h, step; int runs; } View;
+static const View VIEWS[] = {
+    { "1:1", 2000, 1300, 1, 1 }, { "1:2", 4000, 2600, 2, 1 }, { "1:4", 8000, 5200, 4, 1 }, { "1:8", 16000, 10400, 8, 1 }, { "a dirty rectangle", 96, 64, 1, 40 },
+};
+enum { ZOOMS = sizeof VIEWS / sizeof *VIEWS };
+
+static uint32_t least(uint32_t a, uint32_t b) { return a < b ? a : b; }
+
+// False where a region does not admit the stack.
+static bool view(const Stack *s, const View *v) {
+    char *err = NULL;
+    uint32_t w = least(v->w, s->w), h = least(v->h, s->h);
+    uint32_t x = least(513, s->w - w), y = least(301, s->h - h);
+    for (int i = 0; i < v->runs; i++) {
+        DrImage *image = dr_doc_render_region(s->doc, x, y, w, h, v->step, UINT64_MAX, NULL, &err);
+        if (!image) { dr_string_free(err); return false; }
+        dr_image_free(image);
+    }
+    return true;
+}
+
+static void time_views(const Stack *s, const char *name, int rounds) {
+    for (int k = 0; k < ZOOMS; k++) {
+        const View *v = &VIEWS[k];
+        if (!view(s, v)) return;
+        double best = HUGE_VAL;
+        for (int i = 0; i < rounds; i++) {
+            double from = milliseconds();
+            view(s, v);
+            best = fmin(best, (milliseconds() - from) / v->runs);
+        }
+        printf("%s, %s\t%.1f\t%.4f\n", name, v->name, (double)s->w * s->h / 1e6, best);
+        fflush(stdout);
+    }
+}
+
 int main(int argc, char **argv) {
-    if (argc < 4) { fprintf(stderr, "compositor_bench <width> <height> <rounds> [part of a name]\n"); return 2; }
+    if (argc < 4) { fprintf(stderr, "compositor_bench <width> <height> <rounds> [part of a name] [views]\n"); return 2; }
     uint32_t w = (uint32_t)atoi(argv[1]), h = (uint32_t)atoi(argv[2]);
     int rounds = atoi(argv[3]);
+    bool views = argc > 5 && !strcmp(argv[5], "views");
     for (volatile int k = 0; k < PLAIN + ADJUSTED + STYLED + 2; k++) {
         // The name alone first, on a canvas of a pixel, so that a case left out costs nothing.
         char name[128];
@@ -228,7 +267,9 @@ int main(int argc, char **argv) {
             if (setjmp(refused)) { dr_doc_free(s.doc); break; }
             build(&s, k, name, sizeof name);
             bool wanted = argc < 5 || strstr(name, argv[4]);
-            if (whole) {
+            if (whole && views) {
+                time_views(&s, name, rounds);
+            } else if (whole) {
                 // Once unmeasured: a style's planes and a mask's are kept from then on.
                 flatten(&s);
                 double best = HUGE_VAL;

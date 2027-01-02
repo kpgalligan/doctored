@@ -56,6 +56,44 @@ pub fn Lines.read(lines: Lines, x: u64, y: u64, mut out: [u8]) needs { doctored.
     }
 }
 
+/// Of the samples from `(x, y)` on along their row, each `step`-th, as many as fill `out`; the caller keeps to the row. They are copied a stretch
+/// of the row at a time, and one at a time where few of a stretch would be taken.
+pub fn Lines.every(lines: Lines, x: u64, y: u64, step: u64, mut out: [u8]) needs { doctored.block.Blocks } {
+    if step == 1 { return lines.read(x, y, mut out) }
+    let size = lines.size
+    let n = out.len() / size
+    let some: [u8; 4096] = [0; 4096]
+    let apart = step * size
+    let many = if apart > 256 { 1 } else { some.len() / apart }
+    let done: u64 = 0
+    while done < n {
+        let count = std.num.min(many, n - done)
+        lines.read(x + done * step, y, mut some[0..(count - 1) * apart + size])
+        let to = done * size
+        if size == 4 { picked4(some, apart, mut out[to..to + count * 4]) } else { picked(some, apart, size, mut out[to..to + count * size]) }
+        done += count
+    }
+}
+
+/// Each sample of `size` bytes in `apart`.
+fn picked(from: [u8], apart: u64, size: u64, mut out: [u8]) {
+    for i in 0..out.len() / size {
+        for c in 0..size { out[i * size + c] = from[i * apart + c] }
+    }
+}
+
+fn picked4(from: [u8], apart: u64, mut out: [u8]) {
+    let n = out.len() / 4
+    assert n > 0 && (n - 1) * apart + 4 <= from.len()
+    for i in 0..n {
+        let (at, to) = (i * apart, i * 4)
+        out[to] = from[at]
+        out[to + 1] = from[at + 1]
+        out[to + 2] = from[at + 2]
+        out[to + 3] = from[at + 3]
+    }
+}
+
 /// A raster of this call over `of`.
 fn over(nursery: doctored.block.Nursery, of: doctored.block.Form) -> doctored.block.Raster
     needs { doctored.block.Blocks } fails { doctored.refusal.Refused }

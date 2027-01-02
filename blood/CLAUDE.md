@@ -209,6 +209,10 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   (`cube_file.MAX_ENTRIES`).
 - **`std.num.parse_f64_bytes` is Rust's `parse::<f64>()`** (60 million spellings, halfway cases among them); **`std.text.lower` is not Rust's
   `to_lowercase`** (`İ`, a last `Σ`), so a set of names is the host's, asked as a file whose spans are found while new (`zip_store.asked`).
+- **A kernel that gains a caller may stop being inlined in the old ones**, which then slow by a tenth: time those too, and give the small body
+  `@inline(always)` (`composite_layer.over_run`, `style_composite.mix_premultiplied`).
+- **A tree Rust resolved crosses as flat lists of records**, each node naming its children's range and its mask's and style's places
+  (`composite_region`); what varies by the pixel is asked by the run, under the node's place.
 - **Two flags of one export** are bits of a `u32` (`tiff_view`'s form): the linter refuses two `bool` parameters, `mut` ones too.
 - The port's tests are mounted in `core/tests/suite_blood.rs` (batches 3e to 3k-2), `suite_blood_2.rs` (3l to 4.3),
   `suite_blood_3.rs` (4.4 on), `suite_blood_4.rs` (the PSD batches, 4.9 to 4.12), `suite_blood_5.rs` (the native file's reader, the

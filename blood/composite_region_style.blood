@@ -1,0 +1,227 @@
+// A styled node of a region's tree over a run of samples, ported from `core/src/doc_regional_style.rs` and `regional_knockout.rs`, whose module docs have the
+// order and the rules. What lands is the whole canvas's (`composite_style.blood`); each of its backdrops is the run as it stood at that point.
+namespace doctored.composite
+
+/// It has planes.
+const EFFECTS: u32 = 1
+/// Its pixels go through the routed unit (`style_knockout::routes_unit`).
+const ROUTED: u32 = 2
+/// Its grouped interiors move into that unit.
+const GROUPED: u32 = 4
+/// Its effects and pixels are mixed in as one package by the layer's opacity.
+const PACKAGE: u32 = 8
+
+fn Style.has(style: Style, flag: u32) -> bool { style.flags & flag != 0 }
+
+/// Whether the style is more than how its pixels weigh.
+pub fn Style.is_apart(style: Style) -> bool { style.has(EFFECTS | ROUTED) }
+
+/// `backdrop` of the samples `lo..hi`.
+fn cut(backdrop: [[f32; 4]], lo: u64, hi: u64) -> [[f32; 4]] from { backdrop } { if backdrop.is_empty() { backdrop } else { backdrop[lo..hi] } }
+
+/// Node `index`, which has a style, onto `acc` with `opacity` its own, and its clipped run, if it is the base of one. With effects and an opacity below 1, and not in
+/// Dissolve, it is a package: nothing outside the window its effects touch, and inside it the whole of it at opacity 1 on a copy that is mixed back.
+/// With `stop`, the unit's buffer before that member is left in `acc`; a package is never stopped in.
+pub fn styled(
+    tree: Tree, mut acc: [[f32; 4]], index: u32, run: Option<Unit>, shallow: [[f32; 4]], deep: [[f32; 4]], on: Samples, stop: Option<u32>,
+) needs { doctored.block.Blocks, Region } fails { doctored.job.Cancelled } {
+    let node = tree.nodes[index.to_u64()]
+    let style = tree.styles[node.style.to_u64()]
+    if !style.has(PACKAGE) { return direct(tree, mut acc, index, node.opacity, run, shallow, deep, on, stop)? }
+    let (lo, hi) = on.span(acc.len(), style.window)
+    if stop.is_some() || lo == hi { return }
+    let copy = acc[lo..hi].to_vec()
+    direct(tree, mut copy, index, 1.0, run, cut(shallow, lo, hi), cut(deep, lo, hi), on.from(lo), .None)?
+    for i in lo..hi {
+        let now = acc[i]
+        doctored.style_composite.mix_premultiplied(now, copy[i - lo], node.opacity, true, mut acc[i])
+    }
+}
+
+/// What a knockout shows: the run `here` without one, else its backdrop, empty for nothing.
+fn shown(style: Style, here: [[f32; 4]], shallow: [[f32; 4]], deep: [[f32; 4]]) -> [[f32; 4]] from { here, shallow, deep } {
+    if style.knockout == 0 { here } else if style.knockout == 1 { shallow } else { deep }
+}
+
+/// The effects below the layer, its pixels (a clip base's by way of a buffer, with its members; a routed style's by the unit), and the effects inside it.
+fn direct(
+    tree: Tree, mut acc: [[f32; 4]], index: u32, opacity: f32, run: Option<Unit>, shallow: [[f32; 4]], deep: [[f32; 4]], on: Samples,
+    stop: Option<u32>,
+) needs { doctored.block.Blocks, Region } fails { doctored.job.Cancelled } {
+    let node = tree.nodes[index.to_u64()]
+    let style = tree.styles[node.style.to_u64()]
+    let below = tree.effects[style.effects[0].to_u64()..style.effects[1].to_u64()]
+    let inside = tree.effects[style.effects[1].to_u64()..style.effects[2].to_u64()]
+    // A Blend If reads what was there before the effects below.
+    let under: Vec<[f32; 4]> = if below.is_empty() || style.ranges[0] == style.ranges[1] { Vec.new() } else { acc.to_vec() }
+    for effect in below { land(tree, mut acc, index, effect, opacity, [], on)? }
+    // What an inside band stands on and what an inner shadow's ring lay on: the run after the effects below, before the pixels.
+    let (bands, rings) = (effect_of(inside, 2), effect_of(inside, 1))
+    let t0: Vec<[f32; 4]> = if bands || rings { acc.to_vec() } else { Vec.new() }
+    let b0: Vec<[f32; 4]> = Vec.new()
+    if bands {
+        let shows = shown(style, t0, shallow, deep)
+        b0 = if shows.is_empty() { Vec.filled(acc.len(), blank()) } else { shows.to_vec() }
+    }
+    if style.has(ROUTED) {
+        unit_pass(tree, mut acc, index, opacity, run, under, shallow, deep, on, stop)?
+    } else if run is .Some(unit) {
+        base_and_members(tree, mut acc, index, opacity, unit, under, on, stop)?
+    } else {
+        pixel_pass(tree, mut acc, index, opacity, under, on)?
+    }
+    if stop.is_some() { return }
+    for effect in inside {
+        if style.has(GROUPED) && effect.grouped == 1 { continue }
+        match effect.way {
+            2 => land(tree, mut acc, index, effect, opacity, b0, on)?,
+            1 => land(tree, mut acc, index, effect, opacity, t0, on)?,
+            _ => land(tree, mut acc, index, effect, opacity, [], on)?,
+        }
+    }
+}
+
+fn effect_of(effects: [Effect], way: u32) -> bool {
+    for effect in effects { if effect.way == way { return true } }
+    false
+}
+
+/// One effect onto the samples its plane lies on, by its own opacity and `opacity`. A band at 0 still replaces what lies under it.
+fn land(tree: Tree, mut acc: [[f32; 4]], index: u32, effect: Effect, opacity: f32, was: [[f32; 4]], on: Samples)
+    needs { Region } fails { doctored.job.Cancelled }
+{
+    let scale = effect.opacity * opacity
+    if scale.is_nan() || scale < 0.0 || scale == 0.0 && effect.way != 2 { return }
+    let (lo, hi) = on.span(acc.len(), effect.rect)
+    if lo == hi { return }
+    let (there, held) = (on.from(lo), cut(was, lo, hi))
+    let answer = Region.land(tree.context, index, effect.id, effect.way, scale, there.x, there.y, there.step, held, mut acc[lo..hi])
+    doctored.source.answered(answer)?
+}
+
+/// The layer's own pixels straight onto `acc`.
+fn pixel_pass(tree: Tree, mut acc: [[f32; 4]], index: u32, opacity: f32, under: [[f32; 4]], on: Samples)
+    needs { doctored.block.Blocks, Region } fails { doctored.job.Cancelled }
+{
+    let node = tree.nodes[index.to_u64()]
+    let style = tree.styles[node.style.to_u64()]
+    if style.fill <= 0.0 || opacity <= 0.0 { return }
+    let (raw, gray): ([u8; 1024], [u8; 256]) = ([0; 1024], [0; 256])
+    let (lo, hi) = pixels(tree, index, on, mut raw[0..acc.len() * 4])?
+    if lo == hi { return }
+    let n = cover(tree, node, on.from(lo), mut gray[0..hi - lo])
+    let joint = doctored.opacity_byte.joint(style.fill, opacity, false)
+    let pass = Pass.of(doctored.blend.mode_from(node.blend), style.fill, joint, opacity, tree.transfer.is_encoded())
+    let ranges = tree.ranges[style.ranges[0].to_u64()..style.ranges[1].to_u64()]
+    body_run(mut acc[lo..hi], raw[lo * 4..hi * 4], gray[0..n], pass, ranges, cut(under, lo, hi), tree.transfer, on.from(lo))
+}
+
+/// The footprint a styled base confines its members to: its planes' shape, else its own, else the alpha it left in `buf`.
+fn footprint_of(tree: Tree, index: u32, raw: [u8], gray: [u8], of: (u64, u64), buf: [[f32; 4]], on: Samples, mut out: [f32])
+    needs { Region } fails { doctored.job.Cancelled }
+{
+    let node = tree.nodes[index.to_u64()]
+    if tree.styles[node.style.to_u64()].has(EFFECTS) {
+        let bytes: [u8; 256] = [0; 256]
+        let n = out.len()
+        doctored.source.answered(Region.shape(tree.context, index, on.x, on.y, on.step, mut bytes[0..n]))?
+        for i in 0..n { out[i] = bytes[i].to_f32() / 255.0 }
+        return
+    }
+    if node.has(SHAPED) { return shaped(raw, gray, of, mut out) }
+    for i in 0..buf.len() { out[i] = buf[i][3] }
+}
+
+/// A styled base with effects and its clipped run: both in a buffer, as `clip_until`'s, which lands over the effects below.
+fn base_and_members(
+    tree: Tree, mut acc: [[f32; 4]], index: u32, opacity: f32, unit: Unit, under: [[f32; 4]], on: Samples, stop: Option<u32>,
+) needs { doctored.block.Blocks, Region } fails { doctored.job.Cancelled } {
+    let node = tree.nodes[index.to_u64()]
+    let style = tree.styles[node.style.to_u64()]
+    let (fill_in, fill_out) = doctored.clip_unit.unit_fill(style.fill, unit.steps[0] < unit.steps[1])
+    let buf: Vec<[f32; 4]> = Vec.filled(acc.len(), blank())
+    let (raw, gray): ([u8; 1024], [u8; 256]) = ([0; 1024], [0; 256])
+    let (lo, hi) = pixels(tree, index, on, mut raw[0..acc.len() * 4])?
+    let n = cover(tree, node, on.from(lo), mut gray[0..hi - lo])
+    if lo < hi {
+        let beneath = if under.is_empty() { acc[lo..hi] } else { under[lo..hi] }
+        base_over(tree, mut buf[lo..hi], raw[lo * 4..hi * 4], gray[0..n], node, fill_in, beneath, on.from(lo))
+    }
+    let footprint: Vec<f32> = Vec.filled(acc.len(), 0.0)
+    footprint_of(tree, index, raw, gray[0..n], (lo, hi), buf, on, mut footprint)?
+    members(tree, mut buf, unit, footprint, stop, on)?
+    if stop.is_some() {
+        let _ = std.slice.copy_from(mut acc, buf)
+        return
+    }
+    buffer_over(tree, mut acc, buf, node, doctored.opacity_byte.joint(fill_out, opacity, false), on)
+}
+
+/// A routed style's unit (`style_knockout.rs`, D3): the pixels onto nothing at the unit's fill, the members, the grouped interiors, and the finished unit in
+/// place of what `acc` has under the layer's own shape, over the backdrop its knockout shows. With `stop` the unit as it stands before that member
+/// is left in `acc`, outside the layer too.
+fn unit_pass(
+    tree: Tree, mut acc: [[f32; 4]], index: u32, opacity: f32, run: Option<Unit>, under: [[f32; 4]], shallow: [[f32; 4]], deep: [[f32; 4]], on: Samples,
+    stop: Option<u32>,
+) needs { doctored.block.Blocks, Region } fails { doctored.job.Cancelled } {
+    let node = tree.nodes[index.to_u64()]
+    let style = tree.styles[node.style.to_u64()]
+    let (raw, gray): ([u8; 1024], [u8; 256]) = ([0; 1024], [0; 256])
+    let (lo, hi) = pixels(tree, index, on, mut raw[0..acc.len() * 4])?
+    // Nothing outside the layer's rectangle.
+    if stop.is_none() && lo == hi { return }
+    let there = on.from(lo)
+    let n = cover(tree, node, there, mut gray[0..hi - lo])
+    let held = if run is .Some(unit) { unit.steps[0] < unit.steps[1] } else { false }
+    // With the grouped interiors or a visible member inside the unit the pixels enter at Fill 1, and the Fill is paid once by the whole.
+    let (fill_in, fill_out) = doctored.clip_unit.unit_fill(style.fill, style.has(GROUPED) || held)
+    let made: Vec<[f32; 4]> = Vec.filled(acc.len(), blank())
+    if lo < hi {
+        let beneath = if under.is_empty() { acc[lo..hi] } else { under[lo..hi] }
+        base_over(tree, mut made[lo..hi], raw[lo * 4..hi * 4], gray[0..n], node, fill_in, beneath, there)
+    }
+    if held && run is .Some(unit) {
+        let footprint: Vec<f32> = Vec.filled(acc.len(), 0.0)
+        footprint_of(tree, index, raw, gray[0..n], (lo, hi), made, on, mut footprint)?
+        members(tree, mut made, unit, footprint, stop, on)?
+    }
+    if stop.is_some() {
+        let _ = std.slice.copy_from(mut acc, made)
+        return
+    }
+    if style.has(GROUPED) { grouped(tree, mut made, index, on)? }
+    let routed = Routed { offset: [0, 0], code: 0, fill: fill_out, opacity, from: if style.knockout == 0 { 0 } else { 1 } }
+    let kind = doctored.blend.blend_kind_byte(doctored.blend.mode_from(node.blend), tree.transfer.is_encoded())
+    let backdrop = if style.knockout == 1 { shallow } else { deep }
+    routed_run(mut acc[lo..hi], made[lo..hi], cut(backdrop, lo, hi), raw[lo * 4..hi * 4], gray[0..n], routed, kind, there)
+}
+
+/// The grouped interiors onto the unit: they recolour it, and its alpha is put back after each.
+fn grouped(tree: Tree, mut made: [[f32; 4]], index: u32, on: Samples) needs { Region } fails { doctored.job.Cancelled } {
+    let style = tree.styles[tree.nodes[index.to_u64()].style.to_u64()]
+    let alpha: [f32; 256] = [0.0; 256]
+    for i in 0..made.len() { alpha[i] = made[i][3] }
+    for effect in tree.effects[style.effects[1].to_u64()..style.effects[2].to_u64()] {
+        if effect.grouped == 0 { continue }
+        land(tree, mut made, index, effect, 1.0, [], on)?
+        for i in 0..made.len() { made[i][3] = alpha[i] }
+    }
+}
+
+// --------------------------------------------------------------------- the exports --
+
+/// An effect onto a run of samples that all lie on its plane, from plane pixel `place` and canvas pixel `(x, y)` on, `step` apart (`laid_run`): what a region's
+/// host answers `Region.land` with. 1, 2 when the host refused; a trap answers 0.
+@export("drb_region_laid")
+pub fn export_region_laid(
+    mut acc: [[f32; 4]], laid: [Laid], shape: [u8], plane: [u8], half: [u8], was: [[f32; 4]], place: [i64], x: i64, y: i64, step: i64, context: u64,
+) -> i32 needs { Inks, doctored.libm.Libm } {
+    let known: [bool; 256] = [true; 256]
+    let kind = doctored.blend.kind_from(laid[0].code)
+    try {
+        let on = Samples { x, y, step }
+        let inks: [[f32; 3]; 256] = [laid[0].color; 256]
+        laid_run(mut acc, laid[0], kind, shape, plane, half, was, known[0..was.len()], (place[0], place[1]), on, mut inks, context)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

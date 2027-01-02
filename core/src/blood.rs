@@ -39,6 +39,7 @@ use crate::brush_texture::Texture;
 use crate::closed_form_matting;
 use crate::cmyk_adjust_ink::{InkStop, MapSettings};
 use crate::cmyk_style_row::{LayerPixel, RowAt};
+use crate::composite_region as region;
 use crate::composite_style::{Body as StyleBody, Interior, Kept, Laid, Routed};
 use crate::composite_walk::{Entry as StackEntry, Window as StackWindow};
 use crate::comps_native::Entry as CompEntry;
@@ -273,6 +274,17 @@ exports! {
     fn style_laid = drb_style_laid(
         edit acc: [f32; 4], slice on: StackWindow, slice laid: Laid, slice shape: u8,
         slice plane: u8, slice half: u8, slice kept: Kept, val context: u64, val job: u64);
+    fn region_laid = drb_region_laid(
+        edit acc: [f32; 4], slice laid: Laid, slice shape: u8, slice plane: u8, slice half: u8,
+        slice was: [f32; 4], slice place: i64, val x: i64, val y: i64, val step: i64,
+        val context: u64);
+    // `blood/composite_region.blood`, for `composite_region`, whose `Region` is the tree; `context` is a `Hosted` of its `Walk`.
+    fn region_run = drb_region_run(
+        edit acc: [f32; 4], slice units: region::Unit, slice steps: u32, slice nodes: region::Node,
+        slice masks: region::Mask, slice styles: region::Style, slice ranges: BlendIfRange,
+        slice effects: region::Effect, slice decode: f32, slice thresh: f32, val context: u64,
+        val first: u32, val end: u32, slice from: u32, slice to: u32, slice snapshot: [f32; 4],
+        val x: i64, val y: i64, val step: i64);
     fn style_routed = drb_style_routed(
         edit acc: [f32; 4], slice on: StackWindow, slice made: [f32; 4],
         slice backdrop: [f32; 4], val pixels: u64, val mask: u64, slice routed: Routed,
@@ -679,7 +691,7 @@ exports! {
         slice sampler: SamplerNumbers, slice field: u16, val x: f32, val y: f32, out out: f32);
     fn gradient_sampler_row = drb_gradient_sampler_row(
         slice sampler: SamplerNumbers, slice stops: Stop, slice field: u16, val x: i64,
-        val y: i64, edit out: [f32; 3]);
+        val y: i64, val step: i64, edit out: [f32; 3]);
     fn gradient_sampler_color = drb_gradient_sampler_color(
         slice sampler: SamplerNumbers, slice stops: Stop, val t: f32, edit color: f32, out opacity: f32);
     fn gradient_color = drb_gradient_color(
@@ -1015,7 +1027,8 @@ exports! {
     fn coverage_bounds16 = drb_coverage_bounds16(
         slice mask: u16, slice sizes: u32, slice offset: i32, edit out: u32, out found: bool);
     fn pattern_row = drb_pattern_row(
-        slice level: Placed, slice px: f32, val x: i64, val y: i64, edit out: [f32; 3]);
+        slice level: Placed, slice px: f32, val x: i64, val y: i64, val step: i64,
+        edit out: [f32; 3]);
     fn pattern_sample = drb_pattern_sample(
         slice level: Placed, slice px: f32, val x: f64, val y: f64, edit out: f32);
     fn pattern_level_dims = drb_pattern_level_dims(
@@ -4330,6 +4343,10 @@ pub mod probe_icc;
 #[doc(hidden)]
 #[path = "blood_probe_effects.rs"]
 pub mod probe_effects;
+
+#[doc(hidden)]
+#[path = "blood_probe_region.rs"]
+pub mod probe_region;
 
 #[doc(hidden)]
 #[path = "blood_probe_warp.rs"]

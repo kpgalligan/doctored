@@ -50,7 +50,7 @@
 //! `style_render::SUB_PLANE_ALIGN`, clamped to the canvas — the reference's
 //! own guide is built from that plane (`Adjustment::guide_with_job` /
 //! `PrecisionAdjustment::guide`, `adjust_guide::build`), and the reference's
-//! own sample reads it (`adjust_backdrop_sample` / `adjust_backdrop_sample16`
+//! own sample reads it (`composite_layer.blood`'s `landed` / `adjust_backdrop_sample16`
 //! with the guide value in place of `0.0`). The plan declares every stage —
 //! `"stages": [{"layer", "plane", "cell_pixels", "reach_cells"}, …]`, `layer`
 //! the guided row's LAYER index (never a unit position) — and
@@ -120,7 +120,7 @@
 //! `zero_plane`) and read by every later fill until the one that FINISHES it
 //! — at 8 bits only where it is read (`pass_through_holds`: the gate or a
 //! visible Shallow child), at typed depth always. Each fill runs the units
-//! from one cursor to the next (`sample_between`). The plan's stage gains
+//! from one cursor to the next (`between`, typed `sample_between`). The plan's stage gains
 //! `"through"` (the pass-through groups between the level and the row,
 //! outermost first; `[]` for a level's own row), and each distinct held
 //! group charges one more plane over `R_0` (scratch `16·|R_0|`, work
@@ -152,7 +152,7 @@
 //! RESUMES it RE-RUNS the unit from that held sample (the base, then every
 //! member with its guide set) to the next member cursor in it or to its
 //! FINISH (`acc = began`, then the buffer composited as ever) —
-//! `ResolvedUnit::sample_clip_until` / `precision_regional_tree::
+//! `composite_region.blood`'s `clip_until` / `precision_regional_tree::
 //! clip_unit_sample`, the ordinary clip-unit statements extracted. The plan
 //! declares nothing new (`layers[].clip_base` names the base); each distinct
 //! clip unit holding a guided member charges one more plane over `R_0`
@@ -168,15 +168,15 @@
 //! typed `precision_style_render::composite_direct_into`) or the routed
 //! unit's (`style_knockout.rs:660-682`, typed `precision_style_knockout`),
 //! accumulator-sized either way, so the level's lattice and clamp apply. The
-//! staged cursor's member index is a STOP: `styled_sample` /
+//! staged cursor's member index is a STOP: `styled` /
 //! `styled_sample16` run the Below contributions, then the base's pixel (or
 //! unit) pass and the members before the stop, leave the private buffer in
 //! the sample — outside the layer rect too, where the members composite over
 //! the transparent unit clamped to the footprint's 0 — and return before
 //! `composite_source_into` / `K` and the Interior contributions; the FINISH
 //! re-runs the whole styled sample from the held began sample
-//! (`ResolvedUnit::sample_clip_until`, which dispatches a base with planes or
-//! a routed style to `styled_sample`; typed `clip_unit_sample` any styled
+//! (`clip_until`, which dispatches a base with planes or
+//! a routed style to `styled`; typed `clip_unit_sample` any styled
 //! node to `styled_sample16`). The TYPED package is one canvas-sized copy:
 //! under a stop the copy holds the buffer, with no window test and no mix.
 //! The 8-bit PACKAGE — planes, opacity below 1, not Dissolve —
@@ -215,7 +215,7 @@
 //! buffer for a member): the underlying sample read before anything (the
 //! Blend If snapshot's value everywhere the pixel pass reads it); each Below
 //! contribution whose plane pixel lands on the sample
-//! (`composite_contribution_sample`); the pixel pass (`composite_pixels_sample`
+//! (`laid_run`, typed `composite_contribution_sample`); the pixel pass (`body_run`
 //! / `composite_pixels_sample16`) onto the target, or — a clip base — into a
 //! private sample at Normal/1, the members, the alpha clamped to the planes'
 //! shape (or the pad-0 shape without planes) after every step, then
@@ -265,8 +265,8 @@
 //! builder's own rule: a base isolates when a member is visible, a member
 //! always. An isolated group's sample is its children's level evaluated on a
 //! transparent sample, encoded at the boundary as `rendered_group` encodes it
-//! (`doc_evaluation::encode_sample`, then decoded again by
-//! `composite_layer_sample` — the byte group is a synthetic RASTER over its
+//! (`encode_run`, then decoded again by
+//! `over_run` — the byte group is a synthetic RASTER over its
 //! extent, Pass Through meaning Normal there), or at typed depth kept in f32
 //! (`composite_group_sample16`). A pass-through group's children composite
 //! straight onto the enclosing sample, or — gated by a sub-1 opacity or an
@@ -331,24 +331,22 @@
 //! SAMPLING: output pixel (i, j) is canvas pixel (x + i·d, y + j·d) — the
 //! top-left pixel of each d×d cell, the Phase 4 contract's convention
 //! (`nearest_top_left_cell`); the output is ceil(w/d) × ceil(h/d). Divisor 1 is
-//! authoritative; any larger divisor is a preview. The window is walked
-//! SAMPLE-MAJOR — each ROOT sample evaluates the whole tree (every row) before
-//! the next — except the byte unstaged loop and the byte sampling plate, which
-//! since 13A-latency walk RUN-MAJOR within one output row (`doc_regional_run`:
-//! every unit over a run of samples, a run never crossing a multiple of 4096
-//! root samples; with D5's Background still per sample), so either way a
+//! authoritative; any larger divisor is a preview. The typed window is walked
+//! SAMPLE-MAJOR: each ROOT sample evaluates the whole tree (every row) before
+//! the next. The byte one is walked RUN-MAJOR within one output row
+//! (`composite_region`: every unit over a run of samples, a run never crossing
+//! a multiple of 4096 root samples), since no sample reads another's state and
+//! the order of units at a sample is kept. Either way a
 //! cancel returns within 4096 samples of the running stage loop
 //! (nested and pass-through paths and hold fills included), within one
 //! checkpoint of the running byte mask or guide blur (13A-5a) or style plane
 //! render at either depth (13A-5b-i), or within one checkpoint of the running
 //! byte `rendered_group` (13A-5b-ii-a; the CANCELLATION MODEL below). Each
-//! sample runs the reference's own per-pixel bodies
-//! (`doc::composite_layer_sample`, `style_composite::composite_pixels_sample`,
+//! sample runs the reference's own per-pixel bodies (at 8 bits the runs of
+//! `composite_layer.blood` and `composite_style.blood`, at typed depth
 //! `style_composite::composite_contribution_sample`,
-//! `style_composite::mix_premultiplied`, `style_render::Shape::coverage_byte`,
-//! `doc::adjust_backdrop_sample`, `blend::composite_source_into`,
-//! `blend::gate_source_into`, `doc::quantize_sample` /
-//! `doc_evaluation::encode_sample`,
+//! `style_composite::mix_premultiplied_in`,
+//! `blend::composite_source_into`,
 //! `precision_render::composite_raster_sample16`,
 //! `precision_render::adjust_backdrop_sample16`,
 //! `precision_render::composite_group_sample16`,
@@ -627,17 +625,17 @@
 //! `Cut::NONE` for every regional render, the sampling plate's cut only in `doc_regional_plate`) —
 //! each stage's bound is `regional.rs`'s CANCELLATION MODEL (`T_f + W_s · c_s`).
 //! `doc_regional_tree.rs` / `doc_regional_sample.rs` (the byte per-sample level and unit bodies) /
-//! `doc_regional_style.rs` (the byte styled per-sample bodies, `Styled::of`,
-//! `resolve_materialized`) / `doc_regional_budget.rs` (the budget dry run
+//! `doc_regional_style.rs` (`Styled::of`, `resolve_materialized`, the effect samples both
+//! depths once shared) / `doc_regional_budget.rs` (the budget dry run
 //! `materialization_charges`, moved in 13A-4b-ii-b-2) / `regional_knockout.rs` /
 //! `precision_regional_tree.rs` / `precision_regional_style.rs` (the typed styled per-sample
-//! bodies) hold the trees and per-sample evaluation and NO admission logic; no pixel math lives in
-//! any of them: the per-pixel bodies are `doc::composite_layer_sample` / `doc::quantize_sample` /
-//! `doc_evaluation::encode_sample` / `style_composite::composite_pixels_sample` /
-//! `style_composite::composite_contribution_sample` / `style_composite::mix_premultiplied` /
-//! `Shape::coverage_byte` / `precision_style_render::composite_pixels_sample16` /
-//! `typed_coverage_byte` / `doc::adjust_backdrop_sample` / `blend::composite_source_into` /
-//! `blend::gate_source_into` / `precision_render::composite_raster_sample16` /
+//! bodies) hold the trees and the typed per-sample evaluation and NO admission logic (the byte one is
+//! `composite_region.rs` over `blood/composite_region.blood`); no pixel math lives in
+//! any of them: the per-pixel bodies are
+//! `style_composite::composite_contribution_sample` / `style_composite::mix_premultiplied_in` /
+//! `precision_style_render::composite_pixels_sample16` /
+//! `typed_coverage_byte` / `blend::composite_source_into` /
+//! `precision_render::composite_raster_sample16` /
 //! `adjust_backdrop_sample16` / `composite_group_sample16` / `gate_pass_through_sample16` /
 //! `checked_alpha` / `style_blend_if::source_weight_16` / `style_knockout::backdrop_at`, which the
 //! full frame also calls; a byte mask sample is `Layer::effective_coverage_at` over

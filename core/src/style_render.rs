@@ -163,8 +163,7 @@ impl Shape {
     }
 
     /// `of_layer`'s pixel: `alpha`, or `round(alpha·mask/255)` with a mask.
-    /// The regional compositor (`doc_regional`) reads a styled clip base's
-    /// shape sample by sample through this same statement.
+    /// The regional compositor's copy is `composite_region.blood`'s `shaped`.
     #[inline]
     pub(crate) fn coverage_byte(alpha: u8, mask: Option<u8>) -> u8 {
         match mask {
@@ -358,16 +357,18 @@ impl PlaneColor {
         }
     }
 
-    /// [`Self::at`] from `(lx, ly)` on along the row, in one call.
-    pub(crate) fn run(&self, lx: i64, ly: i64, out: &mut [[f32; 3]]) {
+    /// [`Self::at`] from `(lx, ly)` on along the row, `step` apart, in one call.
+    pub(crate) fn run(&self, lx: i64, ly: i64, step: i64, out: &mut [[f32; 3]]) {
         match self {
             PlaneColor::Solid(_) | PlaneColor::Wide(_) => out.fill(self.at(lx, ly)),
             PlaneColor::Gradient(sampler) => {
                 let color = |i: usize| unit_color(sampler.fill.stops[i].color);
-                sampler.run(lx, ly, color, out);
+                sampler.run(lx, ly, step, color, out);
             }
-            PlaneColor::LinearGradient(sampler, stops) => sampler.run(lx, ly, |i| stops[i], out),
-            PlaneColor::Pattern(sampler) => sampler.run(lx, ly, out),
+            PlaneColor::LinearGradient(sampler, stops) => {
+                sampler.run(lx, ly, step, |i| stops[i], out)
+            }
+            PlaneColor::Pattern(sampler) => sampler.run(lx, ly, step, out),
         }
     }
 }

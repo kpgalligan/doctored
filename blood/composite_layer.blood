@@ -11,13 +11,25 @@ pub const RUN: u64 = 256
 
 /// Where an accumulator lies: its size, and the canvas pixel its first pixel is.
 ///
-/// A window that steps over the canvas (`doc_regional`'s divisor) needs a step here, `place` and `span` to read it, and `Lines.read` to
-/// take one sample in `step`; nothing else here knows how far apart two pixels are.
+/// A region's samples, which may lie a divisor apart, are `Samples` (`composite_region.blood`): the two share what follows of a run.
 @repr(C) @derive(Copy)
 pub struct Window { pub w: u32, pub h: u32, pub x: i32, pub y: i32 }
 
 /// The canvas pixel of accumulator pixel `(ax, ay)`.
 fn Window.place(on: Window, ax: u64, ay: u64) -> (i64, i64) { (ax.to_i64() + on.x.to_i64(), ay.to_i64() + on.y.to_i64()) }
+
+/// Where a run's samples lie: the canvas pixel of the first, and how far apart they are along their row.
+@derive(Copy)
+pub struct Samples { pub x: i64, pub y: i64, pub step: i64 }
+
+/// The canvas pixel of sample `i`.
+pub fn Samples.at(on: Samples, i: u64) -> (i64, i64) { (on.x + i.to_i64() * on.step, on.y) }
+
+/// A window's samples from accumulator pixel `(ax, ay)` on.
+pub fn Window.samples(on: Window, ax: u64, ay: u64) -> Samples {
+    let (x, y) = on.place(ax, ay)
+    Samples { x, y, step: 1 }
+}
 
 /// What of a picture at `offset` a window shows: accumulator pixels `x0..x1` by `y0..y1`, and the window's pixel `rel` its
 /// first pixel would be. Empty spans have `x1 <= x0`.
@@ -100,63 +112,75 @@ pub fn raster_into(
             if cover is .Some(lines) { lines.read(lx, ly, mut gray[0..n]) }
             let at = row + ax.to_u64()
             let held: u64 = if mask.is_some() { n } else { 0 }
-            over_run(mut acc[at..at + n], raw[0..n * 4], gray[0..held], opacity, kind, transfer, on.place(ax.to_u64(), ay.to_u64()))
+            over_run(mut acc[at..at + n], raw[0..n * 4], gray[0..held], opacity, kind, transfer, on.samples(ax.to_u64(), ay.to_u64()))
             ax += n.to_i64()
         }
     }
 }
 
-/// A run of stored pixels onto as many of an accumulator, the first at canvas pixel `place`; `mask` is empty for none. The MASTER per-pixel body
-/// of a raster; `doc::composite_layer_sample` is the regional sampler's copy until its own walk moves.
-fn over_run(
+/// A run of stored pixels onto as many of an accumulator, which `on` places; `mask` is empty for none.
+@inline(always)
+pub fn over_run(
+    mut acc: [[f32; 4]], raw: [u8], mask: [u8], opacity: f32, kind: doctored.blend.BlendKind, transfer: Transfer, on: Samples,
+) { each_over(mut acc, raw, 4, mask, opacity, kind, transfer, on) }
+
+/// The same of pixels `apart` bytes from one to the next: a stretch of a row where a region takes some.
+pub fn over_stretch(
+    mut acc: [[f32; 4]], raw: [u8], apart: u64, mask: [u8], opacity: f32, kind: doctored.blend.BlendKind, transfer: Transfer, on: Samples,
+) { each_over(mut acc, raw, apart, mask, opacity, kind, transfer, on) }
+
+/// The MASTER per-pixel body of a raster.
+@inline(always)
+fn each_over(
     mut acc: [[f32; 4]],
     raw: [u8],
+    apart: u64,
     mask: [u8],
     opacity: f32,
     kind: doctored.blend.BlendKind,
     transfer: Transfer,
-    place: (i64, i64),
+    on: Samples,
 ) {
     match kind {
         .Dissolve => {
             for i in 0..acc.len() {
-                let sa = source_alpha(raw, mask, i, opacity)
-                if sa <= 0.0 || doctored.blend.dissolve_threshold(place.0 + i.to_i64(), place.1) >= sa { continue }
-                let cs = source(raw, i, transfer)
+                let sa = source_alpha(raw, i * apart, mask, i, opacity)
+                if sa <= 0.0 || doctored.blend.dissolve_threshold(on.x + i.to_i64() * on.step, on.y) >= sa { continue }
+                let cs = source(raw, i * apart, transfer)
                 acc[i] = [cs[0], cs[1], cs[2], 1.0]
             }
         },
         .Separable(f) => {
             for i in 0..acc.len() {
-                let sa = source_alpha(raw, mask, i, opacity)
+                let sa = source_alpha(raw, i * apart, mask, i, opacity)
                 if sa <= 0.0 { continue }
-                let (cs, bg) = (source(raw, i, transfer), acc[i])
+                let (cs, bg) = (source(raw, i * apart, transfer), acc[i])
                 acc[i] = doctored.blend.blended_over(bg, cs, [f(bg[0], cs[0]), f(bg[1], cs[1]), f(bg[2], cs[2])], sa)
             }
         },
         .NonSeparable(f) => {
             for i in 0..acc.len() {
-                let sa = source_alpha(raw, mask, i, opacity)
+                let sa = source_alpha(raw, i * apart, mask, i, opacity)
                 if sa <= 0.0 { continue }
-                let (cs, bg) = (source(raw, i, transfer), acc[i])
+                let (cs, bg) = (source(raw, i * apart, transfer), acc[i])
                 acc[i] = doctored.blend.blended_over(bg, cs, f([bg[0], bg[1], bg[2]], cs), sa)
             }
         },
     }
 }
 
-/// Pixel `i`'s stored alpha scaled by its coverage and the opacity.
+/// The stored alpha of pixel `i`, which lies at `at`, scaled by its coverage and the opacity.
 @inline(always)
-fn source_alpha(raw: [u8], mask: [u8], i: u64, opacity: f32) -> f32 {
+fn source_alpha(raw: [u8], at: u64, mask: [u8], i: u64, opacity: f32) -> f32 {
     let coverage = if mask.is_empty() { 1.0f32 } else { mask[i].to_f32() / 255.0 }
-    raw[i * 4 + 3].to_f32() / 255.0 * coverage * opacity
+    raw[at + 3].to_f32() / 255.0 * coverage * opacity
 }
 
-/// Its colour. Under `linear_light` the accumulator holds LINEAR components, so it is decoded here, the one place a stored byte enters the
+/// The colour of the pixel at `at`. Under `linear_light` the accumulator holds LINEAR components, so it is decoded here, the one place a stored byte enters the
 /// projection.
 @inline(always)
-fn source(raw: [u8], i: u64, transfer: Transfer) -> [f32; 3] {
-    let (r, g, b) = (raw[i * 4], raw[i * 4 + 1], raw[i * 4 + 2])
+fn source(raw: [u8], at: u64, transfer: Transfer) -> [f32; 3] {
+    let (r, g, b) = (raw[at], raw[at + 1], raw[at + 2])
     if transfer.is_encoded() { return [r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0] }
     transfer.linear([r.to_f32() / 255.0, g.to_f32() / 255.0, b.to_f32() / 255.0])
 }
@@ -249,28 +273,48 @@ pub fn adjustment_into(
             let n = std.num.min(RUN, width - x0)
             weights(mut k[0..n], on, x0, ay, span, under, opacity, context)?
             let first = ay * width + x0
-            let count: u64 = 0
-            for i in 0..n {
-                let bg = acc[first + i]
-                if k[i] <= 0.0 || bg[3] <= 0.0 { continue }
-                let cb: [f32; 3] = [bg[0], bg[1], bg[2]]
-                rgb[count] = if transfer.is_encoded() { cb } else { transfer.encoded(cb) }
-                at[count] = (x0 + i).to_u32()
-                count += 1
-            }
+            let count = gathered(acc[first..first + n], k[0..n], transfer, x0.to_u32(), 1, mut rgb, mut at)
             if count > 0 { doctored.source.answered(Stack.adjust(context, mut rgb[0..count], at[0..count], ay.to_u32()))? }
-            for j in 0..count {
-                let i = ay * width + at[j].to_u64()
-                let adjusted = if transfer.is_encoded() { rgb[j] } else { transfer.linear(rgb[j]) }
-                let target = pushed([acc[i][0], acc[i][1], acc[i][2]], adjusted, kind)
-                if landing == .Keep {
-                    targets[i] = target
-                } else {
-                    mix(mut acc[i], target, k[i - first], kind, on.place(at[j].to_u64(), ay))
+            if landing == .Keep {
+                for j in 0..count {
+                    let i = ay * width + at[j].to_u64()
+                    let adjusted = if transfer.is_encoded() { rgb[j] } else { transfer.linear(rgb[j]) }
+                    targets[i] = pushed([acc[i][0], acc[i][1], acc[i][2]], adjusted, kind)
                 }
+            } else {
+                landed(mut acc[first..first + n], k[0..n], rgb[0..count], kind, transfer, on.samples(x0, ay))
             }
             x0 += n
         }
+    }
+}
+
+/// The colours of a run of `acc` an adjustment weighs at all and that are not transparent, as encoded numbers, one after another into `rgb`, and where each
+/// is into `at`: `from` and `step` for each pixel on. How many there are.
+@inline(always)
+pub fn gathered(acc: [[f32; 4]], k: [f32], transfer: Transfer, from: u32, step: u32, mut rgb: [[f32; 3]], mut at: [u32]) -> u64 {
+    let count: u64 = 0
+    for i in 0..acc.len() {
+        let bg = acc[i]
+        if k[i] <= 0.0 || bg[3] <= 0.0 { continue }
+        let cb: [f32; 3] = [bg[0], bg[1], bg[2]]
+        rgb[count] = if transfer.is_encoded() { cb } else { transfer.encoded(cb) }
+        at[count] = from + i.to_u32() * step
+        count += 1
+    }
+    count
+}
+
+/// Those pixels toward the adjusted colours `rgb`, each by its weight.
+@inline(always)
+pub fn landed(mut acc: [[f32; 4]], k: [f32], rgb: [[f32; 3]], kind: doctored.blend.BlendKind, transfer: Transfer, on: Samples) {
+    let j: u64 = 0
+    for i in 0..acc.len() {
+        if k[i] <= 0.0 || acc[i][3] <= 0.0 { continue }
+        let adjusted = if transfer.is_encoded() { rgb[j] } else { transfer.linear(rgb[j]) }
+        let target = pushed([acc[i][0], acc[i][1], acc[i][2]], adjusted, kind)
+        mix(mut acc[i], target, k[i], kind, on.at(i))
+        j += 1
     }
 }
 
@@ -349,18 +393,25 @@ pub fn gate_into(
         while x0 < width {
             let n = std.num.min(RUN, width - x0)
             if cover is .Some(lines) { lines.read(x0, row, mut gray[0..n]) }
-            for i in 0..n {
-                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
-                let at = row * width + x0 + i
-                doctored.blend.gate_planes(mut acc[at], evaluated[at], coverage * opacity)
-            }
+            let held: u64 = if cover.is_some() { n } else { 0 }
+            let at = row * width + x0
+            gate_run(mut acc[at..at + n], evaluated[at..at + n], gray[0..held], opacity)
             x0 += n
         }
     }
 }
 
+/// A run of it; `mask` is empty for none.
+@inline(always)
+pub fn gate_run(mut acc: [[f32; 4]], evaluated: [[f32; 4]], mask: [u8], opacity: f32) {
+    for i in 0..acc.len() {
+        let coverage = if mask.is_empty() { 1.0f32 } else { mask[i].to_f32() / 255.0 }
+        doctored.blend.gate_planes(mut acc[i], evaluated[i], coverage * opacity)
+    }
+}
+
 /// The straight accumulator as stored RGBA8: an encoded document's numbers rounded, a `linear_light` one's colour through its encoder and its alpha,
-/// which is coverage and never colour, rounded. Polled once a row. The MASTER of `doc::quantize_sample` and `doc_evaluation::encode_sample`.
+/// which is coverage and never colour, rounded. Polled once a row.
 pub fn encode(acc: [f32], width: u64, transfer: Transfer, mut out: [u8], job: doctored.job.JobContext)
     needs { doctored.job.Host } fails { doctored.job.Cancelled }
 {
@@ -368,9 +419,12 @@ pub fn encode(acc: [f32], width: u64, transfer: Transfer, mut out: [u8], job: do
     let row = width * 4
     for y in 0..acc.len() / row {
         job.check()?
-        let line = acc[y * row..(y + 1) * row]
-        if transfer.is_encoded() { stored(line, mut out[y * row..(y + 1) * row]) } else { coded(line, transfer, mut out[y * row..(y + 1) * row]) }
+        encode_run(acc[y * row..(y + 1) * row], transfer, mut out[y * row..(y + 1) * row])
     }
+}
+
+pub fn encode_run(line: [f32], transfer: Transfer, mut out: [u8]) requires line.len() == out.len() {
+    if transfer.is_encoded() { stored(line, mut out) } else { coded(line, transfer, mut out) }
 }
 
 fn stored(line: [f32], mut out: [u8]) requires line.len() == out.len() {

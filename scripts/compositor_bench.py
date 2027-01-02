@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The time of a byte document's whole flatten, core library against core library (scripts/compositor_bench.c has the cases).
+"""The time of a byte document's whole flatten, or with `--views` of what a canvas draws of it, core library against core library
+(scripts/compositor_bench.c has the cases).
 
     python3 scripts/compositor_bench.py original=<libdoctored_core.a> now=core/target/release/libdoctored_core.a
 
@@ -26,8 +27,8 @@ def built(folder, name, library):
     return program
 
 
-def times(program, size, rounds, part):
-    command = [str(program), *map(str, size), str(rounds), *([part] if part else [])]
+def times(program, size, rounds, part, views):
+    command = [str(program), *map(str, size), str(rounds), part, *(["views"] if views else [])]
     lines = subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()
     return {name: float(ms) for name, _, ms in (line.split("\t") for line in lines)}
 
@@ -38,6 +39,7 @@ def main():
     parser.add_argument("--megapixels", type=float, nargs="+", default=[1.0, 24.0])
     parser.add_argument("--rounds", type=int, default=5, help="flattens a case, a run")
     parser.add_argument("--sets", type=int, default=5, help="runs of each library")
+    parser.add_argument("--views", action="store_true", help="2000 x 1300 at 1:1, 1:2, 1:4 and 1:8, and a small rectangle, in place of a flatten")
     parser.add_argument("--case", default="", help="only cases whose name has this in it")
     args = parser.parse_args()
     libraries = dict(pair.split("=", 1) for pair in args.libraries)
@@ -51,14 +53,14 @@ def main():
             runs = {name: [] for name in programs}
             for turn in range(args.sets):
                 for name in list(programs)[:: 1 if turn % 2 == 0 else -1]:
-                    runs[name].append(times(programs[name], size, args.rounds, args.case))
+                    runs[name].append(times(programs[name], size, args.rounds, args.case, args.views))
             print(f"\n{megapixels:g} megapixels ({size[0]} x {size[1]}), ms")
-            print(f"{'':32}" + "".join(f"{name:>11}" for name in programs) + "".join(f"{name + '/' + first:>18}" for name in others)
+            print(f"{'':48}" + "".join(f"{name:>11}" for name in programs) + "".join(f"{name + '/' + first:>18}" for name in others)
                   + "   sets apart")
             for case in runs[first][0]:
                 least = {name: min(run[case] for run in runs[name]) for name in programs}
                 apart = max(run[case] for run in runs[first]) / least[first]
-                print(f"{case:32}" + "".join(f"{least[name]:11.2f}" for name in programs)
+                print(f"{case:48}" + "".join(f"{least[name]:11.2f}" for name in programs)
                       + "".join(f"{least[name] / least[first]:18.2f}" for name in others) + f"{apart:13.2f}", flush=True)
     return 0
 

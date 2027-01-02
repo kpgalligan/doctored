@@ -103,6 +103,11 @@ impl Default for MaskProperties {
 }
 
 impl MaskProperties {
+    /// What a stored code shows through the density, rounded to a byte.
+    pub(crate) fn shown(&self, coverage: u8) -> u8 {
+        density_coverage(f32::from(coverage), self.density, 255.0).round() as u8
+    }
+
     pub fn at(offset: (i32, i32)) -> Self {
         Self {
             offset,
@@ -366,8 +371,8 @@ impl Layer {
     /// own rectangle: its outside coverage is 255, or its stored plane reaches
     /// out there (painted after the canvas grew, or made from a selection). An
     /// ADJUSTMENT layer then covers what the mask shows
-    /// (`composite_layer.blood`'s `weights`, `doc_regional_tree`,
-    /// `doc_regional_run`, `style_adjustment::shape_layer`); a raster has no pixels there.
+    /// (`composite_layer.blood`'s `weights`, `composite_region.blood`'s
+    /// `adjusted`, `style_adjustment::shape_layer`); a raster has no pixels there.
     pub(crate) fn mask_reaches_outside(&self) -> bool {
         let Some(mask) = self.mask.as_ref().filter(|_| self.mask_enabled) else {
             return false;
@@ -437,8 +442,8 @@ impl Layer {
     /// plane (`MaskProperties::derived_with_job` — the raw plane with pad 0 when
     /// feather is 0) read at canvas (`canvas_x`, `canvas_y`) through the
     /// mask's offset and pad, `outside_coverage` beyond it, then density,
-    /// rounded to a byte. The regional compositor (`doc_regional`) reads a
-    /// mask sample by sample through this same statement sequence.
+    /// rounded to a byte. The regional compositor's copy over a run is
+    /// `composite_region.blood`'s `cover`.
     pub(crate) fn effective_coverage_at(
         &self,
         plane: &GrayRaster,
@@ -457,7 +462,7 @@ impl Layer {
             } else {
                 p.outside_coverage
             };
-        density_coverage(f32::from(coverage), p.density, 255.0).round() as u8
+        p.shown(coverage)
     }
 
     pub(crate) fn translate_mask(&mut self, dx: i64, dy: i64) {

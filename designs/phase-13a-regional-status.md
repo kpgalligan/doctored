@@ -186,7 +186,7 @@ Shipped: `scripts/verify_phase12e2b_placement.py` runs every gate in one owned i
 
 ## 13A-latency contract deltas
 
-Shipped: the byte unstaged window loop and the sampling plate's tile rows walk RUN-MAJOR (`core/src/doc_regional_run.rs`): one row's run, unit by unit, a plain raster or adjustment unit (no clip run, style or staged guide) hoisted onto `LayerRaster::row_segments`, every other unit per sample; a D5 Background level stays per sample. Runs are cut at the multiples of 4096 root samples, so the checkpoints fire where the per-sample loop's did (`core/tests/regional_run_path.rs` pins them row by row). The 8-bit Levels memoizes `apply8`'s output half per code (`Codes8`, `core/src/adjust_levels.rs`), bit for bit. A later byte fast path keeps both rules: no unit reads another sample, and a run never crosses a checkpoint. The typed path is untouched.
+Shipped: the byte unstaged window loop and the sampling plate's tile rows walk RUN-MAJOR (`blood/composite_region.blood`, which took the staged loops and D5's Background too): one row's run, unit by unit. Runs are cut at the multiples of 4096 root samples, so the checkpoints fire where the per-sample loop's did (`core/tests/regional_run_path.rs` pins them row by row). The 8-bit Levels memoizes `apply8`'s output half per code (`Codes8`, `core/src/adjust_levels.rs`), bit for bit. A later byte fast path keeps both rules: no unit reads another sample, and a run never crosses a checkpoint. The typed path is untouched.
 
 ## Decisions
 

@@ -397,21 +397,6 @@ pub(crate) fn encode_projection_with_job(
     Ok(out)
 }
 
-/// One pixel of [`encode_projection`], so the regional compositor (`doc_regional_tree`) encodes an
-/// isolated group's sample at its boundary exactly as `rendered_group` does.
-/// `None` is `doc::quantize_sample`, the encoded path.
-#[inline]
-pub(crate) fn encode_sample(px: [f32; 4], transfer: Option<&ByteTransfer>) -> [u8; 4] {
-    let Some(transfer) = transfer else {
-        return crate::doc::quantize_sample(px);
-    };
-    let mut out = [0u8; 4];
-    let rgb = transfer.encode([px[0], px[1], px[2]]);
-    out[..3].copy_from_slice(&rgb);
-    out[3] = (px[3].clamp(0.0, 1.0) * 255.0).round() as u8;
-    out
-}
-
 /// One COMPOSITED sample as the encoded numbers a rule authored on encoded
 /// values reads: `None` is the sample as it stands; under `linear_light` its
 /// RGB is re-encoded to the LATTICE value the projection would store

@@ -209,3 +209,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Time of a flatten by the original's (busy Mac): 0.5 to 1.3, where it was 3 to 9; Hue/Saturation 1.4 (`float.min32`) and a
     Classic Gradient Map 1.6 to 1.9 (its closures). `scripts/compositor_bench.py`.
   - Found: the region render differs from the whole canvas for a few routed styles in ten thousand, in the original too.
+- 5-5b, the byte regional compositor (`composite_region`, `composite_region_style`.blood): a resolved tree is told as flat records, and a run of samples a
+  divisor apart goes through it whole, staged cursors too. `doc_regional_run` and every byte sample body are gone.
+  - Still Rust: plans, budgets, polls, reports, the tree, held planes. Asked by the run: an adjustment, an effect's planes.
+  - Tested: `blood_region.rs` (the old sampler, number by number; whole canvases), `block_faults.rs`; 1.2 million random documents, and nine suites, as the
+    original Rust's. 24 MP peaks as before.
+  - Time by the original's (busy Mac, 2000 x 1300 of 24 MP, 1:1 to 1:8): 0.4 to 1.3, where it was 2 to 9; Hue/Saturation 1.5, a Classic Gradient Map 1.5 to 2
+    (5-5a's causes). `compositor_bench.py --views`.
+  - Found: a whole canvas takes a Background out of its clipped run when the run is a group's; a region does not.

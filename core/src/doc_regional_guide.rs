@@ -13,7 +13,7 @@
 //! (`Source::Staged`, [`stage_nested`], before the root loop). D5's
 //! Background split runs in the root's stage 0 (unit 0 alone, its sample
 //! snapshotted into `S`, every later unit of EVERY stage against `S` as both
-//! planes — `ResolvedLevel::sample`'s split); a nested level samples under
+//! planes); a nested level samples under
 //! `KnockoutBackdrop::NONE` (an isolated buffer's hard stop). Since
 //! 13A-4b-ii-a a guided unit may sit directly inside PASS-THROUGH children of
 //! the level (plain or gated, nested): it is reached by a CURSOR, the stage
@@ -22,7 +22,7 @@
 //! HELD as a plane (`regional_guide::Holds`) from the fill that enters the
 //! group to the fill that finishes it. Since 13A-4b-ii-b-1 a guided unit may
 //! be a CLIP MEMBER of an unstyled base — since 13A-4b-ii-b-2 of a styled one
-//! too (the styled-direct and routed member loops, `styled_sample` with
+//! too (the styled-direct and routed member loops, `styled` with
 //! `stop`; a packaged base refuses): its cursor ends in the member's step,
 //! the sample as the unit began is held from the fill that enters the unit,
 //! and every later fill re-runs the unit from it. Since 13A-5a each HOLD
@@ -34,20 +34,20 @@
 //! [`Run`] lives in `doc_regional_progress`, where the unstaged fill and the
 //! per-stage preparation ranges use it too; every report here stays stage 6.
 //! Index arithmetic only:
-//! every sample is `ResolvedLevel::sample_between`, which runs the
+//! every run of samples is `composite_region::Region::run`, which runs the
 //! reference's per-pixel bodies. The contract is `regional`'s module doc; the
 //! geometry and exactness argument `regional_guide`'s.
 
+use crate::composite_region::{Region, Samples};
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_regional_progress::Run;
 use crate::doc_regional_tree::{ResolvedLevel, ResolvedNode, ResolvedStep, ResolvedUnit, Source};
-use crate::job_control::JobContext;
+use crate::job_control::{JobContext, EVERY_INTERVAL};
 use crate::regional::RegionalPlan;
 use crate::regional_guide::{
     index_in, intersect, Holds, Last, PreparedGuide, StagedLevel, StagedPlane,
 };
 use crate::regional_plan::PixelRegion;
-use crate::style_knockout::KnockoutBackdrop;
 
 const MISMATCH: &str = "regional stage mismatch";
 
@@ -112,7 +112,7 @@ fn enter_holds(
 }
 
 /// One later stage's loop: the units from cursor `from` to cursor `to` over
-/// `dims` samples at `xy_of(i, j)`, each seeded from `prev` (built over
+/// `dims` samples at `xy_of(i, j)`, `step` apart along a row, each seeded from `prev` (built over
 /// `built`) and, under D5, against the snapshot over `r0` as both planes.
 #[allow(clippy::too_many_arguments)]
 fn evaluate(
@@ -122,7 +122,7 @@ fn evaluate(
     prev: &[[f32; 4]],
     built: PixelRegion,
     dims: (u32, u32),
-    xy_of: impl Fn(u32, u32) -> (i64, i64),
+    (step, xy_of): (i64, impl Fn(u32, u32) -> (i64, i64)),
     snapshot: Option<(&[[f32; 4]], PixelRegion)>,
     rows: u64,
     run: &mut Run<'_>,
@@ -132,37 +132,41 @@ fn evaluate(
     let mut out: Vec<[f32; 4]> = Vec::new();
     out.try_reserve_exact(dims.0 as usize * dims.1 as usize)
         .map_err(|_| "could not allocate regional render workspace".to_string())?;
-    let mut prefix = Vec::new();
+    let region = Region::of(level, transfer);
+    let of = region.held(level, holds);
+    let mut snap = Vec::new();
     for j in 0..dims.1 {
-        for i in 0..dims.0 {
+        let mut i = 0;
+        while i < dims.0 {
             job.every(run.sample)?;
-            run.sample += 1;
-            let xy = xy_of(i, j);
-            out.push(prev[index_in(built, xy)]);
-            let q = out.len() - 1;
-            let snap = snapshot.map(|(s, r0)| [s[index_in(r0, xy)]]);
-            let knockout = snap
-                .as_ref()
-                .map_or(KnockoutBackdrop::NONE, |s| KnockoutBackdrop {
-                    shallow: Some(s),
-                    deep: Some(s),
-                });
-            level.sample_between(
-                from,
-                to,
-                &mut prefix,
-                &mut out,
-                q,
-                transfer,
-                xy,
-                knockout,
-                holds,
-            );
+            let count = cut(run.sample, dims.0 - i);
+            run.sample += count;
+            let first = out.len();
+            let xy = |k: usize| xy_of(i + k as u32, j);
+            out.extend((0..count).map(|k| prev[index_in(built, xy(k))]));
+            let snapshot = snapshot.map(|(s, r0)| {
+                snap.clear();
+                snap.extend((0..count).map(|k| s[index_in(r0, xy(k))]));
+                &snap[..]
+            });
+            let on = Samples {
+                origin: xy(0),
+                step,
+            };
+            let holds = Some((&mut *holds, &of[..]));
+            region.run(&mut out[first..], on, (from, to), snapshot, holds)?;
+            i += count as u32;
         }
         *run.done += rows as f64 * f64::from(dims.0);
         job.report(*run.done / run.total, 6)?;
     }
     Ok(out)
+}
+
+/// How many of a row's `left` samples a fill takes together from root sample `sample` on: as far as the next that is polled at, so that the
+/// checkpoints fall where a loop over samples has them.
+fn cut(sample: usize, left: u32) -> usize {
+    (left as usize).min(EVERY_INTERVAL - sample % EVERY_INTERVAL)
 }
 
 /// The staged render of `level` for `staged` (whose `stages` are non-empty):
@@ -171,7 +175,7 @@ fn evaluate(
 /// final plane over the region at divisor 1. `done` is the render's shared
 /// completed work, reported against `plan.work_units`. Since 13A-4b-ii-a each
 /// guided unit is reached by a CURSOR (`path_of_layer`: unit positions down
-/// through pass-through children) and every fill runs `sample_between` from
+/// through pass-through children) and every fill runs `Region::run` from
 /// one cursor to the next, the pass-through samples entered and not yet
 /// finished held in [`Holds`] for the whole call (the hold schedule:
 /// [`enter_holds`] before each fill, each hold's fill reporting its samples
@@ -213,7 +217,6 @@ pub(crate) fn render_staged(
     };
     let rows_0 = staged.rows_0;
     let mut holds = Holds(Vec::new());
-    let mut prefix = Vec::new();
     // Stage 0: P_0 over R_0 at divisor 1, the units below the first guide.
     let r0 = first.plane;
     let mut prev = plane(pixels(r0), job, Some(&mut run))?;
@@ -223,59 +226,36 @@ pub(crate) fn render_staged(
         Vec::new()
     };
     enter_holds(level, &mut holds, &[], &paths[0], r0, &mut run, job)?;
-    for y in 0..r0.height {
-        for x in 0..r0.width {
-            job.every(run.sample)?;
-            run.sample += 1;
-            let xy = (i64::from(r0.x + x), i64::from(r0.y + y));
-            let p = y as usize * r0.width as usize + x as usize;
-            if background {
-                let none = KnockoutBackdrop::NONE;
-                level.sample_between(
-                    &[],
-                    &[1],
-                    &mut prefix,
-                    &mut prev,
-                    p,
-                    transfer,
-                    xy,
-                    none,
-                    &mut holds,
-                );
-                snapshot[p] = prev[p];
-                let snap = [snapshot[p]];
-                let backdrop = KnockoutBackdrop {
-                    shallow: Some(&snap),
-                    deep: Some(&snap),
+    {
+        let region = Region::of(level, transfer);
+        let of = region.held(level, &holds);
+        for y in 0..r0.height {
+            let mut x = 0;
+            while x < r0.width {
+                job.every(run.sample)?;
+                let count = cut(run.sample, r0.width - x);
+                run.sample += count;
+                let on = Samples {
+                    origin: (i64::from(r0.x + x), i64::from(r0.y + y)),
+                    step: 1,
                 };
-                level.sample_between(
-                    &[1],
-                    &paths[0],
-                    &mut prefix,
-                    &mut prev,
-                    p,
-                    transfer,
-                    xy,
-                    backdrop,
-                    &mut holds,
-                );
-            } else {
-                let none = KnockoutBackdrop::NONE;
-                level.sample_between(
-                    &[],
-                    &paths[0],
-                    &mut prefix,
-                    &mut prev,
-                    p,
-                    transfer,
-                    xy,
-                    none,
-                    &mut holds,
-                );
+                let p = y as usize * r0.width as usize + x as usize;
+                let acc = &mut prev[p..p + count];
+                let (from, snapshot): (&[usize], _) = if background {
+                    region.run(acc, on, (&[], &[1]), None, Some((&mut holds, &of)))?;
+                    let kept = &mut snapshot[p..p + count];
+                    kept.copy_from_slice(acc);
+                    (&[1], Some(&*kept))
+                } else {
+                    (&[], None)
+                };
+                let holds = Some((&mut holds, &of[..]));
+                region.run(acc, on, (from, &paths[0]), snapshot, holds)?;
+                x += count as u32;
             }
+            *run.done += rows_0 as f64 * f64::from(r0.width);
+            job.report(*run.done / run.total, 6)?;
         }
-        *run.done += rows_0 as f64 * f64::from(r0.width);
-        job.report(*run.done / run.total, 6)?;
     }
     // Stages 1..=m: the guide from the previous plane, then its units over
     // the next plane (or the level's last region).
@@ -315,7 +295,7 @@ pub(crate) fn render_staged(
                     &prev,
                     built,
                     (region.width, region.height),
-                    |i, j| (i64::from(region.x + i), i64::from(region.y + j)),
+                    (1, |i, j| (i64::from(region.x + i), i64::from(region.y + j))),
                     snap,
                     stage.rows,
                     &mut run,
@@ -334,7 +314,9 @@ pub(crate) fn render_staged(
                     &prev,
                     built,
                     plan.output,
-                    |i, j| request.sample(i, j),
+                    (i64::from(request.preview_divisor), |i, j| {
+                        request.sample(i, j)
+                    }),
                     snap,
                     stage.rows,
                     &mut run,

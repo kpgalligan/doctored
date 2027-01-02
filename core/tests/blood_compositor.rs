@@ -1,7 +1,7 @@
 //! Batch 5-5a: the byte document's compositor, one walk of a stack in Blood (`blood/composite_walk.blood` and beside it), against the Rust it replaced
 //! (`byte_compositor_oracle`): the numbers before they are stored, the bytes, the checkpoints, a cancel at each of them, the group budget's sentence.
-//! Styles, feathered masks and the linear-light policy are held to the regional sampler, which still composites a pixel at a time with the replaced statements,
-//! and each adjustment's row form to its one-colour form through the filter.
+//! Styles, feathered masks and the linear-light policy are held to the regional compositor, a walk of its own that `blood_region` holds to the sampler it
+//! replaced, and each adjustment's row form to its one-colour form through the filter.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString};
@@ -344,9 +344,9 @@ fn may_route(doc: &DrDocument) -> bool {
     })
 }
 
-/// Styles of every kind, feathers, every adjustment and the linear-light policy: the whole canvas as the regional sampler has it, whose pixel-at-a-time
-/// statements are the replaced ones. What a region refuses (a stack it does not admit) is passed over, and counted. Where a style is routed the sampler differed from the
-/// whole canvas for about one document in some thousands in the all-Rust core too, and the walk is the whole canvas's there; so those are counted.
+/// Styles of every kind, feathers, every adjustment and the linear-light policy: the whole canvas as the regional compositor has it. What a region refuses (a stack it does not admit) is passed over, and counted. Where a document has a knockout a region differs
+/// from the whole canvas for about one in some thousands, in the all-Rust core too: a Background under a clipped group is taken out of its run there. Each walk
+/// keeps its own bytes, so those are counted.
 #[test]
 fn blood_a_styled_stack_is_what_the_sampler_reads() {
     const COUNT: u64 = 60_000;

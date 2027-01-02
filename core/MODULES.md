@@ -73,6 +73,7 @@ Detail belongs in the source file's own header comment.
 - `durable_file.rs` — the core's one flush policy: `dr_image::save_atomically` and the tile pool's appends (`tile_pool`) call it; never add a writer-local `sync_all`.
 - `doc.rs` — layer model, the projection (its walk is `composite_walk.rs`), document ops, layer masks. **Full — no new concerns.** A new feature area gets a new module.
 - `composite_walk.rs` / `composite_walk_calls.rs` — the host of the byte compositor, one walk of a stack in `blood/composite_walk.blood`: a layer's record, buffers and budget, masks, adjustments.
+- `composite_region.rs` — the host of the byte REGIONAL compositor: a resolved tree told to `blood/composite_region.blood`, which walks it by runs; its adjustments, effects and held planes.
 - `composite_style.rs` — a layer style's planes onto an accumulator, each in one call of `blood/composite_style.blood`: the layer's body, an effect, a routed unit, a styled adjustment.
 - `document_clone.rs` — byte document deep-copy estimates (pixels, profiles, styles, masks `Arc`-shared; records and names copied) and bounded temporary capacity views for plans.
 - `blend.rs` — `BlendMode`, `LUMA_*` and the Rust face of the blend math in `blood/blend.blood`: `blend_kind_byte`, `lum_fixed`, the W3C step, source-over/erase, THE frozen-alpha rule.
@@ -423,9 +424,8 @@ Detail belongs in the source file's own header comment.
 - `resources.rs` / `ffi_resources.rs` / `render_scratch.rs` — one-live-set allocation identity accounting, synchronized cache eviction and conservative projection scratch estimates.
 - `resources_cache.rs` — pinned style-cache inventory snapshots, kept apart from the cache lookup so accounting cannot change its keys or pixels.
 - `regional.rs` / `regional_plan.rs` / `doc_regional.rs` / `doc_regional_walk.rs` — Phase 13A's REGIONAL COMPOSITOR, 8/16/float (`regional.rs`'s module doc IS the contract); plan types; byte walk.
-- `doc_regional_tree.rs` / `doc_regional_sample.rs` / `doc_regional_style.rs` / `doc_regional_budget.rs` / `doc_regional_progress.rs` — byte tree, per-sample bodies, budget dry run, progress.
-- `doc_regional_run.rs` — the byte window's and plate's RUN-MAJOR walk: a row run unit by unit, plain raster/adjustment units hoisted onto row segments, the rest per sample.
-- `regional_knockout.rs` / `regional_guide.rs` / `doc_regional_guide.rs` / `precision_regional_guide.rs` — knockout per sample; guided Shadows/Highlights stages (geometry, byte and typed drivers).
+- `doc_regional_tree.rs` / `doc_regional_sample.rs` / `doc_regional_style.rs` / `doc_regional_budget.rs` / `doc_regional_progress.rs` — byte tree, cursors, resolved styles, budget dry run, progress.
+- `regional_knockout.rs` / `regional_guide.rs` / `doc_regional_guide.rs` / `precision_regional_guide.rs` — typed knockout; guided Shadows/Highlights stages (geometry, byte and typed drivers).
 - `precision_regional.rs` / `precision_regional_walk.rs` / `precision_regional_tree.rs` / `precision_regional_sample.rs` — the typed compositor: entry, admission walk, tree, cursor blocks.
 - `precision_regional_style.rs` / `ffi_regional.rs` — typed styled per-sample bodies; FFI. The tree/sample/style files hold no admission logic and no pixel math (they call the full frame's bodies).
 - `precision_image.rs` / `precision_render.rs` — typed storage/compositing, separate from the RGBA8 editor handles: `PrecisionImage` (tiled, private representation) and the typed compositor.

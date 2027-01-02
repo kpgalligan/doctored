@@ -538,6 +538,7 @@ pub fn dissolve_threshold(x: i64, y: i64) -> f32 {
 /// with probability `sa` (its effective alpha), decided by the deterministic
 /// canvas-absolute threshold at `canvas_xy`; otherwise the backdrop pixel
 /// stays untouched.
+@inline(always)
 pub fn composite_source_into(
     mut acc: [[f32; 4]],
     ai: u64,

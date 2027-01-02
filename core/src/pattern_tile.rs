@@ -557,8 +557,8 @@ impl PatternSampler {
         )
     }
 
-    /// The colours of [`Self::at`] from `(lx, ly)` on along the row, in one call.
-    pub(crate) fn run(&self, lx: i64, ly: i64, out: &mut [[f32; 3]]) {
+    /// The colours of [`Self::at`] from `(lx, ly)` on along the row, `step` apart, in one call.
+    pub(crate) fn run(&self, lx: i64, ly: i64, step: i64, out: &mut [[f32; 3]]) {
         let unclamped = self.linear && self.level.extended;
         let placed = [Placed::new(&self.level, self.origin, unclamped)];
         blood::pattern_row(
@@ -566,6 +566,7 @@ impl PatternSampler {
             self.level.premultiplied.as_flattened(),
             lx,
             ly,
+            step,
             out,
         );
     }

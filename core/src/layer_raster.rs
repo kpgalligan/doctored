@@ -140,8 +140,8 @@
 //! `Shape::of_layer`, the cutout's opaque precondition) reads rows through `row_segments` (the
 //! layer-space span computed ONCE per layer and `(0, 0)` unless the canvas span is non-empty, so no
 //! negative is cast; `mi` is always the PLANE index `ly·lw + lx`, `li = i·4` only ever indexes
-//! `run.as_flattened()`), and the regional per-sample tree (`ResolvedNode::pixel`) and
-//! `scan_content_box` read `sample_at` — nothing is bound, so a projection or a regional window
+//! `run.as_flattened()`), and
+//! `scan_content_box` reads `sample_at` — nothing is bound, so a projection or a regional window
 //! leaves no view behind. Since 13B-2c-3a the persistence/export/preservation reads leave no view
 //! either: the `.rz` layer PNG and asset PNG writers encode from a transient `to_contiguous()`
 //! copy, the WARP original is written through `runs()` (every row's runs in plane order), the PSD

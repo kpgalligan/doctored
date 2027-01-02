@@ -175,21 +175,17 @@
 //! change invalidates nothing and the stored JSON is never rewritten).
 
 use crate::authored_color::AuthoredColors;
-use crate::blend::{
-    blend_kind_byte, composite_buffer_into, composite_source_into, BlendKind, BlendMode,
-};
-use crate::blend_fill::FillBlend;
+use crate::blend::{blend_kind_byte, composite_buffer_into, composite_source_into, BlendMode};
 use crate::blood;
 use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
 use crate::composite_style::{self, Kept, Way};
 use crate::composite_walk::Window;
 use crate::doc::{composite_layer_into, DrDocument, Layer};
-use crate::doc_evaluation::{encoded_view, ByteTransfer};
+use crate::doc_evaluation::ByteTransfer;
 use crate::job_control::JobContext;
 use crate::lab_blend::{fill_in, LabGrid};
 use crate::style::{BlendIf, Effect, GlobalLight, Knockout, LayerStyle, StrokePosition};
 use crate::style_adjustment::Adjusted;
-use crate::style_blend_if::source_weight;
 use crate::style_effects::EffectKind;
 use crate::style_inside_layer::{composite_inside_layer, inside_layer_applies};
 use crate::style_knockout;
@@ -1201,13 +1197,7 @@ pub(crate) fn below_landing(
         .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
 }
 
-/// `backdrop + (packaged - backdrop) x t` in premultiplied space (module
-/// doc), returned straight; transparent black when the mixed alpha is 0.
-pub(crate) fn mix_premultiplied(backdrop: [f32; 4], packaged: [f32; 4], t: f32) -> [f32; 4] {
-    mix_premultiplied_in(backdrop, packaged, t, true)
-}
-
-/// [`mix_premultiplied`] with its colour clamp to [0, 1] as a parameter: a
+/// The premultiplied `lerp(backdrop, packaged, t)`, returned straight, with its colour clamp to [0, 1] as a parameter: a
 /// 32-bit float scene (`clamp == false`) mixes extended-range
 /// colour, which the clamp would cut — the 32-bit package model, measured
 /// against Photoshop, keeps a 4.0 backdrop and a 2.0 source unclamped
@@ -1337,78 +1327,6 @@ pub(crate) fn composite_pixels_into(
     let joint = crate::opacity_byte::joint(fill, opacity, false);
     let weights = (fill, joint, opacity);
     composite_style::body(target, on, layer, mode, weights, blend_if, transfer, job)
-}
-
-/// The loop-invariant inputs of one `composite_pixels_into` pass.
-pub(crate) struct PixelPass<'a> {
-    /// The byte Fill and `opacity` as the one weight they scale the pixels
-    /// by (`opacity_byte::joint`, #2).
-    pub joint: f32,
-    /// The Blend If ranges; `None` = weight 1.
-    pub blend_if: Option<&'a BlendIf>,
-    pub kind: BlendKind,
-    /// `mode == BlendMode::Normal`: a transparent target pixel is written
-    /// directly.
-    pub direct: bool,
-    /// Already > 0.
-    pub opacity: f32,
-    /// The special Fill of six modes (`blend_fill`, #2), `None` for the
-    /// plain one.
-    pub fill_blend: Option<FillBlend>,
-    /// The document's evaluation policy (`CompositeEnv::transfer`): `Some`
-    /// decodes the stored pixel into the linear-light accumulator.
-    pub transfer: Option<&'a ByteTransfer>,
-}
-
-/// One sample of `composite_pixels_into`'s loop, statement for statement: the
-/// weight from `under` (the underlying composite the Blend If reads), `sa =
-/// a·coverage·weight·joint`, the direct transparent-target write under
-/// Normal, else `composite_source_into`; a special Fill (`pass.fill_blend`)
-/// composites at `sa` without the Fill through `FillBlend::composite`, the
-/// ONE route to that rule. The regional compositor (`doc_regional`) runs a
-/// styled sample through this same body. Under `linear_light` the Blend If
-/// reads the stored pixel as it is and `under` through
-/// `doc_evaluation::encoded_view` — both encoded, as the ranges are — and
-/// only the pixel that composites is decoded (`doc::composite_layer_sample`'s
-/// rule).
-#[allow(clippy::too_many_arguments)]
-#[inline]
-pub(crate) fn composite_pixels_sample(
-    target: &mut [[f32; 4]],
-    ai: usize,
-    raw: &[u8],
-    li: usize,
-    coverage: f32,
-    under: [f32; 4],
-    pass: &PixelPass<'_>,
-    canvas_xy: (i64, i64),
-) {
-    let stored = [
-        f32::from(raw[li]) / 255.0,
-        f32::from(raw[li + 1]) / 255.0,
-        f32::from(raw[li + 2]) / 255.0,
-    ];
-    let weight = match pass.blend_if {
-        None => 1.0,
-        Some(b) => source_weight(b, stored, encoded_view(under, pass.transfer)),
-    };
-    let cs = pass.transfer.map_or(stored, |t| t.decode(stored));
-    if let Some(special) = pass.fill_blend {
-        let sa = f32::from(raw[li + 3]) / 255.0 * coverage * weight * pass.opacity;
-        if sa > 0.0 {
-            special.composite(&mut target[ai][..], &cs, sa);
-        }
-        return;
-    }
-    let sa = f32::from(raw[li + 3]) / 255.0 * coverage * weight * pass.joint;
-    if sa <= 0.0 {
-        return;
-    }
-    if pass.direct && target[ai][3] <= 0.0 {
-        target[ai] = [cs[0], cs[1], cs[2], sa];
-        return;
-    }
-    composite_source_into(target, ai, cs, sa, pass.kind, canvas_xy);
 }
 
 /// One contribution onto `target` with `sa = coverage x c.opacity x

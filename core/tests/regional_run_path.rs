@@ -1,5 +1,5 @@
 //! 13A-latency: the byte regional render's RUN-MAJOR walk
-//! (`doc_regional_run`) against the full projection. The oracle is
+//! (`composite_region`) against the full projection. The oracle is
 //! INDEPENDENT of the regional code: `dr_doc_flattened` cropped and
 //! top-left-cell sampled here in plain index arithmetic, byte for byte.
 //!
