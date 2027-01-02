@@ -363,7 +363,8 @@ impl DrDocument {
                 continue;
             }
             seen.push(link);
-            let id = next_link_id(&doc.layers);
+            let links: Vec<u32> = doc.layers.iter().map(|l| l.link).collect();
+            let id = next_link_id(&links);
             for (k, i) in block.clone().enumerate() {
                 if old_links[k] == link {
                     doc.layers[i].link = id;

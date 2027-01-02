@@ -427,7 +427,7 @@ impl DrDocument {
     /// This document's evaluation policy — held state, not a guess: the
     /// transfer's presence IS the policy.
     pub fn evaluation(&self) -> Evaluation {
-        if self.linear_light.is_some() {
+        if self.is_linear_light() {
             Evaluation::LinearLight
         } else {
             Evaluation::Encoded
@@ -462,8 +462,9 @@ impl DrDocument {
     /// linear-light stack whose tables are current: every operator is
     /// evaluated (P7-24).
     pub fn linear_light_refusal(&self) -> Option<String> {
-        let transfer = self.linear_light.as_ref()?;
-        (!Arc::ptr_eq(transfer.profile(), &self.profile)).then(stale_transfer_sentence)
+        let mut stale = false;
+        crate::blood::document_light_is_stale(self.block().number(), &mut stale);
+        stale.then(stale_transfer_sentence)
     }
 
     /// The transfer this document's projection composites through: `Ok(None)`

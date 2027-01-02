@@ -1,0 +1,259 @@
+// What every edit of a byte document runs once its operation has answered: whether the result still fits the native file
+// (`DrDocument::native_edit_fits` of `core/src/drdc_capacity.rs`), which of its layers' bindings still hold
+// (`detach_invalid_sources` of `retained_source.rs`), and whether its linear-light tables are its profile's
+// (`linear_light_refusal` of `doc_evaluation.rs`). The caps are `drdc_capacity.blood`'s, the bindings' rules `doc_bindings.blood`'s.
+namespace doctored.document
+
+pub extern service Bound {
+    /// Whether the retained sources of `held` make a file's table, and when `capped` whether its decoded bytes stay below the format's
+    /// cap: 1, and the masters' pixels, or 4 (`native_sources::drb_host_sources`).
+    fn sources(held: [doctored.block.Child], capped: u32, mut pixels: u64) -> i32 = "drb_host_sources";
+    /// Whether a description is a generated layer's: 1 or 4 (`doc_gen_variations::drb_host_generated_tag`).
+    fn is_generated(meta: doctored.block.Child) -> i32 = "drb_host_generated_tag";
+}
+
+/// The entry as the bindings' rules take it, `sourced` when it has a retained source.
+fn bindable(layer: doctored.block.Layer, record: LayerRecord, sourced: bool) -> doctored.doc_bindings.Bindable
+    needs { doctored.block.Blocks }
+{
+    let own = record.facts.flags
+    let flags: u32 = 0
+    if own & doctored.composite.GROUP != 0 { flags |= doctored.doc_bindings.GROUP }
+    if own & MASK_LINKED != 0 { flags |= doctored.doc_bindings.LINKED }
+    if layer.meta().is_some() { flags |= doctored.doc_bindings.DESCRIBED }
+    if sourced { flags |= doctored.doc_bindings.SOURCED }
+    let (mask, mask_size): (u64, [u32; 2]) = match layer.mask() {
+        .Some(raster) => (raster.address(), [raster.width(), raster.height()]),
+        .None => (0, [0; 2]),
+    }
+    doctored.doc_bindings.Bindable {
+        pixels: layer.pixels().address(),
+        mask,
+        offset: record.facts.offset,
+        mask_offset: record.mask_offset,
+        mask_size,
+        mask_outside: record.mask_outside,
+        flags,
+    }
+}
+
+// ---- Whether an edit fits -------------------------------------------------
+
+/// The pixels of the document's retained masters that still hold; `.None` where they make no table.
+fn source_pixels(of: doctored.block.Document, capped: bool) -> Option<u64> needs { doctored.block.Blocks, Bound } {
+    let held: Vec<doctored.block.Child> = Vec.new()
+    for i in 0..of.layers() {
+        let layer = of.layer(i)
+        let .Some(source) = layer.source() else { continue }
+        if doctored.doc_bindings.source_holds(bindable(layer, layer.record(), true), source, of.profile()).is_some() {
+            held.push(layer.source_held())
+        }
+    }
+    if held.len() == 0 { return .Some(0) }
+    let pixels: u64 = 0
+    let answer = Bound.sources(held, if capped { 1 } else { 0 }, mut pixels)
+    assert answer == 1 || answer == 4
+    if answer == 1 { .Some(pixels) } else { .None }
+}
+
+/// What a document asks of the file.
+struct Asked {
+    /// Each layer's pixels, and the largest layer's bytes.
+    layers: Vec<[u32; 2]>
+    largest: u64
+    /// The pixels of its masks, the raster parts of live vector masks among them.
+    masks: u64
+    /// The pixels its groups may ask the compositor for.
+    groups: u64
+}
+
+fn asked(of: doctored.block.Document) -> Asked needs { doctored.block.Blocks } {
+    let DocumentRecord { size, .. } = of.record()
+    let n = of.layers()
+    let out = Asked { layers: Vec.with_capacity(n), largest: 0, masks: 0, groups: 0 }
+    let vectors = of.vector_masks()
+    let parts: u64 = 0
+    for i in 0..n {
+        let layer = of.layer(i)
+        let record = layer.record()
+        let raster = layer.pixels()
+        let (width, height) = (raster.width(), raster.height())
+        out.layers.push([width, height])
+        out.largest = std.num.max(out.largest, width.to_u64() * height.to_u64() * 4)
+        let masked = if layer.mask() is .Some(mask) { mask.address() } else { 0 }
+        if layer.mask() is .Some(mask) {
+            out.masks = out.masks.saturating_add(mask.width().to_u64() * mask.height().to_u64())
+        }
+        if live_vector(vectors, record.id, masked) is .Some(at) {
+            // A plane of its own, not the slot's: one more mask plane of its layer.
+            let vector = vectors[at]
+            if vector.raster != 0 && vector.raster != masked {
+                parts = parts.saturating_add(vector.size[0].to_u64() * vector.size[1].to_u64())
+            }
+        }
+        if doctored.drdc.asks_for_a_canvas(native_record(layer, record)) {
+            out.groups = out.groups.saturating_add(size[0].to_u64() * size[1].to_u64())
+        }
+    }
+    out.masks = out.masks.saturating_add(parts)
+    out
+}
+
+/// Which of `vectors` is the record of the layer `id`, whose mask is `mask`, if that is live (`DrDocument::live_vector_mask`).
+fn live_vector(vectors: [doctored.doc_bindings.Vector], id: u64, mask: u64) -> Option<u64> {
+    for i in 0..vectors.len() {
+        if vectors[i].layer == id {
+            return if doctored.doc_bindings.vector_stands(mask, vectors[i].baked) { .Some(i) } else { .None }
+        }
+    }
+    .None
+}
+
+/// A layer as `drdc.blood` asks what a group needs; its mask's numbers are not among that.
+fn native_record(layer: doctored.block.Layer, record: LayerRecord) -> doctored.drdc.LayerRecord needs { doctored.block.Blocks } {
+    let own = record.facts.flags
+    let flags: u32 = 0
+    if own & doctored.composite.GROUP != 0 { flags |= doctored.drdc.GROUP }
+    if own & doctored.composite.CLIPPED != 0 { flags |= doctored.drdc.CLIPPED }
+    if own & MASK_ENABLED != 0 { flags |= doctored.drdc.MASK_ENABLED }
+    if layer.has_mask() { flags |= doctored.drdc.MASKED }
+    if layer.has_style() { flags |= doctored.drdc.STYLED }
+    doctored.drdc.LayerRecord {
+        offset: record.facts.offset,
+        opacity: record.facts.opacity,
+        blend: record.facts.blend.to_u32(),
+        flags,
+        locks: record.locks,
+        link: record.link,
+        depth: record.facts.depth,
+        mask_size: [0; 2],
+        mask_offset: record.mask_offset,
+        density: record.mask_density,
+        feather: record.mask_feather,
+    }
+}
+
+/// `DrDocument::native_edit_fits`. `decoder` is the most the decoder of a layer's pixels allocates.
+fn edit_fits(before: doctored.block.Document, next: doctored.block.Document, decoder: u64) -> bool needs { doctored.block.Blocks, Bound } {
+    let .Some(had) = source_pixels(before, false) else { return false }
+    let .Some(has) = source_pixels(next, true) else { return false }
+    let (was, now) = (asked(before), asked(next))
+    if !doctored.drdc_capacity.layers_fit(was.layers, now.layers, [had, has], was.largest, decoder) { return false }
+    for i in 0..next.layers() {
+        let layer = next.layer(i)
+        let .Some(mask) = layer.mask() else { continue }
+        let record = layer.record()
+        let properties = doctored.doc_mask.Properties {
+            density: record.mask_density,
+            feather: record.mask_feather,
+            outside: record.mask_outside,
+        }
+        if !doctored.doc_mask.valid(properties, mask.width(), mask.height()) { return false }
+    }
+    let (a, b) = (before.record(), next.record())
+    doctored.drdc_capacity.edit_fits(
+        [was.masks, now.masks],
+        [was.groups, now.groups],
+        [a.channels, a.size[0], a.size[1], b.channels, b.size[0], b.size[1]],
+    )
+}
+
+// ---- Which bindings hold --------------------------------------------------
+
+/// What an edit left of a layer's bindings.
+struct Left {
+    source: Option<doctored.doc_bindings.Moved>
+    sourced: bool
+    warp: bool
+    variations: bool
+}
+
+/// Which of the layer's bindings no longer hold, or hold with another map; `.None` when all are as they were.
+fn left(layer: doctored.block.Layer, profile: doctored.block.Profile) -> Option<Left> needs { doctored.block.Blocks, Bound } {
+    let (source, warp, table) = (layer.source(), layer.warp(), layer.variations())
+    if source.is_none() && warp.is_none() && table.is_none() { return .None }
+    let of = bindable(layer, layer.record(), false)
+    let out = Left { source: .None, sourced: false, warp: false, variations: false }
+    let moved = false
+    if source is .Some(held) && doctored.doc_bindings.source_holds(of, held, profile) is .Some(now) {
+        out.sourced = true
+        moved = !doctored.doc_bindings.is_as_it_was(held, now)
+        if moved { out.source = .Some(now) }
+        // The warp's rule is asked of the layer as its source leaves it.
+        of.flags |= doctored.doc_bindings.SOURCED
+    }
+    if warp is .Some(held) { out.warp = doctored.doc_bindings.warp_holds(of, held, profile) }
+    if table is .Some(held) && doctored.doc_bindings.variations_hold(of, held, profile) && layer.meta().is_some() {
+        let answer = Bound.is_generated(layer.meta_held())
+        assert answer == 1 || answer == 4
+        out.variations = answer == 1
+    }
+    if !moved && out.sourced == source.is_some() && out.warp == warp.is_some() && out.variations == table.is_some() { return .None }
+    .Some(out)
+}
+
+/// `DrDocument::detach_invalid_sources`: `.None` when every binding stays as it was. Lists and names keep their room, since the Rust
+/// changed the document where it was.
+fn without_stale(nursery: doctored.block.Nursery, of: doctored.block.Document) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks, Bound } fails { doctored.block.NoMemory }
+{
+    let n = of.layers()
+    let profile = of.profile()
+    let made: Option<doctored.block.NewDocument> = .None
+    for i in 0..n {
+        let layer = of.layer(i)
+        let .Some(now) = left(layer, profile) else { continue }
+        let own = nursery.layer(layer.parts(), layer.record())?
+        if now.source is .Some(moved) { own.move_source(moved)? }
+        if !now.sourced { own.unbind(.Source) }
+        if !now.warp { own.unbind(.Warp) }
+        if !now.variations { own.unbind(.Variations) }
+        if made.is_none() {
+            let whole = roomy(nursery, of)?
+            for k in 0..n { whole.give(k, of.layer(k)) }
+            made = .Some(whole)
+        }
+        if made is .Some(whole) { whole.give(i, own.done()) }
+    }
+    if made is .Some(whole) { .Some(whole.done()) } else { .None }
+}
+
+/// A document that is `of` but for its layers, none yet, every list and name with the room it has there.
+fn roomy(nursery: doctored.block.Nursery, of: doctored.block.Document) -> doctored.block.NewDocument
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = of.record()
+    let rooms: Vec<Room> = Vec.with_capacity(record.rooms.to_u64())
+    for i in 0..record.rooms.to_u64() { rooms.push(of.room(i)) }
+    like(nursery, of, record, guides_of(of), samplers_of(of), rooms)?
+}
+
+// ---- Whether its light is its own -----------------------------------------
+
+/// Whether the document's linear-light tables belong to another profile than its own: a profile write that missed its rebind.
+fn light_is_stale(of: doctored.block.Document) -> bool needs { doctored.block.Blocks } {
+    if of.transfer() is .Some(transfer) { !transfer.is(of.profile()) } else { false }
+}
+
+// ---- Exports --------------------------------------------------------------
+
+@export("drb_document_fits")
+pub fn export_fits(before: doctored.block.Document, next: doctored.block.Document, decoder: u64, mut fits: bool) -> i32
+    needs { doctored.block.Blocks, Bound }
+{
+    fits = edit_fits(before, next, decoder)
+    1
+}
+
+@export("drb_document_settled")
+pub fn export_settled(nursery: doctored.block.Nursery, document: doctored.block.Document, mut out: u64) -> i32
+    needs { doctored.block.Blocks, Bound }
+{
+    try { answered(without_stale(nursery, document)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_light_is_stale")
+pub fn export_light_is_stale(document: doctored.block.Document, mut stale: bool) -> i32 needs { doctored.block.Blocks } {
+    stale = light_is_stale(document)
+    1
+}

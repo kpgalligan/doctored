@@ -255,7 +255,14 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
   - Tested: `blood_document_stack.rs` (each at every index, malformed stacks, 1,030 entries, threads; 43 planted faults), `block_faults.rs`, the suite by
     `two_forms`. 79,000 edits of random documents, and nine suites, as the original Rust's.
   - Core Rust 297 lines less and 148 more, Blood 412 more. Time with the next read by the original's (busy Mac, 2 to 1,000 layers): 0.7 to 3; 1.6 to 5 after
-    a Rust edit, which the seal costs. `doc_op`'s own checks read every result, so its view is always built.
+    a Rust edit, which the seal costs.
+
+- 5-4b, the byte document's plain edits (`document_setters.blood`: every property of an entry, masks' numbers, moves, links, guides, samplers, light,
+  resolution), what runs after every edit (`document_checks.blood`), the bindings' rules (`doc_bindings.blood`) and the getters, from the block.
+  - Still Rust: a file's table of sources, a description's kind, the bake around a vector mask, a profile's and a style's setters, align's boxes.
+  - Tested: `blood_document_{setters,checks}.rs` against the replaced Rust, every getter after every edit, caps to the pixel; 128
+    planted faults, of which one cannot show; `block_faults.rs`. 88,000 edits of random documents, whole files and nine suites as the original Rust's.
+  - Of 415 such edits in sixteen drives 71 make no view; the resource report is first to ask in 268 of the rest (the status doc has the list).
 
 - B4, styles in a byte composite and its merges (`style_walk.blood`, `style_knockout.blood`): the package, the effects below and inside, B0 and T0, clip bases, the unit
   pass, knockouts and captures, one member loop for every clip unit. `BandBackdrop`, `Shape::of_layer` and the rectangles are shared with the typed path.

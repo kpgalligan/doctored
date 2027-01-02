@@ -463,7 +463,7 @@ impl<S: Sample, const N: usize> Raster<S, N> {
     /// (`dr_doc_layer_storage_identity`, `dr_doc_layer_mask_storage_identity`).
     /// Two rasters answer equal values exactly when [`Self::ptr_eq`] holds,
     /// for as long as either is alive.
-    pub(crate) fn storage_identity(&self) -> u64 {
+    pub fn storage_identity(&self) -> u64 {
         self.number()
     }
 

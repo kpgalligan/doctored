@@ -81,7 +81,13 @@ pub(crate) fn vetoes(mark: Option<BackgroundMark>, bottom: Option<u64>) -> bool 
 impl DrDocument {
     /// The role of entry 0, when the document's mark applies to it.
     pub fn background_role(&self) -> Option<BackgroundRole> {
-        applied(self.background, self.layers.first().map(|l| l.id))
+        let record = self.record();
+        let role = BackgroundRole::from_code(record.background_role);
+        let mark = role.map(|role| BackgroundMark {
+            layer: record.background_layer,
+            role,
+        });
+        applied(mark, self.layer_id(0))
     }
 
     /// Marks layer `index` with `role` (the PSD importer's one call).

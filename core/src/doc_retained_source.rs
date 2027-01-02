@@ -86,24 +86,17 @@ fn mask_bounds(layer: &Layer, matrix: [f64; 6]) -> Result<Option<(i32, i32, u32,
 }
 impl DrDocument {
     pub fn has_retained_source(&self, index: usize) -> bool {
-        self.layers
-            .get(index)
-            .is_some_and(|l| l.effective_source(&self.profile).is_some())
+        self.live_source(index).is_some()
     }
     pub fn source_info_scratch_bytes(&self, index: usize) -> u64 {
-        self.layers
-            .get(index)
-            .and_then(|l| l.effective_source(&self.profile))
-            .map_or(64 * 1024, |s| {
-                retained_source::info_scratch(&s.asset, s.link.as_deref())
-            })
+        self.live_source(index).map_or(64 * 1024, |s| {
+            retained_source::info_scratch(&s.asset, s.link.as_deref())
+        })
     }
     pub fn source_info(&self, index: usize) -> Result<Value, String> {
-        let layer = self
-            .layers
-            .get(index)
+        self.entry(index)
             .ok_or("source layer index is out of range")?;
-        Ok(layer.effective_source(&self.profile).map_or_else(
+        Ok(self.live_source(index).map_or_else(
             || json!({"valid":false}),
             |s| retained_source::info(&s.asset, s.link.as_deref(), s.transform, s.filter, 8),
         ))
@@ -446,8 +439,7 @@ impl DrDocument {
         if !self.native_edit_fits(&next) {
             return Err("source metadata exceeds native capacity".into());
         }
-        next.detach_invalid_sources();
-        Ok(Some(next))
+        Ok(Some(next.detaching_invalid_sources()))
     }
     pub fn source_plan(
         &self,
@@ -730,7 +722,7 @@ impl DrDocument {
         if !self.native_edit_fits(&next) {
             return Err("retained source result exceeds native capacity".into());
         }
-        next.detach_invalid_sources();
+        let next = next.detaching_invalid_sources();
         job.report(1., 5)?;
         Ok(Some(next))
     }

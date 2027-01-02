@@ -116,14 +116,49 @@ fn seal(nursery: doctored.block.Nursery, parts: [doctored.block.Child; 8], recor
 fn beside(nursery: doctored.block.Nursery, of: doctored.block.Document, layers: u64, room: u64, rooms: [Room])
     -> doctored.block.NewDocument needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
 {
-    let record = of.record()
-    let guides: Vec<GuideRecord> = Vec.with_capacity(record.guides.to_u64())
-    for i in 0..record.guides.to_u64() { guides.push(of.guide(i)) }
-    let samplers: Vec<SamplerRecord> = Vec.with_capacity(record.samplers.to_u64())
-    for i in 0..record.samplers.to_u64() { samplers.push(of.sampler(i)) }
+    let record = bare(of)
     record.layers = layers.to_u32()
     record.rooms = rooms.len().to_u32()
-    record.list_room = [room, record.channels.to_u64(), record.guides.to_u64(), record.samplers.to_u64()]
+    record.list_room[LAYERS] = room
+    like(nursery, of, record, guides_of(of), samplers_of(of), rooms)?
+}
+
+// The places of `DocumentRecord.list_room`.
+const LAYERS: u64 = 0
+const GUIDES: u64 = 2
+const SAMPLERS: u64 = 3
+
+/// The record of a clone of `of`: no list and no name has room to spare.
+fn bare(of: doctored.block.Document) -> DocumentRecord needs { doctored.block.Blocks } {
+    let record = of.record()
+    record.rooms = 0
+    record.list_room = [record.layers.to_u64(), record.channels.to_u64(), record.guides.to_u64(), record.samplers.to_u64()]
+    record
+}
+
+fn guides_of(of: doctored.block.Document) -> Vec<GuideRecord> needs { doctored.block.Blocks } {
+    let n = of.record().guides.to_u64()
+    let guides: Vec<GuideRecord> = Vec.with_capacity(n)
+    for i in 0..n { guides.push(of.guide(i)) }
+    guides
+}
+
+fn samplers_of(of: doctored.block.Document) -> Vec<SamplerRecord> needs { doctored.block.Blocks } {
+    let n = of.record().samplers.to_u64()
+    let samplers: Vec<SamplerRecord> = Vec.with_capacity(n)
+    for i in 0..n { samplers.push(of.sampler(i)) }
+    samplers
+}
+
+/// A document of `record` and these lists that shares `of`'s own parts and its channels, its layers not given yet.
+fn like(
+    nursery: doctored.block.Nursery,
+    of: doctored.block.Document,
+    record: DocumentRecord,
+    guides: [GuideRecord],
+    samplers: [SamplerRecord],
+    rooms: [Room],
+) -> doctored.block.NewDocument needs { doctored.block.Blocks } fails { doctored.block.NoMemory } {
     let made = nursery.document(of.parts(), record)?
     made.list(guides, samplers, rooms)
     for i in 0..record.channels.to_u64() { made.give_channel(i, of.channel(i)) }

@@ -88,10 +88,11 @@ is the final measurement of time and memory, which closes the phase. The whole c
 every document, sentence, plan, reservation and check recorded, and some 140,000 whole files and buffers. Only a layer's id can differ, since a float PSD's report
 asks once, not twice, whether an adjustment builds, and each asking takes an id from the process's counter.
 
-## Phase 5, the trial
+## Phase 5, documents
 
-Approved 2027-01-01: tile storage and the 8-bit document only. The owner decides on the rest of Phase 5 with its results. Typed and
-colour-mode documents get the tile store, which is one generic type, and nothing else.
+It began as a trial (2027-01-01) on tile storage and the 8-bit document. The trial is over and the owner's verdict of 2027-01-02 is to go on: the rest of
+the 8-bit document, then typed and colour-mode documents, which have the tile store alone so far. No batch is held for speed; what may not
+change is an algorithm's order of growth. The batches after 5-4b are still to be listed here.
 
 | Batch | What | State |
 |---|---|---|
@@ -101,9 +102,8 @@ colour-mode documents get the tile store, which is one generic type, and nothing
 | 5-5b | the regional compositor (`doc_regional_*`), what the canvas draws with, by runs of samples | shipped |
 | 5-3 | the document's two forms: Blood's block, and the Rust struct as a view of it; reverted if 5-4 is not done | shipped |
 | 5-4a | the stack's structural operations whole in Blood: group, ungroup, move, arrange, remove, duplicate | shipped |
+| 5-4b | the plain setters, the checks after every edit, and the C getters, from the block | shipped |
 | B4 | a styled layer whole in Blood, in a composite and a merge; which entries punch through and to what | shipped |
-| 5-4b | the plain setters: blend, visible, clipped, offsets, locks, label, guides, samplers | waits for the owner's decision |
-| 5-6 | the verdict: speed, peak memory, leaks over a long session, lines and crossings | |
 
 Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout and the counts: `core/src/block.rs`):
 
@@ -127,16 +127,21 @@ Decisions in force (rules for the code: `blood/CLAUDE.md`, "Blocks"; the layout 
   own bytes. A run's samples are `Samples`, a step apart; `Window` has none. Plans, budgets, drivers, polls and reports are Rust's.
 - A document is a `DocumentView` or a block or both (`doc_block.rs`), each made when first asked for, in a `OnceLock` of its own: of two threads that
   ask at once one makes it. A write drops the block. Names are text blocks; descriptions, packets, styles, sources, a mask's memos, comps and paths are foreign
-  blocks around their `Arc`. A name's room stands in the document's block, not the layer's, so that states share the layer. Names, opacity and what is in
-  the stack are whole in Blood (`document.blood`, `document_stack.blood`).
+  blocks around their `Arc`. A name's room stands in the document's block, not the layer's, so that states share the layer. Every plain edit and what is in
+  the stack are whole in Blood (`document.blood`, `document_stack.blood`, `document_setters.blood`), and so is what follows every edit (`document_checks.blood`).
 - A rule of the stack's depths has one home, `doc_group.blood`, which Rust's readers ask through `doc_group.rs`; whether a file has room for what an edit
   makes has one too, `drdc_capacity.rs`'s walks. A typed document's records have rules of their own (`precision_structure_ops`), as they always had.
 - Figures, checkpoints, sharing, "nothing changed" and refusals are the original Rust's. Where a struct a figure counts must change, its old
   size is frozen (`resources::Counted`). Block heads are not counted, as an `Arc`'s was not.
 
-The trial stops, and is reported, if a figure or a file differs because of the design; if a use after free gets past the kind check and the live
-count; if the view is rebuilt so often that a common edit is slower; if 5-3 needs changes in more than about 40 test files; or if a new Blood
-changes a record's layout. 5-1 is worth keeping alone; 5-3 without 5-4 is not. The fallback for blocks is Rust's `Arc` behind the same calls.
+After an edit that is whole in Blood the view is still made, in 344 of the 415 such edits of sixteen drives, first by:
+
+- the resource report the app's history asks for after every edit, 268 times: `resources::document` and `cache_inventory`, and above all the estimate of a
+  projection's scratch (`render_scratch::projection_scratch_bytes`, `group_bytes`, `style_knockout::snapshot_pixels`), which walks the stack as a composite does;
+- a flat composite (`doc::composited`, `doc_evaluation::transfer`), 63 times, and the style's setter (`set_layer_style`), 13 times.
+
+Behind these come a flat save's losses and sidecar, content boxes (`layer_bounds`), the paint writers, a set's duplicate (`drdc_capacity`), comps' edits,
+and the regional walk the canvas draws with.
 
 ## What Phases 4 to 7 inherit
 
@@ -172,7 +177,7 @@ them:
 Each checked again with Blood 0.0.30, and still there.
 
 - A trap keeps the memory the call owned: [anomalyco/blood#950](https://github.com/anomalyco/blood/issues/950).
-  Document pixels are in blocks, which a trap frees ("Phase 5, the trial").
+  Document pixels are in blocks, which a trap frees ("Phase 5, documents").
 - Blood refuses `.len()` on a `view` slice field of a struct; `.len` works (`poisson.blood`).
 - A release build's `max` or `min` against a constant answers NaN for a signaling NaN; the port calls
   `blood/float.blood`, and `blood_boundary.rs` has the canary.

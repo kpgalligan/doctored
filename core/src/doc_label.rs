@@ -27,6 +27,7 @@
 //! LOWEST merged entry's label (`doc_identity`'s rule) and a FLATTEN is a new picture, so
 //! unlabelled.
 
+use crate::blood;
 use crate::doc::DrDocument;
 
 /// The largest label code; the FFI, the header and the reader all restate it.
@@ -57,7 +58,7 @@ pub fn label_code(name: &str) -> Option<u8> {
 impl DrDocument {
     /// Layer `idx`'s colour label; 0 for an out-of-range index.
     pub fn layer_label(&self, idx: usize) -> u8 {
-        self.layers.get(idx).map_or(0, |l| l.label)
+        self.entry(idx).map_or(0, |layer| layer.record.label as u8)
     }
 
     /// Sets layer `idx`'s colour label. `None` for an out-of-range index, a
@@ -65,15 +66,8 @@ impl DrDocument {
     /// (an identical copy would register a phantom undo step). Deliberately
     /// NOT gated by the locks: a label is panel bookkeeping, like a rename.
     pub fn with_layer_label(&self, idx: usize, label: u8) -> Option<Self> {
-        if label > MAX_LABEL {
-            return None;
-        }
-        let layer = self.layers.get(idx)?;
-        if layer.label == label {
-            return None;
-        }
-        let mut doc = self.clone();
-        doc.layers[idx].label = label;
-        Some(doc)
+        self.made(|nursery, document, out| {
+            blood::document_label(nursery, document, idx, label.into(), out)
+        })
     }
 }

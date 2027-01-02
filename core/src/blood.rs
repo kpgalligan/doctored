@@ -45,11 +45,16 @@ use crate::composite_walk::{Entry as StackEntry, Facts as StackFacts, Window as 
 use crate::comps_native::Entry as CompEntry;
 use crate::depth_blur;
 use crate::display_encoding::DodgeBurnRecord;
+use crate::doc_bindings::{
+    Bindable, Moved, ProfileFacts as BoundProfile, SourceFacts, VariationFacts, WarpFacts,
+};
 use crate::doc_block::{
-    ChannelTold, DocumentParts, DocumentRecord, GuideRecord, LayerTold, Room, SamplerRecord,
+    ChannelTold, DocumentParts, DocumentRecord, GuideRecord, LayerRecord as DocumentLayer,
+    LayerTold, Room, SamplerRecord,
 };
 use crate::doc_group::Unit as StackUnit;
 use crate::doc_group_ops::Regrouped;
+use crate::doc_guide::Edit as GuideEdit;
 use crate::doc_transform::SourceMap;
 use crate::drdc::LayerRecord;
 use crate::drdc_save_plan::{Counts as PlanCounts, LayerSize};
@@ -3531,6 +3536,8 @@ exports! {
     fn source_link = drb_source_link(slice path: u8, slice sha256: u8, val refusal: u64);
     fn source_bounds = drb_source_bounds(
         val width: u32, val height: u32, slice matrix: f64, edit place: i32, edit size: u32, val refusal: u64);
+    fn source_compose = drb_source_compose(
+        slice after: f64, slice before: f64, edit out: f64, out projective: bool, val refusal: u64);
     fn corner_box = drb_corner_box(slice corners: [f64; 2], edit edges: f64, out found: bool);
     fn corner_bounds = drb_corner_bounds(
         slice corners: [f64; 2], edit place: i32, edit size: u32, out found: bool);
@@ -3622,6 +3629,12 @@ exports! {
     fn warp_bounds = drb_warp_bounds(
         slice lattice: u32, slice displacements: [f64; 2], edit at: i32, edit size: u32, val refusal: u64);
     fn guide_position = drb_guide_position(val position: f64, val extent: f64, out out: f64, out kept: bool);
+    fn guides_edited = drb_guides_edited(
+        slice list: GuideRecord, slice edit: GuideEdit, val width: u32, val height: u32, edit out: GuideRecord,
+        out count: usize, out room: usize);
+    fn guides_normalized = drb_guides_normalized(edit list: GuideRecord, out count: usize);
+    fn ruler_origin_set = drb_ruler_origin_set(
+        edit origin: f64, val x: f64, val y: f64, val width: u32, val height: u32, out moved: bool);
     fn guide_clamp = drb_guide_clamp(val v: f64, val extent: f64, out out: f64);
     fn ruler_origin = drb_ruler_origin(val v: f64, val extent: f64, out out: f64);
     /// The native file's small tables, each by its module's name: its size, its layout and its reading through a
@@ -4178,6 +4191,56 @@ exports! {
         val nursery: u64, val document: u64, val index: usize, slice name: u8, out out: u64);
     fn document_opacity = drb_document_opacity(
         val nursery: u64, val document: u64, val index: usize, val opacity: f32, out out: u64);
+    // `blood/document_setters.blood`, as the operations above; `form` is 1 for a mask that stands exposed, and 2 more for the flag on. 5: the
+    // layer has a live vector mask.
+    fn document_blend = drb_document_blend(val nursery: u64, val document: u64, val index: usize, val mode: i32, out out: u64);
+    fn document_visible = drb_document_visible(
+        val nursery: u64, val document: u64, val index: usize, val visible: bool, out out: u64);
+    fn document_clipped = drb_document_clipped(
+        val nursery: u64, val document: u64, val index: usize, val clipped: bool, out out: u64);
+    fn document_open = drb_document_open(val nursery: u64, val document: u64, val index: usize, val open: bool, out out: u64);
+    fn document_locks = drb_document_locks(val nursery: u64, val document: u64, val index: usize, val locks: u32, out out: u64);
+    fn document_label = drb_document_label(val nursery: u64, val document: u64, val index: usize, val label: u32, out out: u64);
+    fn document_mask_enabled = drb_document_mask_enabled(
+        val nursery: u64, val document: u64, val index: usize, val form: u32, out out: u64);
+    fn document_mask_properties = drb_document_mask_properties(
+        val nursery: u64, val document: u64, val index: usize, val form: u32, val density: f32, val feather: f32, out out: u64);
+    fn document_offset = drb_document_offset(
+        val nursery: u64, val document: u64, val index: usize, val x: i32, val y: i32, val placed: bool, out out: u64);
+    fn document_move_set = drb_document_move_set(
+        val nursery: u64, val document: u64, slice idx: usize, val dx: i32, val dy: i32, out out: u64);
+    fn document_move_each = drb_document_move_each(val nursery: u64, val document: u64, slice by: [i32; 2], out out: u64);
+    fn document_link = drb_document_link(val nursery: u64, val document: u64, slice idx: usize, out out: u64);
+    fn document_unlink = drb_document_unlink(val nursery: u64, val document: u64, slice idx: usize, out out: u64);
+    fn document_guides = drb_document_guides(val nursery: u64, val document: u64, slice edit: GuideEdit, out out: u64);
+    fn document_origin = drb_document_origin(val nursery: u64, val document: u64, val x: f64, val y: f64, out out: u64);
+    fn document_samplers = drb_document_samplers(val nursery: u64, val document: u64, slice list: SamplerRecord, out out: u64);
+    fn document_light = drb_document_light(val nursery: u64, val document: u64, val angle: f32, val altitude: f32, out out: u64);
+    fn document_resolution = drb_document_resolution(val nursery: u64, val document: u64, val x: f32, val y: f32, out out: u64);
+    fn entry_translate = drb_entry_translate(
+        edit record: DocumentLayer, val masked: bool, val dx: i32, val dy: i32, out moved: bool);
+    // `blood/document_checks.blood`: the checks after an edit.
+    fn document_fits = drb_document_fits(val before: u64, val next: u64, val decoder: u64, out fits: bool);
+    fn document_settled = drb_document_settled(val nursery: u64, val document: u64, out out: u64);
+    fn document_light_is_stale = drb_document_light_is_stale(val document: u64, out stale: bool);
+    // `blood/document_read.blood`; 4 where there is no answer.
+    fn document_lock_block = drb_document_lock_block(val document: u64, val index: usize, val kind: u32, out blocked: u32);
+    fn document_lock_owner = drb_document_lock_owner(val document: u64, val index: usize, val locks: u32, out owner: usize);
+    fn document_rect = drb_document_rect(val document: u64, val index: usize, edit at: i32, edit size: u32);
+    fn document_subtree = drb_document_subtree(val document: u64, val index: usize, out start: usize);
+    fn document_index_by_id = drb_document_index_by_id(val document: u64, val id: u64, out index: usize);
+    fn document_expanded = drb_document_expanded(val document: u64, slice idx: usize, val movable: bool, edit included: bool);
+    // `blood/doc_bindings.blood`, for `doc_bindings`: each list has one, and 4 is a source that no longer holds.
+    fn source_holds = drb_source_holds(slice of: Bindable, slice source: SourceFacts, slice profile: BoundProfile, out now: Moved);
+    fn warp_holds = drb_warp_holds(slice of: Bindable, slice warp: WarpFacts, slice profile: BoundProfile, out holds: bool);
+    fn variations_hold = drb_variations_hold(
+        slice of: Bindable, slice table: VariationFacts, slice profile: BoundProfile, out hold: bool);
+    fn vector_stands = drb_vector_stands(val mask: u64, val baked: u64, out stands: bool);
+    // `blood/doc_lock.blood`, `blood/doc_link.blood` and `blood/doc_sampler.blood`, for both depths.
+    fn lock_entry_block = drb_lock_entry_block(val locks: u32, val kind: u32, out blocked: u32);
+    fn link_next = drb_link_next(slice links: u32, out id: u32);
+    fn link_prune = drb_link_prune(edit links: u32);
+    fn samplers_valid = drb_samplers_valid(slice list: SamplerRecord, val width: u32, val height: u32, out valid: bool);
     // `blood/document_stack.blood`, as the operations above.
     fn document_move = drb_document_move(
         val nursery: u64, val document: u64, val from: usize, val to: usize, val depth: u32, out out: u64);
@@ -4478,6 +4541,10 @@ pub mod probe_region;
 #[doc(hidden)]
 #[path = "blood_probe_styled.rs"]
 pub mod probe_styled;
+
+#[doc(hidden)]
+#[path = "blood_probe_setters.rs"]
+pub mod probe_setters;
 
 #[doc(hidden)]
 #[path = "blood_probe_stack.rs"]

@@ -81,9 +81,11 @@
 //! `dr_precision_doc_layer_mask_storage_identity`) because a typed mask has no handle of its own;
 //! the panel's mask thumbnail cache keys on it.
 
+use crate::blood;
+use crate::composite_walk::GROUP;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::doc::{DrDocument, LayerKind};
+use crate::doc::DrDocument;
 use crate::precision_document::{Content, PrecisionDocument, PrecisionDocumentLayer};
 
 /// The id counter behind `Layer::id` and `PrecisionDocumentLayer::id`.
@@ -119,38 +121,31 @@ pub(crate) fn reserve_layer_ids_through(max: u64) {
 impl DrDocument {
     /// Entry `idx`'s stable identity; `None` for an out-of-range index.
     pub fn layer_id(&self, idx: usize) -> Option<u64> {
-        Some(self.layers.get(idx)?.id)
+        Some(self.entry(idx)?.record.id)
     }
 
     /// The index the layer with this identity currently sits at; `None` when
     /// no entry carries it (it was deleted, merged away, or the id came from
     /// another session). 0 is never a live id and answers `None`.
     pub fn layer_index_by_id(&self, id: u64) -> Option<usize> {
-        if id == 0 {
-            return None;
-        }
-        self.layers.iter().position(|l| l.id == id)
+        let mut index = 0;
+        let found = blood::document_index_by_id(self.block().number(), id, &mut index);
+        (found == blood::DONE).then_some(index)
     }
 
     /// Entry `idx`'s pixel-storage identity (the module doc's second
     /// identity); `None` for an out-of-range index or a GROUP entry.
     pub fn layer_storage_identity(&self, idx: usize) -> Option<u64> {
-        let layer = self.layers.get(idx)?;
-        if layer.kind == LayerKind::Group {
-            return None;
-        }
-        Some(layer.pixels.storage_identity())
+        let layer = self.entry(idx).filter(|layer| !layer.has(GROUP))?;
+        Some(layer.pixels().storage_identity())
     }
 
     /// Entry `idx`'s raw-mask storage identity (the module doc's third
     /// identity); `None` for an out-of-range index, an entry with no mask or
     /// a GROUP.
     pub fn layer_mask_storage_identity(&self, idx: usize) -> Option<u64> {
-        let layer = self.layers.get(idx)?;
-        if layer.kind == LayerKind::Group {
-            return None;
-        }
-        Some(layer.mask.as_ref()?.storage_identity())
+        let layer = self.entry(idx).filter(|layer| !layer.has(GROUP))?;
+        Some(layer.mask()?.storage_identity())
     }
 }
 

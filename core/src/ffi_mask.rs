@@ -1,6 +1,7 @@
 //! Independent mask properties and mask-only transforms across the C boundary.
 
 use crate::doc::DrDocument;
+use crate::doc_block::MASK_LINKED;
 use crate::doc_transform::Affine;
 use crate::ffi_util::{doc_get, doc_op, filter_from_c};
 
@@ -41,11 +42,11 @@ pub unsafe extern "C" fn dr_doc_layer_mask_properties(
 ) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let layer = d.layers.get(idx)?;
-            let mask = layer.mask.as_ref()?;
-            let p = &layer.mask_properties;
-            CString::new(serde_json::json!({"linked":p.linked,"density":p.density,"feather":p.feather,"outside_coverage":p.outside_coverage,
-            "offset_x":p.offset.0,"offset_y":p.offset.1,"width":mask.width(),"height":mask.height()}).to_string())
+            let layer = d.entry(idx)?;
+            let (width, height) = layer.mask()?.dimensions();
+            let p = &layer.record;
+            CString::new(serde_json::json!({"linked":layer.has(MASK_LINKED),"density":p.mask_density,"feather":p.mask_feather,"outside_coverage":p.mask_outside,
+            "offset_x":p.mask_offset[0],"offset_y":p.mask_offset[1],"width":width,"height":height}).to_string())
             .ok().map(CString::into_raw)
         })
     }

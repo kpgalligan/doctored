@@ -27,6 +27,7 @@
 //! composite always shows its inks rather than failing.
 
 use crate::doc::DrDocument;
+use crate::doc_block::SPOT;
 use crate::gray_raster::GrayRaster;
 use crate::icc::IccProfile;
 use crate::icc_intent::{ColorPipeline, RenderingIntent};
@@ -208,13 +209,15 @@ fn sampled_plane_coverage(
 impl DrDocument {
     /// True when some channel is a spot channel.
     pub fn has_spot_channel(&self) -> bool {
-        self.channels.iter().any(|c| c.spot.is_some())
+        let count = self.record().channels as usize;
+        (0..count).any(|i| self.channel(i).is_some_and(|c| c.flags & SPOT != 0))
     }
 
     /// Channel `i`'s ink; `None` for an alpha channel or an index out of
     /// range.
     pub fn channel_spot(&self, i: usize) -> Option<SpotInk> {
-        self.channels.get(i)?.spot
+        let channel = self.channel(i).filter(|c| c.flags & SPOT != 0)?;
+        Some(SpotInk::from_told((channel.ink_lab, channel.ink_solidity)))
     }
 
     /// `composite` (a canvas-sized byte rendering of this document) with

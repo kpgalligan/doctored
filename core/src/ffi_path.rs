@@ -108,7 +108,11 @@ pub extern "C" fn dr_max_paths() -> usize {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_paths_json(doc: *const DrDocument) -> *mut c_char {
-    unsafe { doc_get(doc, ptr::null_mut(), |d| Some(json_string(d.paths()))) }
+    unsafe {
+        doc_get(doc, ptr::null_mut(), |d| {
+            Some(json_string(d.parts().paths.value::<Vec<PathEntry>>()))
+        })
+    }
 }
 
 /// The document holding exactly the paths in `json` (the same JSON; an entry

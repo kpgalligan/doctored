@@ -2,12 +2,14 @@
 //! conventions as `ffi`: catch_unwind everywhere, NULL-tolerant, errors via
 //! heap CStrings released with dr_string_free.
 
+use crate::composite_walk::{CLIPPED, GROUP, VISIBLE};
+use crate::doc_block::MASK_ENABLED;
 use std::ffi::{c_char, c_double, c_int, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 use crate::adjust::Adjustment;
-use crate::doc::{BlendMode, DrDocument, LayerKind, MaskKind, MAX_PIXELS};
+use crate::doc::{BlendMode, DrDocument, MaskKind, MAX_PIXELS};
 use crate::doc_transform::Affine;
 use crate::drdc::MAX_DRDC_META_LEN;
 use crate::ffi_util::{
@@ -213,7 +215,7 @@ pub unsafe extern "C" fn dr_doc_native_reopen_plan(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_width(doc: *const DrDocument) -> u32 {
-    unsafe { doc_get(doc, 0, |d| Some(d.width)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.record().size[0])) }
 }
 
 /// Canvas height in pixels; 0 if `doc` is NULL.
@@ -222,7 +224,7 @@ pub unsafe extern "C" fn dr_doc_width(doc: *const DrDocument) -> u32 {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_height(doc: *const DrDocument) -> u32 {
-    unsafe { doc_get(doc, 0, |d| Some(d.height)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.record().size[1])) }
 }
 
 /// Number of layers (index 0 = bottom); 0 if `doc` is NULL.
@@ -231,7 +233,7 @@ pub unsafe extern "C" fn dr_doc_height(doc: *const DrDocument) -> u32 {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_count(doc: *const DrDocument) -> usize {
-    unsafe { doc_get(doc, 0, |d| Some(d.layers.len())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.entries())) }
 }
 
 /// Heap copy of the layer's name (free with `dr_string_free`); NULL on NULL
@@ -243,7 +245,7 @@ pub unsafe extern "C" fn dr_doc_layer_count(doc: *const DrDocument) -> usize {
 pub unsafe extern "C" fn dr_doc_layer_name(doc: *const DrDocument, idx: usize) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let name = &d.layers.get(idx)?.name;
+            let name = d.entry(idx)?.name();
             let sanitized = name.replace('\0', " ");
             let cstring = CString::new(sanitized)
                 .unwrap_or_else(|_| CString::new("Layer").expect("static string"));
@@ -258,7 +260,7 @@ pub unsafe extern "C" fn dr_doc_layer_name(doc: *const DrDocument, idx: usize) -
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_opacity(doc: *const DrDocument, idx: usize) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.layers.get(idx)?.opacity)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.entry(idx)?.record.facts.opacity)) }
 }
 
 /// The layer's blend mode; DR_BLEND_NORMAL on NULL doc or out-of-range idx.
@@ -267,7 +269,7 @@ pub unsafe extern "C" fn dr_doc_layer_opacity(doc: *const DrDocument, idx: usize
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_blend_mode(doc: *const DrDocument, idx: usize) -> c_int {
-    unsafe { doc_get(doc, 0, |d| Some(d.layers.get(idx)?.blend.to_c())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.entry(idx)?.record.facts.blend)) }
 }
 
 /// The layer's visibility flag; false on NULL doc or out-of-range idx.
@@ -276,7 +278,7 @@ pub unsafe extern "C" fn dr_doc_layer_blend_mode(doc: *const DrDocument, idx: us
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_visible(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.layers.get(idx)?.visible)) }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.has(VISIBLE))) }
 }
 
 /// The rect the four geometry getters report: a RASTER entry's pixel buffer
@@ -294,7 +296,7 @@ pub unsafe extern "C" fn dr_doc_layer_visible(doc: *const DrDocument, idx: usize
 /// entry, and the callers that mean the opaque box (align, distribute, the
 /// agent's `content_*` keys) ask for it by name.
 fn entry_rect(doc: &DrDocument, idx: usize) -> Option<(i32, i32, u32, u32)> {
-    doc.layers.get(idx)?;
+    doc.entry(idx)?;
     Some(doc.layer_pixel_rect(idx).unwrap_or((0, 0, 0, 0)))
 }
 
@@ -344,7 +346,8 @@ pub unsafe extern "C" fn dr_doc_layer_height(doc: *const DrDocument, idx: usize)
 pub unsafe extern "C" fn dr_doc_layer_image(doc: *const DrDocument, idx: usize) -> *mut DrImage {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let pixels = d.raster_layer(idx)?.pixels.to_contiguous().ok()?;
+            let layer = d.entry(idx).filter(|layer| !layer.has(GROUP))?;
+            let pixels = layer.pixels().to_contiguous().ok()?;
             Some(Box::into_raw(Box::new(DrImage { pixels })))
         })
     }
@@ -392,8 +395,8 @@ pub unsafe extern "C" fn dr_doc_layer_thumbnail(
 ) -> *mut DrImage {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let layer = d.layers.get(idx)?;
-            let pixels = if layer.kind == LayerKind::Group {
+            let layer = d.entry(idx)?;
+            let pixels = if layer.has(GROUP) {
                 let source = d.layer_canvas_image(idx)?;
                 let (lw, lh) = source.dimensions();
                 if lw == 0 || lh == 0 {
@@ -402,7 +405,7 @@ pub unsafe extern "C" fn dr_doc_layer_thumbnail(
                 let (tw, th) = thumb_dims(lw, lh, max_side);
                 crate::ops::resize(&source, tw, th, FilterType::Triangle)?
             } else {
-                crate::layer_thumbnail::fitted_rgba8(&layer.pixels, max_side)?
+                crate::layer_thumbnail::fitted_rgba8(&layer.pixels(), max_side)?
             };
             Some(Box::into_raw(Box::new(DrImage { pixels })))
         })
@@ -1587,7 +1590,7 @@ pub unsafe extern "C" fn dr_doc_layer_mask_thumbnail(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_has_mask(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.layers.get(idx)?.mask.is_some())) }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.parts.mask.is_some())) }
 }
 
 /// Whether layer `idx` has a mask AND it is enabled; false on NULL doc,
@@ -1599,8 +1602,8 @@ pub unsafe extern "C" fn dr_doc_layer_has_mask(doc: *const DrDocument, idx: usiz
 pub unsafe extern "C" fn dr_doc_layer_mask_enabled(doc: *const DrDocument, idx: usize) -> bool {
     unsafe {
         doc_get(doc, false, |d| {
-            let layer = d.layers.get(idx)?;
-            Some(layer.mask.is_some() && layer.mask_enabled)
+            let layer = d.entry(idx)?;
+            Some(layer.parts.mask.is_some() && layer.has(MASK_ENABLED))
         })
     }
 }
@@ -1630,7 +1633,7 @@ pub unsafe extern "C" fn dr_doc_with_layer_clipped(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_layer_clipped(doc: *const DrDocument, idx: usize) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.layers.get(idx)?.clipped)) }
+    unsafe { doc_get(doc, false, |d| Some(d.entry(idx)?.has(CLIPPED))) }
 }
 
 // --------------------------------------------------------- layer metadata --
@@ -1648,7 +1651,7 @@ pub unsafe extern "C" fn dr_doc_layer_clipped(doc: *const DrDocument, idx: usize
 pub unsafe extern "C" fn dr_doc_layer_meta(doc: *const DrDocument, idx: usize) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            let meta = d.layers.get(idx)?.meta.as_deref()?;
+            let meta = d.entry(idx)?.meta()?;
             let sanitized = meta.replace('\0', " ");
             Some(CString::new(sanitized).ok()?.into_raw())
         })
@@ -1706,7 +1709,7 @@ pub unsafe extern "C" fn dr_doc_layer_is_adjustment(doc: *const DrDocument, idx:
         doc_get(doc, false, |d| {
             // Never for a group: the core does not interpret a group's meta,
             // so a blob that happens to parse cannot make one an adjustment.
-            let meta = d.raster_layer(idx)?.meta.as_deref()?;
+            let meta = d.entry(idx).filter(|layer| !layer.has(GROUP))?.meta()?;
             Some(Adjustment::from_meta(meta).is_some())
         })
     }

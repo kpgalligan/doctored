@@ -9,12 +9,13 @@
 //! Replacement preserves layer properties; rasterization preserves fallback pixels. Guards prevent
 //! source resurrection after destructive edits. A mixed resource inventory counts shared masters
 //! across both handle families once.
+use crate::blood;
 use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::doc::{Layer, LayerKind, LayerRaster};
+use crate::doc::{Layer, LayerRaster};
 use crate::doc_transform::{transformed_plane_bounds, Affine};
 use crate::icc::IccProfile;
 use crate::precision_document::PrecisionDocumentLayer;
@@ -285,44 +286,14 @@ pub(crate) fn source_bounds(
 }
 impl Layer {
     pub fn effective_source(&self, profile: &Arc<IccProfile>) -> Option<RetainedSource8> {
-        let source = self.retained_source.as_ref()?;
-        if self.kind != LayerKind::Raster
-            // The ordinary-source owner and a layer-description owner must
-            // never compete to rerender the same fallback. The placement ABI
-            // requires an absent meta slot too. Unknown future descriptions
-            // detach without parsing or rewriting this opaque host payload.
-            || self.meta.is_some()
-            || !LayerRaster::ptr_eq(&self.pixels, &source.rendered)
-            || profile.bytes() != source.rendered_profile.bytes()
-        {
-            return None;
-        }
-        let mut source = source.clone();
-        source.transform = crate::source_transform::translated(
-            source.transform,
-            f64::from(self.offset.0) - f64::from(source.rendered_offset.0),
-            f64::from(self.offset.1) - f64::from(source.rendered_offset.1),
-        )
-        .ok()?;
-        source.rendered_offset = self.offset;
-        Some(source)
+        crate::doc_bindings::source_of(self, self.retained_source.as_ref()?, profile)
     }
 }
 impl crate::doc::DrDocument {
-    pub(crate) fn detach_invalid_sources(&mut self) {
-        let bound = |layer: &Layer| {
-            layer.retained_source.is_some() || layer.warp.is_some() || layer.generated.is_some()
-        };
-        // Nothing to write, so a document Blood made keeps its block.
-        if !self.layers.iter().any(bound) {
-            return;
-        }
-        let document: &mut crate::doc::DocumentView = self;
-        for layer in &mut document.layers {
-            layer.retained_source = layer.effective_source(&document.profile);
-            layer.warp = layer.effective_warp(&document.profile);
-            layer.generated = layer.effective_generated(&document.profile);
-        }
+    /// The document without the bindings that no longer describe their layers, and a source's map where its layer now stands
+    /// (`blood/document_checks.blood`); itself where there are none.
+    pub(crate) fn detaching_invalid_sources(self) -> Self {
+        self.made(blood::document_settled).unwrap_or(self)
     }
 }
 pub(crate) fn clean_typed_layers(

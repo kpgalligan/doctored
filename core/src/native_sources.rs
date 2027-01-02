@@ -123,7 +123,7 @@ pub(crate) use assets::{
     byte_source_png_encode_scratch, decoder_cap, png_bound as source_png_encoded_bound,
     put_source_png8, single_image_capacity, source_plane_capacity, Master, SourceTable,
 };
-pub(crate) use byte::byte_sources;
+pub(crate) use byte::{byte_sources, byte_table_pixels};
 pub(crate) use precision::precision_sources;
 pub(crate) use raw::payload_capacity as raw_capacity;
 

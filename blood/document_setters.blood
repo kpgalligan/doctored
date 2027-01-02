@@ -1,0 +1,584 @@
+// The plain edits of a byte document: one property of one entry, where entries stand, what links them, and the document's guides, ruler origin,
+// samplers, light and resolution. Ported from `core/src/doc.rs`, `doc_group_ops.rs`, `doc_lock.rs`, `doc_label.rs`, `doc_mask.rs`, `doc_align.rs`,
+// `doc_guide.rs`, `doc_sampler.rs`, `doc_color.rs` and `style.rs`, whose item docs have what each is for.
+//
+// Each settles whether anything changes before it makes a block: an op that would change nothing answers `.None`, never an identical copy,
+// without which a host's read-modify-write registers a phantom undo step. Two, `clipped` and `mask_enabled`, never asked, and do not.
+namespace doctored.document
+
+/// The status of a mask's edit that the host makes around a live vector mask (`DrDocument::under_locks`).
+const VECTOR: i32 = 5
+
+/// `of` with `record` in place of its `index`th layer's.
+fn with_record(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, record: LayerRecord)
+    -> doctored.block.Document needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    with_layer(nursery, of, index, nursery.layer(of.layer(index).parts(), record)?.done())?
+}
+
+/// The record of the `index`th layer, if there is one.
+fn record_at(of: doctored.block.Document, index: u64) -> Option<LayerRecord> needs { doctored.block.Blocks } {
+    if index >= of.layers() { return .None }
+    .Some(of.layer(index).record())
+}
+
+fn LayerRecord.has(record: LayerRecord, flag: u32) -> bool { record.facts.flags & flag != 0 }
+
+fn LayerRecord.set(mut record: LayerRecord, flag: u32, on: bool) {
+    record.facts.flags = if on { record.facts.flags | flag } else { record.facts.flags & ~flag }
+}
+
+// ---- One property of an entry ---------------------------------------------
+
+/// `DrDocument::with_layer_blend_mode`. `.None`, a domain
+/// refusal, for Pass Through on a RASTER layer too: pass-through
+/// is a group's declaration that it has no footprint of its own, and a
+/// leaf carrying it would have no defined meaning.
+fn with_blend(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, mode: i32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(record) = record_at(of, index) else { return .None }
+    if (mode == PASS_THROUGH && !record.has(doctored.composite.GROUP)) || record.facts.blend == mode { return .None }
+    record.facts.blend = mode
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `DrDocument::with_layer_visible`.
+fn with_visible(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, visible: bool) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(record) = record_at(of, index) else { return .None }
+    if record.has(doctored.composite.VISIBLE) == visible { return .None }
+    record.set(doctored.composite.VISIBLE, visible)
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `DrDocument::with_layer_clipped`, a copy when the flag has that value already.
+fn with_clipped(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, clipped: bool) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(record) = record_at(of, index) else { return .None }
+    record.set(doctored.composite.CLIPPED, clipped)
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `DrDocument::with_layer_open`, of a group alone.
+fn with_open(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, open: bool) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(record) = record_at(of, index) else { return .None }
+    if !record.has(doctored.composite.GROUP) || record.has(OPEN) == open { return .None }
+    record.set(OPEN, open)
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `DrDocument::with_layer_locks`, the
+/// reserved bits masked off so a caller cannot store a value this build would not
+/// understand.
+fn with_locks(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, locks: u32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let bits = locks & doctored.doc_lock.LOCK_ALL
+    let .Some(record) = record_at(of, index) else { return .None }
+    if record.locks == bits { return .None }
+    record.locks = bits
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `doc_label::MAX_LABEL`.
+const MAX_LABEL: u32 = 7
+
+/// `DrDocument::with_layer_label`. Deliberately
+/// NOT gated by the locks: a label is panel bookkeeping, like a rename.
+fn with_label(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, label: u32) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if label > MAX_LABEL { return .None }
+    let .Some(record) = record_at(of, index) else { return .None }
+    if record.label == label { return .None }
+    record.label = label
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+// ---- A mask's -------------------------------------------------------------
+
+/// Whether entry `index` has a live vector mask, whose slot holds both factors of its coverage.
+fn has_vector_mask(of: doctored.block.Document, index: u64) -> bool needs { doctored.block.Blocks } {
+    if index >= of.layers() { return false }
+    let layer = of.layer(index)
+    let mask = if layer.mask() is .Some(mask) { mask.address() } else { 0 }
+    live_vector(of.vector_masks(), layer.record().id, mask).is_some()
+}
+
+/// The gate of a MASK edit: `.Some` of the status where it stops here. A MASK edit of a layer with a live vector mask edits the RASTER
+/// part: the host runs it, `exposed`, with the raster part alone in the slot, and
+/// bakes the product back (`doc_vector_mask`).
+fn mask_gate(of: doctored.block.Document, index: u64, exposed: bool) -> Option<i32> needs { doctored.block.Blocks } {
+    if exposed { return .None }
+    if lock_block(of, index, doctored.doc_lock.MASK) != 0 { return .Some(NOTHING) }
+    if has_vector_mask(of, index) { .Some(VECTOR) } else { .None }
+}
+
+/// `DrDocument::set_mask_enabled` past its gate, a copy when the flag has that value already.
+fn with_mask_enabled(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, enabled: bool)
+    -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(record) = record_at(of, index) else { return .None }
+    if !of.layer(index).has_mask() { return .None }
+    record.set(MASK_ENABLED, enabled)
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// `DrDocument::set_mask_properties` past its gate. Does not move the mask when
+/// linking: its current displacement relative to pixels is retained.
+fn with_mask_properties(
+    nursery: doctored.block.Nursery,
+    of: doctored.block.Document,
+    index: u64,
+    linked: bool,
+    density: f32,
+    feather: f32,
+) -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory } {
+    let .Some(record) = record_at(of, index) else { return .None }
+    let .Some(mask) = of.layer(index).mask() else { return .None }
+    if record.has(MASK_LINKED) == linked && record.mask_density == density && record.mask_feather == feather { return .None }
+    let properties = doctored.doc_mask.Properties { density, feather, outside: record.mask_outside }
+    if !doctored.doc_mask.valid(properties, mask.width(), mask.height()) { return .None }
+    record.set(MASK_LINKED, linked)
+    record.mask_density = density
+    record.mask_feather = feather
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+// ---- Where entries stand --------------------------------------------------
+
+/// `v` moved by `(dx, dy)`, saturating.
+fn moved_by(v: [i32; 2], dx: i64, dy: i64) -> [i32; 2] { [saturated(v[0].to_i64() + dx), saturated(v[1].to_i64() + dy)] }
+
+fn saturated(v: i64) -> i32 { std.num.clamp(v, std.i32.MIN.to_i64(), std.i32.MAX.to_i64()).to_i32() }
+
+/// Moves the mask's rectangle with an entry that has one; a group's offset is its mask's.
+fn LayerRecord.move_mask(mut record: LayerRecord, dx: i64, dy: i64) {
+    record.mask_offset = moved_by(record.mask_offset, dx, dy)
+    if record.has(doctored.composite.GROUP) { record.facts.offset = record.mask_offset }
+}
+
+/// Adds `(dx, dy)` to an entry's offset, whether it has a mask being `masked`; whether anything was written. The
+/// ONE place a translate touches an offset.
+///
+/// A group has no pixel rect: only its linked mask moves here, while raster
+/// descendants move independently. Every mask retains its complete raw plane;
+/// a move out and back is lossless. False if this entry has nothing to move.
+fn LayerRecord.translate(mut record: LayerRecord, masked: bool, dx: i32, dy: i32) -> bool {
+    if dx == 0 && dy == 0 { return false }
+    // Every entry the translate reaches accumulates it, group or raster
+    // (`Layer::reference`); the return value is unchanged, so a reference
+    // alone never makes a move an edit.
+    record.reference = moved_by(record.reference, dx.to_i64(), dy.to_i64())
+    let mask_moves = masked && record.has(MASK_LINKED)
+    let group = record.has(doctored.composite.GROUP)
+    if group && !mask_moves { return false }
+    if !group { record.facts.offset = moved_by(record.facts.offset, dx.to_i64(), dy.to_i64()) }
+    if mask_moves { record.move_mask(dx.to_i64(), dy.to_i64()) }
+    true
+}
+
+/// `of` with each entry moved by what `by` has for it, nothing where that is zero, and whether any moved; each keeps the reference point it had when `placed`.
+fn translated(nursery: doctored.block.Nursery, of: doctored.block.Document, by: [[i32; 2]], placed: bool)
+    -> (doctored.block.Document, bool) needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let n = of.layers()
+    let made = beside(nursery, of, n, n, [])?
+    let any = false
+    for i in 0..n {
+        let layer = of.layer(i)
+        if by[i] == [0, 0] {
+            made.give(i, layer)
+            continue
+        }
+        let record = layer.record()
+        let reference = record.reference
+        let moved = record.translate(layer.has_mask(), by[i][0], by[i][1])
+        any = any || moved
+        if placed { record.reference = reference }
+        made.give(i, nursery.layer(layer.parts(), record)?.done())
+    }
+    (made.done(), any)
+}
+
+/// `DrDocument::with_layer_offset`, and `with_layer_placement` when `placed`: a PLACEMENT, not a move, which keeps every reference point.
+fn with_offset(nursery: doctored.block.Nursery, of: doctored.block.Document, index: u64, to: [i32; 2], placed: bool)
+    -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if lock_block(of, index, doctored.doc_lock.POSITION) != 0 { return .None }
+    let .Some(record) = record_at(of, index) else { return .None }
+    if record.has(doctored.composite.GROUP) {
+        let .Some(rect) = pixel_rect(of, index) else { return .None }
+        let dx = to[0].to_i64() - rect.at[0].to_i64()
+        let dy = to[1].to_i64() - rect.at[1].to_i64()
+        if dx == 0 && dy == 0 { return .None }
+        // Every entry of the subtree through the ONE translate the
+        // Move tool's drag also uses, so a nested group's canvas-sized
+        // MASK travels with it exactly as a layer's buffer does — as
+        // bookkeeping on its offset, never as a resample.
+        let by: Vec<[i32; 2]> = Vec.filled(of.layers(), [0i32; 2])
+        for i in doctored.doc_group.subtree(index, { i => entry_of(of, i) })..index + 1 { by[i] = [saturated(dx), saturated(dy)] }
+        let (made, _) = translated(nursery, of, by, placed)?
+        return .Some(made)
+    }
+    if record.facts.offset == to { return .None }
+    let dx = to[0].to_i64() - record.facts.offset[0].to_i64()
+    let dy = to[1].to_i64() - record.facts.offset[1].to_i64()
+    if record.has(MASK_LINKED) && of.layer(index).has_mask() { record.move_mask(dx, dy) }
+    record.facts.offset = to
+    // A move: the reference point accumulates it (`Layer::reference`).
+    if !placed { record.reference = moved_by(record.reference, dx, dy) }
+    .Some(with_record(nursery, of, index, record)?)
+}
+
+/// The link id of every entry.
+fn links_of(of: doctored.block.Document) -> Vec<u32> needs { doctored.block.Blocks } {
+    let n = of.layers()
+    let links: Vec<u32> = Vec.with_capacity(n)
+    for i in 0..n { links.push(of.layer(i).record().link) }
+    links
+}
+
+/// The given indices, deduplicated and ascending. `.None` for an empty set
+/// and for any index past the end — a caller that named an entry that is
+/// not there has miscounted, and quietly doing less than it asked is worse
+/// than refusing.
+fn index_set(n: u64, idx: [u64]) -> Option<Vec<u64>> {
+    let set = idx.to_vec()
+    set.sort_unstable()
+    set.dedup()
+    if set.len() == 0 || set[set.len() - 1] >= n { return .None }
+    .Some(set)
+}
+
+/// `index_set` expanded by subtree and link group, with the
+/// all-or-nothing POSITION lock check every move-a-set op makes: whether each entry is in it (`DrDocument::movable_set`).
+fn movable_set(of: doctored.block.Document, idx: [u64]) -> Option<Vec<bool>> needs { doctored.block.Blocks } {
+    let .Some(set) = index_set(of.layers(), idx) else { return .None }
+    let included = doctored.doc_link.expanded(links_of(of), set, { i => entry_of(of, i) })
+    for i in 0..included.len() {
+        if included[i] && lock_block(of, i, doctored.doc_lock.POSITION) != 0 { return .None }
+    }
+    .Some(included)
+}
+
+/// `made`, unless its depths are malformed (`doc_group::validated`).
+fn validated(made: doctored.block.Document) -> Option<doctored.block.Document> needs { doctored.block.Blocks } {
+    if well_formed(places(made)) { .Some(made) } else { .None }
+}
+
+/// `DrDocument::move_layers`.
+fn move_set(nursery: doctored.block.Nursery, of: doctored.block.Document, idx: [u64], by: [i32; 2]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    if by == [0, 0] { return .None }
+    let .Some(included) = movable_set(of, idx) else { return .None }
+    let each: Vec<[i32; 2]> = Vec.with_capacity(included.len())
+    for moves in included { each.push(if moves { by } else { [0, 0] }) }
+    move_each(nursery, of, each)?
+}
+
+/// Every entry moved by its own delta, once: `.None` when nothing moved.
+fn move_each(nursery: doctored.block.Nursery, of: doctored.block.Document, by: [[i32; 2]]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let (made, moved) = translated(nursery, of, by, false)?
+    if moved { validated(made) } else { .None }
+}
+
+/// `of` with `links` for its entries', `.None` when they are its own already.
+fn with_links(nursery: doctored.block.Nursery, of: doctored.block.Document, links: [u32]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let n = of.layers()
+    if links_of(of) == links { return .None }
+    let made = beside(nursery, of, n, n, [])?
+    for i in 0..n {
+        let layer = of.layer(i)
+        let record = layer.record()
+        if record.link == links[i] {
+            made.give(i, layer)
+        } else {
+            record.link = links[i]
+            made.give(i, nursery.layer(layer.parts(), record)?.done())
+        }
+    }
+    validated(made.done())
+}
+
+/// `DrDocument::link_layers`: the given entries take the SMALLEST unused non-zero link
+/// id, computed after their own old ids are cleared, so re-linking the
+/// same set is a no-op rather than a document that differs only in a
+/// number.
+fn linked(nursery: doctored.block.Nursery, of: doctored.block.Document, idx: [u64]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(set) = index_set(of.layers(), idx) else { return .None }
+    if set.len() < 2 { return .None }
+    let links = links_of(of)
+    for i in set { links[i] = 0 }
+    let id = doctored.doc_link.next_id(links)
+    for i in set { links[i] = id }
+    doctored.doc_link.prune_lone(mut links)
+    with_links(nursery, of, links)?
+}
+
+/// `DrDocument::unlink_layers`.
+fn unlinked(nursery: doctored.block.Nursery, of: doctored.block.Document, idx: [u64]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(set) = index_set(of.layers(), idx) else { return .None }
+    let links = links_of(of)
+    for i in set { links[i] = 0 }
+    doctored.doc_link.prune_lone(mut links)
+    with_links(nursery, of, links)?
+}
+
+// ---- The document's own ---------------------------------------------------
+
+/// `of` with `record` and these lists, every layer shared; no name has room to spare.
+fn with_lists(
+    nursery: doctored.block.Nursery,
+    of: doctored.block.Document,
+    record: DocumentRecord,
+    guides: [GuideRecord],
+    samplers: [SamplerRecord],
+) -> doctored.block.Document needs { doctored.block.Blocks } fails { doctored.block.NoMemory } {
+    let made = like(nursery, of, record, guides, samplers, [])?
+    for i in 0..of.layers() { made.give(i, of.layer(i)) }
+    made.done()
+}
+
+/// `of` with its guides as an edit of them left the list, and the room that has.
+fn with_guides(nursery: doctored.block.Nursery, of: doctored.block.Document, edited: Option<doctored.doc_guide.Edited>)
+    -> Option<doctored.block.Document> needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let .Some(now) = edited else { return .None }
+    let record = bare(of)
+    record.guides = now.guides.len().to_u32()
+    record.list_room[GUIDES] = now.room
+    .Some(with_lists(nursery, of, record, now.guides, samplers_of(of))?)
+}
+
+/// `DrDocument::set_ruler_origin`.
+fn with_origin(nursery: doctored.block.Nursery, of: doctored.block.Document, x: f64, y: f64) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = bare(of)
+    let .Some(origin) = doctored.doc_guide.origin_set(record.ruler_origin, x, y, record.size) else { return .None }
+    record.ruler_origin = origin
+    .Some(with_lists(nursery, of, record, guides_of(of), samplers_of(of))?)
+}
+
+/// `DrDocument::with_color_samplers`.
+fn with_samplers(nursery: doctored.block.Nursery, of: doctored.block.Document, list: [SamplerRecord]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = bare(of)
+    if !doctored.doc_sampler.is_valid(list, record.size) { return .None }
+    let held = samplers_of(of)
+    if held.len() == list.len() {
+        let same = true
+        for i in 0..list.len() {
+            same = same && held[i].x == list[i].x && held[i].y == list[i].y && held[i].sample_size == list[i].sample_size
+        }
+        if same { return .None }
+    }
+    record.samplers = list.len().to_u32()
+    record.list_room[SAMPLERS] = list.len()
+    .Some(with_lists(nursery, of, record, guides_of(of), list)?)
+}
+
+/// `DrDocument::set_global_light` of a light `GlobalLight::sane` has settled: its angle and its altitude.
+fn with_light(nursery: doctored.block.Nursery, of: doctored.block.Document, light: [f32; 2]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = bare(of)
+    if record.light[0] == light[0] && record.light[1] == light[1] { return .None }
+    record.light = light
+    .Some(with_lists(nursery, of, record, guides_of(of), samplers_of(of))?)
+}
+
+/// `DrDocument::set_resolution` of one `Resolution::checked` has settled.
+fn with_resolution(nursery: doctored.block.Nursery, of: doctored.block.Document, resolution: [f32; 2]) -> Option<doctored.block.Document>
+    needs { doctored.block.Blocks } fails { doctored.block.NoMemory }
+{
+    let record = bare(of)
+    if record.resolution[0] == resolution[0] && record.resolution[1] == resolution[1] { return .None }
+    record.resolution = resolution
+    .Some(with_lists(nursery, of, record, guides_of(of), samplers_of(of))?)
+}
+
+// ---- Exports --------------------------------------------------------------
+
+@export("drb_document_blend")
+pub fn export_blend(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, mode: i32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_blend(nursery, document, index, mode)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_visible")
+pub fn export_visible(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, visible: bool, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_visible(nursery, document, index, visible)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_clipped")
+pub fn export_clipped(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, clipped: bool, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_clipped(nursery, document, index, clipped)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_open")
+pub fn export_open(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, open: bool, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_open(nursery, document, index, open)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_locks")
+pub fn export_locks(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, locks: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_locks(nursery, document, index, locks)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_label")
+pub fn export_label(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, label: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_label(nursery, document, index, label)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// Of a mask's edits: the host runs it on a document whose slot holds the raster part alone.
+const EXPOSED: u32 = 1
+/// What the flag edited becomes: the mask is enabled, or linked.
+const ON: u32 = 2
+
+/// Answers 5 for a layer with a live vector mask, unless `form` has `EXPOSED`; so the next.
+@export("drb_document_mask_enabled")
+pub fn export_mask_enabled(nursery: doctored.block.Nursery, document: doctored.block.Document, index: u64, form: u32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    if mask_gate(document, index, form & EXPOSED != 0) is .Some(status) { return status }
+    try { answered(with_mask_enabled(nursery, document, index, form & ON != 0)?, mut out) } catch {
+        doctored.block.NoMemory { .. } => NO_MEMORY,
+    }
+}
+
+@export("drb_document_mask_properties")
+pub fn export_mask_properties(
+    nursery: doctored.block.Nursery,
+    document: doctored.block.Document,
+    index: u64,
+    form: u32,
+    density: f32,
+    feather: f32,
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks } {
+    if mask_gate(document, index, form & EXPOSED != 0) is .Some(status) { return status }
+    try { answered(with_mask_properties(nursery, document, index, form & ON != 0, density, feather)?, mut out) } catch {
+        doctored.block.NoMemory { .. } => NO_MEMORY,
+    }
+}
+
+@export("drb_document_offset")
+pub fn export_offset(
+    nursery: doctored.block.Nursery,
+    document: doctored.block.Document,
+    index: u64,
+    x: i32,
+    y: i32,
+    placed: bool,
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks } {
+    try { answered(with_offset(nursery, document, index, [x, y], placed)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_move_set")
+pub fn export_move_set(nursery: doctored.block.Nursery, document: doctored.block.Document, idx: [u64], dx: i32, dy: i32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(move_set(nursery, document, idx, [dx, dy])?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// `by` has a delta for each entry.
+@export("drb_document_move_each")
+pub fn export_move_each(nursery: doctored.block.Nursery, document: doctored.block.Document, by: [[i32; 2]], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(move_each(nursery, document, by)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_link")
+pub fn export_link(nursery: doctored.block.Nursery, document: doctored.block.Document, idx: [u64], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(linked(nursery, document, idx)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_unlink")
+pub fn export_unlink(nursery: doctored.block.Nursery, document: doctored.block.Document, idx: [u64], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(unlinked(nursery, document, idx)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// Every guide edit is one of `doc_guide.blood`'s (`doctored.doc_guide.edited`).
+@export("drb_document_guides")
+pub fn export_guides(
+    nursery: doctored.block.Nursery,
+    document: doctored.block.Document,
+    edit: [doctored.doc_guide.Edit],
+    mut out: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.doc_guide.GuideIds } {
+    try {
+        let size = document.record().size
+        answered(with_guides(nursery, document, doctored.doc_guide.edited(guides_of(document), edit[0], size))?, mut out)
+    } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_origin")
+pub fn export_origin(nursery: doctored.block.Nursery, document: doctored.block.Document, x: f64, y: f64, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_origin(nursery, document, x, y)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_samplers")
+pub fn export_samplers(nursery: doctored.block.Nursery, document: doctored.block.Document, list: [SamplerRecord], mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_samplers(nursery, document, list)?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_light")
+pub fn export_light(nursery: doctored.block.Nursery, document: doctored.block.Document, angle: f32, altitude: f32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_light(nursery, document, [angle, altitude])?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+@export("drb_document_resolution")
+pub fn export_resolution(nursery: doctored.block.Nursery, document: doctored.block.Document, x: f32, y: f32, mut out: u64) -> i32
+    needs { doctored.block.Blocks }
+{
+    try { answered(with_resolution(nursery, document, [x, y])?, mut out) } catch { doctored.block.NoMemory { .. } => NO_MEMORY }
+}
+
+/// For the host's own translate of an entry (`doc_align::translate_entry`): `record` has the one.
+@export("drb_entry_translate")
+pub fn export_translate(mut record: [LayerRecord], masked: bool, dx: i32, dy: i32, mut moved: bool) -> i32 {
+    let now = record[0]
+    moved = now.translate(masked, dx, dy)
+    record[0] = now
+    1
+}

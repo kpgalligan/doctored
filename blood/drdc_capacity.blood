@@ -138,7 +138,7 @@ fn larger(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
 
 /// What an edit may not outgrow: what the document already had, or the cap. `sources` are the retained masters' pixels, and
 /// `largest` its largest layer's bytes.
-fn layers_fit(
+pub fn layers_fit(
     before: [[u32; 2]],
     after: [[u32; 2]],
     sources: [u64; 2],
@@ -164,7 +164,7 @@ fn masks_fit(before: [[u32; 2]], after: [[u32; 2]], parts: u64) -> bool {
 
 /// The same of a whole edit's masks, groups and channels, each pair a total before and after; `groups` are the pixels
 /// `drdc::isolated_group_pixels` counts, and `channels` three numbers a side: how many, the canvas's width and its height.
-fn edit_fits(masks: [u64], groups: [u64], channels: [u32]) -> bool {
+pub fn edit_fits(masks: [u64], groups: [u64], channels: [u32]) -> bool {
     masks[1] <= larger(masks[0], MAX_TOTAL_MASK_PIXELS)
         && groups[1] <= larger(groups[0], MAX_GROUP_CANVAS_PIXELS)
         && channel_pixels(channels[3].to_u64(), channels[4], channels[5])
@@ -260,6 +260,7 @@ pub fn export_masks_fit(before: [[u32; 2]], after: [[u32; 2]], parts: u64, mut f
     1
 }
 
+/// For the tests: an edit asks `edit_fits` from `document_checks.blood`.
 @export("drb_native_edit_fits")
 pub fn export_edit_fits(masks: [u64], groups: [u64], channels: [u32], mut fit: bool) -> i32 {
     fit = edit_fits(masks, groups, channels)

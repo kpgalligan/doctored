@@ -259,6 +259,7 @@
 //! `LayerStyle` (the identity rule, `pad`, Scale Effects), `scaled_style`/`quad_mean_scale`, and
 //! the `impl DrDocument` block (`set_layer_style`, `set_global_light`).
 
+use crate::blood;
 use std::sync::Arc;
 
 use crate::adjust::Adjustment;
@@ -978,12 +979,9 @@ impl DrDocument {
         if !light.angle.is_finite() || !light.altitude.is_finite() {
             return None;
         }
-        let light = light.sane();
-        if light == self.global_light {
-            return None;
-        }
-        let mut doc = self.clone();
-        doc.global_light = light;
-        Some(doc)
+        let GlobalLight { angle, altitude } = light.sane();
+        self.made(|nursery, document, out| {
+            blood::document_light(nursery, document, angle, altitude, out)
+        })
     }
 }

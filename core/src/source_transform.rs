@@ -7,7 +7,7 @@
 //! `source_info` returns `transform_kind`, with `transform:null` and `projective_transform` for
 //! projective bindings. Missing linked files are never read during reopen.
 //!
-//! A map's canvas box is Blood's (`blood/source_transform.blood`).
+//! A map's canvas box and one map after another are Blood's (`blood/source_transform.blood`).
 
 use crate::blood;
 use crate::blood_host::refusable;
@@ -62,27 +62,13 @@ pub(crate) fn compose(
     after: SourceTransform,
     before: SourceTransform,
 ) -> Result<SourceTransform, String> {
-    if let (SourceTransform::Affine(a), SourceTransform::Affine(b)) = (after, before) {
-        let matrix = crate::retained_source::compose(a, b);
-        crate::retained_source::validate_matrix(matrix)?;
-        return Ok(SourceTransform::Affine(matrix));
-    }
-    let (a, b) = (after.matrix(), before.matrix());
-    let mut result = [0.; 9];
-    for row in 0..3 {
-        for col in 0..3 {
-            result[row * 3 + col] = (0..3).map(|i| a[row * 3 + i] * b[i * 3 + col]).sum();
-        }
-    }
-    if !result.iter().all(|v| v.is_finite()) || result[8].abs() < 1e-12 {
-        return Err("composed source transform is nonfinite or singular".into());
-    }
-    let scale = result[8];
-    for value in &mut result {
-        *value /= scale;
-    }
-    SourceTransform::Projective(result).inverse()?;
-    Ok(SourceTransform::Projective(result))
+    let (mut out, mut projective) = ([0.; 9], false);
+    let (after, before) = (after.numbers(), before.numbers());
+    refusable(|refusal| blood::source_compose(after, before, &mut out, &mut projective, refusal))?;
+    Ok(match out {
+        matrix if projective => SourceTransform::Projective(matrix),
+        [a, b, c, d, tx, ty, ..] => SourceTransform::Affine([a, b, c, d, tx, ty]),
+    })
 }
 
 pub(crate) fn translated(

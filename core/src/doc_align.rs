@@ -5,7 +5,7 @@
 //! `doc_structure` holds the ops that change the SHAPE of the stack; this file
 //! is its sibling for the ops that change where entries SIT, which is where
 //! that module's size budget sent them. `doc_group_query` owns the two queries
-//! both rest on — `layer_bounds` (the CONTENT box) and `expanded_set`.
+//! both rest on — `layer_bounds` (the CONTENT box) and the set expanded by subtree and link (`blood/doc_link.blood`).
 //!
 //! # One call, one document
 //!
@@ -56,10 +56,10 @@
 use crate::align_math::{
     align_deltas, claim_deltas, content_boxes, distribute_deltas, AlignEdge, ContentBox,
 };
-use crate::doc::{saturating_i32, DrDocument, Layer, LayerKind};
+use crate::blood;
+use crate::doc::{DrDocument, Layer, LayerKind};
+use crate::doc_block_seal::record_of;
 use crate::doc_group::validated;
-use crate::doc_group_query::{expanded_set, next_link_id};
-use crate::doc_lock::EditKind;
 use crate::doc_structure::independent_roots;
 use crate::doc_transform::Affine;
 use crate::job_control::JobContext;
@@ -76,16 +76,9 @@ impl DrDocument {
     /// moving one means moving its raster descendants, and a group with none
     /// has nothing to move.
     pub fn move_layers(&self, idx: &[usize], dx: i32, dy: i32) -> Option<Self> {
-        if dx == 0 && dy == 0 {
-            return None;
-        }
-        let set = self.movable_set(idx)?;
-        let mut doc = self.clone();
-        let mut moved = false;
-        for &i in &set {
-            moved |= translate_entry(&mut doc.layers, i, dx, dy);
-        }
-        moved.then_some(doc).and_then(validated)
+        self.made(|nursery, document, out| {
+            blood::document_move_set(nursery, document, idx, dx, dy, out)
+        })
     }
 
     /// One delta per ROOT, applied so that every entry moves EXACTLY ONCE —
@@ -103,17 +96,15 @@ impl DrDocument {
     /// The offsets are written directly, through the same `translate_entry`
     /// the plain move uses, so there is still one definition of what moving an
     /// entry does. `None` when nothing moved.
-    fn moved_once(&self, deltas: &[(usize, i32, i32)]) -> Option<Self> {
-        let claimed = claim_deltas(self.layers.len(), deltas, |root| {
-            expanded_set(&self.layers, &[root])
+    pub(crate) fn moved_once(&self, deltas: &[(usize, i32, i32)]) -> Option<Self> {
+        let claimed = claim_deltas(self.entries(), deltas, |root| {
+            self.expanded(&[root], false).expect("no gate was asked")
         });
-        let mut doc = self.clone();
-        let mut moved = false;
-        for (i, delta) in claimed.iter().enumerate() {
-            let Some((dx, dy)) = *delta else { continue };
-            moved |= translate_entry(&mut doc.layers, i, dx, dy);
-        }
-        moved.then_some(doc).and_then(validated)
+        let by: Vec<[i32; 2]> = claimed
+            .iter()
+            .map(|delta| delta.unwrap_or_default().into())
+            .collect();
+        self.made(|nursery, document, out| blood::document_move_each(nursery, document, &by, out))
     }
 
     /// The same affine applied to every given entry, each deriving its own
@@ -394,50 +385,26 @@ impl DrDocument {
     /// `None` for fewer than two entries, an out-of-range index, and when
     /// nothing would change.
     pub fn link_layers(&self, idx: &[usize]) -> Option<Self> {
-        let set = self.index_set(idx)?;
-        if set.len() < 2 {
-            return None;
-        }
-        let mut doc = self.clone();
-        for &i in &set {
-            doc.layers[i].link = 0;
-        }
-        let id = next_link_id(&doc.layers);
-        for &i in &set {
-            doc.layers[i].link = id;
-        }
-        prune_lone_links(&mut doc.layers);
-        changed_links(self, doc).and_then(validated)
+        self.made(|nursery, document, out| blood::document_link(nursery, document, idx, out))
     }
 
     /// Unlinks the given entries. An id left with a single member is cleared
     /// too, for the same reason [`DrDocument::link_layers`] clears one.
     /// `None` for an empty or out-of-range set and when nothing would change.
     pub fn unlink_layers(&self, idx: &[usize]) -> Option<Self> {
-        let set = self.index_set(idx)?;
-        let mut doc = self.clone();
-        for &i in &set {
-            doc.layers[i].link = 0;
-        }
-        prune_lone_links(&mut doc.layers);
-        changed_links(self, doc).and_then(validated)
+        self.made(|nursery, document, out| blood::document_unlink(nursery, document, idx, out))
     }
 
-    /// The given indices, deduplicated and ascending. `None` for an empty set
-    /// and for any index past the end — a caller that named an entry that is
-    /// not there has miscounted, and quietly doing less than it asked is worse
-    /// than refusing.
-    fn index_set(&self, idx: &[usize]) -> Option<Vec<usize>> {
-        let mut set = idx.to_vec();
-        set.sort_unstable();
-        set.dedup();
-        if set.is_empty() || *set.last()? >= self.layers.len() {
-            return None;
-        }
-        Some(set)
+    /// The given entries expanded by subtree and then by link group to a fixed point, ascending (`blood/doc_link.blood`); out-of-range ones
+    /// are dropped. When `movable`, `None` for an empty or out-of-range set and for one with a position lock in it.
+    fn expanded(&self, idx: &[usize], movable: bool) -> Option<Vec<usize>> {
+        let mut included = vec![false; self.entries()];
+        let answer = blood::document_expanded(self.block().number(), idx, movable, &mut included);
+        let set = (0..included.len()).filter(|&i| included[i]).collect();
+        (answer == blood::DONE).then_some(set)
     }
 
-    /// [`Self::index_set`] expanded by subtree and link group, with the
+    /// The given entries expanded by subtree and link group, with the
     /// all-or-nothing POSITION lock check every move-a-set op makes.
     ///
     /// `align_layers` and `distribute_layers` call it for the CHECK alone,
@@ -451,18 +418,8 @@ impl DrDocument {
     /// both ops' doc comments make (and that the host repeats when it names
     /// the lock in a refusal) would be false exactly when a locked entry
     /// happened to already sit where the alignment wanted it.
-    fn movable_set(&self, idx: &[usize]) -> Option<Vec<usize>> {
-        let set = expanded_set(&self.layers, &self.index_set(idx)?);
-        if set.is_empty() {
-            return None;
-        }
-        if set
-            .iter()
-            .any(|&i| self.lock_block(i, EditKind::Position) != 0)
-        {
-            return None;
-        }
-        Some(set)
+    pub(crate) fn movable_set(&self, idx: &[usize]) -> Option<Vec<usize>> {
+        self.expanded(idx, true)
     }
 
     /// The given entries paired with their CONTENT boxes as
@@ -484,9 +441,7 @@ impl DrDocument {
 }
 
 /// Adds `(dx, dy)` to entry `i`'s offset; whether anything was written. The
-/// ONE place a translate touches an offset, shared by
-/// [`DrDocument::move_layers`], [`DrDocument::moved_once`] and
-/// [`DrDocument::with_layer_offset`]'s group branch.
+/// ONE place a translate touches an offset (`blood/document_setters.blood`), which a paste asks here of an entry it builds.
 ///
 /// A group has no pixel rect: only its linked mask moves here, while raster
 /// descendants move independently. Every mask retains its complete raw plane;
@@ -495,48 +450,17 @@ pub(crate) fn translate_entry(layers: &mut [Layer], i: usize, dx: i32, dy: i32) 
     let Some(layer) = layers.get_mut(i) else {
         return false;
     };
-    if dx == 0 && dy == 0 {
-        return false;
-    }
-    // Every entry the translate reaches accumulates it, group or raster
-    // (`Layer::reference`); the return value is unchanged, so a reference
-    // alone never makes a move an edit.
-    layer.reference = crate::doc::translated_offset(layer.reference, i64::from(dx), i64::from(dy));
-    let mask_moves = layer.mask.is_some() && layer.mask_properties.linked;
-    if layer.kind == LayerKind::Group && !mask_moves {
-        return false;
-    }
-    if layer.kind == LayerKind::Raster {
-        layer.offset = (
-            saturating_i32(i64::from(layer.offset.0) + i64::from(dx)),
-            saturating_i32(i64::from(layer.offset.1) + i64::from(dy)),
-        );
-    }
-    if mask_moves {
-        layer.translate_mask(i64::from(dx), i64::from(dy));
-    }
-    true
+    let mut moved = false;
+    let mut record = [record_of(layer)];
+    blood::entry_translate(&mut record, layer.mask.is_some(), dx, dy, &mut moved);
+    let [now] = record;
+    layer.offset = now.facts.offset.into();
+    layer.reference = now.reference.into();
+    layer.mask_properties.offset = now.mask_offset.into();
+    moved
 }
 
-/// Clears every link id carried by exactly one entry: a link group of one is
-/// not a link, and leaving it would make the next `next_link_id` skip a value
-/// for no reason.
-fn prune_lone_links(layers: &mut [Layer]) {
-    let ids: Vec<u32> = layers.iter().map(|l| l.link).collect();
-    for layer in layers.iter_mut() {
-        if layer.link != 0 && ids.iter().filter(|&&id| id == layer.link).count() < 2 {
-            layer.link = 0;
-        }
-    }
-}
-
-/// `doc` when its link ids differ from `before`'s, `None` when they do not —
-/// the core's no-op rule applied to the one field these two ops write.
-fn changed_links(before: &DrDocument, doc: DrDocument) -> Option<DrDocument> {
-    let same = before
-        .layers
-        .iter()
-        .zip(doc.layers.iter())
-        .all(|(a, b)| a.link == b.link);
-    (!same).then_some(doc)
+/// Clears every link id that one entry alone carries, of a list with one for each entry (`blood/doc_link.blood`), for both depths.
+pub(crate) fn prune_lone_links(links: &mut [u32]) {
+    blood::link_prune(links);
 }

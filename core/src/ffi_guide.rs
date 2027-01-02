@@ -62,7 +62,7 @@ pub extern "C" fn dr_max_guides() -> usize {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_guide_count(doc: *const DrDocument) -> usize {
-    unsafe { doc_get(doc, 0, |d| Some(d.guides.len())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.guides_told().len())) }
 }
 
 /// Guide `i`'s stable identity — unique among every guide this process has
@@ -74,7 +74,7 @@ pub unsafe extern "C" fn dr_doc_guide_count(doc: *const DrDocument) -> usize {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_guide_id(doc: *const DrDocument, i: usize) -> u64 {
-    unsafe { doc_get(doc, 0, |d| Some(d.guides.get(i)?.id)) }
+    unsafe { doc_get(doc, 0, |d| Some(d.guides_told().get(i)?.id)) }
 }
 
 /// Guide `i`'s orientation as a `DrGuideOrientation`; -1 on a NULL doc or an
@@ -84,7 +84,11 @@ pub unsafe extern "C" fn dr_doc_guide_id(doc: *const DrDocument, i: usize) -> u6
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_guide_orientation(doc: *const DrDocument, i: usize) -> c_int {
-    unsafe { doc_get(doc, -1, |d| Some(d.guides.get(i)?.orientation.to_c())) }
+    unsafe {
+        doc_get(doc, -1, |d| {
+            Some(d.guides_told().get(i)?.orientation as c_int)
+        })
+    }
 }
 
 /// Guide `i`'s canvas position — the x of a vertical guide, the y of a
@@ -95,7 +99,7 @@ pub unsafe extern "C" fn dr_doc_guide_orientation(doc: *const DrDocument, i: usi
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_guide_position(doc: *const DrDocument, i: usize) -> c_double {
-    unsafe { doc_get(doc, -1.0, |d| Some(d.guides.get(i)?.position)) }
+    unsafe { doc_get(doc, -1.0, |d| Some(d.guides_told().get(i)?.position)) }
 }
 
 /// Adds a guide at `position` and returns a NEW document. NULL on a NULL doc,
@@ -169,7 +173,7 @@ pub unsafe extern "C" fn dr_doc_ruler_origin(
     }
     unsafe {
         doc_get(doc, false, |d| {
-            let origin = [d.ruler_origin.0, d.ruler_origin.1];
+            let origin = d.record().ruler_origin;
             ptr::copy_nonoverlapping(origin.as_ptr(), out_xy, origin.len());
             Some(true)
         })

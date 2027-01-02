@@ -1,0 +1,177 @@
+// What a layer of a byte document may be bound to, and when it still is: a retained source, a warp and a generated layer's variations, each of
+// which rendered the layer's pixels or its mask. Ported from `Layer::effective_source` of `core/src/retained_source.rs`, `effective_warp` of
+// `doc_warp.rs` and `effective_generated` of `doc_gen_variations.rs`, whose module docs have what each binding is; and whether a vector mask's
+// record still stands, of `doc_vector_mask.rs`.
+//
+// What a binding holds is Rust's. What a rule asks of it is told as a record of numbers beside the object when its block is made
+// (`core/src/doc_bindings.rs`), a raster as the address it is known by, which the object keeps from being used again. Nothing here is a handle.
+namespace doctored.doc_bindings
+
+/// An entry as the rules take it (`doc_bindings::Bindable`).
+@repr(C) @derive(Copy)
+pub struct Bindable {
+    /// Its rasters' addresses, 0 for no mask.
+    pub pixels: u64
+    pub mask: u64
+    pub offset: [i32; 2]
+    pub mask_offset: [i32; 2]
+    pub mask_size: [u32; 2]
+    pub mask_outside: u32
+    pub flags: u32
+}
+
+pub const GROUP: u32 = 1
+/// It has a description of the host's.
+pub const DESCRIBED: u32 = 2
+/// Its mask moves with it.
+pub const LINKED: u32 = 4
+/// It has a retained source.
+pub const SOURCED: u32 = 8
+
+fn Bindable.has(of: Bindable, flag: u32) -> bool { of.flags & flag != 0 }
+
+/// What a retained source tells (`RetainedSource8`).
+@repr(C)
+pub struct Source {
+    /// The raster it rendered, and where.
+    pub rendered: u64 = 0
+    pub offset: [i32; 2] = [0; 2]
+    pub profile: doctored.block.Profile = doctored.block.NO_PROFILE
+    pub transform: [f64; 9] = [0.0; 9]
+    /// 1: `transform` is a homography; 0: an affine map's six numbers.
+    pub projective: u32 = 0
+    pub unused: u32 = 0
+}
+
+/// A source's map and the place of what it rendered, after the layer was moved.
+@repr(C)
+pub struct Moved {
+    pub transform: [f64; 9]
+    pub offset: [i32; 2]
+    pub projective: u32
+    pub unused: u32 = 0
+}
+
+/// What a warp tells (`WarpBinding8`): an address is 0 for a plane it did not render.
+@repr(C) @derive(Copy)
+pub struct Warp {
+    pub pixels: u64 = 0
+    pub mask: u64 = 0
+    pub profile: doctored.block.Profile = doctored.block.NO_PROFILE
+    pub offset: [i32; 2] = [0; 2]
+    pub mask_offset: [i32; 2] = [0; 2]
+    pub mask_outside: u32 = 0
+    pub flags: u32 = 0
+}
+
+/// Of a `Warp`: it has an original mask; it was made of a linked one; it bends the pixels.
+const HAS_MASK: u32 = 1
+const WAS_LINKED: u32 = 2
+const BENDS_PIXELS: u32 = 4
+
+/// What a generated layer's variations tell (`GeneratedBinding8`).
+@repr(C) @derive(Copy)
+pub struct Variations {
+    pub rendered: u64 = 0
+    pub profile: doctored.block.Profile = doctored.block.NO_PROFILE
+    pub offset: [i32; 2] = [0; 2]
+    pub raster: [u32; 2] = [0; 2]
+    /// 1 for pictures in inks.
+    pub ink: u32 = 0
+    pub unused: u32 = 0
+}
+
+/// What a vector mask's record tells (`VectorMaskRecord`).
+@repr(C) @derive(Copy)
+pub struct Vector {
+    pub layer: u64 = 0
+    /// The plane it put in the layer's slot, 0 for none.
+    pub baked: u64 = 0
+    /// The layer's own mask beside the shape, 0 for none, and its size.
+    pub raster: u64 = 0
+    pub size: [u32; 2] = [0; 2]
+}
+
+@derive(Copy)
+pub enum Binding { Source, Warp, Variations }
+
+/// The source's map as of now when the layer still shows what it rendered, in the document of `profile`; the map follows the layer's offset.
+///
+/// The ordinary-source owner and a layer-description owner must
+/// never compete to rerender the same fallback. The placement ABI
+/// requires an absent meta slot too. Unknown future descriptions
+/// detach without parsing or rewriting this opaque host payload.
+pub fn source_holds(of: Bindable, source: Source, profile: doctored.block.Profile) -> Option<Moved> needs { doctored.block.Blocks } {
+    if of.has(GROUP) || of.has(DESCRIBED) || of.pixels != source.rendered || !profile.same_bytes(source.profile) { return .None }
+    let dx = of.offset[0].to_f64() - source.offset[0].to_f64()
+    let dy = of.offset[1].to_f64() - source.offset[1].to_f64()
+    let transform = doctored.source_transform.of(source.transform[0..if source.projective != 0 { 9 } else { 6 }])
+    let translated: Option<doctored.source_transform.Transform> = try {
+        .Some(doctored.source_transform.translated(transform, dx, dy)?)
+    } catch { doctored.refusal.Refused { .. } => .None }
+    let .Some(now) = translated else { return .None }
+    let (numbers, projective) = now.numbers()
+    .Some(Moved { transform: numbers, offset: of.offset, projective: if projective { 1 } else { 0 } })
+}
+
+/// Whether `now`, of a source that still holds, is what the source tells already, bit for bit.
+pub fn is_as_it_was(source: Source, now: Moved) -> bool {
+    for k in 0..9 { if source.transform[k].to_bits() != now.transform[k].to_bits() { return false } }
+    source.offset == now.offset
+}
+
+pub fn warp_holds(of: Bindable, warp: Warp, profile: doctored.block.Profile) -> bool {
+    if !profile.is(warp.profile) { return false }
+    if warp.flags & HAS_MASK != 0 && of.mask_outside != warp.mask_outside { return false }
+    if of.has(LINKED) != (warp.flags & WAS_LINKED != 0) && warp.flags & BENDS_PIXELS != 0 && of.mask != 0 { return false }
+    if warp.pixels != 0 && (warp.pixels != of.pixels || of.offset != warp.offset || of.has(DESCRIBED) || of.has(SOURCED)) { return false }
+    warp.mask == 0 || (warp.mask == of.mask && of.mask_offset == warp.mask_offset)
+}
+
+/// All but the description's kind, which the caller asks last: reading it is the host's.
+pub fn variations_hold(of: Bindable, table: Variations, profile: doctored.block.Profile) -> bool needs { doctored.block.Blocks } {
+    of.mask != 0
+        && !of.has(GROUP)
+        && table.ink == 0
+        && of.pixels == table.rendered
+        && of.offset == table.offset
+        && profile.same_bytes(table.profile)
+        && of.mask_size == table.raster
+        && of.mask_offset == [0, 0]
+}
+
+/// Whether the slot of a layer whose mask is `mask` still holds the plane that a vector mask's record baked.
+pub fn vector_stands(mask: u64, baked: u64) -> bool { mask == baked }
+
+// ------------------------------------------------------------- the exports --
+// For the Rust that asks of one layer. Each answers 1, and a list has one of what it is of; a trap answers 0.
+
+/// Answers 4 where the source no longer holds.
+@export("drb_source_holds")
+pub fn export_source_holds(of: [Bindable], source: [Source], profile: [doctored.block.Profile], mut now: Moved) -> i32
+    needs { doctored.block.Blocks }
+{
+    let .Some(found) = source_holds(of[0], source[0], profile[0]) else { return 4 }
+    now = found
+    1
+}
+
+@export("drb_warp_holds")
+pub fn export_warp_holds(of: [Bindable], warp: [Warp], profile: [doctored.block.Profile], mut holds: bool) -> i32 {
+    holds = warp_holds(of[0], warp[0], profile[0])
+    1
+}
+
+@export("drb_variations_hold")
+pub fn export_variations_hold(of: [Bindable], table: [Variations], profile: [doctored.block.Profile], mut hold: bool) -> i32
+    needs { doctored.block.Blocks }
+{
+    hold = variations_hold(of[0], table[0], profile[0])
+    1
+}
+
+@export("drb_vector_stands")
+pub fn export_vector_stands(mask: u64, baked: u64, mut stands: bool) -> i32 {
+    stands = vector_stands(mask, baked)
+    1
+}

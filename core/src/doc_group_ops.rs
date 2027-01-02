@@ -134,16 +134,7 @@ impl DrDocument {
     /// which matters here because the host counts a change for every non-nil
     /// answer, so an identical copy would dirty a document nobody edited.
     pub fn with_layer_open(&self, idx: usize, open: bool) -> Option<Self> {
-        let entry = self.layers.get(idx)?;
-        if entry.kind != LayerKind::Group {
-            return None;
-        }
-        if entry.open == open {
-            return None;
-        }
-        let mut doc = self.clone();
-        doc.layers[idx].open = open;
-        Some(doc)
+        self.made(|nursery, document, out| blood::document_open(nursery, document, idx, open, out))
     }
 
     /// Dissolves group `idx`: its children take its depth and its slot, in

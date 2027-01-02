@@ -159,7 +159,7 @@ impl DrDocument {
     /// Layer `idx`'s reference point (`Layer::reference`, the `fxrp`): where
     /// its linked pattern fill's origin follows. `None` out of range.
     pub fn layer_reference(&self, idx: usize) -> Option<(i32, i32)> {
-        Some(self.layers.get(idx)?.reference)
+        Some(self.entry(idx)?.record.reference.into())
     }
 
     /// `out` (this document after a whole-canvas op; the same layer list)

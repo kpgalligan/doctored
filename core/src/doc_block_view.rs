@@ -2,7 +2,6 @@
 //!
 //! Each record is taken apart whole, so a new one's field does not go unread.
 
-use std::mem::size_of;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -11,12 +10,14 @@ use crate::block::{Block, Kind};
 use crate::composite_walk::{Facts, CLIPPED, GROUP, VISIBLE};
 use crate::doc::{DocumentView, GrayRaster, Layer, LayerKind, LayerRaster};
 use crate::doc_background::{BackgroundMark, BackgroundRole};
+use crate::doc_bindings::{Tells, Told};
 use crate::doc_block::*;
+use crate::doc_block_read::lists_of;
 use crate::doc_channel::Channel;
 use crate::doc_comps::LayerComp;
 use crate::doc_evaluation::ByteTransfer;
 use crate::doc_gen_variations::GeneratedBinding8;
-use crate::doc_guide::{Guide, GuideOrientation};
+use crate::doc_guide::Guide;
 use crate::doc_mask::{MaskCaches, MaskProperties};
 use crate::doc_path::{DocPaths, PathEntry};
 use crate::doc_sampler::ColorSampler;
@@ -31,6 +32,12 @@ use crate::warp::WarpBinding8;
 /// What a place for an `Arc<T>` holds.
 fn object<T: Send + Sync + 'static>(held: &Perhaps) -> Option<Arc<T>> {
     held.as_ref().map(|held| held.shared())
+}
+
+/// What a place for a value that tells of itself holds.
+fn told<T: Tells + Clone + Send + Sync + 'static>(held: &Perhaps) -> Option<T> {
+    held.as_ref()
+        .map(|held| held.value::<Told<T>>().value.clone())
 }
 
 /// What a place for a `T` in an `Arc` of its own holds.
@@ -118,9 +125,9 @@ fn layer_of(at: usize, layer: &Block, names: &mut Names<'_>) -> Layer {
     );
     Layer {
         id: *id,
-        retained_source: value::<RetainedSource8>(retained_source),
-        warp: value::<WarpBinding8>(warp),
-        generated: value::<GeneratedBinding8>(generated),
+        retained_source: told::<RetainedSource8>(retained_source),
+        warp: told::<WarpBinding8>(warp),
+        generated: told::<GeneratedBinding8>(generated),
         pixels: LayerRaster::of_block(pixels),
         offset: (*offset).into(),
         name: names.next(at, name),
@@ -182,9 +189,9 @@ pub(crate) fn view_of(document: &Block) -> DocumentView {
         size: [width, height],
         layers,
         channels,
-        guides,
-        samplers,
-        rooms,
+        guides: _,
+        samplers: _,
+        rooms: _,
         background_role,
         background_layer,
         ruler_origin,
@@ -197,19 +204,9 @@ pub(crate) fn view_of(document: &Block) -> DocumentView {
     assert_eq!(places.len(), DOCUMENT_PARTS + layers + *channels as usize);
     let (_, entries) = places.split_at(DOCUMENT_PARTS);
     let held = |i: usize| entries[i].as_ref().expect("a layer in every place");
-    let (guides, samplers) = (*guides as usize, *samplers as usize);
-    let guides_at = size_of::<DocumentRecord>();
-    let samplers_at = guides_at + guides * size_of::<GuideRecord>();
-    let rooms_at = samplers_at + samplers * size_of::<SamplerRecord>();
-    // SAFETY: the record is followed by as many of each as it says, and a body starts with its parts (`sealed`).
-    let (rooms, guides, samplers, parts) = unsafe {
-        (
-            document.records(Kind::Document, rooms_at, *rooms as usize),
-            document.records(Kind::Document, guides_at, guides),
-            document.records(Kind::Document, samplers_at, samplers),
-            document.body::<DocumentParts>(Kind::Document),
-        )
-    };
+    let (guides, samplers, rooms) = lists_of(document);
+    // SAFETY: a document's body starts with its parts (`sealed`).
+    let parts = unsafe { document.body::<DocumentParts>(Kind::Document) };
     let DocumentParts {
         profile,
         linear_light,
@@ -225,20 +222,6 @@ pub(crate) fn view_of(document: &Block) -> DocumentView {
     let layers_of = listed(*layers_room, (0..layers).map(layer));
     let channel = |i| channel_of(i, held(i), &mut names);
     let channels_of = listed(*channels_room, (layers..entries.len()).map(channel));
-    let guide = |guide: &GuideRecord| {
-        let GuideRecord {
-            id,
-            position,
-            orientation,
-            unused: _,
-        } = *guide;
-        let orientation = GuideOrientation::from_c(orientation as i32);
-        Guide {
-            id,
-            orientation: orientation.expect("a guide's orientation"),
-            position,
-        }
-    };
     let sampler = |sampler: &SamplerRecord| {
         let SamplerRecord {
             x,
@@ -259,12 +242,15 @@ pub(crate) fn view_of(document: &Block) -> DocumentView {
             altitude: *altitude,
         },
         channels: channels_of,
-        guides: listed(*guides_room, guides.iter().map(guide)),
+        guides: listed(*guides_room, guides.iter().map(Guide::of_told)),
         ruler_origin: (*ruler_origin).into(),
         color_samplers: listed(*samplers_room, samplers.iter().map(sampler)),
         paths: DocPaths {
             entries: paths.shared::<Vec<PathEntry>>(),
-            vector_masks: vector_masks.shared::<Vec<VectorMaskRecord>>(),
+            vector_masks: vector_masks
+                .value::<Told<Arc<Vec<VectorMaskRecord>>>>()
+                .value
+                .clone(),
         },
         profile: profile.shared::<IccProfile>(),
         metadata: Metadata {
@@ -273,7 +259,7 @@ pub(crate) fn view_of(document: &Block) -> DocumentView {
             iptc: packet(iptc),
         },
         resolution: Resolution { x: *x, y: *y },
-        linear_light: object::<ByteTransfer>(linear_light),
+        linear_light: told::<Arc<ByteTransfer>>(linear_light),
         comps: value::<Vec<LayerComp>>(comps).unwrap_or_default(),
         background: role.map(|role| BackgroundMark {
             layer: *background_layer,

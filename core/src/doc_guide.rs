@@ -53,6 +53,8 @@
 //! is a broken value the format repairs rather than a structural claim it
 //! refuses).
 
+use crate::blood;
+use crate::doc_block::GuideRecord;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::doc::{DrDocument, Geometry};
@@ -150,93 +152,109 @@ impl Guide {
         }
     }
 
-    /// The same guide at a new position, keeping its identity — the one
-    /// place a guide moves without becoming a different guide.
-    fn moved_to(self, position: f64) -> Self {
-        Guide { position, ..self }
+    fn new_at(id: u64, orientation: GuideOrientation, position: f64) -> Self {
+        Guide {
+            id,
+            orientation,
+            position,
+        }
+    }
+
+    /// The guide as a block and Blood's lists have it.
+    pub(crate) fn told(&self) -> GuideRecord {
+        let Guide {
+            id,
+            orientation,
+            position,
+        } = *self;
+        GuideRecord {
+            id,
+            position,
+            orientation: orientation.to_c() as u32,
+            unused: 0,
+        }
+    }
+
+    pub(crate) fn of_told(told: &GuideRecord) -> Self {
+        let GuideRecord {
+            id,
+            position,
+            orientation,
+            unused: _,
+        } = *told;
+        let orientation = GuideOrientation::from_c(orientation as i32);
+        Self::new_at(id, orientation.expect("a guide's orientation"), position)
     }
 }
 
 // ----------------------------------------------------- the five mutators --
 //
 // Each one takes a LIST and answers a new list (or the refusal the byte
-// method answered), so both document types share one body: `DrDocument`'s
-// methods below are wrappers, and `PrecisionDocument`'s (`precision_guide`)
-// are the same wrappers over its own two fields. Nothing about what a guide
+// method answered), and is one body for both document types, `blood/doc_guide.blood`'s: a byte document's edit runs over its block
+// (`drb_document_guides`), and `PrecisionDocument`'s (`precision_guide`) through [`edited`], over its own list. Nothing about what a guide
 // MEANS is decided twice.
 
-/// Adds a guide. The position is quantized to four decimals FIRST, so what
-/// is stored is exactly what was range-checked.
-///
-/// `None` — never a silent repair, because the caller asked for a specific
-/// line and deserves to be told no — for a non-finite position, a position
-/// outside `[0, extent]`, a position a guide of the same orientation already
-/// occupies (adding a duplicate is not an edit), or a list already holding
-/// [`MAX_GUIDES`]. A host that needs to tell those four apart checks them
-/// itself before calling.
-pub(crate) fn added(
-    g: &[Guide],
-    orientation: GuideOrientation,
+/// An edit as Blood takes it (`doc_guide.Edit`).
+#[repr(C)]
+pub(crate) struct Edit {
+    kind: u32,
+    orientation: u32,
+    index: u64,
     position: f64,
-    w: u32,
-    h: u32,
-) -> Option<Vec<Guide>> {
-    let position = checked_position(orientation, position, w, h)?;
-    if guide_at(g, orientation, position).is_some() {
-        return None;
-    }
-    if g.len() >= MAX_GUIDES {
-        return None;
-    }
-    let mut guides = g.to_vec();
-    guides.push(Guide::new(orientation, position));
-    Some(normalized(guides))
 }
 
-/// Moves guide `i` along its own axis, keeping its identity and its
-/// orientation.
-///
-/// `None` for an out-of-range index, a non-finite or out-of-canvas position,
-/// the position the guide already has, or a position another guide of the
-/// same orientation already occupies.
-pub(crate) fn moved(g: &[Guide], i: usize, position: f64, w: u32, h: u32) -> Option<Vec<Guide>> {
-    let guide = *g.get(i)?;
-    let position = checked_position(guide.orientation, position, w, h)?;
-    if position == guide.position {
-        return None;
+impl Edit {
+    fn new(kind: u32, index: usize, position: f64) -> Self {
+        Edit {
+            kind,
+            orientation: 0,
+            index: index as u64,
+            position,
+        }
     }
-    if guide_at(g, guide.orientation, position).is_some() {
-        return None;
+    pub(crate) fn add(orientation: GuideOrientation, position: f64) -> Self {
+        Edit {
+            orientation: orientation.to_c() as u32,
+            ..Self::new(0, 0, position)
+        }
     }
-    let mut guides = g.to_vec();
-    guides[i] = guide.moved_to(position);
-    Some(normalized(guides))
+    pub(crate) fn shift(i: usize, position: f64) -> Self {
+        Self::new(1, i, position)
+    }
+    pub(crate) fn remove(i: usize) -> Self {
+        Self::new(2, i, 0.0)
+    }
+    pub(crate) fn clear() -> Self {
+        Self::new(3, 0, 0.0)
+    }
 }
 
-/// Drops guide `i`. `None` for an out-of-range index.
-pub(crate) fn removed(g: &[Guide], i: usize) -> Option<Vec<Guide>> {
-    g.get(i)?;
-    let mut guides = g.to_vec();
-    guides.remove(i);
-    Some(guides)
+/// `blood/doc_guide.blood`'s `GuideIds.mint`.
+#[no_mangle]
+extern "C" fn drb_host_guide_id() -> u64 {
+    NEXT_GUIDE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Drops every guide. `None` on an already empty list — clearing nothing is
-/// not an edit, and an identical copy would register a phantom undo step in
-/// the host.
-pub(crate) fn cleared(g: &[Guide]) -> Option<Vec<Guide>> {
-    if g.is_empty() {
-        return None;
-    }
-    Some(Vec::new())
+fn told(g: &[Guide]) -> Vec<GuideRecord> {
+    g.iter().map(Guide::told).collect()
 }
 
-/// Moves the ruler zero point to canvas `(x, y)`. Both components are
-/// quantized to four decimals first, so a value the host read back and echoed
-/// in is refused as unchanged rather than registering a phantom edit.
-///
-/// `None` for a non-finite component, a point outside the canvas, or the
-/// origin the document already has.
+/// `g` after `edit` on a `w` by `h` canvas, or `None`, the edit's refusal.
+pub(crate) fn edited(g: &[Guide], edit: Edit, w: u32, h: u32) -> Option<Vec<Guide>> {
+    let mut out = told(g);
+    out.extend(Some(
+        Guide::new_at(0, GuideOrientation::Horizontal, 0.0).told(),
+    ));
+    let (mut count, mut room) = (0, 0);
+    let answer = blood::guides_edited(&told(g), &[edit], w, h, &mut out, &mut count, &mut room);
+    (answer == blood::DONE).then(|| {
+        let mut guides = Vec::with_capacity(room);
+        guides.extend(out[..count].iter().map(Guide::of_told));
+        guides
+    })
+}
+
+/// Moves the ruler zero point to canvas `(x, y)`, or `None` for a refusal (`doc_guide.origin_set`).
 pub(crate) fn origin_set(
     current: (f64, f64),
     x: f64,
@@ -244,79 +262,46 @@ pub(crate) fn origin_set(
     w: u32,
     h: u32,
 ) -> Option<(f64, f64)> {
-    if !x.is_finite() || !y.is_finite() {
-        return None;
-    }
-    let (x, y) = (q4_f64(x), q4_f64(y));
-    if !(0.0..=f64::from(w)).contains(&x) || !(0.0..=f64::from(h)).contains(&y) {
-        return None;
-    }
-    if (x, y) == current {
-        return None;
-    }
-    Some((x, y))
-}
-
-/// A position accepted for `orientation`: finite, quantized, and inside
-/// `[0, extent]` inclusive. `None` is the mutators' refusal.
-fn checked_position(orientation: GuideOrientation, position: f64, w: u32, h: u32) -> Option<f64> {
-    if !position.is_finite() {
-        return None;
-    }
-    let position = q4_f64(position);
-    (0.0..=extent_of(orientation, w, h))
-        .contains(&position)
-        .then_some(position)
-}
-
-/// The index of the guide of `orientation` sitting exactly on `position`
-/// (both already quantized), if any — the duplicate test the two creating
-/// mutators share.
-fn guide_at(g: &[Guide], orientation: GuideOrientation, position: f64) -> Option<usize> {
-    g.iter()
-        .position(|guide| guide.orientation == orientation && guide.position == position)
+    let (mut origin, mut moved) = (current.into(), false);
+    let at: &mut [f64; 2] = &mut origin;
+    blood::ruler_origin_set(at, x, y, w, h, &mut moved);
+    moved.then(|| origin.into())
 }
 
 impl DrDocument {
-    /// Adds a guide ([`added`] against this document's canvas).
+    fn with_guides(&self, edit: Edit) -> Option<Self> {
+        self.made(|nursery, document, out| blood::document_guides(nursery, document, &[edit], out))
+    }
+
+    /// Adds a guide. `None` for a non-finite position, one
+    /// outside `[0, extent]`, one a guide of the same orientation already
+    /// occupies (adding a duplicate is not an edit), or a list already holding
+    /// [`MAX_GUIDES`]. A host that needs to tell those four apart checks them
+    /// itself before calling.
     pub fn add_guide(&self, orientation: GuideOrientation, position: f64) -> Option<Self> {
-        let guides = added(&self.guides, orientation, position, self.width, self.height)?;
-        let mut next = self.clone();
-        next.guides = guides;
-        Some(next)
+        self.with_guides(Edit::add(orientation, position))
     }
 
-    /// Moves guide `i` ([`moved`] against this document's canvas).
+    /// Moves guide `i` along its own axis, keeping its identity and its
+    /// orientation.
     pub fn move_guide(&self, i: usize, position: f64) -> Option<Self> {
-        let guides = moved(&self.guides, i, position, self.width, self.height)?;
-        let mut next = self.clone();
-        next.guides = guides;
-        Some(next)
+        self.with_guides(Edit::shift(i, position))
     }
 
-    /// Drops guide `i` ([`removed`]).
+    /// Drops guide `i`.
     pub fn remove_guide(&self, i: usize) -> Option<Self> {
-        let guides = removed(&self.guides, i)?;
-        let mut next = self.clone();
-        next.guides = guides;
-        Some(next)
+        self.with_guides(Edit::remove(i))
     }
 
-    /// Drops every guide ([`cleared`]).
+    /// Drops every guide; `None` on an empty list.
     pub fn clear_guides(&self) -> Option<Self> {
-        let guides = cleared(&self.guides)?;
-        let mut next = self.clone();
-        next.guides = guides;
-        Some(next)
+        self.with_guides(Edit::clear())
     }
 
-    /// Moves the ruler zero point ([`origin_set`] against this document's
+    /// Moves the ruler zero point ([`origin_set`]'s rule against this document's
     /// canvas).
     pub fn set_ruler_origin(&self, x: f64, y: f64) -> Option<Self> {
-        let ruler_origin = origin_set(self.ruler_origin, x, y, self.width, self.height)?;
-        let mut next = self.clone();
-        next.ruler_origin = ruler_origin;
-        Some(next)
+        self.made(|nursery, document, out| blood::document_origin(nursery, document, x, y, out))
     }
 }
 
@@ -520,19 +505,10 @@ pub(crate) fn resized_origin(o: (f64, f64), fx: f64, fy: f64, w: u32, h: u32) ->
 /// `metadata`'s reason: so a host that echoes a reported value back through
 /// the setter is refused as unchanged instead of registering a phantom edit.
 pub(crate) fn normalized(mut g: Vec<Guide>) -> Vec<Guide> {
-    g.retain(|guide| guide.position.is_finite());
-    for guide in g.iter_mut() {
-        guide.position = q4_f64(guide.position);
-    }
-    // Stable, so the de-duplication below keeps the earliest-inserted guide
-    // of a coincident pair. Positions are finite by the retain above, which
-    // is what makes `total_cmp` a total order here.
-    g.sort_by(|a, b| {
-        a.orientation
-            .cmp(&b.orientation)
-            .then(a.position.total_cmp(&b.position))
-    });
-    g.dedup_by(|a, b| a.orientation == b.orientation && a.position == b.position);
+    let (mut list, mut count) = (told(&g), 0);
+    blood::guides_normalized(&mut list, &mut count);
+    g.clear();
+    g.extend(list[..count].iter().map(Guide::of_told));
     g
 }
 

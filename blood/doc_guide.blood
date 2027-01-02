@@ -1,5 +1,5 @@
-// Where a stored guide and the ruler's origin may be, ported from `core/src/doc_guide.rs`, whose module doc has the model. The lists
-// and what an edit does to them are there.
+// A document's guides and its ruler's origin: where they may be, and what an edit does to the list. Ported from `core/src/doc_guide.rs`, whose
+// module doc has the model; what geometry does to them is there. The edits are one body for both depths.
 namespace doctored.doc_guide
 
 /// The cap on a document's guides.
@@ -22,8 +22,181 @@ pub fn sane_position(position: f64, extent: f64) -> Option<f64> {
 /// and the rest are clamped into the canvas and quantized.
 pub fn sane_origin(v: f64, extent: f64) -> f64 { sane_position(v, extent) ?? 0.0 }
 
+// -------------------------------------------------------------- the edits --
+
+pub extern service GuideIds {
+    /// A fresh guide identity (`Guide::new`).
+    fn mint() -> u64 = "drb_host_guide_id";
+}
+
+/// What an edit asks (`doc_guide::Edit`): one of the kinds below, and what of the rest that kind takes.
+@repr(C) @derive(Copy)
+pub struct Edit {
+    kind: u32
+    /// 0 horizontal, 1 vertical.
+    orientation: u32
+    index: u64
+    position: f64
+}
+
+const ADD: u32 = 0
+const MOVE: u32 = 1
+const REMOVE: u32 = 2
+// 3 clears the list.
+
+/// The list an edit leaves, and the room Rust's had.
+pub struct Edited { pub guides: Vec<doctored.document.GuideRecord>, pub room: u64 }
+
+/// `g` after `edit` on a canvas of this `size`, or `.None`, the edit's refusal.
+pub fn edited(g: [doctored.document.GuideRecord], edit: Edit, size: [u32; 2]) -> Option<Edited> needs { GuideIds } {
+    if edit.kind == ADD { return added(g, edit.orientation, edit.position, size) }
+    if edit.kind == MOVE { return moved(g, edit.index, edit.position, size) }
+    if edit.kind == REMOVE { return removed(g, edit.index) }
+    // Clearing nothing is
+    // not an edit, and an identical copy would register a phantom undo step in
+    // the host.
+    if g.len() == 0 { .None } else { .Some(Edited { guides: Vec.new(), room: 0 }) }
+}
+
+/// Adds a guide. The position is quantized to four decimals FIRST, so what
+/// is stored is exactly what was range-checked.
+///
+/// `.None` — never a silent repair, because the caller asked for a specific
+/// line and deserves to be told no — for a non-finite position, a position
+/// outside `[0, extent]`, a position a guide of the same orientation already
+/// occupies (adding a duplicate is not an edit), or a list already holding
+/// `MAX_GUIDES`. A host that needs to tell those four apart checks them
+/// itself before calling.
+fn added(g: [doctored.document.GuideRecord], orientation: u32, position: f64, size: [u32; 2]) -> Option<Edited> needs { GuideIds } {
+    let .Some(place) = checked_position(orientation, position, size) else { return .None }
+    if is_taken(g, orientation, place) { return .None }
+    if g.len() >= MAX_GUIDES { return .None }
+    let guides = g.to_vec()
+    guides.push(doctored.document.GuideRecord { id: GuideIds.mint(), position: place, orientation })
+    .Some(Edited { guides: normalized(guides), room: doctored.document.grown(g.len(), 1, 4) })
+}
+
+/// Moves guide `i` along its own axis, keeping its identity and its
+/// orientation.
+///
+/// `.None` for an out-of-range index, a non-finite or out-of-canvas position,
+/// the position the guide already has, or a position another guide of the
+/// same orientation already occupies.
+fn moved(g: [doctored.document.GuideRecord], i: u64, position: f64, size: [u32; 2]) -> Option<Edited> {
+    if i >= g.len() { return .None }
+    let guide = g[i]
+    let .Some(place) = checked_position(guide.orientation, position, size) else { return .None }
+    if place == guide.position || is_taken(g, guide.orientation, place) { return .None }
+    let guides = g.to_vec()
+    guides[i].position = place
+    .Some(Edited { guides: normalized(guides), room: g.len() })
+}
+
+/// Drops guide `i`. `.None` for an out-of-range index.
+fn removed(g: [doctored.document.GuideRecord], i: u64) -> Option<Edited> {
+    if i >= g.len() { return .None }
+    let guides: Vec<doctored.document.GuideRecord> = Vec.with_capacity(g.len())
+    for k in 0..g.len() { if k != i { guides.push(g[k]) } }
+    .Some(Edited { guides, room: g.len() })
+}
+
+/// Where an edit moves the ruler zero point `current` of a canvas of this `size`. Both components are
+/// quantized to four decimals first, so a value the host read back and echoed
+/// in is refused as unchanged rather than registering a phantom edit.
+///
+/// `.None` for a non-finite component, a point outside the canvas, or the
+/// origin the document already has.
+pub fn origin_set(current: [f64; 2], x: f64, y: f64, size: [u32; 2]) -> Option<[f64; 2]> {
+    if !x.is_finite() || !y.is_finite() { return .None }
+    let (a, b) = (doctored.style_json.q4(x), doctored.style_json.q4(y))
+    if !(a >= 0.0 && a <= size[0].to_f64()) || !(b >= 0.0 && b <= size[1].to_f64()) { return .None }
+    if a == current[0] && b == current[1] { return .None }
+    .Some([a, b])
+}
+
+/// A position accepted for `orientation`: finite, quantized, and inside
+/// `[0, extent]` inclusive. `.None` is the edits' refusal.
+fn checked_position(orientation: u32, position: f64, size: [u32; 2]) -> Option<f64> {
+    if !position.is_finite() { return .None }
+    let place = doctored.style_json.q4(position)
+    // The HEIGHT for a horizontal guide, a line of constant y, and the WIDTH for a vertical one (`doc_guide::extent_of`).
+    let extent = (if orientation == 0 { size[1] } else { size[0] }).to_f64()
+    if place >= 0.0 && place <= extent { .Some(place) } else { .None }
+}
+
+/// Whether a guide of `orientation` sits exactly on `position`
+/// (both already quantized) — the duplicate test the two creating
+/// edits share.
+fn is_taken(g: [doctored.document.GuideRecord], orientation: u32, position: f64) -> bool {
+    std.slice.any(g, { guide => guide.orientation == orientation && guide.position == position })
+}
+
+/// The list as every edit, geometry helper and reader leaves it (`doc_guide::normalized` has why it has no canvas): a non-finite position
+/// dropped, the rest quantized, in the order of their orientation and position, one for each place.
+fn normalized(g: [doctored.document.GuideRecord]) -> Vec<doctored.document.GuideRecord> {
+    let kept: Vec<doctored.document.GuideRecord> = Vec.with_capacity(g.len())
+    for guide in g {
+        if guide.position.is_finite() {
+            kept.push(doctored.document.GuideRecord { position: doctored.style_json.q4(guide.position), ..guide })
+        }
+    }
+    // Stable, so the de-duplication below keeps the earliest-inserted guide
+    // of a coincident pair. Positions are finite by now, which
+    // is what makes the total order of bits an order here.
+    kept.sort_by { a, b =>
+        let side = a.orientation.cmp(b.orientation)
+        if side != .Equal { side } else { doctored.float.total_order64(a.position).cmp(doctored.float.total_order64(b.position)) }
+    }
+    let out: Vec<doctored.document.GuideRecord> = Vec.with_capacity(kept.len())
+    for guide in kept {
+        let n = out.len()
+        if n > 0 && out[n - 1].orientation == guide.orientation && out[n - 1].position == guide.position { continue }
+        out.push(guide)
+    }
+    out
+}
+
 // ------------------------------------------------------------- the exports --
 // For `core/src/doc_guide.rs`. Each answers 1.
+
+/// `out` has one place more than `list`; its first `count` are the list after the edit, which had `room`. 4 for an edit that is refused.
+@export("drb_guides_edited")
+pub fn export_edited(
+    list: [doctored.document.GuideRecord],
+    edit: [Edit],
+    width: u32,
+    height: u32,
+    mut out: [doctored.document.GuideRecord],
+    mut count: u64,
+    mut room: u64,
+) -> i32 needs { GuideIds } {
+    let .Some(now) = edited(list, edit[0], [width, height]) else { return 4 }
+    count = now.guides.len()
+    room = now.room
+    for i in 0..count { out[i] = now.guides[i] }
+    1
+}
+
+/// The list in place, its first `count`.
+@export("drb_guides_normalized")
+pub fn export_normalized(mut list: [doctored.document.GuideRecord], mut count: u64) -> i32 {
+    let now = normalized(list)
+    count = now.len()
+    for i in 0..count { list[i] = now[i] }
+    1
+}
+
+/// `moved` says whether `origin` is another than it was.
+@export("drb_ruler_origin_set")
+pub fn export_origin_set(mut origin: [f64], x: f64, y: f64, width: u32, height: u32, mut moved: bool) -> i32 {
+    moved = false
+    if origin_set([origin[0], origin[1]], x, y, [width, height]) is .Some(now) {
+        origin[0] = now[0]
+        origin[1] = now[1]
+        moved = true
+    }
+    1
+}
 
 /// `kept` says whether there is such a guide, and so whether `out` was written.
 @export("drb_guide_position")

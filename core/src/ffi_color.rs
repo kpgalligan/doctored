@@ -237,7 +237,7 @@ pub unsafe extern "C" fn dr_icc_describes_same_space(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_icc_profile_len(doc: *const DrDocument) -> usize {
-    unsafe { doc_get(doc, 0, |d| Some(d.profile.bytes().len())) }
+    unsafe { doc_get(doc, 0, |d| Some(d.profile_held().bytes().len())) }
 }
 
 /// Copies the document's ICC profile into `out`, which the caller declares
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn dr_doc_icc_profile(
     }
     unsafe {
         doc_get(doc, false, |d| {
-            let bytes = d.profile.bytes();
+            let bytes = d.profile_held().bytes();
             // Recomputed from the core's own stored length, never trusted
             // from the caller.
             if bytes.len() != len {
@@ -279,7 +279,7 @@ pub unsafe extern "C" fn dr_doc_icc_profile(
 pub unsafe extern "C" fn dr_doc_profile_name(doc: *const DrDocument) -> *mut c_char {
     unsafe {
         doc_get(doc, ptr::null_mut(), |d| {
-            Some(heap_string(d.profile.name(), "Untitled profile"))
+            Some(heap_string(d.profile_held().name(), "Untitled profile"))
         })
     }
 }
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn dr_doc_profile_name(doc: *const DrDocument) -> *mut c_c
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_profile_is_convertible(doc: *const DrDocument) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.profile.model().is_some())) }
+    unsafe { doc_get(doc, false, |d| Some(d.profile_held().model().is_some())) }
 }
 
 /// True when this build can turn the document's pixel numbers into PCS
@@ -309,7 +309,7 @@ pub unsafe extern "C" fn dr_doc_profile_is_convertible(doc: *const DrDocument) -
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_profile_can_decode(doc: *const DrDocument) -> bool {
-    unsafe { doc_get(doc, false, |d| Some(d.profile.can_decode())) }
+    unsafe { doc_get(doc, false, |d| Some(d.profile_held().can_decode())) }
 }
 
 /// Reinterprets the document in the profile `bytes` describe: pixels
@@ -451,12 +451,13 @@ pub unsafe extern "C" fn dr_doc_metadata(
 }
 
 fn packet(doc: &DrDocument, kind: MetadataKind) -> Option<&[u8]> {
-    let meta = &doc.metadata;
-    match kind {
-        MetadataKind::Exif => meta.exif.as_deref(),
-        MetadataKind::Xmp => meta.xmp.as_deref(),
-        MetadataKind::Iptc => meta.iptc.as_deref(),
-    }
+    let parts = doc.parts();
+    let held = match kind {
+        MetadataKind::Exif => &parts.exif,
+        MetadataKind::Xmp => &parts.xmp,
+        MetadataKind::Iptc => &parts.iptc,
+    };
+    held.as_ref().map(|held| held.lent_bytes())
 }
 
 /// Stores one metadata packet verbatim, or CLEARS it when `bytes` is NULL —
@@ -502,7 +503,7 @@ pub unsafe extern "C" fn dr_doc_set_metadata(
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_resolution_x(doc: *const DrDocument) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.resolution.x)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.record().resolution[0])) }
 }
 
 /// The document's vertical print resolution in ppi; 0.0 on a NULL doc.
@@ -511,7 +512,7 @@ pub unsafe extern "C" fn dr_doc_resolution_x(doc: *const DrDocument) -> f32 {
 /// `doc` must be NULL or a valid pointer to a live `DrDocument`.
 #[no_mangle]
 pub unsafe extern "C" fn dr_doc_resolution_y(doc: *const DrDocument) -> f32 {
-    unsafe { doc_get(doc, 0.0, |d| Some(d.resolution.y)) }
+    unsafe { doc_get(doc, 0.0, |d| Some(d.record().resolution[1])) }
 }
 
 /// Pure setter for the document's print resolution. NULL on a NULL doc or

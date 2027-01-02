@@ -35,33 +35,7 @@ impl Layer {
         profile: &Arc<crate::icc::IccProfile>,
     ) -> Option<WarpBinding8> {
         let binding = self.warp.as_ref()?;
-        if !Arc::ptr_eq(profile, &binding.profile)
-            || binding.source_mask.is_some()
-                && self.mask_properties.outside_coverage != binding.mask_outside
-            || self.mask_properties.linked != binding.linked_mask
-                && binding.target == WarpTarget::Pixels
-                && self.mask.is_some()
-        {
-            return None;
-        }
-        if let Some(rendered) = &binding.rendered_pixels {
-            if !LayerRaster::ptr_eq(rendered, &self.pixels)
-                || self.offset != binding.rendered_offset
-                || self.meta.is_some()
-                || self.retained_source.is_some()
-            {
-                return None;
-            }
-        }
-        if let Some(rendered) = &binding.rendered_mask {
-            let actual = self.mask.as_ref()?;
-            if !crate::doc::GrayRaster::ptr_eq(rendered, actual)
-                || self.mask_properties.offset != binding.rendered_mask_offset
-            {
-                return None;
-            }
-        }
-        Some(binding.clone())
+        crate::doc_bindings::warp_holds(self, binding, profile).then(|| binding.clone())
     }
 }
 
@@ -181,8 +155,8 @@ fn render_mask(
 
 impl DrDocument {
     pub fn warp_info(&self, layer: usize) -> Result<Value, String> {
-        let layer = self.layers.get(layer).ok_or("invalid warp layer index")?;
-        let field = layer.effective_warp(&self.profile).map(|binding| {
+        self.entry(layer).ok_or("invalid warp layer index")?;
+        let field = self.live_warp(layer).map(|binding| {
             let rect = match binding.target {
                 WarpTarget::Pixels => byte_rect(
                     binding.source_offset,

@@ -22,7 +22,6 @@ use crate::blood;
 use crate::cancel_io::settle;
 use crate::composite_walk::{self, Window};
 use crate::comps_geometry::merged_comps;
-use crate::doc_align;
 use crate::doc_channel::{self, Channel};
 use crate::doc_group;
 use crate::doc_guide::{self, Guide};
@@ -682,25 +681,23 @@ impl DrDocument {
     /// leaf carrying it would have no defined meaning. `None` too when the
     /// entry is already in that mode.
     pub fn with_layer_blend_mode(&self, idx: usize, mode: BlendMode) -> Option<Self> {
-        let layer = self.layer(idx)?;
-        if (mode.is_group_only() && layer.kind != LayerKind::Group) || layer.blend == mode {
-            return None;
-        }
-        self.with_layer(idx, |l| l.blend = mode)
+        let mode = mode.to_c();
+        self.made(|nursery, document, out| blood::document_blend(nursery, document, idx, mode, out))
     }
 
     /// Pure setter: replaces layer `idx`'s visibility flag. `None` when the
     /// flag already has that value.
     pub fn with_layer_visible(&self, idx: usize, visible: bool) -> Option<Self> {
-        if self.layer(idx)?.visible == visible {
-            return None;
-        }
-        self.with_layer(idx, |l| l.visible = visible)
+        self.made(|nursery, document, out| {
+            blood::document_visible(nursery, document, idx, visible, out)
+        })
     }
 
     /// Pure setter: replaces layer `idx`'s clipped flag (see [`Layer::clipped`]).
     pub fn with_layer_clipped(&self, idx: usize, clipped: bool) -> Option<Self> {
-        self.with_layer(idx, |l| l.clipped = clipped)
+        self.made(|nursery, document, out| {
+            blood::document_clipped(nursery, document, idx, clipped, out)
+        })
     }
 
     /// Pure setter: replaces layer `idx`'s canvas offset.
@@ -725,41 +722,8 @@ impl DrDocument {
     /// `None` for a move of zero — writing back the offset just read — on
     /// either kind of entry, like every other property setter here.
     pub fn with_layer_offset(&self, idx: usize, x: i32, y: i32) -> Option<Self> {
-        self.under_locks(idx, EditKind::Position, |doc| {
-            let entry = doc.layer(idx)?;
-            if entry.kind == LayerKind::Group {
-                let (bx, by, _, _) = doc.layer_pixel_rect(idx)?;
-                let dx = i64::from(x) - i64::from(bx);
-                let dy = i64::from(y) - i64::from(by);
-                if dx == 0 && dy == 0 {
-                    return None;
-                }
-                let mut out = doc.clone();
-                let (mdx, mdy) = (saturating_i32(dx), saturating_i32(dy));
-                // Every entry of the subtree through the ONE translate the
-                // Move tool's drag also uses, so a nested group's canvas-sized
-                // MASK travels with it exactly as a layer's buffer does — as
-                // bookkeeping on its offset, never as a resample.
-                for i in doc_group::subtree(&doc.layers, idx) {
-                    doc_align::translate_entry(&mut out.layers, i, mdx, mdy);
-                }
-                return Some(out);
-            }
-            if entry.offset == (x, y) {
-                return None;
-            }
-            doc.with_layer(idx, |l| {
-                let (dx, dy) = (
-                    i64::from(x) - i64::from(l.offset.0),
-                    i64::from(y) - i64::from(l.offset.1),
-                );
-                if l.mask_properties.linked {
-                    l.translate_mask(dx, dy);
-                }
-                l.offset = (x, y);
-                // A move: the reference point accumulates it (`Layer::reference`).
-                l.reference = translated_offset(l.reference, dx, dy);
-            })
+        self.made(|nursery, document, out| {
+            blood::document_offset(nursery, document, idx, x, y, false, out)
         })
     }
 
@@ -767,11 +731,9 @@ impl DrDocument {
     /// entry's [`Layer::reference`] stays as in `self`: a PLACEMENT, not a move (a layer comp's
     /// restore), as the typed twin assigns the offset (`precision_comps`).
     pub(crate) fn with_layer_placement(&self, idx: usize, x: i32, y: i32) -> Option<Self> {
-        let mut out = self.with_layer_offset(idx, x, y)?;
-        for (placed, before) in out.layers.iter_mut().zip(&self.layers) {
-            placed.reference = before.reference;
-        }
-        Some(out)
+        self.made(|nursery, document, out| {
+            blood::document_offset(nursery, document, idx, x, y, true, out)
+        })
     }
 
     /// Pure setter: replaces layer `idx`'s pixels (any size; offset and
@@ -1725,9 +1687,11 @@ impl DrDocument {
     /// ignored while compositing). `None` if the layer has no mask. A MASK
     /// edit under `doc_lock`.
     pub fn set_mask_enabled(&self, idx: usize, enabled: bool) -> Option<Self> {
-        self.under_locks(idx, EditKind::Mask, |doc| {
-            doc.layer(idx)?.mask.as_ref()?;
-            doc.with_layer(idx, |l| l.mask_enabled = enabled)
+        self.editing_mask(idx, |doc, form| {
+            doc.made_around(|nursery, document, out| {
+                let form = form | u32::from(enabled) << 1;
+                blood::document_mask_enabled(nursery, document, idx, form, out)
+            })
         })
     }
 
