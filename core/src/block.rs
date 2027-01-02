@@ -32,7 +32,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 
-/// What a block is. 3 to 6 are kept for rasters, layers, documents and texts.
+/// What a block is. 4 to 6 are kept for layers, documents and texts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub(crate) enum Kind {
@@ -40,6 +40,8 @@ pub(crate) enum Kind {
     Tile = 1,
     /// The handles of a plane's tiles in index order, and nothing else.
     Plane = 2,
+    /// A plane or a picture under an identity of its own (`raster::Held`).
+    Raster = 3,
     /// A Rust object ([`Foreign`]).
     Foreign = 7,
 }
@@ -62,7 +64,7 @@ pub(crate) struct Head {
     body: *mut u8,
     /// The how-manieth block of the process this is.
     serial: u64,
-    /// A tile's or a plane's size in pixels, and its sample's in bytes; 0 elsewhere.
+    /// The size in pixels of a tile, a plane, a raster or a picture a foreign block lends, and its sample's in bytes; 0 elsewhere.
     width: u32,
     height: u32,
     size: u32,
@@ -85,11 +87,15 @@ pub(crate) struct Asked {
     unused: u32,
 }
 
-/// A Rust object a block stands for, and how it is dropped.
+/// A Rust object a block stands for, and how it is dropped (`block.Lent`).
 #[repr(C)]
 struct Foreign {
     object: *const (),
     drop: unsafe fn(*const ()),
+    /// The samples the object lends, for Blood to read where they lie, and their bytes; none for an object that lends none. They stay
+    /// where they are while the block lives: it holds the object, which nothing writes.
+    samples: *const u8,
+    bytes: u64,
 }
 
 /// Live blocks and heads, and every block made.
@@ -151,18 +157,18 @@ fn head(asked: Asked, body: *mut u8, align: u32) -> Option<Block> {
 }
 
 impl Block {
-    /// A tile or a plane as Blood asks for it. A tile's samples are not written yet; a plane's tiles are none.
+    /// A tile, a plane or a raster as Blood asks for it. A tile's samples are not written yet; the others' children are none.
     fn make(asked: Asked) -> Option<Block> {
-        let plane = asked.kind == Kind::Plane as u32;
-        debug_assert!(plane || asked.kind == Kind::Tile as u32);
-        let align = if plane { 8 } else { sample_align(asked.size) };
+        let tile = asked.kind == Kind::Tile as u32;
+        debug_assert!(tile || [Kind::Plane as u32, Kind::Raster as u32].contains(&asked.kind));
+        let align = if tile { sample_align(asked.size) } else { 8 };
         let body = layout(asked.bytes, align).filter(|l| l.size() > 0)?;
         // SAFETY: the layout is not empty, and the memory goes back with it when the head is refused.
         unsafe {
-            let at = if plane {
-                alloc_zeroed(body)
-            } else {
+            let at = if tile {
                 alloc(body)
+            } else {
+                alloc_zeroed(body)
             };
             if at.is_null() {
                 return None;
@@ -201,6 +207,32 @@ impl Block {
 
     /// A Rust object as a block, which holds one of its counts. The object comes back as the same `Arc` ([`Block::object`]).
     pub(crate) fn foreign<T: Send + Sync>(object: Arc<T>) -> Option<Block> {
+        Self::standing_for(object, (0, 0, 0), (std::ptr::null(), 0))
+    }
+
+    /// [`Self::foreign`] of a picture of `width` x `height` samples of `size` bytes, which Blood reads where the object keeps them:
+    /// `samples` are the bytes it lends, the picture's row by row and perhaps more.
+    pub(crate) fn lending<T: Send + Sync>(
+        object: Arc<T>,
+        (width, height, size): (u32, u32, u32),
+        samples: impl FnOnce(&T) -> &[u8],
+    ) -> Option<Block> {
+        let lent = samples(&object);
+        let needed = u128::from(width) * u128::from(height) * u128::from(size);
+        assert!(size > 0 && lent.len() as u128 >= needed);
+        assert!(lent
+            .as_ptr()
+            .addr()
+            .is_multiple_of(sample_align(size) as usize));
+        let lent = (lent.as_ptr(), lent.len() as u64);
+        Self::standing_for(object, (width, height, size), lent)
+    }
+
+    fn standing_for<T: Send + Sync>(
+        object: Arc<T>,
+        (width, height, size): (u32, u32, u32),
+        (samples, lent): (*const u8, u64),
+    ) -> Option<Block> {
         /// Gives back the count `foreign` took.
         unsafe fn let_go<T>(object: *const ()) {
             // SAFETY: the pointer is the one `into_raw` answered for this `T`, and this is the one call for it.
@@ -211,9 +243,9 @@ impl Block {
             kind: Kind::Foreign as u32,
             children: 0,
             bytes: body.size() as u64,
-            width: 0,
-            height: 0,
-            size: 0,
+            width,
+            height,
+            size,
             unused: 0,
         };
         // SAFETY: the layout is a `Foreign`'s, which is written before anyone can read it; on refusal the memory goes back
@@ -227,6 +259,8 @@ impl Block {
             at.write(Foreign {
                 object: Arc::into_raw(object).cast(),
                 drop: let_go::<T>,
+                samples,
+                bytes: lent,
             });
             Some(made)
         }
@@ -237,13 +271,39 @@ impl Block {
     /// # Safety
     /// The block was made of an `Arc<T>`.
     pub(crate) unsafe fn object<T: Send + Sync>(&self) -> Arc<T> {
-        self.check(Kind::Foreign);
-        // SAFETY: a foreign body is a `Foreign`, and its object is the `Arc<T>`'s whose count this block holds.
+        // SAFETY: the object is the `Arc<T>`'s whose count this block holds.
         unsafe {
-            let object = (*self.head().body.cast::<Foreign>()).object.cast::<T>();
+            let object = std::ptr::from_ref(self.object_ref::<T>());
             Arc::increment_strong_count(object);
             Arc::from_raw(object)
         }
+    }
+
+    /// The object of a foreign block where it lies.
+    ///
+    /// # Safety
+    /// As [`Self::object`]'s.
+    pub(crate) unsafe fn object_ref<T: Send + Sync>(&self) -> &T {
+        self.check(Kind::Foreign);
+        // SAFETY: a foreign body is a `Foreign`, and the block holds its object, the caller's `T`, for as long as it lives.
+        unsafe { &*(*self.head().body.cast::<Foreign>()).object.cast::<T>() }
+    }
+
+    /// The body of a block of `kind`.
+    ///
+    /// # Safety
+    /// A body of `kind` is a `T`, and the block is one of `kind`, written whole: what `Nursery::take` answers is.
+    pub(crate) unsafe fn body<T>(&self, kind: Kind) -> &T {
+        if cfg!(debug_assertions) {
+            self.check(kind);
+        }
+        // SAFETY: the caller's, and the body lives while `self` does.
+        unsafe { &*self.head().body.cast::<T>() }
+    }
+
+    /// Weak handles, without the one the strong ones share.
+    pub(crate) fn weak_count(&self) -> usize {
+        self.head().weak.load(Ordering::Relaxed) as usize - 1
     }
 
     fn head(&self) -> &Head {
@@ -308,6 +368,11 @@ impl Block {
             "a plane without a tile"
         );
         (at, count)
+    }
+
+    /// A sample's bytes.
+    pub(crate) fn sample_size(&self) -> usize {
+        self.head().size as usize
     }
 
     pub(crate) fn downgrade(&self) -> WeakBlock {

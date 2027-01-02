@@ -1,5 +1,5 @@
-//! Phase 5-1: no block is left whatever goes wrong in a call (`core/src/block.rs`, "The nursery"). Each of the tile store's
-//! operations that makes blocks is run with a trap at each thing it asks of its nursery, with each of its blocks refused, with
+//! Phase 5: no block is left whatever goes wrong in a call (`core/src/block.rs`, "The nursery"). Each operation of the tile store
+//! and of a raster that makes blocks is run with a trap at each thing it asks of its nursery, with each of its blocks refused, with
 //! each of its Rust allocations refused, and with a cancel at each checkpoint; after each the live blocks are what they were, the
 //! plane it read is whole, and the same call then succeeds. And what each holds, against the store it replaced.
 //!
@@ -11,17 +11,24 @@ mod blocks_left;
 #[path = "common/job_oracle.rs"]
 mod job_oracle;
 #[allow(dead_code)]
+#[path = "common/layer_raster_oracle.rs"]
+mod layer_raster_oracle;
+#[allow(dead_code)]
 #[path = "common/tile_store_oracle.rs"]
 mod tile_store_oracle;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use doctored_core::block::live;
-use doctored_core::block::probe::{faulty, tile_of, PlaneProbe};
+use doctored_core::block::probe::{faulty, forget_keys, tile_of, PlaneProbe};
+use doctored_core::gray_raster::GrayRaster;
 use doctored_core::job_control::DrJobControl;
+use doctored_core::layer_raster::LayerRaster;
+use doctored_core::pixels::{GrayImage, Luma, RgbaImage};
+use doctored_core::raster::probe::RasterProbe;
 use doctored_core::tile_store::{Sample, TilePlane};
 use job_oracle::{controlled, Job, JobContext};
 use tile_store_oracle as oracle;
@@ -67,10 +74,176 @@ const W: u32 = 600;
 const H: u32 = 530;
 const MEMORY: &str = "could not allocate tile storage";
 
-type Operation<'a> = (
-    &'a str,
-    Box<dyn Fn(Option<&DrJobControl>) -> Result<Option<TilePlane<[u8; 4]>>, String> + Sync + 'a>,
-);
+/// Said, as a panic, by a raster's constructors, which refuse nothing.
+const NO_HANDLE: &str = "could not allocate a raster's handle";
+
+/// What an operation makes.
+enum Made {
+    Plane(TilePlane<[u8; 4]>),
+    Layer(LayerRaster),
+    Gray(GrayRaster),
+}
+
+impl Made {
+    fn samples(&self) -> Vec<u8> {
+        match self {
+            Made::Plane(plane) => plane.to_contiguous(None).unwrap().into_flattened(),
+            Made::Layer(raster) => raster.to_contiguous().unwrap().into_raw(),
+            Made::Gray(raster) => raster.samples(),
+        }
+    }
+    /// Whether it is a picture in one piece.
+    fn is_whole(&self) -> bool {
+        match self {
+            Made::Plane(_) => false,
+            Made::Layer(raster) => raster.p_tile_plane().is_none(),
+            Made::Gray(raster) => raster.p_tile_plane().is_none(),
+        }
+    }
+}
+
+type Answer = Result<Option<Made>, String>;
+type Run<'a> = Box<dyn Fn(Option<&DrJobControl>) -> Answer + Sync + 'a>;
+type Operation<'a> = (&'a str, Run<'a>);
+
+/// Live blocks and heads, the process's caches asked to forget theirs.
+fn left() -> (i64, i64) {
+    forget_keys();
+    live()
+}
+
+/// `make`, whose own copies of a picture no test refuses: there is no answer but an abort.
+fn unarmed<T>(make: impl FnOnce() -> T) -> T {
+    let armed = REFUSE.replace(0);
+    let made = make();
+    REFUSE.set(armed);
+    made
+}
+
+/// The rasters the raster operations read.
+struct Rasters {
+    layer: LayerRaster,
+    whole: LayerRaster,
+    gray: GrayRaster,
+    whole_gray: GrayRaster,
+    image: RgbaImage,
+    other: RgbaImage,
+    mask: GrayImage,
+    other_mask: GrayImage,
+}
+
+impl Rasters {
+    fn of(samples: &[[u8; 4]], others: &[[u8; 4]]) -> Self {
+        let image = |of: &[[u8; 4]]| RgbaImage::from_raw(W, H, of.as_flattened().to_vec()).unwrap();
+        let mask =
+            |of: &[[u8; 4]]| GrayImage::from_raw(W, H, of.iter().map(|p| p[0]).collect()).unwrap();
+        let (image, other) = (image(samples), image(others));
+        let (mask, other_mask) = (mask(samples), mask(others));
+        Rasters {
+            layer: LayerRaster::unseeded(image.clone()),
+            whole: LayerRaster::shared(Arc::new(image.clone())),
+            gray: GrayRaster::new(mask.clone()),
+            whole_gray: GrayRaster::shared(Arc::new(mask.clone())),
+            image,
+            other,
+            mask,
+            other_mask,
+        }
+    }
+
+    fn are_as_they_were(&self) -> bool {
+        self.layer.equals_image(&self.image)
+            && self.whole.equals_image(&self.image)
+            && self.gray.equals_image(&self.mask)
+            && self.whole_gray.equals_image(&self.mask)
+    }
+}
+
+/// Everything that makes a raster. One that hands its picture to the view cache says so in its name: the cache's own memory is
+/// not to be refused.
+fn raster_operations<'a>(
+    plane: &'a TilePlane<[u8; 4]>,
+    r: &'a Rasters,
+    others: &'a [[u8; 4]],
+) -> Vec<Operation<'a>> {
+    const RECT: (u32, u32, u32, u32) = (100, 100, 400, 400);
+    let gray: &[u8] = &r.other_mask.as_raw()[..160_000];
+    let layer = |made: LayerRaster| Ok(Some(Made::Layer(made)));
+    let mask = |made: GrayRaster| Ok(Some(Made::Gray(made)));
+    vec![
+        (
+            "raster of a plane",
+            Box::new(move |_| layer(LayerRaster::p_from_tile_plane(plane.clone()))),
+        ),
+        (
+            "raster of a picture",
+            Box::new(move |_| {
+                let image = unarmed(|| Arc::new(r.mask.clone()));
+                mask(GrayRaster::shared(image))
+            }),
+        ),
+        (
+            "raster again",
+            Box::new(move |_| layer(r.layer.p_reidentified())),
+        ),
+        (
+            "raster again, whole",
+            Box::new(move |_| layer(r.whole.p_reidentified())),
+        ),
+        (
+            "raster, unseeded",
+            Box::new(move |_| layer(LayerRaster::unseeded(unarmed(|| r.image.clone())))),
+        ),
+        (
+            "raster, seeded",
+            Box::new(move |_| layer(LayerRaster::new(r.image.clone()))),
+        ),
+        (
+            "raster filled",
+            Box::new(move |_| layer(LayerRaster::p_filled(W, H, [1, 2, 3, 4]))),
+        ),
+        (
+            "raster of a mask",
+            Box::new(move |_| mask(GrayRaster::new(unarmed(|| r.mask.clone())))),
+        ),
+        (
+            "raster of a flat mask",
+            Box::new(move |_| {
+                let image = unarmed(|| GrayImage::from_pixel(W, H, Luma([255])));
+                mask(GrayRaster::new(image))
+            }),
+        ),
+        (
+            "raster rebuilt",
+            Box::new(move |_| mask(r.gray.rebuilt(unarmed(|| r.other_mask.clone())))),
+        ),
+        (
+            "raster rebuilt, seeded",
+            Box::new(move |_| layer(r.layer.rebuilt(r.other.clone()))),
+        ),
+        (
+            "raster with_rect",
+            Box::new(move |c| {
+                let made = r.layer.p_with_rect(RECT, &others[..160_000], c);
+                made.map(|made| made.map(Made::Layer))
+            }),
+        ),
+        (
+            "raster with_rect, whole",
+            Box::new(move |c| {
+                let made = r.whole_gray.p_with_rect(RECT, gray, c);
+                made.map(|made| made.map(Made::Gray))
+            }),
+        ),
+        (
+            "raster with_rect, whole, seeded",
+            Box::new(move |c| {
+                let made = r.whole.p_with_rect(RECT, &others[..160_000], c);
+                made.map(|made| made.map(Made::Layer))
+            }),
+        ),
+    ]
+}
 
 /// Everything that makes blocks, over one plane, its samples and others that differ from them in most tiles.
 fn operations<'a>(
@@ -83,48 +256,48 @@ fn operations<'a>(
         row.copy_from_slice(&samples[at..at + W as usize]);
         Ok(())
     };
+    let plane_of =
+        |made: Result<Option<TilePlane<[u8; 4]>>, String>| made.map(|made| made.map(Made::Plane));
     vec![
         (
             "filled",
-            Box::new(|_| TilePlane::filled(W, H, [1, 2, 3, 4]).map(Some)),
+            Box::new(move |_| plane_of(TilePlane::filled(W, H, [1, 2, 3, 4]).map(Some))),
         ),
         (
             "uniform_from",
-            Box::new(|_| {
+            Box::new(move |_| {
                 thread_local!(static ALIKE: Vec<[u8; 4]> = vec![[9; 4]; (W * H) as usize]);
-                ALIKE.with(|alike| Ok(TilePlane::p_uniform_from(W, H, alike)))
+                ALIKE.with(|alike| plane_of(Ok(TilePlane::p_uniform_from(W, H, alike))))
             }),
         ),
         (
             "from_tiles",
-            Box::new(|_| {
+            Box::new(move |_| {
                 // The tiles are the plane's own, so the list of them is all that is made outside the call.
                 let places = (0..9).map(|i| plane.tile(i % 3, i / 3).unwrap().clone());
-                let armed = REFUSE.replace(0);
-                let tiles = places.collect();
-                REFUSE.set(armed);
-                TilePlane::p_from_tiles(W, H, tiles).map(Some)
+                let tiles = unarmed(|| places.collect());
+                plane_of(TilePlane::p_from_tiles(W, H, tiles).map(Some))
             }),
         ),
         (
             "from_contiguous",
-            Box::new(move |c| TilePlane::from_contiguous(W, H, samples, c).map(Some)),
+            Box::new(move |c| plane_of(TilePlane::from_contiguous(W, H, samples, c).map(Some))),
         ),
         (
             "from_rows",
-            Box::new(move |c| TilePlane::p_from_rows(W, H, false, fill, c).map(Some)),
+            Box::new(move |c| plane_of(TilePlane::p_from_rows(W, H, false, fill, c).map(Some))),
         ),
         (
             "from_rows, shared",
-            Box::new(move |c| TilePlane::p_from_rows(W, H, true, fill, c).map(Some)),
+            Box::new(move |c| plane_of(TilePlane::p_from_rows(W, H, true, fill, c).map(Some))),
         ),
         (
             "with_rect",
-            Box::new(move |c| plane.with_rect(100, 100, 400, 400, &others[..160_000], c)),
+            Box::new(move |c| plane_of(plane.with_rect(100, 100, 400, 400, &others[..160_000], c))),
         ),
         (
             "rebuilt_from",
-            Box::new(move |c| plane.rebuilt_from(others, c)),
+            Box::new(move |c| plane_of(plane.rebuilt_from(others, c))),
         ),
     ]
 }
@@ -149,55 +322,58 @@ fn quiet() {
     }));
 }
 
-/// Runs `check` over each operation, and that it leaves the live blocks as they were and the plane whole.
-fn each(
-    check: impl Fn(
-        &str,
-        &(dyn Fn(Option<&DrJobControl>) -> Result<Option<TilePlane<[u8; 4]>>, String> + Sync),
-    ),
-) {
+/// Runs `check` over each operation, and that it leaves the live blocks as they were and what it read whole.
+fn each(check: impl Fn(&str, &Run)) {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(live(), (0, 0), "blocks before the test");
+    assert_eq!(left(), (0, 0), "blocks before the test");
     // The traps asked for here are no news, and a kept message would count as memory. The hook is the process's, so it is set
     // and put back inside the turn.
     quiet();
     let (samples, others) = (picture(3), picture(77));
     let plane = TilePlane::from_contiguous(W, H, &samples, None).unwrap();
-    for (name, run) in operations(&plane, &samples, &others) {
+    let rasters = Rasters::of(&samples, &others);
+    let all = operations(&plane, &samples, &others)
+        .into_iter()
+        .chain(raster_operations(&plane, &rasters, &others));
+    for (name, run) in all {
         // The oracle of what is left: the call once, whole, before and after.
-        let before = live();
-        let whole = run(None).unwrap().unwrap().to_contiguous(None).unwrap();
-        assert_eq!(live(), before, "{name}");
+        let before = left();
+        let whole = run(None).unwrap().unwrap().samples();
+        assert_eq!(left(), before, "{name}");
         check(name, &run);
-        assert_eq!(live(), before, "{name}");
+        assert_eq!(left(), before, "{name}");
         assert!(plane.equals_contiguous(&samples), "{name}");
-        assert!(
-            run(None).unwrap().unwrap().equals_contiguous(&whole),
-            "{name}"
-        );
+        assert!(rasters.are_as_they_were(), "{name}");
+        assert!(run(None).unwrap().unwrap().samples() == whole, "{name}");
     }
-    drop(plane);
-    assert_eq!(live(), (0, 0));
+    drop((plane, rasters));
+    assert_eq!(left(), (0, 0));
     let _ = std::panic::take_hook();
+}
+
+/// How many things Blood asks of its nursery in a call, each of which can trap.
+fn steps(name: &str, run: &Run) -> u64 {
+    let before = left();
+    let mut traps = 0;
+    loop {
+        let answer = catch_unwind(AssertUnwindSafe(|| {
+            faulty(traps + 1, 0, || run(None).map(drop))
+        }));
+        assert_eq!(left(), before, "{name}: trap {}", traps + 1);
+        let Err(payload) = answer else { return traps };
+        let text = payload.downcast_ref::<String>().expect("a trap's text");
+        assert!(text.starts_with("blood trap"), "{name}: {text}");
+        traps += 1;
+    }
 }
 
 #[test]
 fn a_trap_at_any_step_leaves_no_block() {
     each(|name, run| {
-        let before = live();
-        let mut traps = 0;
-        loop {
-            let answer = catch_unwind(AssertUnwindSafe(|| {
-                faulty(traps + 1, 0, || run(None).map(drop))
-            }));
-            assert_eq!(live(), before, "{name}: trap {}", traps + 1);
-            let Err(payload) = answer else { break };
-            let text = payload.downcast_ref::<String>().expect("a trap's text");
-            assert!(text.starts_with("blood trap"), "{name}: {text}");
-            traps += 1;
-        }
-        // Nine tiles and an index are made or given by every one of them.
-        assert!(traps >= 10, "{name}: {traps} steps");
+        let traps = steps(name, run);
+        // Nine tiles and an index are made or given by every one of them, or, by what only makes a raster, a raster and its child.
+        let least = if name.contains("raster") { 2 } else { 10 };
+        assert!(traps >= least, "{name}: {traps} steps");
         println!("{name}: {traps} traps");
     });
 }
@@ -225,10 +401,10 @@ fn a_trap_keeps_only_small_lists_of_bloods_own() {
     const ROUNDS: i64 = 200;
     each(|name, run| {
         // Half-way through a call, where it holds the most.
+        let at = steps(name, run).min(9);
         let trap = || {
-            assert!(
-                catch_unwind(AssertUnwindSafe(|| faulty(9, 0, || run(None).map(drop)))).is_err()
-            )
+            let call = || faulty(at, 0, || run(None).map(drop));
+            assert!(catch_unwind(AssertUnwindSafe(call)).is_err(), "{name}")
         };
         trap();
         let before = heap();
@@ -241,57 +417,87 @@ fn a_trap_keeps_only_small_lists_of_bloods_own() {
     });
 }
 
+/// What a call that was refused something came to: the store's sentence, or, for a raster's constructor, the picture kept whole
+/// or, without even a handle, the panic. Whether it was refused at all.
+fn refusal(name: &str, whole: &(Vec<u8>, bool), call: impl FnOnce() -> Answer) -> bool {
+    match catch_unwind(AssertUnwindSafe(call)) {
+        Err(payload) => {
+            let text = payload.downcast_ref::<String>().cloned();
+            let text = text.or(payload.downcast_ref::<&str>().map(|text| text.to_string()));
+            assert_eq!(text.as_deref(), Some(NO_HANDLE), "{name}");
+            assert!(name.contains("raster"), "{name}");
+            true
+        }
+        Ok(Err(why)) => {
+            // A contiguous mask is copied before it is written, and its copy has a sentence of its own.
+            let copied =
+                name.contains(", whole") && why == "could not allocate coverage plane storage";
+            assert!(copied || why == MEMORY, "{name}: {why}");
+            true
+        }
+        Ok(Ok(None)) => {
+            assert_eq!(name, "uniform_from");
+            true
+        }
+        Ok(Ok(Some(made))) => {
+            assert!(made.samples() == whole.0, "{name}");
+            made.is_whole() && !whole.1
+        }
+    }
+}
+
+fn whole(run: &Run) -> (Vec<u8>, bool) {
+    let made = run(None).unwrap().unwrap();
+    (made.samples(), made.is_whole())
+}
+
 #[test]
 fn a_block_refused_anywhere_is_the_old_sentence() {
     each(|name, run| {
-        let before = live();
+        let (before, whole) = (left(), whole(run));
         let mut refused = 0;
-        for step in 1.. {
+        for step in 1..=70 {
             // A step that is no `make` can't be refused, so the plan's place is counted in steps and some do nothing.
-            let answer = faulty(0, step, || run(None).map(|made| made.is_some()));
-            assert_eq!(live(), before, "{name}: refusal {step}");
-            match answer {
-                Err(why) => assert_eq!(why, MEMORY, "{name}"),
-                Ok(false) => assert_eq!(name, "uniform_from"),
-                Ok(true) if step > 60 => break,
-                Ok(true) => continue,
-            }
-            refused += 1;
+            let answer = refusal(name, &whole, || faulty(0, step, || run(None)));
+            assert_eq!(left(), before, "{name}: refusal {step}");
+            refused += i32::from(answer);
         }
         println!("{name}: {refused} blocks refused");
-        assert!(
-            refused >= 2 || name == "from_tiles" && refused == 1,
-            "{name}: {refused}"
-        );
+        let one = name == "from_tiles" || name.contains("raster");
+        assert!(refused >= 2 || one && refused == 1, "{name}: {refused}");
     });
 }
 
 #[test]
 fn an_allocation_refused_anywhere_is_the_old_sentence() {
     each(|name, run| {
-        let before = live();
-        let mut refused = 0;
+        if name.contains(", seeded") {
+            return;
+        }
+        let (before, whole) = (left(), whole(run));
+        let (mut asked, mut refused) = (0, 0);
         loop {
-            REFUSE.set(refused + 1);
-            let answer = run(None).map(|made| made.is_some());
-            let left = REFUSE.replace(0);
-            assert_eq!(live(), before, "{name}: allocation {}", refused + 1);
-            if left > 0 {
-                assert_eq!(answer, Ok(true), "{name}");
+            REFUSE.set(asked + 1);
+            let mut unmet = 0;
+            let answer = refusal(name, &whole, || {
+                let answer = run(None);
+                unmet = REFUSE.replace(0);
+                answer
+            });
+            REFUSE.set(0);
+            assert_eq!(left(), before, "{name}: allocation {}", asked + 1);
+            if unmet > 0 {
+                assert!(!answer, "{name}");
                 break;
             }
-            match answer {
-                Err(why) => assert_eq!(why, MEMORY, "{name}"),
-                Ok(made) => assert!(
-                    name == "uniform_from" && !made,
-                    "{name}: allocation {}",
-                    refused + 1
-                ),
-            }
-            refused += 1;
+            // A flat mask whose one plane is refused is tiled as any other, and what can't be rebuilt is tiled anew.
+            let anew = ["raster of a flat mask", "raster rebuilt"].contains(&name);
+            assert!(answer || anew, "{name}: {asked}");
+            refused += i32::from(answer);
+            asked += 1;
         }
-        println!("{name}: {refused} allocations refused");
-        assert!(refused >= 3, "{name}: {refused}");
+        println!("{name}: {refused} of {asked} allocations refused");
+        assert!(asked >= 3, "{name}: {asked}");
     });
 }
 
@@ -306,17 +512,37 @@ fn a_refused_read_is_as_it_was() {
     REFUSE.set(1);
     assert_eq!(plane.to_contiguous(None).err().unwrap(), MEMORY);
     assert_eq!(REFUSE.get(), 0);
+    let image = GrayImage::from_pixel(W, H, Luma([9]));
+    for raster in [
+        GrayRaster::new(image.clone()),
+        GrayRaster::shared(Arc::new(image)),
+    ] {
+        REFUSE.set(1);
+        assert_eq!(raster.read_rect(1, 1, 300, 300), None);
+        assert_eq!(REFUSE.replace(1), 0);
+        let why = raster.to_image().err().unwrap();
+        assert_eq!(why, "could not allocate coverage plane storage");
+        assert_eq!(REFUSE.get(), 0);
+    }
+    let raster = LayerRaster::p_filled(W, H, [1; 4]);
+    REFUSE.set(1);
+    let why = raster.to_contiguous().err().unwrap();
+    assert_eq!(why, "could not allocate layer raster storage");
 }
 
 #[test]
 fn a_cancel_at_any_checkpoint_leaves_no_block() {
     each(|name, run| {
-        let before = live();
+        let before = left();
         let (_, control) = controlled(0, |c| run(Some(c)).map(drop));
         let polls = control.checkpoints();
-        for at in 1..=polls {
+        // A contiguous raster's write is polled for each row twice, so every few of those.
+        for at in (1..=polls).step_by(1 + polls as usize / 60).chain([polls]) {
+            if at == 0 {
+                continue;
+            }
             let (answer, _) = controlled(at, |c| run(Some(c)).map(drop));
-            assert_eq!(live(), before, "{name}: cancelled at {at}");
+            assert_eq!(left(), before, "{name}: cancelled at {at}");
             assert_eq!(answer.err().unwrap(), "operation cancelled", "{name}");
         }
         println!("{name}: {polls} checkpoints");
@@ -327,7 +553,7 @@ fn a_cancel_at_any_checkpoint_leaves_no_block() {
 #[test]
 fn a_row_that_stops_leaves_no_block() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(live(), (0, 0));
+    assert_eq!(left(), (0, 0));
     quiet();
     for at in [0, 255, 256, 529] {
         for share in [false, true] {
@@ -344,11 +570,11 @@ fn a_row_that_stops_leaves_no_block() {
             };
             let refused = TilePlane::p_from_rows(W, H, share, rows(false), None);
             assert_eq!(refused.err().unwrap(), "no such row");
-            assert_eq!(live(), (0, 0));
+            assert_eq!(left(), (0, 0));
             assert!(
                 catch_unwind(|| TilePlane::p_from_rows(W, H, share, rows(true), None)).is_err()
             );
-            assert_eq!(live(), (0, 0));
+            assert_eq!(left(), (0, 0));
         }
     }
     let _ = std::panic::take_hook();
@@ -439,6 +665,61 @@ fn same_memory<S: Sample>(name: &str, value: S) {
     );
 }
 
+/// A raster's block against an `Arc` of its identity and one of its alpha facts.
+fn same_raster_memory() {
+    use layer_raster_oracle::LayerRaster as Old;
+    let (w, h) = (2000u32, 1300u32);
+    let tiles = 48;
+    let image = RgbaImage::from_raw(w, h, (0..w * h * 4).map(|i| (i >> 7) as u8).collect());
+    let image = image.unwrap();
+    let close = |what: &str, new: (i64, i64, usize), old: (i64, i64, usize)| {
+        println!("raster {what}: {new:?} {old:?}");
+        assert!((new.0 - old.0).abs() <= 24 * tiles + 256, "raster {what}");
+        assert!(new.1 - old.1 <= 48 * tiles + 1024, "raster {what}");
+        assert!(new.2 <= old.2.max(1024), "raster {what}");
+    };
+    macro_rules! both {
+        ($what:literal, $live:expr, $old:expr) => {{
+            let (live, a, b, c) = held(|| $live);
+            let (old, d, e, f) = held(|| $old);
+            close($what, (a, b, c), (d, e, f));
+            (live, old)
+        }};
+    }
+    let (live, old) = both!(
+        "unseeded",
+        LayerRaster::unseeded(image.clone()),
+        Old::unseeded(image.clone())
+    );
+    let (whole, old_whole) = both!(
+        "shared",
+        LayerRaster::shared(Arc::new(image.clone())),
+        Old::shared(Arc::new(image.clone()))
+    );
+    both!("again", live.p_reidentified(), old.reidentified());
+    both!(
+        "copy",
+        live.to_contiguous().unwrap(),
+        old.to_contiguous().unwrap()
+    );
+    both!(
+        "copy, whole",
+        whole.to_contiguous().unwrap(),
+        old_whole.to_contiguous().unwrap()
+    );
+    let over = vec![[9; 4]; 300 * 300];
+    both!(
+        "with_rect",
+        live.with_rect(100, 100, 300, 300, &over).unwrap(),
+        old.with_rect(100, 100, 300, 300, &over).unwrap()
+    );
+    both!(
+        "read_rect, whole",
+        whole.read_rect(100, 100, 300, 300),
+        old_whole.read_rect(100, 100, 300, 300)
+    );
+}
+
 #[test]
 fn each_operation_holds_what_the_old_one_held() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
@@ -446,4 +727,5 @@ fn each_operation_holds_what_the_old_one_held() {
     same_memory("rgba8", [1u8, 2, 3, 4]);
     same_memory("cmyka16", [1u16, 2, 3, 4, 5]);
     same_memory("rgba32f", [0.5f32; 4]);
+    same_raster_memory();
 }

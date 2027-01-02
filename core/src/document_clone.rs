@@ -9,6 +9,7 @@
 use crate::doc::{DrDocument, Layer};
 use crate::doc_channel::Channel;
 use crate::job_control::JobContext;
+use crate::resources::Counted;
 use std::mem::size_of_val;
 
 impl DrDocument {
@@ -28,8 +29,8 @@ impl DrDocument {
                     .map(|c| c.name.len() as u64)
                     .sum::<u64>(),
             );
-        (3 * size_of_val(self.layers.as_slice())
-            + size_of_val(self.channels.as_slice())
+        (3 * self.layers.len() * Layer::BYTES
+            + self.channels.len() * Channel::BYTES
             + size_of_val(self.guides.as_slice())) as u64
             + strings
     }

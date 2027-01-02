@@ -195,15 +195,17 @@ impl<S: Sample> Tile<S> {
     }
 }
 
-/// An immutable tiled plane; cloning shares the index and every tile.
+/// An immutable tiled plane; cloning shares the index and every tile. Laid out as a raster's body starts (`raster::Held`), which
+/// is one ([`TilePlane::lent`]).
 #[derive(Clone)]
+#[repr(C)]
 pub struct TilePlane<S: Sample> {
-    width: u32,
-    height: u32,
     /// The index.
     block: Block,
     /// Its tiles, `columns · rows` of them, which stay where they are while `block` is held.
     tiles: NonNull<Tile<S>>,
+    width: u32,
+    height: u32,
 }
 
 // SAFETY: `tiles` points into `block`, which is `Send` and `Sync`, and is only read.
@@ -237,20 +239,20 @@ fn allocate<T>(count: usize) -> Result<Vec<T>, String> {
 }
 
 /// `count` samples to be written over.
-fn zeroed<S: Sample>(count: usize) -> Result<Vec<S>, String> {
+pub(crate) fn zeroed<S: Sample>(count: usize) -> Result<Vec<S>, String> {
     let mut samples = allocate(count)?;
     samples.resize(count, S::default());
     Ok(samples)
 }
 
 /// The samples as Blood takes them.
-fn bytes_of<S: Sample>(samples: &[S]) -> &[u8] {
+pub(crate) fn bytes_of<S: Sample>(samples: &[S]) -> &[u8] {
     // SAFETY: the six sample types are numbers and arrays of them, so every byte is written.
     unsafe { std::slice::from_raw_parts(samples.as_ptr().cast(), size_of_val(samples)) }
 }
 
 /// [`bytes_of`], to write.
-fn bytes_of_mut<S: Sample>(samples: &mut [S]) -> &mut [u8] {
+pub(crate) fn bytes_of_mut<S: Sample>(samples: &mut [S]) -> &mut [u8] {
     // SAFETY: as `bytes_of`, and any bytes are samples of each of the six.
     unsafe { std::slice::from_raw_parts_mut(samples.as_mut_ptr().cast(), size_of_val(samples)) }
 }
@@ -310,6 +312,20 @@ impl<S: Sample> TilePlane<S> {
             blood::tile_store_from_tiles(number, width, height, size, &numbers, &mut out, refusal)
         })?;
         Ok(made(&nursery, answer, out).expect("a plane of the tiles"))
+    }
+
+    /// The plane whose block, tiles, width and height are at `at`, in that order.
+    ///
+    /// # Safety
+    /// They are those of one plane of `S`, and stay so, its block held, for `'a`.
+    pub(crate) unsafe fn lent<'a>(at: *const Self) -> &'a Self {
+        // SAFETY: the caller's.
+        unsafe { &*at }
+    }
+
+    /// The plane as Blood takes it. The number is good while `self` is.
+    pub(crate) fn number(&self) -> u64 {
+        self.block.number()
     }
 
     /// The plane of a block that is one of these samples'.

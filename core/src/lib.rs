@@ -725,6 +725,7 @@ mod psd_typed_exchange;
 pub mod psd_vector_mask_bake;
 pub mod psd_zip;
 pub mod radiance_hdr;
+pub mod raster;
 mod raw_float_develop;
 mod raw_local_attachment;
 pub mod raw_local_coverage;

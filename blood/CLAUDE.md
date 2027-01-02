@@ -36,7 +36,12 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   - An export that makes blocks takes the call's `Nursery` first. What it makes is the nursery's, so nothing is freed by hand, on any path. It
     answers the new block's `address()`, which the adapter turns into a handle with `Nursery::take` before the nursery goes.
   - Make the outer block first and `give` it each child as it is done; then no list of handles is kept in Blood. A handle is never stored
-    anywhere else, and none outlives the call.
+    anywhere else, and none outlives the call. Every `give` is `hold` in `block.blood`, once it has asked the child its kind.
+  - What a Rust object keeps in one piece is a `Picture`: a foreign block that says where its samples are, how many bytes and of what
+    size (`Block::lending`), which every read asks. Blood reads it in place and never owns or writes it.
+  - A kernel that takes a slice runs over a tile or a picture where it lies through its own export, bound again in `Blocks`
+    (`Tile.flat_scan8`): an address and a length are what it takes. Assert the answer, since a trap inside is a 0.
+  - A place in a block's body that changes after the call is atomic, last in the body and Rust's alone (`raster::Once`); no copy here reaches it.
   - Only a `NewTile` or a `NewPlane`, made by this call, can be written. What a caller holds is read-only.
   - Never turn a slice Blood owns into an address: its buffer is freed after its last use. The copies take the slice.
   - What the Rust dropped part-way through a call, the kernel gives back with `discard` at the same point.

@@ -107,7 +107,7 @@ impl SourceAsset {
         }
     }
     pub(crate) fn record_resources(&self, inventory: &mut Inventory) {
-        inventory.object(self, "embedded_source_structure", false);
+        inventory.counted(self, "embedded_source_structure", false);
         inventory.string(&self.id, "embedded_source_identity", false);
         inventory.string(&self.revision_id, "embedded_source_identity", false);
         if let Some(text) = &self.profile_refusal {

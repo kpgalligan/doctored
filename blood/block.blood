@@ -6,8 +6,9 @@
 // what keeps it honest is here:
 //
 // - A handle can't be made out of a number: the field is `priv`, and one comes only from an export's own parameters, from
-//   `Nursery`, or from a block that holds it. None is stored anywhere but in a block (`NewPlane.give`).
+//   `Nursery`, or from a block that holds it. None is stored anywhere but in a block (`hold`).
 // - Every read asks the block its kind first, and every copy its length. A freed head says it is freed.
+// - What a Rust object lends (`Picture`) says where it is, how long and of what size, and a read asks that too.
 // - Only what this call made can be written: `NewTile` and `NewPlane`. What they become, `Tile` and `Plane`, is read-only.
 // - A slice never becomes an address: Blood frees a buffer after its last use, whoever still has the number. The copies take
 //   the slice itself.
@@ -18,27 +19,41 @@ pub extern service Blocks {
     /// A block held by `nursery`, which lets go of it when the call ends, its children none; `None` when memory is refused.
     priv fn make(nursery: Nursery, asked: Asked) -> Option<Made> = "drb_block_make";
     /// One more strong handle; 0 when the nursery's test plan wants a trap here.
-    priv fn retain(nursery: Nursery, tile: Tile) -> i32 = "drb_block_retain";
+    priv fn retain(nursery: Nursery, block: u64) -> i32 = "drb_block_retain";
     /// One fewer; 0 when there was none.
-    priv fn release(tile: u64) -> i32 = "drb_block_release";
+    priv fn release(block: u64) -> i32 = "drb_block_release";
     /// Takes a block back from its nursery before the call ends.
     priv fn discard(nursery: Nursery, tile: Tile) -> i32 = "drb_block_discard";
 
     // The system's copies and comparisons, between a block and a value or slice here, or between two blocks.
     priv fn facts(mut to: Facts, from: u64, n: u64) -> u64 = "memcpy";
     priv fn child(mut to: u64, from: u64, n: u64) -> u64 = "memcpy";
-    priv fn set_child(to: u64, @ptr from: [Tile], n: u64) -> u64 = "memcpy";
+    priv fn set_child(to: u64, @ptr from: [u64], n: u64) -> u64 = "memcpy";
+    priv fn lent(mut to: Lent, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn held(mut to: Held, from: u64, n: u64) -> u64 = "memcpy";
+    priv fn set_held(to: u64, @ptr from: [Held], n: u64) -> u64 = "memcpy";
     priv fn put(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy";
     priv fn take(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy";
     priv fn across(to: u64, from: u64, n: u64) -> u64 = "memcpy";
     priv fn compare(a: u64, b: u64, n: u64) -> i32 = "memcmp";
     priv fn compare_with(a: u64, @ptr b: [u8], n: u64) -> i32 = "memcmp";
     priv fn compare_slices(@ptr a: [u8], @ptr b: [u8], n: u64) -> i32 = "memcmp";
+
+    // An export of this package over samples where they lie: an address and a length are what it takes for a slice, and nothing
+    // else makes one of an address. It answers 1, and 0 when it trapped.
+    priv fn flat_scan8(run: u64, n: u64, mut found: u32) -> i32 = "drb_flat_scan8";
 }
 
-/// `block::Kind`. 3 to 6 are kept for rasters, layers, documents and texts; 7 is a Rust object, which nothing here reads yet.
+/// `block::Kind`. 4 to 6 are kept for layers, documents and texts.
 const TILE: u32 = 1
 const PLANE: u32 = 2
+const RASTER: u32 = 3
+/// A Rust object. One that lends samples (`Lent`) is a `Picture`; nothing here reads another.
+const FOREIGN: u32 = 7
+
+/// What a raster holds (`block::Form`).
+const TILED: u32 = 1
+const WHOLE: u32 = 2
 
 /// Where a head's `Facts` start: after the two counts.
 const FACTS: u64 = 16
@@ -72,6 +87,32 @@ struct Facts {
     align: u32 = 0
 }
 
+/// A foreign block's body (`block::Foreign`): the object, its drop, and where the samples it lends are, and their bytes.
+@repr(C) @derive(Copy)
+struct Lent {
+    object: u64 = 0
+    drop: u64 = 0
+    at: u64 = 0
+    bytes: u64 = 0
+}
+
+/// A raster's body (`block::Held`), which starts with its one child.
+@repr(C) @derive(Copy)
+struct Held {
+    /// The plane or the picture.
+    child: u64 = 0
+    /// Where the plane's handles or the picture's samples are: for Rust, which reads through it and never goes by the child.
+    at: u64 = 0
+    width: u32 = 0
+    height: u32 = 0
+    form: u32 = 0
+    /// Rust's alone, and atomic: what is known of the alpha. No copy here reaches it (`HELD`).
+    facts: u32 = 0
+}
+
+/// A `Held`'s bytes before its `facts`.
+const HELD: u64 = 28
+
 /// What holds the blocks a call makes until it ends (`block::Nursery`).
 @repr(transparent) @derive(Copy)
 pub struct Nursery { priv raw: u64 }
@@ -88,6 +129,18 @@ pub struct Tile { priv raw: u64 }
 @repr(transparent) @derive(Copy)
 pub struct Plane { priv raw: u64 }
 
+/// Samples a Rust object keeps in one piece, row by row, perhaps more of them than the picture has. Borrowed like a `Tile`.
+@repr(transparent) @derive(Copy)
+pub struct Picture { priv raw: u64 }
+
+/// A plane or a picture under an identity of its own. Borrowed like a `Tile`.
+@repr(transparent) @derive(Copy)
+pub struct Raster { priv raw: u64 }
+
+/// What a raster holds.
+@derive(Copy)
+pub enum Form { Tiled(Plane), Whole(Picture) }
+
 /// Where a plane's handles are.
 @derive(Copy)
 pub struct Index { priv body: u64, priv count: u64 }
@@ -99,6 +152,10 @@ pub struct NewTile { priv tile: Tile }
 /// A plane this call made and may still fill.
 @derive(Copy)
 pub struct NewPlane { priv plane: Plane, priv nursery: Nursery }
+
+/// A run of samples where they lie, for a loop that asks their block once. Good while that is held.
+@derive(Copy)
+struct Run { at: u64, bytes: u64 }
 
 /// No memory for a block.
 @derive(Copy)
@@ -116,6 +173,42 @@ fn span(tile: Tile, at: u64, n: u64) -> u64 needs { Blocks } {
     let f = facts(tile.raw, TILE)
     assert at <= f.bytes && n <= f.bytes - at
     f.body + at
+}
+
+/// What a picture lends and its head, once it is sure there are as many samples as the picture has, aligned as theirs are.
+fn lent(picture: Picture) -> (Lent, Facts) needs { Blocks } {
+    let f = facts(picture.raw, FOREIGN)
+    let found = Lent {}
+    assert f.size > 0 && f.bytes >= std.mem.size_of<Lent>()
+    let _ = Blocks.lent(mut found, f.body, std.mem.size_of<Lent>())
+    assert found.bytes >= f.width.to_u64() * f.height.to_u64() * f.size.to_u64()
+    // What `block::sample_align` has for a sample of this size.
+    let align: u64 = if f.size == 2 || f.size == 8 || f.size == 10 { 2 } else if f.size == 16 { 4 } else { 1 }
+    assert found.at != 0 && found.at % align == 0
+    (found, f)
+}
+
+/// The address of `n` bytes at `at` of a picture's samples.
+fn lent_span(picture: Picture, at: u64, n: u64) -> u64 needs { Blocks } {
+    let (found, _) = lent(picture)
+    assert at <= found.bytes && n <= found.bytes - at
+    found.at + at
+}
+
+/// Puts `child`, a block whose kind its caller has just asked, at `index` of the children of `parent`, with a handle of the
+/// parent's own. Nothing between the count and the store can trap, and what was there is let go of after it is no longer there.
+fn hold(nursery: Nursery, parent: Facts, index: u64, child: u64) needs { Blocks } {
+    assert index < parent.children.to_u64()
+    let counted = Blocks.retain(nursery, child)
+    assert counted == 1
+    let at = parent.body + index * 8
+    let old: u64 = 0
+    let _ = Blocks.child(mut old, at, 8)
+    let _ = Blocks.set_child(at, [child], 8)
+    if old != 0 {
+        let held = Blocks.release(old)
+        assert held == 1
+    }
 }
 
 // ---- What a call makes ----------------------------------------------------
@@ -176,26 +269,35 @@ pub fn NewTile.fill(tile: NewTile, value: [u8]) needs { Blocks } {
 /// The tile, written for good.
 pub fn NewTile.done(tile: NewTile) -> Tile { tile.tile }
 
-/// Puts `tile` at `index`, with a handle of the plane's own. Nothing between the count and the store can trap, and what was
-/// there is let go of after it is no longer there.
+/// Puts `tile` at `index`, with a handle of the plane's own (`hold`).
 pub fn NewPlane.give(plane: NewPlane, index: u64, tile: Tile) needs { Blocks } {
     let f = facts(plane.plane.raw, PLANE)
-    assert index < f.children.to_u64()
     let _ = facts(tile.raw, TILE)
-    let counted = Blocks.retain(plane.nursery, tile)
-    assert counted == 1
-    let at = f.body + index * 8
-    let old: u64 = 0
-    let _ = Blocks.child(mut old, at, 8)
-    let _ = Blocks.set_child(at, [tile], 8)
-    if old != 0 {
-        let held = Blocks.release(old)
-        assert held == 1
-    }
+    hold(plane.nursery, f, index, tile.raw)
 }
 
 /// The plane, every one of its tiles given.
 pub fn NewPlane.done(plane: NewPlane) -> Plane { plane.plane }
+
+/// A new raster over `of`, which it holds: a fresh identity, and nothing known of the alpha.
+pub fn Nursery.raster(nursery: Nursery, of: Form) -> Raster needs { Blocks } fails { NoMemory } {
+    let (child, form, at, f) = match of {
+        .Tiled(plane) => {
+            let f = facts(plane.raw, PLANE)
+            (plane.raw, TILED, f.body, f)
+        },
+        .Whole(picture) => {
+            let (found, f) = lent(picture)
+            (picture.raw, WHOLE, found.at, f)
+        },
+    }
+    let asked = Asked { kind: RASTER, children: 1, bytes: std.mem.size_of<Held>(), width: f.width, height: f.height, size: f.size }
+    let .Some(block) = Blocks.make(nursery, asked) else { fail NoMemory {} }
+    let own = facts(block.raw, RASTER)
+    let _ = Blocks.set_held(own.body, [Held { child: 0, at, width: f.width, height: f.height, form }], HELD)
+    hold(nursery, own, 0, child)
+    Raster { raw: block.raw }
+}
 
 // ---- What a caller holds --------------------------------------------------
 
@@ -245,6 +347,21 @@ pub fn is_uniform(samples: [u8], size: u64) -> bool needs { Blocks } {
     Blocks.compare_slices(samples[0..n], samples[size..samples.len()], n) == 0
 }
 
+/// The facts of `flat_scan.blood`'s `export_scan8` over samples of 4 bytes where they lie.
+fn Run.flat_scan8(run: Run) -> u32 needs { Blocks } {
+    let found: u32 = 0
+    let answered = Blocks.flat_scan8(run.at, run.bytes / 4, mut found)
+    assert answered == 1
+    found
+}
+
+/// `flat_scan.blood`'s facts of the tile, whose samples are RGBA8.
+pub fn Tile.flat_scan8(tile: Tile) -> u32 needs { Blocks } {
+    let f = facts(tile.raw, TILE)
+    assert f.size == 4
+    Run { at: f.body, bytes: f.bytes }.flat_scan8()
+}
+
 pub fn Plane.width(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).width }
 
 pub fn Plane.height(plane: Plane) -> u32 needs { Blocks } { facts(plane.raw, PLANE).height }
@@ -276,3 +393,67 @@ pub fn Plane.address(plane: Plane) -> u64 { plane.raw }
 
 /// A tile as a number that tells it from every other live block.
 pub fn Tile.address(tile: Tile) -> u64 { tile.raw }
+
+pub fn Picture.width(picture: Picture) -> u32 needs { Blocks } { facts(picture.raw, FOREIGN).width }
+
+pub fn Picture.height(picture: Picture) -> u32 needs { Blocks } { facts(picture.raw, FOREIGN).height }
+
+/// A sample's bytes.
+pub fn Picture.size(picture: Picture) -> u32 needs { Blocks } { facts(picture.raw, FOREIGN).size }
+
+/// Whether the two are one Rust object, under one block or two: `Arc::ptr_eq` of what they stand for.
+pub fn Picture.is(picture: Picture, other: Picture) -> bool needs { Blocks } {
+    let ((a, _), (b, _)) = (lent(picture), lent(other))
+    a.object == b.object
+}
+
+pub fn Picture.read(picture: Picture, at: u64, mut to: [u8]) needs { Blocks } {
+    let n = to.len()
+    let from = lent_span(picture, at, n)
+    let _ = Blocks.take(mut to, from, n)
+}
+
+/// Whether the bytes at `at` are `with`, bit for bit.
+pub fn Picture.matches(picture: Picture, at: u64, with: [u8]) -> bool needs { Blocks } {
+    let from = lent_span(picture, at, with.len())
+    Blocks.compare_with(from, with, with.len()) == 0
+}
+
+/// Whether `n` bytes at `at` are those at the same place of `other`.
+pub fn Picture.matches_in(picture: Picture, at: u64, other: Picture, n: u64) -> bool needs { Blocks } {
+    let (a, b) = (lent_span(picture, at, n), lent_span(other, at, n))
+    Blocks.compare(a, b, n) == 0
+}
+
+/// Whether the tile's `n` bytes at `at` are those at `from` of `picture`.
+pub fn Tile.matches_in(tile: Tile, at: u64, picture: Picture, from: u64, n: u64) -> bool needs { Blocks } {
+    let (a, b) = (span(tile, at, n), lent_span(picture, from, n))
+    Blocks.compare(a, b, n) == 0
+}
+
+/// `flat_scan.blood`'s facts of `n` bytes at `at`, whose samples are RGBA8.
+pub fn Picture.flat_scan8(picture: Picture, at: u64, n: u64) -> u32 needs { Blocks } {
+    assert picture.size() == 4 && at % 4 == 0 && n % 4 == 0
+    Run { at: lent_span(picture, at, n), bytes: n }.flat_scan8()
+}
+
+pub fn Raster.width(raster: Raster) -> u32 needs { Blocks } { facts(raster.raw, RASTER).width }
+
+pub fn Raster.height(raster: Raster) -> u32 needs { Blocks } { facts(raster.raw, RASTER).height }
+
+/// A sample's bytes.
+pub fn Raster.size(raster: Raster) -> u32 needs { Blocks } { facts(raster.raw, RASTER).size }
+
+/// What it holds.
+pub fn Raster.form(raster: Raster) -> Form needs { Blocks } {
+    let f = facts(raster.raw, RASTER)
+    let found = Held {}
+    let _ = Blocks.held(mut found, f.body, HELD)
+    assert found.child != 0
+    if found.form == TILED { return .Tiled(Plane { raw: found.child }) }
+    assert found.form == WHOLE
+    .Whole(Picture { raw: found.child })
+}
+
+/// The raster as the number its caller takes it over by (`block::Nursery::take`).
+pub fn Raster.address(raster: Raster) -> u64 { raster.raw }

@@ -10,6 +10,13 @@ use std::sync::Arc;
 
 pub use super::live;
 
+/// Has the process-wide caches let go of the keys they know a raster or a plane by, which are weak handles: dead ones go in any
+/// case when a cache is next written to.
+pub fn forget_keys() {
+    crate::doc_group_query::evict_content_box_cache();
+    crate::contiguous_views::contiguous_view_bytes();
+}
+
 /// Runs `call` so that the `trap`th thing Blood asks of its nursery traps and the `refuse`th block is refused; 0 is never.
 pub fn faulty<T>(trap: u64, refuse: u64, call: impl FnOnce() -> T) -> T {
     struct Restore(Plan);
@@ -20,6 +27,14 @@ pub fn faulty<T>(trap: u64, refuse: u64, call: impl FnOnce() -> T) -> T {
     }
     let _restore = Restore(PLAN.replace(Plan { trap, refuse }));
     call()
+}
+
+impl Block {
+    /// Strong and weak handles, the one all strong ones hold among the weak.
+    pub(crate) fn counts(&self) -> (u64, u64) {
+        let order = std::sync::atomic::Ordering::SeqCst;
+        (self.head().strong.load(order), self.head().weak.load(order))
+    }
 }
 
 /// A strong handle.
@@ -74,11 +89,7 @@ impl Strong {
 
     /// Strong and weak handles, the one all strong ones hold among the weak.
     pub fn counts(&self) -> (u64, u64) {
-        let order = std::sync::atomic::Ordering::SeqCst;
-        (
-            self.0.head().strong.load(order),
-            self.0.head().weak.load(order),
-        )
+        self.0.counts()
     }
 
     /// The block as a plane, in Blood: whether it equals itself. Panics, as any trap does, when it is no plane.
@@ -110,6 +121,9 @@ impl Strong {
 }
 
 impl Weak {
+    pub(crate) fn of(block: &Block) -> Weak {
+        Weak(block.downgrade())
+    }
     pub fn alive(&self) -> bool {
         self.0.alive()
     }

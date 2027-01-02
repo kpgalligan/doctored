@@ -193,3 +193,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     native files with a PNG replaced, every export, cancels, limits. No difference.
   - Peak memory: as before, and about 1 KB of decoder on the heap.
   - Found and left: the flat open aborts on a PNG whose header states a vast size, since it makes the whole picture's buffer with no limit.
+
+- 5-2, rasters (`raster.rs`, `raster.blood`): `LayerRaster` and `GrayRaster` are one generic handle of 8 bytes (they were 40 and 32) over a plane
+  or, for a picture in one piece, a foreign block that lends Blood its samples. Identity, keys and alpha facts are the block's.
+  - Still Rust: what lends samples in place, the view cache, a contiguous write's copy, the alpha facts' one-time cell.
+  - Tested: `blood_raster.rs` (the old two, both forms), `blood_raster_blocks.rs`, 14 more operations in `block_faults.rs`, both sanitizers.
+    Nine suites and 97,000 whole files and buffers as the original Rust's, but for layer ids.
+  - Peak memory of 24 MP, tiled and contiguous, edited, flattened, exported, saved: within 0.1 %.
+  - Slower: adopting a picture 0.09 µs for 0.01. Reads as 5-1's.

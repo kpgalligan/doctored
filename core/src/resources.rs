@@ -61,6 +61,16 @@ impl<const N: usize> Counted for crate::pixels::Buffer<u8, N> {
 impl Counted for DrImage {
     const BYTES: usize = 40;
 }
+// What holds a raster, as it was while a raster was an `Arc` of its tiles, its identity and its alpha facts.
+impl Counted for crate::doc::Layer {
+    const BYTES: usize = 640;
+}
+impl Counted for crate::doc_channel::Channel {
+    const BYTES: usize = 112;
+}
+impl Counted for crate::source_asset::SourceAsset {
+    const BYTES: usize = 168;
+}
 
 /// Collected heap payloads. The allocation address is internal to one report.
 #[derive(Default)]
@@ -193,8 +203,8 @@ impl Inventory {
 
     pub(crate) fn document(&mut self, document: &DrDocument) {
         self.object(document, "document_structure", false);
-        self.vec(&document.layers, "document_structure", false);
-        self.vec(&document.channels, "document_structure", false);
+        self.counted_vec(&document.layers, "document_structure", false);
+        self.counted_vec(&document.channels, "document_structure", false);
         self.vec(&document.guides, "document_structure", false);
         for layer in &document.layers {
             if let Some(warp) = &layer.warp {
