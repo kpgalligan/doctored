@@ -314,7 +314,8 @@ pub const REFERENCE_WORKING_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// The process-wide working limit, read wherever no caller limit is passed
 /// (internal constructors, `*_plan()` defaults, the native reopen check, the
-/// PSD layered-import envelope). The host sets it once at launch.
+/// PSD layered-import envelope, a flat file's decode). The host sets it once
+/// at launch.
 static PROCESS_WORKING_LIMIT: AtomicU64 = AtomicU64::new(REFERENCE_WORKING_BYTES);
 
 /// The process-wide working limit (initially [`REFERENCE_WORKING_BYTES`]).

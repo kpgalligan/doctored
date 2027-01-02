@@ -155,9 +155,10 @@ pub unsafe extern "C" fn dr_mixed_resources_evict_caches(
 
 /// Sets the process-wide working limit, used wherever no caller limit is
 /// passed (internal constructors, `*_plan()` defaults, the native reopen
-/// check, the PSD layered-import envelope). The default is 2 GiB. Returns
-/// false for 0 and leaves the value unchanged. Call once at launch;
-/// thread-safe. An `admit` with an explicit caller limit never consults it.
+/// check, the PSD layered-import envelope, a flat file's decode). The
+/// default is 2 GiB. Returns false for 0 and leaves the value unchanged.
+/// Call once at launch; thread-safe. An `admit` with an explicit caller
+/// limit never consults it.
 #[no_mangle]
 pub extern "C" fn dr_set_process_working_limit(bytes: u64) -> bool {
     unsafe {

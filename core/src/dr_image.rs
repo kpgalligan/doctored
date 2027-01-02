@@ -148,6 +148,9 @@ impl DrImage {
     /// float containers that open only through `open_preserving`, and
     /// `image`'s own decoders would hand them over clamped to 8 bits.
     ///
+    /// A picture whose stated size cannot be held within the process working
+    /// limit is refused before its pixels are allocated ([`decoded`]).
+    ///
     /// The `image` decoder reads through `cancel_io::Polled`, so `job` is
     /// polled as the encoded bytes move, and checked after the decode and
     /// around a CMYK file's second read; a cancel answers exactly
@@ -192,7 +195,6 @@ impl DrImage {
                 },
             ));
         }
-        let decode_err = |e: image::ImageError| format!("failed to decode {path}: {e}");
         // A CMYK TIFF `image` cannot decode — transparency, extra samples,
         // planar (#1 phase 3) — is read by THE CMYK TIFF reader alone.
         if open_profile::cmyk_tiff_beyond_image(bytes) {
@@ -253,13 +255,13 @@ impl DrImage {
                 img.into_rgba8()
             }
             ProfileAction::ConvertGray(curve) => {
-                let mut img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
+                let mut img = decoded(decoder, path)?;
                 job.check()?;
                 img.apply_orientation(orientation);
                 open_profile::gray_to_srgb8(&img, curve, path)?
             }
             ProfileAction::Keep | ProfileAction::Ignore => {
-                let img = image::DynamicImage::from_decoder(decoder).map_err(decode_err)?;
+                let img = decoded(decoder, path)?;
                 job.check()?;
                 let mut img = straightened(img, associated);
                 img.apply_orientation(orientation);
@@ -395,6 +397,27 @@ fn flat_decoder<'a>(
     };
     reader
         .into_decoder()
+        .map_err(|e| format!("failed to decode {path}: {e}"))
+}
+
+/// The picture `decoder` holds, refused before anything is allocated for it
+/// when the samples its header states and the RGBA8 picture every flat open
+/// makes of them are together over the process working limit
+/// (`precision_image::process_working_limit`). `from_decoder` allocates what
+/// the header states, and an allocation the system refuses aborts the
+/// process; `into_decoder` leaves that buffer out of the limits it applies,
+/// so a few hundred bytes could ask for terabytes. The bound is the working
+/// limit and not [`MAX_PIXELS`] because a larger picture does open, and can
+/// be cropped and exported. The RGBA8 picture is counted because one-byte
+/// samples become four.
+fn decoded(decoder: impl ImageDecoder, path: &str) -> Result<image::DynamicImage, String> {
+    let (width, height) = decoder.dimensions();
+    let rgba8 = (u64::from(width) * u64::from(height)).saturating_mul(4);
+    let mut limits = image::Limits::no_limits();
+    limits.max_alloc = Some(crate::precision_image::process_working_limit());
+    limits
+        .reserve(decoder.total_bytes().saturating_add(rgba8))
+        .and_then(|()| image::DynamicImage::from_decoder(decoder))
         .map_err(|e| format!("failed to decode {path}: {e}"))
 }
 

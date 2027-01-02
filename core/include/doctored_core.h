@@ -46,7 +46,9 @@ typedef enum {
  * JPEG with a CMYK profile are converted from that profile to sRGB as they
  * are read. A CMYK file this open does not read itself (planar, extra or
  * alpha samples, another depth, past the size limits) fails, tagged or not,
- * so a host can hand it to its platform decoder.
+ * so a host can hand it to its platform decoder. A picture whose stated
+ * size, decoded and as RGBA8, is over the process working limit
+ * (dr_set_process_working_limit) fails before it is allocated.
  * On success returns a new image (free with dr_image_free) and leaves
  * *err_out untouched. On failure returns NULL and, if err_out is non-NULL,
  * sets *err_out to a heap-allocated UTF-8 message the caller must release
@@ -9667,9 +9669,10 @@ char *dr_mixed_resources_evict_caches(const DrDocument *const *documents, size_t
     const DrPrecisionDocument *const *precision_documents, size_t precision_document_count, char **err_out);
 /* Sets the process-wide working limit used where no caller limit is passed
  * (internal constructors, *_plan() defaults, the native reopen check, the PSD
- * layered-import envelope). The default is 2 GiB. Returns false for 0 and
- * leaves the value unchanged. Call once at launch. Thread-safe. An admission
- * with an explicit caller limit never consults the process limit. */
+ * layered-import envelope, a flat file's decode). The default is 2 GiB.
+ * Returns false for 0 and leaves the value unchanged. Call once at launch.
+ * Thread-safe. An admission with an explicit caller limit never consults the
+ * process limit. */
 bool dr_set_process_working_limit(uint64_t bytes);
 DrRawLocalMask *dr_raw_local_mask_edit(const DrRawLocalMask *prior, uint32_t width, uint32_t height, const char *command_json, uint64_t limit, uint64_t other, const DrJobControl *control, char **err_out);
 /* Strict version1 inverse source-coordinate map, at most4096 UTF8 bytes.
