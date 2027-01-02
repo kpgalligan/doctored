@@ -709,7 +709,7 @@ fn first_anchor(view: &Value) -> [f64; 2] {
 /// under the plane, which stays: its pixels past the plane are off the
 /// canvas until the canvas grows `GROW` on every side. (A byte adjustment
 /// layer would not show this: an enabled mask confines a byte adjustment to
-/// the adjustment's own pixel rect, `doc::composite_adjustment_into`.)
+/// the adjustment's own pixel rect, `composite_layer.blood`'s `adjustment_into`.)
 fn byte_unlinked(shape: &Value) -> DrDocument {
     let masked = set_byte_mask(&byte(W, H), 0, shape);
     let mut error = ptr::null_mut();

@@ -500,7 +500,7 @@ fn every_admitted_typed_adjustment_has_a_byte_evaluation() {
 #[test]
 fn a_masked_adjustment_keeps_its_canvas_extent_at_eight_bits() {
     // A byte adjustment's mask covers only its PIXEL extent
-    // (`doc::composite_adjustment_into`), so the canvas-sized transparent
+    // (`composite_layer.blood`'s `adjustment_into`), so the canvas-sized transparent
     // plane a byte host creates must come back for a masked one.
     let mut doc = DrDocument::from_pixels(pixels(W, H, 31, false));
     let mut levels = fresh(RgbaImage::new(W, H), "Levels");

@@ -105,7 +105,7 @@ pub struct PrecisionLayer {
     pub(crate) mask: Option<PrecisionMask>,
     /// The CONTRIBUTING clipped entries above this base, bottom-first; empty
     /// for every ordinary layer. A non-empty list renders through the clip
-    /// kernel in `render_layers` (`doc.rs::composite_clip_group_into`).
+    /// kernel in `render_layers` (`composite_walk.blood`'s `clip_group`).
     pub(crate) clipped_members: Arc<Vec<PrecisionLayer>>,
     /// Blend If on a raster or isolated group: `source_weight_16` (at float
     /// `source_weight_float`) on the
@@ -1029,7 +1029,7 @@ pub(crate) fn render_layers(
             continue;
         }
         if !layer.clipped_members.is_empty() {
-            // The byte clip-group rule (`doc.rs::composite_clip_group_into`):
+            // The byte clip-group rule (`composite_walk.blood`'s `clip_group`):
             // the base renders into a transparent buffer at full opacity in
             // Normal (its own mask applies there), its alpha footprint is
             // recorded, each member composites through the ordinary kernel
@@ -1461,7 +1461,7 @@ pub(crate) fn adjusted_target16(
     if adjusted.iter().any(|c| !c.is_finite()) {
         return Err("high-depth adjustment produced nonfinite RGB".into());
     }
-    // The byte `doc.rs::composite_adjustment_into` rule: the
+    // The byte `composite_layer.blood`'s `adjustment_into` rule: the
     // adjusted colour is pushed through this layer's mode as
     // the SOURCE against the backdrop (Normal's `b_normal`
     // returns `cs`, so Normal is bit-identical to a plain

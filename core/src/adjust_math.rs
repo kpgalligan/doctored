@@ -56,7 +56,7 @@ pub fn linear_to_srgb(u: f32) -> f32 {
 /// THE destructive kernel: `adjustment` applied to every pixel of `img`,
 /// returning a new image with ALPHA COPIED UNTOUCHED. This is the identical
 /// code path the compositor runs for an adjustment layer
-/// (`doc::composite_adjustment_into`), which is what makes
+/// (`composite_layer.blood`'s `adjustment_into`), which is what makes
 /// `dr_image_adjust_op` and `add_adjustment_layer` incapable of drifting:
 /// the guide plane is built once from THIS image and each pixel is mapped
 /// through [`Adjustment::apply_at`] with its own position.
@@ -152,6 +152,16 @@ pub fn threshold(rgb: [f32; 3], level: f32, top: u32) -> f32 {
     let mut out = 0.0;
     blood::threshold(&rgb, level, top, &mut out);
     out
+}
+
+/// [`posterize`] of every channel of a run, in one call.
+pub(crate) fn posterize_run(rgb: &mut [[f32; 3]], levels: u32, top: u32) {
+    blood::posterize_run(rgb.as_flattened_mut(), levels, top);
+}
+
+/// [`threshold`] of every colour of a run, on its three channels, in one call.
+pub(crate) fn threshold_run(rgb: &mut [[f32; 3]], level: f32, top: u32) {
+    blood::threshold_run(rgb.as_flattened_mut(), level, top);
 }
 
 // ------------------------------------------------------- the HSL family --

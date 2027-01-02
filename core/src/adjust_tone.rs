@@ -128,13 +128,23 @@ impl Exposure {
     /// The version-2 kernel in its fixed reference linear RGB basis. The
     /// legacy encoded kernel below stays untouched for persisted descriptions.
     pub fn apply_linear(&self, rgb: [f64; 3]) -> [f64; 3] {
-        let mut rgb = rgb;
-        blood::exposure_apply_linear(std::slice::from_ref(self), &mut rgb);
-        rgb
+        let mut rgb = [rgb];
+        self.apply_linear_run(&mut rgb);
+        rgb[0]
+    }
+
+    /// [`Self::apply_linear`] of every colour of a run, in one call.
+    pub(crate) fn apply_linear_run(&self, rgb: &mut [[f64; 3]]) {
+        blood::exposure_apply_linear(std::slice::from_ref(self), rgb.as_flattened_mut());
     }
 
     pub(crate) fn is_identity(&self) -> bool {
         self.gain == 1.0 && self.offset == 0.0 && self.inv_gamma == 1.0
+    }
+
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::exposure_apply(std::slice::from_ref(self), rgb.as_flattened_mut());
     }
 
     /// One straight RGB triple in [0, 1]. The defaults (0 stops, 0 offset,
@@ -285,12 +295,24 @@ impl ShadowsHighlights {
         Some(tone_plane(w, h, self.radius, rgba_at))
     }
 
+    /// [`Self::apply`] of every colour of a run with its own guide value, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]], guides: &[f32]) {
+        let rgb = rgb.as_flattened_mut();
+        if guides.is_empty() {
+            // An op that reads no guide has none built.
+            let none = vec![0.0; rgb.len() / 3];
+            blood::shadows_highlights_apply(std::slice::from_ref(self), &none, false, rgb);
+            return;
+        }
+        blood::shadows_highlights_apply(std::slice::from_ref(self), guides, false, rgb);
+    }
+
     /// One straight RGB triple with `guide` = the blurred luma of its
     /// neighbourhood (the module doc's `B`). See the module doc for why the
     /// clamp is at the end and why `w` gates the Color step.
     pub fn apply(&self, rgb: [f32; 3], guide: f32) -> [f32; 3] {
         let mut rgb = rgb;
-        blood::shadows_highlights_apply(std::slice::from_ref(self), guide, false, &mut rgb);
+        blood::shadows_highlights_apply(std::slice::from_ref(self), &[guide], false, &mut rgb);
         rgb
     }
 
@@ -307,7 +329,7 @@ impl ShadowsHighlights {
     /// weighing the pixel) the pixel is returned bit for bit.
     pub fn apply_float(&self, rgb: [f32; 3], guide: f32) -> [f32; 3] {
         let mut rgb = rgb;
-        blood::shadows_highlights_apply(std::slice::from_ref(self), guide, true, &mut rgb);
+        blood::shadows_highlights_apply(std::slice::from_ref(self), &[guide], true, &mut rgb);
         rgb
     }
 }

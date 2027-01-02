@@ -110,6 +110,14 @@ impl CalibratedOp {
             Self::WhiteBalance(op) => op.apply_linear(rgb),
         }
     }
+
+    /// [`Self::linear`] of every colour of a run, in one call.
+    fn linear_run(&self, rgb: &mut [[f64; 3]]) {
+        match self {
+            Self::Exposure(op) => op.apply_linear_run(rgb),
+            Self::WhiteBalance(op) => op.apply_linear_run(rgb),
+        }
+    }
 }
 
 /// The parsed description is profile-free; only evaluation binds a document.
@@ -200,7 +208,7 @@ impl ExposureDomain {
 
     /// Exposure per channel at `gammas`, encoded through `encode` (module
     /// doc). A non-finite input or result reads as 0.
-    fn apply(&self, op: &Exposure, rgb: [f32; 3]) -> [f32; 3] {
+    fn apply_run(&self, op: &Exposure, rgb: &mut [[f32; 3]]) {
         let finite = |v: f64| {
             if v.is_finite() {
                 v.clamp(0.0, 1.0)
@@ -208,17 +216,21 @@ impl ExposureDomain {
                 0.0
             }
         };
-        let linear: [f64; 3] =
-            std::array::from_fn(|c| finite(f64::from(rgb[c])).powf(self.gammas[c]));
-        let u = op.apply_linear(linear);
-        std::array::from_fn(|c| {
-            let v = table_encode(&self.encode[c], finite(u[c]));
-            if self.byte_grid {
-                ((v * 255.0).round() / 255.0) as f32
-            } else {
-                v as f32
-            }
-        })
+        let linear = |px: &[f32; 3]| -> [f64; 3] {
+            std::array::from_fn(|c| finite(f64::from(px[c])).powf(self.gammas[c]))
+        };
+        let mut run: Vec<[f64; 3]> = rgb.iter().map(linear).collect();
+        op.apply_linear_run(&mut run);
+        for (px, u) in rgb.iter_mut().zip(run) {
+            *px = std::array::from_fn(|c| {
+                let v = table_encode(&self.encode[c], finite(u[c]));
+                if self.byte_grid {
+                    ((v * 255.0).round() / 255.0) as f32
+                } else {
+                    v as f32
+                }
+            });
+        }
     }
 }
 
@@ -351,22 +363,38 @@ impl Calibrated {
         output.map(|v| v as f32)
     }
 
-    pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+    /// The colours of a run, a stage at a time.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
         if self.op.is_identity() {
-            return rgb;
+            return;
         }
         // Evaluation callers bind first; unbound descriptions are only used
         // for classification. Render preflight makes unsupported profiles an
         // explicit error rather than evaluating this defensive branch.
         if let (CalibratedOp::Exposure(op), Some(domain)) = (&self.op, &self.domain) {
-            return domain.apply(op, rgb);
+            return domain.apply_run(op, rgb);
         }
         let Some(pipeline) = &self.pipeline else {
-            return rgb;
+            return;
         };
-        let reference = multiply(pipeline.to_reference, pipeline.source.decode_rgb(rgb));
-        let output = multiply(pipeline.from_reference, self.op.linear(reference));
-        pipeline.encoder.rgb(output)
+        let code: Vec<[f64; 3]> = rgb.iter().map(|px| px.map(f64::from)).collect();
+        let mut run = vec![[0.0; 3]; rgb.len()];
+        pipeline.source.decode_run(&code, &mut run);
+        for px in &mut run {
+            *px = multiply(pipeline.to_reference, *px);
+        }
+        self.op.linear_run(&mut run);
+        for px in &mut run {
+            *px = multiply(pipeline.from_reference, *px);
+        }
+        match &pipeline.encoder {
+            Encoder::Byte(encoder) => encoder.rgb_run(&run, rgb),
+            Encoder::Precision(encoder) => {
+                for (px, linear) in rgb.iter_mut().zip(run) {
+                    *px = encoder.rgb(linear);
+                }
+            }
+        }
     }
 }
 

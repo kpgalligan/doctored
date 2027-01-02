@@ -16,6 +16,46 @@ const SCAN: u64 = 65_536
 /// `flat_scan.blood`'s facts that end a scan: a fractional alpha is one below the whole as well.
 const SETTLED: u32 = 2 | 4
 
+/// A raster as its rows are read: what its blocks say of it, asked once.
+@derive(Copy)
+pub struct Lines { rows: Kept, width: u64, size: u64 }
+
+@derive(Copy)
+enum Kept { Tiles(doctored.block.Index), Picture(doctored.block.Picture) }
+
+pub fn Lines.of(raster: doctored.block.Raster) -> Lines needs { doctored.block.Blocks } {
+    let rows: Kept = match raster.form() {
+        .Tiled(plane) => .Tiles(plane.index()),
+        .Whole(picture) => .Picture(picture),
+    }
+    Lines { rows, width: raster.width().to_u64(), size: raster.size().to_u64() }
+}
+
+/// The samples from `(x, y)` on along their row, as many as fill `out`; the caller keeps to the row.
+pub fn Lines.read(lines: Lines, x: u64, y: u64, mut out: [u8]) needs { doctored.block.Blocks } {
+    let size = lines.size
+    let tiles = match lines.rows {
+        .Tiles(tiles) => tiles,
+        .Picture(picture) => {
+            picture.read((y * lines.width + x) * size, mut out)
+            return
+        },
+    }
+    let edge = doctored.tile_store.EDGE.to_u64()
+    let columns = (lines.width + edge - 1) / edge
+    let (row, end) = (y / edge * columns, x + out.len() / size)
+    let at = x
+    while at < end {
+        let column = at / edge
+        let left = column * edge
+        let across = std.num.min(lines.width - left, edge)
+        let stop = std.num.min(left + across, end)
+        let from = (y % edge * across + at - left) * size
+        tiles.tile(row + column).read(from, mut out[(at - x) * size..(stop - x) * size])
+        at = stop
+    }
+}
+
 /// A raster of this call over `of`.
 fn over(nursery: doctored.block.Nursery, of: doctored.block.Form) -> doctored.block.Raster
     needs { doctored.block.Blocks } fails { doctored.refusal.Refused }

@@ -186,6 +186,11 @@ impl BlackAndWhite {
         self.eight_bit = 0;
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::black_and_white_apply(std::slice::from_ref(self), false, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple in [0, 1], at 8 and 16 bits: the grey,
     /// clamped to [0, 1], and with Tint on the tint's numbers set to that
     /// luminosity (at 8 bits on Photoshop's integer path).
@@ -359,6 +364,11 @@ impl ChannelMixer {
         }
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::channel_mixer_apply(std::slice::from_ref(self), false, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple in [0, 1], on the ENCODED values, with the
     /// 8/16-bit constant.
     pub fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
@@ -413,6 +423,11 @@ impl SelectiveColor {
             ranges,
             absolute: absolute.into(),
         }
+    }
+
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::selective_color_apply(std::slice::from_ref(self), rgb.as_flattened_mut());
     }
 
     /// One straight RGB triple in [0, 1]. All-zero sliders are an exact
@@ -483,6 +498,28 @@ pub fn brightness_contrast_saturation(
         saturation_scale,
     );
     rgb
+}
+
+/// [`brightness_contrast_saturation`] of every colour of a run, in one call.
+pub(crate) fn brightness_contrast_saturation_run(
+    rgb: &mut [[f32; 3]],
+    brightness: f32,
+    contrast_slope: f32,
+    saturation_scale: f32,
+) {
+    let rgb = rgb.as_flattened_mut();
+    blood::brightness_contrast(rgb, false, brightness, contrast_slope, saturation_scale);
+}
+
+/// [`brightness_contrast_modern`] of every colour of a run, in one call.
+pub(crate) fn brightness_contrast_modern_run(
+    rgb: &mut [[f32; 3]],
+    gamma: f32,
+    contrast_power: f32,
+    saturation_scale: f32,
+) {
+    let rgb = rgb.as_flattened_mut();
+    blood::brightness_contrast(rgb, true, gamma, contrast_power, saturation_scale);
 }
 
 /// The modern (non-legacy) `bcs` statements: a brightness POWER, then

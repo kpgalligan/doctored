@@ -4,7 +4,7 @@
 //! open to raster layers, adjustment layers and isolated/pass-through groups;
 //! Pass Through stays group-only. An adjustment layer's mode pushes its
 //! adjusted result through the mode as the SOURCE against the backdrop, the
-//! byte `doc.rs::composite_adjustment_into` rule, and persists as the
+//! byte `composite_layer.blood`'s `adjustment_into` rule, and persists as the
 //! conditional native v37 / LBLD schema7 word specified in
 //! `precision_blend_native.rs`. Knockout is not a blend mode and is not part
 //! of this admission set; it is a layer-style blending option implemented in

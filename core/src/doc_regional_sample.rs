@@ -5,7 +5,7 @@
 //! drivers' cursor range (`ResolvedLevel::sample_between`, 13A-4b-ii-a:
 //! through pass-through children, their held samples; 13A-4b-ii-b-1: ending
 //! in a clip unit's member step, ENTERED and RESUMED through
-//! `ResolvedUnit::sample_clip_until`) and one sample of `composite_unit_into`
+//! `ResolvedUnit::sample_clip_until`) and one sample of `composite_walk.blood`'s `unit`
 //! (`ResolvedUnit::sample`). The cursor block (`path_of_layer` …
 //! `snapshot_at`, `clip_unit_at`) moved here from `doc_regional_tree` in
 //! 13A-4b-ii-b-1. Index arithmetic only
@@ -324,7 +324,7 @@ impl ResolvedUnit<'_> {
             if matches!(&node.source, Source::Adjustment(a) if a.guide_radius().is_some()))
     }
 
-    /// One sample of `composite_unit_into`. The FIRST branch is the base's
+    /// One sample of `composite_walk.blood`'s `unit`. The FIRST branch is the base's
     /// contribution, as the reference tests `!is_isolated` before anything
     /// else; `clip_run` is inspected only for a raster, adjustment or
     /// isolated base. `doc_regional_run` runs it per sample for every unit
@@ -369,7 +369,7 @@ impl ResolvedUnit<'_> {
         let under = acc[ai];
         let styled = base.planes().is_some() || base.routed();
         if self.clip_run {
-            // `composite_clip_group_into`'s private-buffer path, or a styled
+            // `composite_walk.blood`'s `clip_group`'s private-buffer path, or a styled
             // base's member loop ([`Self::sample_clip_until`], 13A-4b-ii-b-2);
             // nothing at opacity 0.
             if opacity > 0.0 {
@@ -387,7 +387,7 @@ impl ResolvedUnit<'_> {
             );
             return;
         }
-        // `composite_clip_group_into` with an EMPTY group is
+        // `composite_walk.blood`'s `clip_group` with an EMPTY group is
         // `composite_layer_into` on the base (a styled one's Blend If
         // reads the accumulator itself).
         base.composite(
@@ -395,7 +395,7 @@ impl ResolvedUnit<'_> {
         );
     }
 
-    /// `composite_clip_group_into`'s private-buffer path, one sample
+    /// `composite_walk.blood`'s `clip_group`'s private-buffer path, one sample
     /// (extracted from [`Self::sample`] in 13A-4b-ii-b-1): the base at full
     /// opacity in Normal onto a transparent buffer against `under` (its mask
     /// applies; a styled base's Blend If reads `under`, the accumulator as it

@@ -120,13 +120,24 @@ impl WhiteBalance {
 
     /// Same Bradford matrix in unclipped reference linear RGB, used by the
     /// document-context pipeline. The illuminant fit has exactly one home.
-    pub fn apply_linear(&self, mut rgb: [f64; 3]) -> [f64; 3] {
-        blood::white_balance_apply_linear(&self.matrix, &mut rgb);
-        rgb
+    pub fn apply_linear(&self, rgb: [f64; 3]) -> [f64; 3] {
+        let mut rgb = [rgb];
+        self.apply_linear_run(&mut rgb);
+        rgb[0]
+    }
+
+    /// [`Self::apply_linear`] of every colour of a run, in one call.
+    pub(crate) fn apply_linear_run(&self, rgb: &mut [[f64; 3]]) {
+        blood::white_balance_apply_linear(&self.matrix, rgb.as_flattened_mut());
     }
 
     pub fn is_identity(&self) -> bool {
         self.matrix == IDENTITY
+    }
+
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::white_balance_apply(&self.matrix, rgb.as_flattened_mut());
     }
 
     /// One straight RGB triple in [0, 1], through the linear round trip.

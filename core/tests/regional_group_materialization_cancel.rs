@@ -1,7 +1,7 @@
 //! Phase 13A-5b-ii-a: cancellation checkpoints inside the byte reference
 //! compositor's chain the regional render runs to MATERIALIZE a styled group
 //! — `doc_group::rendered_group` → `composite_level_into` →
-//! `composite_unit_into` → `composite_clip_group_into` /
+//! `composite_walk.blood`'s `unit` → `composite_walk.blood`'s `clip_group` /
 //! `composite_layer_into` → `composite_styled_into`, polling the job carried
 //! in `CompositeEnv::job` (since 13A-5b-iii-b-2 the materialization's range
 //! `[m0, m1]`, `m0 = pixels / work` the fill's close, with every inner call
@@ -11,13 +11,13 @@
 //! returns within `T_f + W_s · c_s`, `T_f` = 1 ms the return floor.
 //!
 //! Intervals (DECLARED before measuring): ONE ROW of the layer rect within
-//! the buffer in `composite_layer_into`, `composite_adjustment_into`, the
+//! the buffer in `composite_layer_into`, `composite_layer.blood`'s `adjustment_into`, the
 //! knockout unit pass's mix loop and the gated lerp — and, since 13A-5b-ii-b,
 //! ONE ROW of the buffer (or of the strip, plane, layer rect or crop) inside
 //! `composite_pixels_into`, `composite_contribution`,
 //! `clamp_alpha_to_shape`, `composite_buffer_into`, `BackdropSnapshot::of`,
 //! a package strip's copy and mix, `encode_projection_with_job` /
-//! `quantize_with_job`, `Shape::of_layer` and the mask crop — bounded by
+//! `encode_projection_with_job`, `Shape::of_layer` and the mask crop — bounded by
 //! `T_f + c_row`, `c_row = t_mat / ((N−1)·H)`; a nested guide build, a mask
 //! feather (the group's own and every child layer's enabled mask) and a
 //! style plane render each run their own 13A-5a / 13A-5b-i interval — a

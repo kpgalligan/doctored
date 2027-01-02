@@ -62,7 +62,7 @@
 //! * for a CLIPPED MEMBER, both modes take the clip buffer after the BASE
 //!   ALONE rendered. There are THREE member loops and all three obey it
 //!   through [`member_env`]: the unstyled base
-//!   (`doc::composite_clip_group_into`), the STYLED base
+//!   (`composite_walk.blood`'s `clip_group`), the STYLED base
 //!   (`style_composite::composite_direct_into`, which is also what each
 //!   package strip runs) and a knockout/grouped base's own unit pass
 //!   ([`composite_interior_unit_into`]). Each replaces `env.knockout` with the
@@ -223,14 +223,16 @@
 //! against Photoshop (Photoshop evaluates `blend_interior_as_group` on a clip base with visible
 //! members); P7-39 then LIFTED the narrowing at both depths, and its PSD disclosures went with it.
 
-use crate::blend::{blend_kind_byte, composite_source_into, BlendMode};
+use crate::blend::{blend_kind_byte, BlendMode};
 use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
+use crate::composite_style::{self, Routed};
+use crate::composite_walk::Window;
 use crate::doc::{composite_layer_into, sane_opacity, DrDocument, Layer, LayerKind};
 use crate::doc_group::{composite_level_into, RenderBudget, Unit};
 use crate::style::{BlendIf, Knockout, LayerStyle};
 use crate::style_composite::{
-    clip_pass_shape, composite_contribution, composite_pixels_into, mix_premultiplied,
-    BackdropSnapshot, CompositeEnv, Cut,
+    clip_pass_shape, composite_contribution, composite_pixels_into, BackdropSnapshot, CompositeEnv,
+    Cut,
 };
 use crate::style_effects::{Effect, EffectKind};
 use crate::style_render::{RenderedEffects, Shape};
@@ -688,7 +690,7 @@ pub(crate) fn composite_interior_unit_into(
             Vec::new()
         };
         let clip = |unit: &mut [[f32; 4]], step| match footprint {
-            Some(shape) => clip_pass_shape(unit, acc_w, acc_h, rel, shape, step, env.job),
+            Some(shape) => clip_pass_shape(unit, acc_w, rel, shape, step, env.job),
             None => {
                 clip_pass(unit, &base_alpha, step);
                 Ok(())
@@ -746,57 +748,21 @@ pub(crate) fn composite_interior_unit_into(
     // (`alpha·mask` in f32), never from the u8 coverage plane: the plane is
     // rounded to 1/255 and the mix weight would then be a code out on a soft
     // edge, which is the whole thing the "no fringe" claim rests on.
-    let kind = blend_kind_byte(layer.blend, env.transfer.is_none());
-    let active_mask = layer.active_mask();
-    let mut mask_row = Vec::new();
-    let (lw, lh) = layer.pixels.dimensions();
-    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
-    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
-    let x0 = rel_x.max(0);
-    let y0 = rel_y.max(0);
-    let x1 = (rel_x + i64::from(lw)).min(i64::from(acc_w));
-    let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
-    // The layer-space span, computed once and only for a non-empty canvas
-    // span (`doc::composite_layer_into`'s guard: no negative reaches the
-    // `u32` cast).
-    let (sx0, sx1) = if x0 < x1 {
-        ((x0 - rel_x) as u32, (x1 - rel_x) as u32)
-    } else {
-        (0, 0)
+    let backdrop = match style.knockout {
+        Knockout::None => None,
+        Knockout::Shallow => env.knockout.shallow,
+        Knockout::Deep => env.knockout.deep,
     };
-    let opacity = sane_opacity(opacity);
-    for ay in y0..y1 {
-        env.job.check()?;
-        let ly = (ay - rel_y) as u64;
-        // The aligned mask's row span, read in place (13B-4).
-        let mask = active_mask
-            .as_ref()
-            .map(|m| m.row(ly as u32, sx0, sx1, &mut mask_row));
-        for (sx, run) in layer.pixels.row_segments(ly as u32, sx0, sx1) {
-            for (i, px) in run.iter().enumerate() {
-                let lx = sx as u64 + i as u64;
-                let ax = lx as i64 + rel_x;
-                let mi = (lx - u64::from(sx0)) as usize;
-                let coverage = mask.map_or(1.0, |m| f32::from(m[mi]) / 255.0);
-                let s = f32::from(px[3]) / 255.0 * coverage;
-                if s <= 0.0 {
-                    continue;
-                }
-                let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-                let u = unit[ai];
-                let q = (fill_out * (u[3] / s).min(1.0)).clamp(0.0, 1.0);
-                // A `q` of 0 is the HOLE: `K` stays `B0` and the mix writes the
-                // backdrop straight in, which is the whole point of the key.
-                let mut k = [backdrop_at(env.knockout, style.knockout, acc[ai], ai)];
-                if q > 0.0 {
-                    let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                    composite_source_into(&mut k, 0, [u[0], u[1], u[2]], q, kind, canvas_xy);
-                }
-                acc[ai] = mix_premultiplied(acc[ai], k[0], s * opacity);
-            }
-        }
-    }
-    Ok(())
+    let routed = Routed {
+        offset: layer.offset.into(),
+        code: blend_kind_byte(layer.blend, env.transfer.is_none()).code(),
+        fill: fill_out,
+        opacity: sane_opacity(opacity),
+        from: (style.knockout != Knockout::None).into(),
+    };
+    let on = Window::new(acc_w, acc_h, origin);
+    let backdrop = backdrop.unwrap_or_default();
+    composite_style::routed(acc, on, &unit, backdrop, layer, routed, env.job)
 }
 
 /// `B0` for one pixel: the accumulator itself without a knockout (which makes

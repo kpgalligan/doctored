@@ -60,11 +60,11 @@
 //! # A group RENDERS TO A LAYER
 //!
 //! An ISOLATED group is composited into a private f32 buffer over its own
-//! extent, quantized to RGBA8 by the document's own [`crate::doc::quantize_with_job`],
+//! extent, quantized to RGBA8 by the document's own `encode_projection_with_job`,
 //! and wrapped in a synthetic `Layer` carrying the group's name, opacity,
 //! blend mode, mask (cropped to the extent), style and clipped flag. That
 //! synthetic layer is handed to the existing, unchanged `composite_layer_into`
-//! / `composite_clip_group_into` / `composite_styled_into`, so a group's
+//! / `composite_walk.blood`'s `clip_group` / `composite_styled_into`, so a group's
 //! style, mask, blend mode, opacity, Blend If and Dissolve dither mean exactly
 //! what they mean on a layer, because they ARE what they mean on a layer:
 //! there is no second implementation of any of them.
@@ -85,7 +85,7 @@
 //! A mask or an opacity below 1 on a Pass Through group is NOT a reason to
 //! isolate. Isolating for them destroys what the group is for: an adjustment
 //! layer inside would composite against a fresh TRANSPARENT buffer, where
-//! `composite_adjustment_into`'s documented `bg[3] <= 0.0` skip makes it a
+//! `composite_layer.blood`'s `adjustment_into`'s documented `bg[3] <= 0.0` skip makes it a
 //! no-op, so the adjustment vanishes entirely instead of being restricted or
 //! scaled — an all-white "Reveal All" mask, a semantic no-op, would silently
 //! turn the group off. This build keeps such a group in Pass Through and
@@ -149,7 +149,7 @@
 //!     f32 accumulator                        16 bytes / pixel   (rendered_group)
 //!     the quantized RGBA8 it becomes          4 bytes / pixel   (rendered_group)
 //!   + when the level is also a CLIP BASE:
-//!     composite_clip_group_into's buffer     16 bytes / pixel   (doc.rs)
+//!     `composite_walk.blood`'s `clip_group`'s buffer     16 bytes / pixel   (doc.rs)
 //!     its base_alpha: Vec<f32>                4 bytes / pixel   (doc.rs)
 //!   + when the level carries a STYLE:
 //!     composite_styled_into's buffer         16 bytes / pixel   (style_composite.rs)
@@ -200,14 +200,12 @@
 //! collide because each group entry owns a PRIVATE 1x1 `Arc` (never a shared
 //! constant); `style_cache.rs` pins that.
 
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::ops::Range;
 
 use crate::blend::BlendMode;
-use crate::doc::{
-    composite_clip_group_into, DrDocument, GrayRaster, Layer, LayerKind, LayerRaster, MAX_PIXELS,
-};
+use crate::composite_walk::{self, Entry, Stack, Window};
+use crate::doc::{DrDocument, GrayRaster, Layer, LayerKind, LayerRaster, MAX_PIXELS};
 use crate::style_composite::{merge_extent, style_grown, CompositeEnv};
 
 /// Deepest permitted nesting. Photoshop nests groups at most 10 deep, so no
@@ -529,13 +527,14 @@ fn extent_of_level(
 /// once, so nesting is what spends it and a sequence of sibling groups is
 /// not (see [`MAX_GROUP_BUFFER_PIXELS`]).
 pub(crate) fn rendered_group(
-    layers: &[Layer],
+    stack: Stack<'_>,
     u: Unit,
     env: CompositeEnv<'_>,
     clip: (i32, i32, u32, u32),
     depth: u16,
     budget: &RenderBudget,
 ) -> Result<Option<Layer>, String> {
+    let layers = stack.layers;
     let Some(entry) = layers.get(u.idx) else {
         return Ok(None);
     };
@@ -567,7 +566,6 @@ pub(crate) fn rendered_group(
     env.job.check()?;
     // `x0` lies inside `clip`, whose origin is an i32, so this cannot wrap.
     let origin = (x0 as i32, y0 as i32);
-    let children = units(layers, u.start..u.idx, entry.depth.saturating_add(1));
     // D4: an ISOLATED group's buffer is a HARD STOP for both knockout modes.
     // It starts transparent, so a hole inside it shows what lies beneath the
     // GROUP once the group composites (`style_knockout`).
@@ -575,13 +573,12 @@ pub(crate) fn rendered_group(
         knockout: crate::style_knockout::KnockoutBackdrop::NONE,
         ..env
     };
-    composite_level_into(
+    composite_walk::level_into(
         &mut buf,
-        w as u32,
-        h as u32,
-        origin,
-        layers,
-        &children,
+        Window::new(w as u32, h as u32, origin),
+        stack,
+        u.start..u.idx,
+        entry.depth.saturating_add(1),
         inner,
         depth + 1,
         budget,
@@ -704,8 +701,13 @@ pub(crate) fn materialized(
     ) else {
         return Err("the group's extent is outside the offset range".into());
     };
-    rendered_group(
+    let entries = Entry::all(layers, env.cut);
+    let stack = Stack {
         layers,
+        entries: &entries,
+    };
+    rendered_group(
+        stack,
         unit,
         env,
         (cx, cy, w as u32, h as u32),
@@ -715,17 +717,9 @@ pub(crate) fn materialized(
 }
 
 /// Composites one LEVEL of the stack onto `acc`. `level` holds the level's
-/// sibling entries bottom-first. The clip run is re-derived positionally
-/// WITHIN THIS LEVEL — a clipped entry clips to the first unclipped SIBLING
-/// below it, never across a group boundary, and a clipped entry at the bottom
-/// of its level is baseless and composites as if unclipped (today's rule, now
-/// stated at every level). `depth` bounds the recursion; `budget` bounds the
+/// sibling entries bottom-first, a run of neighbours. The walk is Blood's (`blood/composite_walk.blood`, whose `level` has the clip
+/// rule; `composite_walk` is its host). `depth` bounds the recursion; `budget` bounds the
 /// allocation.
-///
-/// With every entry at depth 0 and kind Raster this performs exactly the
-/// statements the pre-groups projection loop performed, in the same order,
-/// with the same arguments — which is what makes a document with no groups
-/// composite byte-identically.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_level_into(
     acc: &mut [[f32; 4]],
@@ -738,198 +732,90 @@ pub(crate) fn composite_level_into(
     depth: u16,
     budget: &RenderBudget,
 ) -> Result<(), String> {
-    crate::adjust_calibrated::validate_context_with_job(layers, env.profile, env.job)?;
-    if depth > MAX_GROUP_DEPTH {
-        return Err("rendering exceeds the group nesting limit".into());
-    }
-    // A merge's `B0` CAPTURE (`style_knockout_merge`): this level is offered
-    // once, and a filled capture abandons the render immediately — nothing may
-    // work on a half-composited buffer. `capture: None` is every ordinary
-    // projection and makes both of these one `Option` test.
-    if let Some(capture) = env.capture {
-        capture.offer(level, env.knockout, acc_w, acc_h, origin, budget)?;
-        if capture.is_filled() {
-            return Ok(());
-        }
-    }
-    let mut i = 0;
-    while i < level.len() {
-        env.job.check()?;
-        if env.capture.is_some_and(|c| c.is_filled()) {
-            return Ok(());
-        }
-        let unit = level[i];
-        let entry = &layers[unit.idx];
-        if entry.clipped {
-            // Only reachable at the bottom of a level (a clipped entry above a
-            // base is consumed by that base's run below): baseless, so it
-            // composites as if unclipped — including, via `baseless: true`,
-            // for the isolation decision a group entry makes.
-            if entry.visible && !env.cut.excludes(unit.idx) {
-                composite_unit_into(
-                    acc,
-                    acc_w,
-                    acc_h,
-                    origin,
-                    layers,
-                    unit,
-                    &[],
-                    true,
-                    env,
-                    depth,
-                    budget,
-                )?;
-            }
-            i += 1;
-            continue;
-        }
-        // The clip run is derived from `clipped` alone — positional, and so
-        // unmoved by a cut: cutting a member must not re-base the run.
-        let mut end = i + 1;
-        while end < level.len() && layers[level[end].idx].clipped {
-            end += 1;
-        }
-        if entry.visible && !env.cut.excludes(unit.idx) {
-            composite_unit_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                layers,
-                unit,
-                &level[i + 1..end],
-                false,
-                env,
-                depth,
-                budget,
-            )?;
-        }
-        i = end;
-    }
-    Ok(())
+    let (range, at) = match (level.first(), level.last()) {
+        (Some(first), Some(last)) => (first.start..last.idx + 1, layers[first.idx].depth),
+        _ => (0..0, 0),
+    };
+    let entries = Entry::all(layers, env.cut);
+    composite_walk::level_into(
+        acc,
+        Window::new(acc_w, acc_h, origin),
+        Stack {
+            layers,
+            entries: &entries,
+        },
+        range,
+        at,
+        env,
+        depth,
+        budget,
+    )
 }
 
-/// One clip unit of a level: the (visible) base `unit` and the run of clipped
-/// entries `members` above it. `baseless` is true only for a CLIPPED entry at
-/// the bottom of its level, whose clip flag has no base to act on and is
-/// therefore ignored here as well as by [`is_isolated`].
-#[allow(clippy::too_many_arguments)]
-fn composite_unit_into(
+/// PASS THROUGH: the children of `unit`, a group [`is_isolated`] lets through, straight onto this accumulator at this origin, so an
+/// adjustment layer inside the group sees the document backdrop. True: the walk that asks composites them itself, since nothing needs a
+/// buffer.
+pub(crate) fn composite_pass(
     acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layers: &[Layer],
+    on: Window,
+    stack: Stack<'_>,
     unit: Unit,
-    members: &[Unit],
-    baseless: bool,
     env: CompositeEnv<'_>,
     depth: u16,
     budget: &RenderBudget,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let layers = stack.layers;
     let entry = &layers[unit.idx];
-    // The DOCUMENT's own flags, never `env.cut` (`Cut`'s doc comment): the
-    // isolation decision is a statement about the stack's structure, and a
-    // sampling plate that changed it would move pixels BELOW the target.
-    let has_visible_clipped_members = members.iter().any(|m| layers[m.idx].visible);
-    if entry.kind == LayerKind::Group && !is_isolated(entry, baseless, has_visible_clipped_members)
-    {
-        // PASS THROUGH: the children composite straight onto this accumulator
-        // at this origin, so an adjustment layer inside the group sees the
-        // document backdrop. `is_isolated` guarantees no visible clipped
-        // member is waiting on this group's footprint, so nothing is lost by
-        // never materializing it.
-        let children = units(layers, unit.start..unit.idx, entry.depth.saturating_add(1));
-        let opacity = crate::opacity_byte::quantized(entry.opacity);
-        let effective = if entry.mask_enabled {
-            entry.effective_mask_rect_with_job(origin, acc_w, acc_h, env.job.checkpoints_only())?
-        } else {
-            None
-        };
-        let mask = effective.as_ref().map(|m| (m, origin));
-        if opacity >= 1.0 && mask.is_none() {
-            // D4: a SHALLOW knockout inside a pass-through group punches to
-            // the accumulator as it stood when the group's children began, so
-            // the level snapshots it — and only when a visible Shallow child
-            // is actually there (`style_knockout`, D8). Deep rides through
-            // unchanged: a pass-through group is not a boundary for it.
-            if crate::style_knockout::level_wants_shallow(layers, &children) {
-                let _charge = budget.charge(acc.len() as u64)?;
-                let snapshot = acc.to_vec();
-                let child_env = CompositeEnv {
-                    knockout: crate::style_knockout::KnockoutBackdrop {
-                        shallow: Some(&snapshot),
-                        deep: env.knockout.deep,
-                    },
-                    ..env
-                };
-                return composite_level_into(
-                    acc,
-                    acc_w,
-                    acc_h,
-                    origin,
-                    layers,
-                    &children,
-                    child_env,
-                    depth + 1,
-                    budget,
-                );
-            }
-            composite_level_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                layers,
-                &children,
-                env,
-                depth + 1,
-                budget,
-            )?;
-            return Ok(());
-        }
-        // A gate of zero everywhere: the children would be lerped all the way
-        // back out, so skip the copy and the recursion entirely.
-        if opacity > 0.0 {
-            composite_gated_pass(
-                acc, acc_w, acc_h, origin, layers, &children, env, depth, budget, mask, opacity,
-            )?;
-        }
-        return Ok(());
-    }
-    let clip = (origin.0, origin.1, acc_w, acc_h);
-    env.job.check()?;
-    let base = match entry.kind {
-        LayerKind::Raster => Cow::Borrowed(entry),
-        LayerKind::Group => {
-            match rendered_group(layers, unit, env, clip, depth, budget)? {
-                Some(rendered) => Cow::Owned(rendered),
-                // Nothing visible inside: the whole
-                // unit contributes nothing, since its clipped members are
-                // confined to a footprint that does not exist.
-                None => return Ok(()),
-            }
-        }
+    let at = entry.depth.saturating_add(1);
+    let children = units(layers, unit.start..unit.idx, at);
+    let opacity = crate::opacity_byte::quantized(entry.opacity);
+    let mask = if entry.mask_enabled {
+        let job = env.job.checkpoints_only();
+        entry.effective_mask_rect_with_job(on.origin.into(), on.w, on.h, job)?
+    } else {
+        None
     };
-    // A filled CAPTURE never reaches `composite_clip_group_into`: the base (or
-    // a member) was rendered only far enough to record the backdrop
-    // (`style_knockout_merge`).
-    if env.capture.is_some_and(|c| c.is_filled()) {
-        return Ok(());
+    let wants_shallow = crate::style_knockout::level_wants_shallow(layers, &children);
+    if opacity >= 1.0 && mask.is_none() {
+        // D4: a SHALLOW knockout inside a pass-through group punches to
+        // the accumulator as it stood when the group's children began, so
+        // the level snapshots it — and only when a visible Shallow child
+        // is actually there (`style_knockout`, D8). Deep rides through
+        // unchanged: a pass-through group is not a boundary for it.
+        if !wants_shallow {
+            return Ok(true);
+        }
+        let _charge = budget.charge(acc.len() as u64)?;
+        let snapshot = acc.to_vec();
+        let child_env = CompositeEnv {
+            knockout: crate::style_knockout::KnockoutBackdrop {
+                shallow: Some(&snapshot),
+                deep: env.knockout.deep,
+            },
+            ..env
+        };
+        let range = unit.start..unit.idx;
+        composite_walk::level_into(acc, on, stack, range, at, child_env, depth + 1, budget)?;
+        return Ok(false);
     }
-    let resolved: Vec<Layer> = members
-        .iter()
-        .map(|&m| {
-            env.job.check()?;
-            resolved_member(layers, m, env, clip, depth, budget)
-        })
-        .collect::<Result<_, _>>()?;
-    if env.capture.is_some_and(|c| c.is_filled()) {
-        return Ok(());
+    // A gate of zero everywhere: the children would be lerped all the way
+    // back out, so skip the copy and the recursion entirely.
+    if opacity > 0.0 {
+        let mask = mask.as_ref();
+        composite_gated_pass(
+            acc,
+            on,
+            stack,
+            unit,
+            env,
+            depth,
+            budget,
+            mask,
+            opacity,
+            wants_shallow,
+        )?;
     }
-    env.job.check()?;
-    composite_clip_group_into(acc, acc_w, acc_h, origin, &base, &resolved, env)?;
-    Ok(())
+    Ok(false)
 }
 
 /// A PASS-THROUGH group that also carries a mask or an opacity below 1: its
@@ -944,8 +830,8 @@ fn composite_unit_into(
 /// coverage 0 the accumulator is not written at all.
 ///
 /// In between, the mix is PREMULTIPLIED, which is the whole subtlety. The
-/// accumulator holds STRAIGHT colour beside its alpha (`crate::doc::quantize_with_job`
-/// and `composite_adjustment_into` both read it that way), and lerping a
+/// accumulator holds STRAIGHT colour beside its alpha (`encode_projection_with_job`
+/// and `composite_layer.blood`'s `adjustment_into` both read it that way), and lerping a
 /// straight colour toward a different alpha is wrong: an opaque red child in a
 /// half-opacity group over a TRANSPARENT backdrop would come out as half-dark
 /// red at alpha 0.5 instead of red at alpha 0.5, because the backdrop's
@@ -960,16 +846,15 @@ fn composite_unit_into(
 #[allow(clippy::too_many_arguments)]
 fn composite_gated_pass(
     acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layers: &[Layer],
-    children: &[Unit],
+    on: Window,
+    stack: Stack<'_>,
+    unit: Unit,
     env: CompositeEnv<'_>,
     depth: u16,
     budget: &RenderBudget,
-    mask: Option<(&GrayRaster, (i32, i32))>,
+    mask: Option<&GrayRaster>,
     opacity: f32,
+    wants_shallow: bool,
 ) -> Result<(), String> {
     let pixels = acc.len() as u64;
     let charge = budget.charge(pixels)?;
@@ -980,7 +865,7 @@ fn composite_gated_pass(
         // into `buf`, so `acc` still HOLDS the state they began with and a
         // Shallow child borrows it directly — a gated pass allocates nothing
         // extra for a knockout (`style_knockout`, D8).
-        let child_env = if crate::style_knockout::level_wants_shallow(layers, children) {
+        let child_env = if wants_shallow {
             CompositeEnv {
                 knockout: crate::style_knockout::KnockoutBackdrop {
                     shallow: Some(&*acc),
@@ -991,17 +876,9 @@ fn composite_gated_pass(
         } else {
             env
         };
-        composite_level_into(
-            &mut buf,
-            acc_w,
-            acc_h,
-            origin,
-            layers,
-            children,
-            child_env,
-            depth + 1,
-            budget,
-        )?;
+        let at = stack.layers[unit.idx].depth.saturating_add(1);
+        let range = unit.start..unit.idx;
+        composite_walk::level_into(&mut buf, on, stack, range, at, child_env, depth + 1, budget)?;
     }
     // A filled CAPTURE returns before the lerp loop, which would otherwise
     // gate a half-composited `buf` into `acc` (`style_knockout_merge`).
@@ -1010,77 +887,13 @@ fn composite_gated_pass(
     }
     // The group's mask is CANVAS-sized; this window of it lines up with the
     // accumulator index for index, through the one crop `rendered_group` uses.
-    let window = mask.map(|(m, _)| m);
-    // One window row at a time, read in place (`GrayRaster::row`).
-    let mut scratch = Vec::new();
-    // A zero-width accumulator has nothing to gate, and `chunks_exact_mut(0)`
-    // would panic (Phase 13A-5b-ii-b).
-    if acc_w > 0 {
-        for (row, outs) in acc.chunks_exact_mut(acc_w as usize).enumerate() {
-            env.job.check()?;
-            let coverage_row = window.map(|w| w.row(row as u32, 0, acc_w, &mut scratch));
-            for (x, out) in outs.iter_mut().enumerate() {
-                let i = row * acc_w as usize + x;
-                let coverage = coverage_row.map_or(1.0, |w| f32::from(w[x]) / 255.0);
-                let t = coverage * opacity;
-                crate::blend::gate_source_into(out, buf[i], t);
-            }
-        }
+    let (width, mask) = (on.w as usize, mask.map_or(0, GrayRaster::number));
+    let job = crate::blood::host(&env.job);
+    if crate::blood::composite_gate(acc, &buf, width, mask, opacity, job) == crate::blood::CANCELLED
+    {
+        return Err(crate::job_control::CANCELLED.into());
     }
     drop(buf);
     drop(charge);
     Ok(())
-}
-
-/// One clipped MEMBER of a clip run, resolved to a `Layer`.
-///
-/// Every member is kept POSITIONALLY, visible or not. This is load-bearing for
-/// byte-identity on a document with NO groups at all: the pre-groups walk
-/// handed `composite_clip_group_into` the whole run, invisible members
-/// included, and that function's `group.is_empty()` early-out is what chooses
-/// between the private-buffer path and the direct `composite_layer_into` path.
-/// The two are NOT equivalent for an adjustment-meta base — an adjustment base
-/// has no pixel footprint in a transparent buffer, so a non-empty group over
-/// one contributes nothing. If resolution dropped invisible members (the
-/// natural reading, since [`rendered_group`] returns `None` for a group with
-/// nothing visible), an adjustment layer that is a clip base with only
-/// invisible clipped layers above it would flip from contributing nothing to
-/// applying to the whole backdrop — a visible regression on a document with no
-/// groups in it. So an invisible LEAF member is cloned unchanged
-/// (`composite_clip_group_into` already filters on `visible`), and a group
-/// member that is invisible or renders to nothing is kept as an INVISIBLE
-/// placeholder without being rendered.
-fn resolved_member(
-    layers: &[Layer],
-    unit: Unit,
-    env: CompositeEnv<'_>,
-    clip: (i32, i32, u32, u32),
-    depth: u16,
-    budget: &RenderBudget,
-) -> Result<Layer, String> {
-    let entry = &layers[unit.idx];
-    // A CUT member resolves exactly as an invisible one: kept positionally,
-    // marked invisible so `composite_clip_group_into`'s `visible` filter drops
-    // it. Removing it from the vec instead would change the run's EMPTINESS,
-    // which is what chooses between the private-buffer path and the direct
-    // one — the regression this function's doc comment describes.
-    let cut = env.cut.excludes(unit.idx);
-    if entry.kind == LayerKind::Raster {
-        return Ok(if cut {
-            Layer {
-                visible: false,
-                ..entry.clone()
-            }
-        } else {
-            entry.clone()
-        });
-    }
-    let rendered = (entry.visible && !cut)
-        .then(|| rendered_group(layers, unit, env, clip, depth, budget))
-        .transpose()?
-        .flatten();
-    Ok(rendered.unwrap_or_else(|| Layer {
-        visible: false,
-        ..entry.clone()
-    }))
 }

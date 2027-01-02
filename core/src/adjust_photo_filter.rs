@@ -51,6 +51,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::adjust_calibrated::{precision_model, Encoder};
 use crate::adjust_mix::PhotoFilter;
+use crate::blood;
 use crate::icc::IccProfile;
 use crate::icc_transform::{MatrixTrc, PrecisionToneEncoder, ToneEncoder};
 use crate::resources::Inventory;
@@ -172,24 +173,36 @@ impl BoundPhotoFilter {
 
     /// One ENCODED straight RGB triple in [0, 1] (module doc). Identity
     /// returns `rgb` bit for bit.
-    pub(crate) fn apply(&self, rgb: [f32; 3]) -> [f32; 3] {
+    ///
+    /// Of every colour of a run, in one call on a byte basis, where the Luminosity blend
+    /// is of codes.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
         if self.is_identity() {
-            return rgb;
+            return;
         }
         let basis = &*self.basis;
-        let x = basis.source.to_pcs_xyz64(rgb.map(f64::from));
-        let y = self.filter.multiply_xyz(x, self.ratio);
-        let e = basis.encoder.rgb(basis.source.pcs_to_linear(y));
-        match basis.encoder {
-            // 8 bits: the byte encoder's `e` is already `code / 255`, and
-            // Preserve Luminosity runs on the codes (module doc).
-            Encoder::Byte(_) => {
-                let codes = |v: [f32; 3]| v.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
-                self.filter
-                    .preserve_codes(codes(rgb), codes(e))
-                    .map(|c| f32::from(c) / 255.0)
-            }
-            Encoder::Precision(_) => self.filter.preserve_encoded(rgb, e),
+        let source = &basis.source;
+        if let Encoder::Byte(encoder) = &basis.encoder {
+            let (curves, [r, g, b]) = source.curves();
+            blood::photo_filter_run(
+                std::slice::from_ref(&self.filter),
+                &self.ratio,
+                source.pcs_columns(),
+                source.pcs_rows(),
+                &curves,
+                r,
+                g,
+                b,
+                encoder.thresholds(),
+                rgb.as_flattened_mut(),
+            );
+            return;
+        }
+        for px in rgb {
+            let x = source.to_pcs_xyz64(px.map(f64::from));
+            let y = self.filter.multiply_xyz(x, self.ratio);
+            let e = basis.encoder.rgb(source.pcs_to_linear(y));
+            *px = self.filter.preserve_encoded(*px, e);
         }
     }
 

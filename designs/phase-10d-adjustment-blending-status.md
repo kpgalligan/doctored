@@ -12,7 +12,7 @@ loss. This slice closes P7-19 by giving typed adjustments the same modes with th
 without changing any existing mode meaning or any previously written file.
 
 ## Decisions
-- **Meaning = the byte rule verbatim** (`../core/src/doc.rs` `composite_adjustment_into`, unchanged): the layer's
+- **Meaning = the byte rule verbatim** (`../core/src/doc.rs` `composite_layer.blood`'s `adjustment_into`, unchanged): the layer's
   own pixels are ignored; `adjusted = adjustment(backdrop)`, `effective = B(backdrop, adjusted)`,
   `out = backdrop + (effective − backdrop)·k` with `k = opacity × mask coverage`. Alpha never changes; an
   `acc` alpha-0 pixel is untouched, RGB included. Normal is bit-identical to the prior build (`b_normal` returns
@@ -52,7 +52,7 @@ without changing any existing mode meaning or any previously written file.
 - Widening the RGB tolerance to cover threshold branches — the band policy exists so that never happens.
 
 ## Consequences
-- Every change to adjustment compositing must stay identical at both depths; `composite_adjustment_into` is the
+- Every change to adjustment compositing must stay identical at both depths; `composite_layer.blood`'s `adjustment_into` is the
   spec. Schemas 1–6 must keep refusing kind-3 targets.
 - Qualification: `../core/tests/precision_adjustment_blending.rs` (14 tests); independent decoders
   `../scripts/live-filter-probe/native.py` and `../scripts/verify_phase10d_blend_decoder.py`; MCP verifier
@@ -60,7 +60,7 @@ without changing any existing mode meaning or any previously written file.
   `../scripts/verify_phase10_receipts.py --receipts R8` (GIMP keeps the record as an empty raster with the key).
 
 ## Open items (verified 2026-09-26)
-- `DONE` Styles scope phase 1 — Blend If and layer styles on RGB adjustment layers at 8, 16 and 32 bits ([layer styles](phase-10d-layer-styles-status.md) holds the take and the rule). An UNSTYLED adjustment keeps `composite_adjustment_into` byte for byte at both depths; a STYLED one applies the same per-pixel body in place after its own Below effects, alpha kept, at `k = mask × Fill × Blend If × opacity`. A CMYK adjustment followed in phase 2b-1.
+- `DONE` Styles scope phase 1 — Blend If and layer styles on RGB adjustment layers at 8, 16 and 32 bits ([layer styles](phase-10d-layer-styles-status.md) holds the take and the rule). An UNSTYLED adjustment keeps `composite_layer.blood`'s `adjustment_into` byte for byte at both depths; a STYLED one applies the same per-pixel body in place after its own Below effects, alpha kept, at `k = mask × Fill × Blend If × opacity`. A CMYK adjustment followed in phase 2b-1.
 - `DONE` Styles scope phase 2b-1 — Blend If and layer styles on a CMYK adjustment layer at 8 and 16 bits ([layer styles](phase-10d-layer-styles-status.md) holds the take). An UNSTYLED CMYK adjustment keeps `cmyk_stack`'s `Entry::Tone`. A STYLED one (any style, Fill-only included, or a Blend If) applies its tone in place through `cmyk_composite::tone_mix_mode` after its own Below effects, alpha kept, at `k = mask × Fill × Blend If × opacity` (`cmyk_style_row`).
 - `DONE` — a typed rendered-plane cache for styled layers and styled adjustments (`precision_style_cache.rs`; [layer styles](phase-10d-layer-styles-status.md) holds its key and what it leaves uncached).
 - `DONE` — knockout / `blend_interior_as_group` (P7-37): byte `78cb0ba`, typed `1a69abb`, PSD `1063561`, Photoshop `e03026e`; carryovers P7-37 VERIFIED. (P7-38/P7-39 are owned by 10C-3.)

@@ -70,7 +70,9 @@ Detail belongs in the source file's own header comment.
 - `ffi_cmyk_clipboard.rs` — `dr_clipboard_payload_icc`, `dr_clipboard_payload_from_cmyk_image` (a CMYK TIFF/JPEG on the pasteboard).
 - `stale_temp.rs` — the core temporary's name `<path>.dr-tmp-<pid>-<seq>`, and the sweep each save runs over its folder: a dead pid's regular file goes.
 - `durable_file.rs` — the core's one flush policy: `dr_image::save_atomically` and the tile pool's appends (`tile_pool`) call it; never add a writer-local `sync_all`.
-- `doc.rs` — layer model, compositing/projection, document ops, layer masks. **Full — no new concerns.** A new feature area gets a new module.
+- `doc.rs` — layer model, the projection (its walk is `composite_walk.rs`), document ops, layer masks. **Full — no new concerns.** A new feature area gets a new module.
+- `composite_walk.rs` / `composite_walk_calls.rs` — the host of the byte compositor, one walk of a stack in `blood/composite_walk.blood`: a layer's record, buffers and budget, masks, adjustments.
+- `composite_style.rs` — a layer style's planes onto an accumulator, each in one call of `blood/composite_style.blood`: the layer's body, an effect, a routed unit, a styled adjustment.
 - `document_clone.rs` — byte document deep-copy estimates (pixels, profiles, styles, masks `Arc`-shared; records and names copied) and bounded temporary capacity views for plans.
 - `blend.rs` — `BlendMode`, `LUMA_*` and the Rust face of the blend math in `blood/blend.blood`: `blend_kind_byte`, `lum_fixed`, the W3C step, source-over/erase, THE frozen-alpha rule.
 - `clip_unit.rs` — KERNEL: the clip unit's rule: CL2's Open / Settle / Close of the footprint-relative alpha; CL3's `unit_fill`, a base's Fill paid once by the opened unit.

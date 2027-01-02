@@ -16,7 +16,8 @@ pub struct Stop {
 }
 
 /// `gradient_field`'s form of a stop, whose ramps read its colour alone.
-fn Stop.colored(s: Stop) -> doctored.gradient_field.FieldStop {
+@inline(always)
+pub fn Stop.colored(s: Stop) -> doctored.gradient_field.FieldStop {
     doctored.gradient_field.FieldStop {
         position: s.position,
         color: s.color,
@@ -223,16 +224,20 @@ fn Sampler.classic(s: Sampler) -> bool {
 pub fn Sampler.color(s: Sampler, stops: [Stop], t: f32) -> Shade {
     let linear = gradient_color(stops, t)
     if !s.classic() { return linear }
+    Shade { color: s.ramp(stops, t), opacity: linear.opacity }
+}
+
+/// `color`'s colour of a Classic style.
+fn Sampler.ramp(s: Sampler, stops: [Stop], t: f32) -> [f32; 4] {
     let bound: doctored.gradient_field.ClassicBound
         = if s.bracket == 1 { .Bracket } else { .Unbounded }
-    let color = doctored.gradient_field.smooth_color(
+    doctored.gradient_field.smooth_color(
         stops.len(),
         t,
         s.smoothness,
         bound,
         { i => stops[i].colored() },
     )
-    Shade { color, opacity: linear.opacity }
 }
 
 /// The Classic bound a Gradient Fill LAYER of `style` takes (module doc,
@@ -277,6 +282,7 @@ fn radial_extent(degrees: f32, bw: f32, bh: f32, scale: f32) -> f32 needs { doct
 /// Photoshop, a 32-bit gradient interpolates between linear stops) and a
 /// CMYK document over its stops' INK, four components (#1,
 /// `cmyk_style_row`; take1's G-INK).
+@inline(always)
 pub fn gradient_color(stops: [Stop], t: f32) -> Shade {
     // The bracket is `gradient_field.segment`'s, the one search of a stops
     // list; an end stop or NaN is returned untouched.
@@ -290,6 +296,14 @@ pub fn gradient_color(stops: [Stop], t: f32) -> Shade {
     let color = a.color
     for c in 0..4 { color[c] = a.color[c] + (b.color[c] - a.color[c]) * fc }
     Shade { color, opacity: a.opacity + (b.opacity - a.opacity) * fo }
+}
+
+/// `gradient_color`'s opacity alone.
+pub fn gradient_opacity(stops: [Stop], t: f32) -> f32 {
+    let .Some(at) = doctored.gradient_field.segment(stops.len(), t, { i => stops[i].position }) else { return 0.0 }
+    let a = stops[at.i].opacity
+    if at.i == at.j { return a }
+    a + (stops[at.j].opacity - a) * doctored.gradient_field.midpoint_fraction(at.f, stops[at.i].opacity_midpoint)
 }
 
 /// A layer on its canvas, as the box of its gradients reads it.
@@ -362,6 +376,19 @@ pub fn export_sampler_color(
     mut opacity: f32,
 ) -> i32 {
     put(sampler[0].color(stops, t), mut color, mut opacity)
+    1
+}
+
+/// The colours of pixels `(x, y)..(x + out.len(), y)`, each read at its centre.
+@export("drb_gradient_sampler_row")
+pub fn export_sampler_row(sampler: [Sampler], stops: [Stop], field: [u16], x: i64, y: i64, mut out: [[f32; 3]]) -> i32
+    needs { doctored.libm.Libm }
+{
+    for i in 0..out.len() {
+        let t = sampler[0].t(field, (x + i.to_i64()).to_f32() + 0.5, y.to_f32() + 0.5)
+        let color = if sampler[0].classic() { sampler[0].ramp(stops, t) } else { gradient_color(stops, t).color }
+        out[i] = [color[0], color[1], color[2]]
+    }
     1
 }
 

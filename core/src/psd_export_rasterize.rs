@@ -7,7 +7,7 @@
 //! Nothing here is new pixel math. The bake runs the SHIPPED compositor
 //! (`style_composite::merge_extent` for the grown rectangle,
 //! `doc::composite_layer_into` for the package, `doc_evaluation::
-//! encode_projection` for the samples — `doc::quantize_with_job` on an encoded
+//! encode_projection` for the samples — `encode_projection_with_job` on an encoded
 //! document) over a transparent accumulator, where every blend reduces to
 //! source-over — so the record's own blend key and opacity byte still apply
 //! the whole package in Photoshop, which is the package model

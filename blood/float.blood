@@ -5,7 +5,8 @@
 // beside a constant (`boundary.blood` has the canary), so the port calls these.
 namespace doctored.float
 
-// On the bits: a comparison here would be folded back into the instruction that gets it wrong.
+// On the bits: a comparison here would be folded back into the instruction that gets it wrong. So no `a < b` may come first either, to save the
+// two tests where the operands differ: tried, and a release build then answered NaN for a number beside a NaN (`blood_blend.rs` catches it).
 @inline(always)
 fn nan32(x: f32) -> bool { (x.to_bits() & 0x7fff_ffff) > 0x7f80_0000 }
 
@@ -39,6 +40,11 @@ pub fn min64(a: f64, b: f64) -> f64 {
     if nan64(b) { return a }
     std.f64.min(a, b)
 }
+
+/// `v.round().to_u32()` for a `v` from 0 to 2^24: half a step added in binary64, which holds the sum exactly, and cut off. Blood writes `round` out as a dozen
+/// instructions, where Rust has one that rounds and converts.
+@inline(always)
+pub fn rounded32(v: f32) -> u32 { (v.to_f64() + 0.5).to_u32() }
 
 /// Rust's `rem_euclid`. `std`'s turns a remainder that rounds up to `rhs` into 0; Rust's keeps it.
 @inline(always)

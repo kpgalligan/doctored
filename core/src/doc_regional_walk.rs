@@ -27,7 +27,7 @@ use crate::style_composite::CompositeEnv;
 
 /// An entry the reference composites: visible and at a positive sanitized
 /// opacity (`composite_level_into`'s `visible` guard, `composite_layer_into` /
-/// `composite_clip_group_into`'s opacity return).
+/// `composite_walk.blood`'s `clip_group`'s opacity return).
 pub(crate) fn contributes(layer: &Layer) -> bool {
     layer.visible && crate::opacity_byte::quantized(layer.opacity) > 0.0
 }
@@ -163,7 +163,7 @@ impl<'a> Walk<'a> {
                 continue;
             }
             // (2) the nodes, base first. A group base isolates exactly when
-            // `composite_unit_into` isolates it: the DOCUMENT's member flags
+            // `composite_walk.blood`'s `unit` isolates it: the DOCUMENT's member flags
             // (`visible`), and `baseless` for a bottom clipped entry.
             // Every style is admitted since 13A-3c — a knockout and a
             // grouped interior take the unit pass (`regional_knockout`).
@@ -221,8 +221,8 @@ impl<'a> Walk<'a> {
                     }
                 }
             }
-            // `composite_unit_into`'s `None => return Ok(())` precedes
-            // `resolved_member`: under a base group with an empty extent the
+            // `composite_walk.blood`'s `unit`'s `None => return Ok(())` precedes
+            // `composite_walk::Walk::members`: under a base group with an empty extent the
             // reference never renders a member, so none is collected.
             let empty_base = matches!(
                 base.contribution,
@@ -234,8 +234,8 @@ impl<'a> Walk<'a> {
             let mark = record.children.len();
             // A hidden member is dropped; a visible zero-opacity one is a
             // clamp-only step, never inspected; a contributing one is a
-            // member — always ISOLATED if it is a group (`resolved_member`).
-            // A CUT member is dropped as a hidden one is (`resolved_member`
+            // member — always ISOLATED if it is a group (`composite_walk::Walk::members`).
+            // A CUT member is dropped as a hidden one is (`composite_walk::Walk::members`
             // marks it invisible, 13A-5c-2b); the unit's structure above
             // keeps reading the document's flags.
             let mut steps = Vec::new();

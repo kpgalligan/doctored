@@ -332,6 +332,19 @@ impl GradientSampler {
         out
     }
 
+    /// The colours of pixels from `(lx, ly)` on along the row, each at its centre, `color_of` the stops': [`Self::color_with`] of [`Self::t`],
+    /// in one call.
+    pub(crate) fn run(
+        &self,
+        lx: i64,
+        ly: i64,
+        color_of: impl Fn(usize) -> [f32; 3],
+        out: &mut [[f32; 3]],
+    ) {
+        let stops = Stop::colored(&self.fill, color_of);
+        blood::gradient_sampler_row(&self.numbers(), &stops, self.field(), lx, ly, out);
+    }
+
     /// The straight colour and opacity of this sampler's fill at `t`, stop
     /// `i`'s colour read from `color_of(i)` (`N` components, as
     /// [`gradient_color_with`]): the Classic ramp's colour

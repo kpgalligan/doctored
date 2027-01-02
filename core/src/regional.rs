@@ -103,7 +103,7 @@
 //! so its guided rows are stages of that level and its isolated children
 //! that level's children. The EXACTNESS argument is 13A-4b-i's unchanged: a
 //! plain pass-through's children composite straight onto the enclosing
-//! accumulator (`doc_group::composite_unit_into`'s pass-through branch), a
+//! accumulator (`composite_walk.blood`'s `unit`'s pass-through branch), a
 //! gated one's onto `acc.to_vec()` (`composite_gated_pass`), the typed arm's
 //! always onto a canvas-sized copy (`precision_render::render_layers`'
 //! `PassThrough` arm) — in every case a buffer with the ENCLOSING buffer's
@@ -135,7 +135,7 @@
 //! any admitted level, pass-through groups between included — is staged by
 //! that level, EXACTLY (tolerance declared before measuring). The reference
 //! builds the member's guide from the unit's PRIVATE buffer, which is
-//! accumulator-aligned at 8 bits (`doc::composite_clip_group_into`,
+//! accumulator-aligned at 8 bits (`composite_walk.blood`'s `clip_group`,
 //! `doc.rs:579`) and canvas-sized at typed depth (`precision_render.rs:866`),
 //! so the level's lattice and clamp apply unchanged. CURSORS: unit positions
 //! down through pass-through bases, optionally ending in the member STEP of
@@ -259,9 +259,9 @@
 //! GROUPS (13A-3a). At 8 bits a group's style is read through `Layer::style`
 //! (a group's meta is never interpreted) and its isolation through
 //! `doc_group::is_isolated` (which reads `renders_style`), exactly as
-//! `composite_unit_into` decides it: a clip base isolates when a member is
+//! `composite_walk.blood`'s `unit` decides it: a clip base isolates when a member is
 //! VISIBLE, a baseless clipped group passes `baseless: true`, and a group
-//! MEMBER is always isolated (`resolved_member`). At typed depth the scene
+//! MEMBER is always isolated (`composite_walk::Walk::members`). At typed depth the scene
 //! builder's own rule: a base isolates when a member is visible, a member
 //! always. An isolated group's sample is its children's level evaluated on a
 //! transparent sample, encoded at the boundary as `rendered_group` encodes it
@@ -287,12 +287,12 @@
 //! no plan row and no work unit. Consecutive baseless entries are each their
 //! own unit (`doc_group.rs:752-770` composites each with `&[]` and `i += 1`;
 //! `precision_document::render_layers` likewise). The byte sampler chooses a
-//! unit's path by the base's CONTRIBUTION FIRST, as `composite_unit_into` tests
+//! unit's path by the base's CONTRIBUTION FIRST, as `composite_walk.blood`'s `unit` tests
 //! `!is_isolated` before anything else: a PASS-THROUGH base always composites
 //! straight (or gated) onto the sample and its members — all hidden, or it
 //! would have isolated — are ignored; `clip_run` is inspected only for a
 //! raster, adjustment or isolated base. A byte unit's `clip_run` is the
-//! POSITIONAL run (hidden members included, `composite_clip_group_into`'s
+//! POSITIONAL run (hidden members included, `composite_walk.blood`'s `clip_group`'s
 //! `group.is_empty()`). Typed depth uses `scene.layers` as the reference's own
 //! builder produced them: `clipped_members` holds the run's `visible` (uncut)
 //! records regardless of opacity, so "the run is non-empty" is
@@ -359,7 +359,7 @@
 //! `style_knockout::backdrop_at`) and reads a mask through the reference's own
 //! coverage (`Layer::effective_coverage_at` over `MaskProperties::derived_with_job`;
 //! `PreparedMask::at` over `precision_render::prepare_mask`), so exactness is
-//! the one tolerance. A clip unit runs `composite_clip_group_into`'s
+//! the one tolerance. A clip unit runs `composite_walk.blood`'s `clip_group`'s
 //! private-buffer statements per sample.
 //!
 //! STATED DIFFERENCES from the full render: a window refuses (a sub-floor
@@ -378,7 +378,7 @@
 //! snapshots the reference holds while every later unit renders: D5's
 //! Background snapshot (`style_knockout::composite_projection_into`, canvas
 //! pixels held across the root level after entry 0) and an UNMATERIALIZED
-//! pass-through level's Shallow snapshot (`doc_group::composite_unit_into`,
+//! pass-through level's Shallow snapshot (`composite_walk.blood`'s `unit`,
 //! gated by `level_wants_shallow`; inside a materialized nest `unit_charges`
 //! already pays it). The budget bounds memory a nest HOLDS, and the regional
 //! path holds neither (per-sample one-element backdrops; where the staged
@@ -502,14 +502,14 @@
 //! all-zero scans, `shift_plane`, `multiply_planes`, `subtract_planes`,
 //! `invert_plane`, `push_banded`'s multiply — each one memory-bound pass
 //! over the plane. INSIDE BYTE `rendered_group` (13A-5b-ii-a: the chain
-//! `rendered_group` → `composite_level_into` → `composite_unit_into` →
-//! `composite_clip_group_into` / `composite_layer_into` →
+//! `rendered_group` → `composite_level_into` → `composite_walk.blood`'s `unit` →
+//! `composite_walk.blood`'s `clip_group` / `composite_layer_into` →
 //! `composite_styled_into` polls `CompositeEnv::job`, NONE for every
 //! full-frame composite and live only from `resolve_materialized`, under
 //! the materialization's range since 13A-5b-iii-b-2, with every inner call
 //! site narrowed `checkpoints_only`, so the chain reports nothing and inner
 //! blurs report at the range's start): ONE ROW of the layer rect
-//! within the buffer in `composite_layer_into`, `composite_adjustment_into`,
+//! within the buffer in `composite_layer_into`, `composite_layer.blood`'s `adjustment_into`,
 //! the knockout unit pass's mix loop and the gated lerp; a nested guide
 //! build, a mask feather — the group's own AND every child layer's enabled
 //! mask, whichever branch composites it — and a style plane render each run
@@ -520,7 +520,7 @@
 //! rect or crop) inside `composite_pixels_into`, `composite_contribution`,
 //! `clip_pass_shape`, `composite_buffer_into`, `BackdropSnapshot::of`,
 //! the package strip's copy and mix, `encode_projection_with_job` /
-//! `quantize_with_job`, `Shape::of_layer` and the mask crop
+//! `encode_projection_with_job`, `Shape::of_layer` and the mask crop
 //! (`effective_mask_rect_with_job`; the aligned plane is a move —
 //! `aligned_mask_with_job` returns its Borrowed case before `into_owned`);
 //! still ONE unit: the buffer allocs, the `acc.to_vec()` / `buf.clone()`
@@ -586,7 +586,7 @@
 //! since 13A-3c, "is a group with layer-style effects" since 13A-3b-ii); the 13A-1 structure
 //! refusals are gone — and plan and render refuse identically (the plan raises `validate_context`,
 //! the 11E/float `transfer()` walk and the walk; the render reuses the walk's tree). A byte group
-//! isolates by `doc_group::is_isolated` exactly as `composite_unit_into` decides (a member always),
+//! isolates by `doc_group::is_isolated` exactly as `composite_walk.blood`'s `unit` decides (a member always),
 //! and the byte sampler branches on the base's CONTRIBUTION first — a pass-through base composites
 //! straight or gated whatever its positional `clip_run` — then on `clip_run` (hidden members
 //! included) for a raster/adjustment/isolated base; the typed unit test is the scene builder's

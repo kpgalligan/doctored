@@ -56,7 +56,7 @@
 //! every `composite_env` caller and `scene_cut` obtains its transfer, and raises the staleness
 //! net. `linear_light_refusal` returns `None` before comparing anything on an encoded document,
 //! and `encode_projection(.., None)` IS
-//! `doc::quantize_with_job` statement for statement — the encoded path is byte-for-byte what it was. The
+//! `encode_projection_with_job` statement for statement — the encoded path is byte-for-byte what it was. The
 //! adjustment TRANSCODE rule (`adjusted = decode(kernel(encode(backdrop)))`, then the `k` lerp in
 //! linear) is stated on `ByteTransfer::encode_f32`, and its byte double quantization is disclosed
 //! and measured at 2 codes.
@@ -294,6 +294,11 @@ impl ByteTransfer {
         })
     }
 
+    /// The two tables as Blood reads them, one channel after another: the decode's 256 entries and the encoder's 255 thresholds each.
+    pub(crate) fn lent(&self) -> (&[f32], &[f32]) {
+        (self.decode8.as_flattened(), self.encoder.thresholds())
+    }
+
     /// One LINEAR triple as the stored 8-bit codes, through the existing
     /// forward-threshold search (`icc_transform`'s module doc: no inverter).
     pub fn encode(&self, linear: [f32; 3]) -> [u8; 3] {
@@ -354,7 +359,7 @@ impl crate::sampling_linear::LinearCodes<u16> for WideByteCodes<'_> {
 }
 
 /// Quantizes a straight-alpha f32 accumulator to RGBA8 under `transfer`:
-/// `None` is [`crate::doc::quantize_with_job`] statement for statement (an encoded
+/// `None` rounds each number (an encoded
 /// document's projection is untouched), `Some` re-encodes RGB through the
 /// profile's curves once and rounds alpha, which is coverage and never
 /// colour. The `NONE` wrapper of [`encode_projection_with_job`].
@@ -369,8 +374,10 @@ pub(crate) fn encode_projection(
 }
 
 /// [`encode_projection`] polling `job` at the head of every row (Phase
-/// 13A-5b-ii-b): `None` is [`crate::doc::quantize_with_job`], `Some` the same
-/// row-major samples through the same [`encode_sample`].
+/// 13A-5b-ii-b). The ONE quantizer: the document's
+/// projection and every isolated group's private projection
+/// (`doc_group::rendered_group`) both end here, so a group boundary
+/// rounds exactly the way the canvas does (`blood/composite_layer.blood`'s `encode`).
 pub(crate) fn encode_projection_with_job(
     acc: &[[f32; 4]],
     w: u32,
@@ -378,29 +385,19 @@ pub(crate) fn encode_projection_with_job(
     transfer: Option<&ByteTransfer>,
     job: JobContext<'_>,
 ) -> Result<RgbaImage, String> {
-    let Some(transfer) = transfer else {
-        return crate::doc::quantize_with_job(acc, w, h, job);
-    };
     let mut out = RgbaImage::new(w, h);
-    if w == 0 || h == 0 {
-        return Ok(out);
-    }
-    let row = w as usize;
-    for (dst_row, src_row) in out
-        .samples_mut()
-        .chunks_exact_mut(row * 4)
-        .zip(acc.chunks(row))
-    {
-        job.check()?;
-        for (dst, src) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(src_row) {
-            dst.copy_from_slice(&encode_sample(*src, Some(transfer)));
-        }
+    let (decode, thresh) = transfer.map_or((&[][..], &[][..]), ByteTransfer::lent);
+    let job = crate::blood::host(&job);
+    let acc = acc.as_flattened();
+    let answer =
+        crate::blood::composite_encode(acc, w as usize, decode, thresh, out.samples_mut(), job);
+    if answer == crate::blood::CANCELLED {
+        return Err(crate::job_control::CANCELLED.into());
     }
     Ok(out)
 }
 
-/// One pixel of [`encode_projection`] — the MASTER per-pixel body, moved here
-/// unchanged so the regional compositor (`doc_regional_tree`) encodes an
+/// One pixel of [`encode_projection`], so the regional compositor (`doc_regional_tree`) encodes an
 /// isolated group's sample at its boundary exactly as `rendered_group` does.
 /// `None` is `doc::quantize_sample`, the encoded path.
 #[inline]

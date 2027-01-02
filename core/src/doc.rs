@@ -18,11 +18,9 @@
 use std::sync::Arc;
 
 use crate::adjust::Adjustment;
-use crate::blend::{
-    blend_kind_byte, composite_buffer_into, composite_source_into, dissolve_threshold, BlendKind,
-};
+use crate::blend::{composite_source_into, dissolve_threshold, BlendKind};
 use crate::cancel_io::settle;
-use crate::clip_unit::{clip_pass, ClipStep};
+use crate::composite_walk::{self, Window};
 use crate::comps_geometry::merged_comps;
 use crate::doc_align;
 use crate::doc_channel::{self, Channel};
@@ -36,7 +34,7 @@ use crate::job_control::{DrJobControl, JobContext};
 use crate::metadata::{Metadata, Resolution};
 use crate::pixels::{self, Buffer, Channels, FilterType, GrayImage, Luma, RgbaImage};
 use crate::style::{scaled_style, GlobalLight, LayerStyle};
-use crate::style_composite::{composite_styled_into, merge_extent, CompositeEnv, Cut};
+use crate::style_composite::{merge_extent, CompositeEnv, Cut};
 use crate::DrImage;
 
 pub use crate::blend::BlendMode;
@@ -333,17 +331,18 @@ pub(crate) fn sane_opacity(opacity: f32) -> f32 {
 /// synthetic raster layer, so everything below is written for pixels and
 /// needs no group branch.
 ///
-/// A layer whose meta parses as an [`Adjustment`] is routed to
-/// [`composite_adjustment_into`] instead — every projection (flatten, render,
-/// export, merge-down) goes through this function, so adjustment layers
-/// behave identically everywhere. A layer carrying a style is routed to
+/// The walk is Blood's (`blood/composite_walk.blood`'s `layer`, which a stack's own walk runs for each of its
+/// entries); this is one layer by itself, for the callers that hold one.
+///
+/// A layer whose meta parses as an [`Adjustment`] composites as an adjustment
+/// layer instead, in every projection (flatten, render,
+/// export, merge-down) alike. A layer carrying a style is routed to
 /// `style_composite` (its effects rendered under `env`: the global light
 /// and the document canvas). A STYLED adjustment layer (its style or Blend
 /// If, `Layer::renders_adjustment_style`) is routed to `style_adjustment`,
 /// which composites it through the same styled path with its mask over the
 /// canvas as the shape and its adjustment applied in place after its own
-/// Below effects; an unstyled one keeps [`composite_adjustment_into`] byte
-/// for byte. (`env` also carries the
+/// Below effects. (`env` also carries the
 /// conversion an authored style colour takes into the document's colour
 /// space — see `style_composite`, which applies it where a contribution's
 /// colour is read.)
@@ -355,110 +354,11 @@ pub(crate) fn composite_layer_into(
     layer: &Layer,
     env: CompositeEnv<'_>,
 ) -> Result<(), String> {
-    env.job.check()?;
-    let opacity = crate::opacity_byte::quantized(layer.opacity);
-    if opacity <= 0.0 {
-        return Ok(());
-    }
-    // A GROUP's meta is the host's alone: the core never interprets it, so
-    // a group whose blob happened to parse as an adjustment cannot silently
-    // become an adjustment layer. (Reached only defensively — the compositor
-    // hands this function a group's SYNTHETIC layer, which carries no meta.)
-    if layer.kind != LayerKind::Group {
-        if let Some(adjustment) = layer
-            .meta
-            .as_deref()
-            .and_then(Adjustment::from_meta)
-            .and_then(|op| op.in_profile(env.profile).ok())
-        {
-            if let Some(style) = layer.renders_adjustment_style() {
-                return crate::style_adjustment::composite_styled_adjustment_into(
-                    acc,
-                    acc_w,
-                    acc_h,
-                    origin,
-                    layer,
-                    &[],
-                    &adjustment,
-                    style,
-                    opacity,
-                    env,
-                );
-            }
-            composite_adjustment_into(acc, acc_w, acc_h, origin, layer, &adjustment, opacity, env)?;
-            return Ok(());
-        }
-    }
-    if let Some(style) = layer.renders_style() {
-        return composite_styled_into(
-            acc,
-            acc_w,
-            acc_h,
-            origin,
-            layer,
-            &[],
-            style,
-            opacity,
-            env,
-            None,
-        );
-    }
-    let active_mask = layer.active_mask_with_job(env.job.checkpoints_only())?;
-    let kind = blend_kind_byte(layer.blend, env.transfer.is_none());
-    let (lw, lh) = layer.pixels.dimensions();
-    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
-    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
-    let x0 = rel_x.max(0);
-    let y0 = rel_y.max(0);
-    let x1 = (rel_x + i64::from(lw)).min(i64::from(acc_w));
-    let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
-    // The layer-space span, computed once and only for a non-empty canvas
-    // span: a layer right of the accumulator has `x1 < x0`, and no negative
-    // may reach the `u32` cast. `(0, 0)` reads nothing, as `x0..x1` would.
-    let (sx0, sx1) = if x0 < x1 {
-        ((x0 - rel_x) as u32, (x1 - rel_x) as u32)
-    } else {
-        (0, 0)
-    };
-    // The aligned mask's row span `sx0..sx1`, read in place once per row
-    // (`GrayRaster::row`; 13B-4).
-    let mut mask_row = Vec::new();
-    for ay in y0..y1 {
-        env.job.check()?;
-        let ly = (ay - rel_y) as u64;
-        let mask = active_mask
-            .as_ref()
-            .map(|m| m.row(ly as u32, sx0, sx1, &mut mask_row));
-        for (sx, run) in layer.pixels.row_segments(ly as u32, sx0, sx1) {
-            let raw = run.as_flattened();
-            for i in 0..run.len() {
-                let lx = sx as u64 + i as u64;
-                let ax = lx as i64 + rel_x;
-                let mi = (lx - u64::from(sx0)) as usize;
-                let li = i * 4;
-                let coverage = mask.map_or(1.0, |m| f32::from(m[mi]) / 255.0);
-                let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-                let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                composite_layer_sample(
-                    acc,
-                    ai,
-                    raw,
-                    li,
-                    coverage,
-                    opacity,
-                    kind,
-                    env.transfer,
-                    canvas_xy,
-                );
-            }
-        }
-    }
-    Ok(())
+    composite_walk::layer_into(acc, Window::new(acc_w, acc_h, origin), layer, env)
 }
 
-/// One sample of [`composite_layer_into`]'s loop — the MASTER per-pixel body,
-/// moved here unchanged so the regional compositor (`doc_regional`) runs the
-/// same f32 statements in the same order: the stored byte at `raw[li..]`,
+/// One sample of [`composite_layer_into`]'s loop, for the regional compositor (`doc_regional`), which
+/// runs the same f32 statements in the same order; the master is `blood/composite_layer.blood`'s `over_run`: the stored byte at `raw[li..]`,
 /// scaled by `coverage` and `opacity`, decoded under `transfer` and composited
 /// onto `acc[ai]` at `canvas_xy`.
 #[allow(clippy::too_many_arguments)]
@@ -491,149 +391,11 @@ pub(crate) fn composite_layer_sample(
     composite_source_into(acc, ai, cs, sa, kind, canvas_xy);
 }
 
-/// Composites an ADJUSTMENT layer onto the accumulator: the layer's own
-/// pixels are ignored; instead the adjustment is applied to the accumulated
-/// backdrop color (`adjusted = adjustment(backdrop)`, straight [0, 1] RGB),
-/// pushed through the layer's blend mode as the SOURCE against the backdrop
-/// (Normal therefore leaves `adjusted` as-is), and lerped back in by
-/// `k = opacity * mask coverage`:
-///
-///   out_rgb = backdrop_rgb + (effective_rgb - backdrop_rgb) * k
-///
-/// Alpha is NEVER changed, and a fully transparent backdrop pixel is left
-/// entirely untouched (a STYLED adjustment's interior, `style_adjustment`,
-/// keeps the same rule). Coverage honors the layer's offset exactly as for
-/// raster layers, but gates differently: with no mask (or a disabled one)
-/// the adjustment reaches the WHOLE accumulator — an unmasked adjustment
-/// layer is canvas-wide regardless of its own pixel extent — while an
-/// enabled mask confines it (0 outside the mask's extent, unless the mask's
-/// outside coverage is 255: [`walk_adjustment_coverage`]). Dissolve, which
-/// has no blend function, keeps its all-or-nothing dither: each pixel is
-/// fully adjusted with probability `k`, otherwise untouched.
-#[allow(clippy::too_many_arguments)]
-fn composite_adjustment_into(
-    acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    adjustment: &Adjustment,
-    opacity: f32,
-    env: CompositeEnv<'_>,
-) -> Result<(), String> {
-    let transfer = env.transfer;
-    let kind = blend_kind_byte(layer.blend, transfer.is_none());
-    // A SPATIAL adjustment (Shadows/Highlights) weights its lift by a
-    // large-radius ALPHA-WEIGHTED blur of the backdrop's luma. The plane is
-    // built ONCE here, from the accumulator, and read per pixel below; every
-    // other op returns None and pays nothing (`adjust::Adjustment::guide`).
-    // Under `linear_light` the guide reads the backdrop re-encoded, as the
-    // kernel does (`doc_evaluation::encoded_view`).
-    let guide = adjustment.guide_with_job(
-        acc_w,
-        acc_h,
-        &|i| crate::doc_evaluation::encoded_view(acc[i], transfer),
-        env.job.checkpoints_only(),
-    )?;
-    walk_adjustment_coverage(
-        acc_w,
-        acc_h,
-        origin,
-        layer,
-        opacity,
-        env.job,
-        |ai, k, (ax, ay), canvas_xy| {
-            // 0.0 for a guide-less op: `apply_at`'s guide argument is only
-            // ever read by an op whose `guide` returned a plane.
-            let g = guide.as_ref().map_or(0.0, |plane| plane.at(ax, ay));
-            adjust_backdrop_sample(&mut acc[ai], adjustment, k, g, kind, transfer, canvas_xy);
-        },
-    )
-}
-
-/// The coverage walk of [`composite_adjustment_into`] — its row, mask and
-/// coverage loop, moved here unchanged so the scrub cache (`doc_scrub`)
-/// visits exactly the pixels the ordinary composite adjusts: `visit(ai, k,
-/// (ax, ay), canvas_xy)` once per accumulator pixel whose `k = coverage *
-/// opacity` is above 0, row by row, polling `job` per row. With no enabled
-/// mask every pixel is covered (an unmasked adjustment is canvas-wide); an
-/// enabled mask confines it to the layer's rectangle, or, when it can show past
-/// that (`Layer::mask_reaches_outside`), gates it everywhere: past the rectangle
-/// a pixel reads `Layer::effective_coverage_at`, so the layer covers a canvas
-/// that grew.
-pub(crate) fn walk_adjustment_coverage(
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    layer: &Layer,
-    opacity: f32,
-    job: JobContext<'_>,
-    mut visit: impl FnMut(usize, f32, (u32, u32), (i64, i64)),
-) -> Result<(), String> {
-    let active_mask = layer.active_mask_with_job(job.checkpoints_only())?;
-    let (lw, lh) = layer.pixels.dimensions();
-    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
-    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
-    // The mask columns this accumulator reads (layer space), clamped to the
-    // layer; each row's span is read in place once (`GrayRaster::row`).
-    let mx0 = (-rel_x).clamp(0, i64::from(lw));
-    let mx1 = (i64::from(acc_w) - rel_x).clamp(0, i64::from(lw));
-    // The derived plane the pixels past the layer's rectangle read, `None`
-    // when the mask hides them all or the rectangle holds the accumulator.
-    let beyond = match (&layer.mask, &active_mask) {
-        (Some(raw), Some(_))
-            if layer.mask_reaches_outside()
-                && (rel_x > 0
-                    || rel_y > 0
-                    || rel_x + i64::from(lw) < i64::from(acc_w)
-                    || rel_y + i64::from(lh) < i64::from(acc_h)) =>
-        {
-            let job = job.checkpoints_only();
-            Some(layer.mask_properties.derived_with_job(raw, job)?)
-        }
-        _ => None,
-    };
-    let mut mask_row = Vec::new();
-    for ay in 0..i64::from(acc_h) {
-        job.check()?;
-        let ly = ay - rel_y;
-        let in_rows = ly >= 0 && ly < i64::from(lh);
-        let mask = match &active_mask {
-            // The whole row is outside the mask's extent: coverage 0.
-            Some(_) if !in_rows && beyond.is_none() => continue,
-            Some(m) if in_rows => Some(m.row(ly as u32, mx0 as u32, mx1 as u32, &mut mask_row)),
-            _ => None,
-        };
-        for ax in 0..i64::from(acc_w) {
-            let lx = ax - rel_x;
-            let coverage = match (mask, &beyond) {
-                (Some(m), _) if lx >= mx0 && lx < mx1 => f32::from(m[(lx - mx0) as usize]) / 255.0,
-                (_, Some((plane, pad))) => {
-                    let (x, y) = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                    f32::from(layer.effective_coverage_at(plane, *pad, x, y)) / 255.0
-                }
-                (Some(_), None) => continue, // outside the mask's extent: coverage 0
-                (None, None) => 1.0,
-            };
-            let k = coverage * opacity;
-            if k <= 0.0 {
-                continue;
-            }
-            let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-            let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-            visit(ai, k, (ax as u32, ay as u32), canvas_xy);
-        }
-    }
-    Ok(())
-}
-
-/// One backdrop sample of [`composite_adjustment_into`]'s loop — the MASTER
-/// per-pixel body, moved here unchanged so the regional compositor
-/// (`doc_regional`) runs the same f32 statements in the same order. `k` is
+/// One backdrop sample of an adjustment layer, for the regional compositor
+/// (`doc_regional`) and a styled adjustment (`style_adjustment`), which run the same f32 statements in the same
+/// order as the walk; the master, with the rule, is `blood/composite_layer.blood`'s `adjustment_into`. `k` is
 /// `coverage * opacity` (already > 0) and `guide` this pixel's guide value
-/// (0.0 for a guide-less op). Its two halves, [`adjusted_target`] and
-/// [`mix_adjusted_target`], are what the scrub cache (`doc_scrub`) runs
-/// apart: the target once per backdrop, the mix once per opacity.
+/// (0.0 for a guide-less op).
 #[inline]
 pub(crate) fn adjust_backdrop_sample(
     px: &mut [f32; 4],
@@ -664,7 +426,7 @@ pub(crate) fn adjust_backdrop_sample(
 /// function, answers the adjusted colour itself; every other kind the
 /// adjusted colour pushed through the blend as the SOURCE against `cb`.
 #[inline]
-pub(crate) fn adjusted_target(
+fn adjusted_target(
     cb: [f32; 3],
     adjustment: &Adjustment,
     guide: f32,
@@ -699,7 +461,7 @@ pub(crate) fn adjusted_target(
 /// toward `target` by `k`. Dissolve keeps its all-or-nothing dither: the
 /// pixel takes the target with probability `k`, otherwise stays.
 #[inline]
-pub(crate) fn mix_adjusted_target(
+fn mix_adjusted_target(
     px: &mut [f32; 4],
     target: [f32; 3],
     k: f32,
@@ -719,58 +481,28 @@ pub(crate) fn mix_adjusted_target(
 /// Each covered pixel's [`adjusted_target`] over the backdrop `below` (a
 /// `w` x `h` top-level accumulator, origin (0, 0)): the scrub cache's
 /// adjusted plane (`doc_scrub`). The guide is built from `below` as
-/// [`composite_adjustment_into`] builds it from its accumulator, and the walk
+/// the ordinary composite builds it from its accumulator, and the walk
 /// runs at opacity 1, which visits exactly the pixels any opacity above 0
 /// visits. A pixel the walk skips, or whose backdrop is transparent, holds
-/// `[0.0; 3]` and is never read.
+/// `[0.0; 3]` and is never read. `below` is left as it is.
 pub(crate) fn adjustment_targets(
-    below: &[[f32; 4]],
+    below: &mut [[f32; 4]],
     w: u32,
     h: u32,
     layer: &Layer,
     adjustment: &Adjustment,
-    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
-    job: JobContext<'_>,
+    env: CompositeEnv<'_>,
 ) -> Result<Vec<[f32; 3]>, String> {
-    let kind = blend_kind_byte(layer.blend, transfer.is_none());
-    let guide = adjustment.guide_with_job(
-        w,
-        h,
-        &|i| crate::doc_evaluation::encoded_view(below[i], transfer),
-        job.checkpoints_only(),
-    )?;
+    let on = Window::new(w, h, (0, 0));
     let mut targets = vec![[0.0f32; 3]; w as usize * h as usize];
-    walk_adjustment_coverage(
-        w,
-        h,
-        (0, 0),
-        layer,
-        1.0,
-        job,
-        |ai, _, (ax, ay), canvas_xy| {
-            let bg = below[ai];
-            if bg[3] <= 0.0 {
-                return;
-            }
-            let g = guide.as_ref().map_or(0.0, |plane| plane.at(ax, ay));
-            targets[ai] = adjusted_target(
-                [bg[0], bg[1], bg[2]],
-                adjustment,
-                g,
-                kind,
-                transfer,
-                canvas_xy,
-            );
-        },
-    )?;
+    composite_walk::targets(below, &mut targets, on, layer, adjustment, env)?;
     Ok(targets)
 }
 
-/// [`composite_adjustment_into`] at the top level from a cached
+/// The adjustment layer at the top level from a cached
 /// [`adjustment_targets`] plane: the same walk at `opacity` and the same mix,
 /// so `acc` (which must hold the backdrop the targets were built over) ends
 /// exactly as the ordinary composite leaves it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn composite_adjustment_targets_into(
     acc: &mut [[f32; 4]],
     w: u32,
@@ -778,130 +510,10 @@ pub(crate) fn composite_adjustment_targets_into(
     layer: &Layer,
     targets: &[[f32; 3]],
     opacity: f32,
-    transfer: Option<&crate::doc_evaluation::ByteTransfer>,
-    job: JobContext<'_>,
-) -> Result<(), String> {
-    let kind = blend_kind_byte(layer.blend, transfer.is_none());
-    walk_adjustment_coverage(w, h, (0, 0), layer, opacity, job, |ai, k, _, canvas_xy| {
-        if acc[ai][3] <= 0.0 {
-            return; // nothing to adjust; alpha (and color) stay exact
-        }
-        mix_adjusted_target(&mut acc[ai], targets[ai], k, kind, canvas_xy);
-    })
-}
-
-/// Composites a CLIP GROUP — `base` plus `group`, the consecutive run of
-/// clipped layers stacked immediately above it — onto the accumulator. The
-/// caller has already filtered the base's visibility (an invisible base hides
-/// its whole group). With an EMPTY group this is exactly
-/// [`composite_layer_into`] on the base: the group machinery never engages,
-/// keeping the plain path byte-identical.
-///
-/// A non-empty group blends as one unit: the base renders into a private
-/// transparent buffer at FULL opacity in Normal mode, its layer mask applied as usual, and the buffer's
-/// alpha after that render — the base's footprint — is recorded. Each
-/// visible clipped layer then composites into the buffer through the normal
-/// kernel (its own opacity, blend mode, mask and offset; adjustment meta
-/// routes through [`composite_adjustment_into`] with the buffer as
-/// backdrop) onto the base with the base's alpha FROZEN — `clip_unit`'s
-/// Open / Settle / Close around the members (#2, measured against
-/// Photoshop: a member over a semi-transparent base mixes in at its own
-/// strength), so
-/// clipped layers never extend or shrink the footprint. The finished buffer
-/// finally composites onto `acc` with the BASE layer's blend mode and
-/// opacity (Dissolve keeps its canvas-absolute dither). Invisible clipped
-/// layers are skipped.
-///
-/// One consequence of the base rendering into a TRANSPARENT buffer: an
-/// UNSTYLED adjustment-meta base has no pixel footprint there (adjustments
-/// never touch alpha, and a transparent backdrop is left untouched), so a
-/// non-empty group over it contributes nothing. A STYLED base with a
-/// non-empty group is routed to `style_composite`, which renders its below
-/// effects once, the group as the interior unit, then its interior effects;
-/// a STYLED adjustment base goes there with its shape (`style_adjustment`),
-/// so its members are frozen to its mask over the canvas.
-pub(crate) fn composite_clip_group_into(
-    acc: &mut [[f32; 4]],
-    acc_w: u32,
-    acc_h: u32,
-    origin: (i32, i32),
-    base: &Layer,
-    group: &[Layer],
     env: CompositeEnv<'_>,
 ) -> Result<(), String> {
-    if group.is_empty() {
-        return composite_layer_into(acc, acc_w, acc_h, origin, base, env);
-    }
-    let opacity = crate::opacity_byte::quantized(base.opacity);
-    if opacity <= 0.0 {
-        return Ok(());
-    }
-    if let Some(style) = base.renders_style() {
-        return composite_styled_into(
-            acc, acc_w, acc_h, origin, base, group, style, opacity, env, None,
-        );
-    }
-    if let Some(style) = base.renders_adjustment_style() {
-        if let Some(adjustment) = base
-            .meta
-            .as_deref()
-            .and_then(Adjustment::from_meta)
-            .and_then(|op| op.in_profile(env.profile).ok())
-        {
-            return crate::style_adjustment::composite_styled_adjustment_into(
-                acc,
-                acc_w,
-                acc_h,
-                origin,
-                base,
-                group,
-                &adjustment,
-                style,
-                opacity,
-                env,
-            );
-        }
-    }
-    env.job.check()?;
-    let mut buf = vec![[0.0f32; 4]; acc.len()];
-    let full = Layer {
-        opacity: 1.0,
-        blend: BlendMode::Normal,
-        style: None,
-        ..base.clone()
-    };
-    composite_layer_into(&mut buf, acc_w, acc_h, origin, &full, env)?;
-    let base_alpha: Vec<f32> = buf.iter().map(|px| px[3]).collect();
-    clip_pass(&mut buf, &base_alpha, ClipStep::Open);
-    // D4's clipped-member rule (`style_knockout`), the UNSTYLED base's loop:
-    // a member with a knockout punches to this buffer as it stands after the
-    // base alone rendered (opened). The clone happens only when a visible
-    // member asks.
-    let base_only = crate::style_knockout::members_want_base_snapshot(group).then(|| buf.clone());
-    let members = crate::style_knockout::member_env(env, base_only.as_deref());
-    for layer in group.iter().filter(|l| l.visible) {
-        env.job.check()?;
-        composite_layer_into(&mut buf, acc_w, acc_h, origin, layer, members)?;
-        clip_pass(&mut buf, &base_alpha, ClipStep::Settle);
-    }
-    clip_pass(&mut buf, &base_alpha, ClipStep::Close);
-    env.job.check()?;
-    // The group buffer is accumulator-aligned (same size, same origin), so
-    // this is composite_layer_into's kernel with an f32 source and the
-    // base's mode and opacity (blend::composite_buffer_into). Pixels a
-    // clipped layer touched outside the footprint carry color at forced
-    // alpha 0 and are skipped there.
-    composite_buffer_into(
-        acc,
-        &buf,
-        acc_w,
-        acc_h,
-        origin,
-        blend_kind_byte(base.blend, env.transfer.is_none()),
-        opacity,
-        env.job,
-    )?;
-    Ok(())
+    let on = Window::new(w, h, (0, 0));
+    composite_walk::by_targets(acc, targets, on, layer, opacity, env)
 }
 
 /// The five exact (lossless, axis-aligned) whole-document transforms. Naming
@@ -961,40 +573,8 @@ impl Geometry {
     }
 }
 
-/// Quantizes a straight-alpha f32 accumulator to RGBA8, polling `job` at the
-/// head of every row (Phase 13A-5b-ii-b). The ONE quantizer: the document's
-/// projection and every isolated group's private projection
-/// (`doc_group::rendered_group`) both end here, through
-/// `doc_evaluation::encode_projection`'s encoded arm, so a group boundary
-/// rounds exactly the way the canvas does; every sample goes through
-/// [`quantize_sample`].
-pub(crate) fn quantize_with_job(
-    acc: &[[f32; 4]],
-    w: u32,
-    h: u32,
-    job: crate::job_control::JobContext<'_>,
-) -> Result<RgbaImage, String> {
-    let mut out = RgbaImage::new(w, h);
-    if w == 0 || h == 0 {
-        return Ok(out);
-    }
-    let row = w as usize;
-    for (dst_row, src_row) in out
-        .samples_mut()
-        .chunks_exact_mut(row * 4)
-        .zip(acc.chunks(row))
-    {
-        job.check()?;
-        for (dst, src) in dst_row.as_chunks_mut::<4>().0.iter_mut().zip(src_row) {
-            dst.copy_from_slice(&quantize_sample(*src));
-        }
-    }
-    Ok(out)
-}
-
-/// One pixel of [`quantize`]'s loop — the MASTER per-pixel body, moved here
-/// unchanged so the regional compositor (`doc_regional_tree`) quantizes an
-/// isolated group's sample with the same statement.
+/// One pixel of an encoded document's projection as it is stored, for the regional compositor
+/// (`doc_regional_tree`); the master is `blood/composite_layer.blood`'s `encode`.
 #[inline]
 pub(crate) fn quantize_sample(px: [f32; 4]) -> [u8; 4] {
     let mut out = [0u8; 4];
@@ -1065,7 +645,7 @@ impl DrDocument {
     /// allocation budget and the top level, composite, quantize once. Within
     /// a level each unclipped entry is a BASE and the consecutive run of
     /// clipped entries immediately above it composites with it as one unit
-    /// through [`composite_clip_group_into`], confined to the base's alpha
+    /// through `composite_walk.blood`'s `clip_group`, confined to the base's alpha
     /// footprint. An invisible base hides its whole group; clipped entries at
     /// the BOTTOM of their level have no base and composite as if unclipped.
     /// A base with no clipped entries above composites exactly as it always
@@ -1102,6 +682,31 @@ impl DrDocument {
         cut: Cut<'_>,
         job: crate::job_control::JobContext<'_>,
     ) -> Result<RgbaImage, String> {
+        let (acc, transfer) = self.composited(group_pixels, cut, job)?;
+        crate::doc_evaluation::encode_projection_with_job(
+            &acc,
+            self.width,
+            self.height,
+            transfer,
+            job,
+        )
+    }
+
+    /// The projection before it is stored, for a test to compare the numbers a byte hides.
+    #[doc(hidden)]
+    pub fn projection_band(&self) -> Result<Vec<[f32; 4]>, String> {
+        let job = crate::job_control::JobContext::NONE;
+        let band = self.composited(doc_group::MAX_GROUP_BUFFER_PIXELS, Cut::NONE, job)?;
+        Ok(band.0)
+    }
+
+    /// [`Self::flattened_cut_with_job`]'s accumulator, and the transfer it is in.
+    fn composited(
+        &self,
+        group_pixels: u64,
+        cut: Cut<'_>,
+        job: crate::job_control::JobContext<'_>,
+    ) -> Result<(Vec<[f32; 4]>, Option<&crate::doc_evaluation::ByteTransfer>), String> {
         crate::adjust_calibrated::validate_context_with_job(&self.layers, &self.profile, job)?;
         // The evaluation policy's transfer, and with it the staleness net: a
         // `linear_light` document whose tables no longer belong to its
@@ -1139,13 +744,7 @@ impl DrDocument {
             env,
             &budget,
         )?;
-        crate::doc_evaluation::encode_projection_with_job(
-            &acc,
-            self.width,
-            self.height,
-            transfer,
-            job,
-        )
+        Ok((acc, transfer))
     }
 
     /// Layer `idx`'s OWN pixels on a transparent canvas-sized buffer, placed
@@ -1550,7 +1149,7 @@ impl DrDocument {
     /// the layer below, gated by its blend mode, opacity and mask.
     ///
     /// A CLIPPED upper entry is baked through its clipping: the pair runs the
-    /// same group kernel as the projection ([`composite_clip_group_into`]
+    /// same group kernel as the projection (`composite_walk.blood`'s `clip_group`
     /// with the lower entry as base), so the upper entry's contribution is
     /// alpha-limited to the lower entry's footprint. The merged layer keeps
     /// the LOWER entry's clipped flag (like its name and visibility), so a
@@ -1643,16 +1242,10 @@ impl DrDocument {
         };
         let mut acc = vec![[0.0f32; 4]; (uw * uh) as usize];
         match lower.as_ref() {
-            Some(lower) if upper_clipped => composite_clip_group_into(
-                &mut acc,
-                uw as u32,
-                uh as u32,
-                origin,
-                lower,
-                std::slice::from_ref(&upper),
-                env,
-            )
-            .ok()?,
+            Some(lower) if upper_clipped => {
+                let on = Window::new(uw as u32, uh as u32, origin);
+                composite_walk::clipped_into(&mut acc, on, lower, &upper, env).ok()?
+            }
             Some(lower) => {
                 composite_layer_into(&mut acc, uw as u32, uh as u32, origin, lower, env).ok()?;
                 composite_layer_into(&mut acc, uw as u32, uh as u32, origin, &upper, env).ok()?;

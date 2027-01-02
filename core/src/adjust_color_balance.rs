@@ -169,6 +169,11 @@ impl ColorBalance {
         op
     }
 
+    /// [`Self::apply`] of every colour of a run, in one call.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]]) {
+        blood::color_balance_apply(std::slice::from_ref(self), false, rgb.as_flattened_mut());
+    }
+
     /// One straight RGB triple at 8/16 bits: each channel clamped to [0, 1]
     /// and through its curve.
     pub fn apply(&self, mut rgb: [f32; 3]) -> [f32; 3] {

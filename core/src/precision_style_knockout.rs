@@ -499,7 +499,7 @@ pub(crate) fn composite_interior_unit_into(
             Vec::new()
         };
         let clip = |unit: &mut [[f32; 4]], step| match footprint {
-            Some(shape) => clip_pass_shape(unit, acc_w, acc_h, rel, shape, step, job),
+            Some(shape) => clip_pass_shape(unit, acc_w, rel, shape, step, job),
             None => {
                 clip_pass(unit, &base_alpha, step);
                 Ok(())

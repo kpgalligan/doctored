@@ -303,6 +303,19 @@ pub fn export_at_f32(plane: [f32], grid: [Grid], x: u32, y: u32, mut out: f32) -
     1
 }
 
+/// The guide at the pixels `at` of row `y`.
+@export("drb_guide_row_u8")
+pub fn export_row_u8(plane: [u8], grid: [Grid], at: [u32], y: u32, mut out: [f32]) -> i32 {
+    for i in 0..out.len() { out[i] = value_at(plane, grid[0], at[i], y) }
+    1
+}
+
+@export("drb_guide_row_f32")
+pub fn export_row_f32(plane: [f32], grid: [Grid], at: [u32], y: u32, mut out: [f32]) -> i32 {
+    for i in 0..out.len() { out[i] = value_at(plane, grid[0], at[i], y) }
+    1
+}
+
 @export("drb_guide_u8")
 pub fn export_u8(
     w: u32,

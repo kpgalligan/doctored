@@ -15,7 +15,7 @@ snapshots/recovery, the shared UI/MCP/Actions path and 16-bit PSD in both direct
 - **Clip units are derived per level, bottom-first, from `clipped` alone:** an unclipped entry is a base, the
   consecutive clipped run above it its members; a clipped entry with no unclipped entry below it in its level is
   baseless and composites as unclipped.
-- **Byte rule verbatim** (`doc.rs::composite_clip_group_into`, `doc_group.rs::composite_level_into`): the base
+- **Byte rule verbatim** (`composite_walk.blood`'s `clip_group`, `doc_group.rs::composite_level_into`): the base
   renders into a transparent buffer at full opacity in Normal (its own mask applies), its alpha footprint is
   recorded, each contributing member composites with its own opacity/mode/mask and the buffer alpha is forced back
   to the footprint, then the buffer composites once with the base's mode and opacity. No new pixel math

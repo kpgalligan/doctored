@@ -52,6 +52,11 @@ tests it (the VM, or native code for a test that calls an extern service; then r
   A Blood caller passes a closure over its slice, the export one that asks the host (`source.blood`). The
   Rust side wraps its closure in `blood_host::Hosted` and settles the answer with it, so its error or
   panic comes back as it was. Rust's threads stay Rust's: a kernel takes one band or tile.
+- **The byte compositor is one walk** (`composite_walk.blood`), its host `core/src/composite_walk.rs`. A buffer needed midway is made by the host, which
+  starts a walk of its own onto it, so it is charged and freed where it was. An export over samples takes a run of them (`[f32]`, three a colour), and
+  the one-colour form is a run of one. A byte document's transfer is two tables, lent (`Transfer`).
+- **Hoist a choice, not a statement**: a blend's kind is matched once a run. `round` is a dozen instructions: `float.rounded32` rounds and converts a code. A closure
+  called at several places can't be inlined, and costs a call each.
 - **A document's transfer stays in Rust** and is asked for a row or a batch at a time: `source.recolour` (`blood_host`'s
   `Recolour`) takes straight samples through it in place, each alpha kept. What two closures of one call
   share is a `std.cell.Cell`; a `mut` capture in both is refused.

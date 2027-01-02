@@ -1,0 +1,67 @@
+// A Gradient Map's pixels, ported from `core/src/adjust_map.rs`, whose module doc has the map's three methods, its dither and what each was measured by.
+namespace doctored.adjust_map
+
+/// What of a map decides a pixel, its stops aside.
+@repr(C) @derive(Copy)
+pub struct Settings {
+    dither: u32
+    /// 255 on the byte path, 65535 above it.
+    dither_divisor: f32
+    reverse: u32
+    /// 0 the legacy linear ramp, 1 Classic, 2 Perceptual.
+    method: u32
+    smoothness: f32
+}
+
+/// One straight triple at canvas pixel `place`: its luma is the place along the ramp, and a stop's OPACITY there blends between the original colour and
+/// the mapped one. `stops` has the document's numbers; `ramp` the colours a Classic or a Perceptual map runs through, Oklab values for the latter.
+fn mapped(map: Settings, stops: [doctored.style_gradient.Stop], ramp: [doctored.gradient_field.FieldStop], rgb: [f32; 3], place: (i64, i64))
+    -> [f32; 3]
+    needs { doctored.libm.Libm }
+{
+    let t = doctored.adjust_math.luma(rgb)
+    if map.dither == 1 { t += (doctored.blend.dissolve_threshold(place.0, place.1) - 0.5) / map.dither_divisor }
+    t = std.f32.clamp(t, 0.0, 1.0)
+    if map.reverse == 1 { t = 1.0 - t }
+    if map.method == 0 {
+        let shade = doctored.style_gradient.gradient_color(stops, t)
+        return toward(rgb, [shade.color[0], shade.color[1], shade.color[2]], shade.opacity)
+    }
+    let opacity = doctored.style_gradient.gradient_opacity(stops, t)
+    let ramped = doctored.gradient_field.smooth_color(ramp.len(), t, map.smoothness, .Bracket, { i => ramp[i] })
+    let color: [f32; 3] = [ramped[0], ramped[1], ramped[2]]
+    if map.method == 2 {
+        let linear = doctored.oklab.oklab_to_linear(color)
+        for c in 0..3 { color[c] = doctored.adjust_math.linear_to_srgb(linear[c]) }
+    }
+    toward(rgb, color, opacity)
+}
+
+fn toward(rgb: [f32; 3], color: [f32; 3], opacity: f32) -> [f32; 3] {
+    let by = std.f32.clamp(opacity, 0.0, 1.0)
+    let out = rgb
+    for c in 0..3 { out[c] = rgb[c] + (color[c] - rgb[c]) * by }
+    out
+}
+
+/// For `core/src/adjust_map.rs`: the triples of `rgb`, those of pixels `at` along the row that starts at `(x, y)`. Answers 1; a trap answers 0.
+@export("drb_gradient_map")
+pub fn export_mapped(
+    map: [Settings],
+    stops: [doctored.style_gradient.Stop],
+    oklab: [doctored.style_gradient.Stop],
+    at: [u32],
+    x: i64,
+    y: i64,
+    mut rgb: [f32],
+) -> i32 needs { doctored.libm.Libm } {
+    let ramp: Vec<doctored.gradient_field.FieldStop> = []
+    if map[0].method == 1 { for i in 0..stops.len() { ramp.push(stops[i].colored()) } }
+    if map[0].method == 2 { for i in 0..oklab.len() { ramp.push(oklab[i].colored()) } }
+    for i in 0..at.len() {
+        let given: [f32; 3] = [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]]
+        let made = mapped(map[0], stops, ramp, given, (x + at[i].to_i64(), y))
+        for c in 0..3 { rgb[i * 3 + c] = made[c] }
+    }
+    1
+}

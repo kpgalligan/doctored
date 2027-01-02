@@ -202,8 +202,10 @@ pub fn export_precision(lut: [Lut], table: [f32], refusal: u64) -> i32 needs { d
 /// `rgb` is one triple.
 @export("drb_lut_apply")
 pub fn export_apply(lut: [Lut], table: [f32], mut rgb: [f32]) -> i32 {
-    let made = apply(lut[0], table, [rgb[0], rgb[1], rgb[2]])
-    for c in 0..3 { rgb[c] = made[c] }
+    for i in 0..rgb.len() / 3 {
+        let made = apply(lut[0], table, [rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]])
+        for c in 0..3 { rgb[i * 3 + c] = made[c] }
+    }
     1
 }
 

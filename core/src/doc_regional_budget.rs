@@ -1,13 +1,13 @@
 //! The 8-bit regional plan's BUDGET DRY RUN (moved verbatim out of
 //! `doc_regional_style` in 13A-4b-ii-b-2): `materialization_charges` mirrors,
 //! for one MATERIALIZED group, the reference's own charge and nesting points
-//! (`doc_group::rendered_group`, `composite_level_into`, `composite_unit_into`,
-//! `resolved_member`) against the render's group budget, allocating no
+//! (`doc_group::rendered_group`, `composite_level_into`, `composite_walk.blood`'s `unit`,
+//! `composite_walk::Walk::members`) against the render's group budget, allocating no
 //! pixels, so plan and render refuse with the reference's sentences. Since
 //! 13A-5c-3 the same walk also answers, beside the charged peak, the peak
 //! BYTES the reference allocates inside the nest WITHOUT a budget charge —
 //! each materialized node's synthetic, mask crop and planes, and the per-unit
-//! buffers of `composite_clip_group_into` / `composite_styled_into` /
+//! buffers of `composite_walk.blood`'s `clip_group` / `composite_styled_into` /
 //! `composite_package_into` / `composite_interior_unit_into` and a masked
 //! pass-through's owned mask crop (`unit_buffers`) — which the plan adds to
 //! the nest's scratch; the `RenderBudget` charges are untouched. Asked with
@@ -43,10 +43,10 @@ use crate::style_knockout::{has_grouped_interior_effect, level_wants_shallow};
 /// limit at `depth`, the empty extent, `budget.charge` of the buffer held
 /// while the children run at `depth + 1`), `composite_level_into` (its own
 /// `depth > MAX_GROUP_DEPTH` check, the `visible` guard),
-/// `composite_unit_into` (a pass-through group:
+/// `composite_walk.blood`'s `unit` (a pass-through group:
 /// `style_knockout::level_wants_shallow`'s snapshot charge around the plain
 /// pass, `composite_gated_pass`'s copy; an isolated group base: recurse, and
-/// `None` skips the unit's members) and `resolved_member` (a visible group
+/// `None` skips the unit's members) and `composite_walk::Walk::members` (a visible group
 /// member: recurse, sequentially). Guarded by `visible`, never by opacity —
 /// the reference charges a visible zero-opacity isolated group — and, as the
 /// reference's guards are, by `env.cut` (13A-5c-2b: `Cut::NONE` for every
@@ -246,8 +246,8 @@ pub(crate) fn level_charges(
     Ok((peak, uncharged))
 }
 
-/// `composite_unit_into`'s charge points for one unit (and
-/// `resolved_member`'s for its members): the peak pixels it holds at once,
+/// `composite_walk.blood`'s `unit`'s charge points for one unit (and
+/// `composite_walk::Walk::members`'s for its members): the peak pixels it holds at once,
 /// and the peak uncharged bytes — every materialized node's `synth` (alive
 /// through the unit) plus the larger of its nests' own uncharged peaks and
 /// the unit's `unit_buffers`; a pass-through unit's owned mask crop beside
@@ -275,7 +275,7 @@ fn unit_charges(
             doc_group::units(layers, unit.start..unit.idx, entry.depth.saturating_add(1));
         let opacity = crate::opacity_byte::quantized(entry.opacity);
         let masked = entry.mask_enabled && entry.mask.is_some();
-        // The owned mask crop `composite_unit_into` takes before the opacity
+        // The owned mask crop `composite_walk.blood`'s `unit` takes before the opacity
         // check (charged at `A` even where the reference borrows it).
         let crop = u64::from(masked) * acc_pixels;
         // Both the plain and the gated pass hand the children a Shallow
@@ -340,8 +340,8 @@ fn unit_charges(
     } else {
         entry.pixels.dimensions()
     };
-    // The members `composite_clip_group_into` composites: visible, not cut,
-    // and — a group — rendered to something (`resolved_member`).
+    // The members `composite_walk.blood`'s `clip_group` composites: visible, not cut,
+    // and — a group — rendered to something (`composite_walk::Walk::members`).
     let mut drawn: Vec<(&Layer, (u32, u32))> = Vec::new();
     for &member in members {
         let layer = &layers[member.idx];
@@ -415,7 +415,7 @@ fn synthetic_bytes(group: &Layer, rect: Rect) -> Result<u64, String> {
         .saturating_add(planes))
 }
 
-/// The per-unit buffers `composite_unit_into` → `composite_clip_group_into` /
+/// The per-unit buffers `composite_walk.blood`'s `unit` → `composite_walk.blood`'s `clip_group` /
 /// `composite_styled_into` / `composite_package_into` /
 /// `composite_interior_unit_into` allocate WITHOUT a budget charge, in bytes,
 /// for one non-pass-through unit over accumulator `acc`: `base` (its
@@ -438,7 +438,7 @@ fn unit_buffers(
     if empty {
         return lone(base, base_dims, acc, kplanes);
     }
-    // `composite_clip_group_into` returns before allocating.
+    // `composite_walk.blood`'s `clip_group` returns before allocating.
     if crate::opacity_byte::quantized(base.opacity) <= 0.0 {
         return Ok(0);
     }

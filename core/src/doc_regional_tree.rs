@@ -43,9 +43,9 @@ use crate::style_render::RenderedEffects;
 /// level composites into, as `rendered_group`'s `clip`.
 pub(crate) type Rect = (i64, i64, i64, i64);
 
-/// `composite_unit_into`'s reasons the sample as a PASS-THROUGH group's
+/// `composite_walk.blood`'s `unit`'s reasons the sample as a PASS-THROUGH group's
 /// children began is READ (13A-4b-ii-a): the gate — an opacity below 1 or an
-/// enabled mask (`doc_group::composite_unit_into`'s pass-through branch;
+/// enabled mask (`composite_walk.blood`'s `unit`'s pass-through branch;
 /// the regional sampler's own test) — whose FINISH lerps back to it, or a
 /// visible Shallow child (`style_knockout::level_wants_shallow` over the
 /// group's own level), which punches to it.
@@ -68,7 +68,7 @@ pub(crate) enum Contribution<'a> {
     /// (`rendered_group`).
     Isolated(Level<'a>),
     /// Composited straight (or gated) onto the enclosing accumulator
-    /// (`composite_unit_into`'s pass-through branch).
+    /// (`composite_walk.blood`'s `unit`'s pass-through branch).
     PassThrough(Level<'a>),
     /// An isolated group whose style has an enabled effect (13A-3b-ii):
     /// MATERIALIZED before the loop by `doc_group::rendered_group` itself
@@ -103,7 +103,7 @@ pub(crate) enum Step<'a> {
 }
 
 /// One unit of a level. `clip_run` is POSITIONAL — the reference's run,
-/// hidden members included (`composite_clip_group_into`'s `group.is_empty()`);
+/// hidden members included (`composite_walk.blood`'s `clip_group`'s `group.is_empty()`);
 /// `steps` are the run's VISIBLE members in order. `steps` is EMPTY whenever
 /// `base.contribution` is `PassThrough` (a visible member would have forced
 /// isolation), and the sampler never reads `clip_run` for such a base.
@@ -197,8 +197,8 @@ impl<'a> Level<'a> {
     /// (the walk's `Node::rect`) and each materialized group's synthetic
     /// raster (`rendered_group`, charged against `budget`), resolved once. A
     /// base group whose extent is empty drops its whole unit
-    /// (`composite_unit_into`'s `None => return`); a member group whose
-    /// extent is empty is dropped from the loop (`resolved_member` keeps it
+    /// (`composite_walk.blood`'s `unit`'s `None => return`); a member group whose
+    /// extent is empty is dropped from the loop (`composite_walk::Walk::members` keeps it
     /// only as an INVISIBLE placeholder). Each mask's feather blur (13A-5a),
     /// each style's plane render (`Styled::of`, 13A-5b-i) and each
     /// `rendered_group` (13A-5b-ii-a, through the env's job) polls `job` —
@@ -432,7 +432,7 @@ impl ResolvedNode<'_> {
     /// `composite_pixels_into`'s (a styled raster or group, whose Blend If
     /// reads `under`), `composite_styled_into`'s (a styled raster with
     /// planes, or a routed style against `knockout` — 13A-3c) or
-    /// `composite_adjustment_into`'s, index arithmetic only.
+    /// `composite_layer.blood`'s `adjustment_into`'s, index arithmetic only.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn composite(
         &self,
@@ -503,7 +503,7 @@ impl ResolvedNode<'_> {
                     return;
                 }
                 // A guided ROOT adjustment reads its staged guide (13A-4a,
-                // `composite_adjustment_into`'s `plane.at`); every other
+                // `composite_layer.blood`'s `adjustment_into`'s `plane.at`); every other
                 // adjustment is pointwise and its 0.0 is never read.
                 let guide = self.guide.as_ref().map_or(0.0, |g| g.at(canvas_xy));
                 adjust_backdrop_sample(

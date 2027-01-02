@@ -366,7 +366,7 @@ impl Layer {
     /// own rectangle: its outside coverage is 255, or its stored plane reaches
     /// out there (painted after the canvas grew, or made from a selection). An
     /// ADJUSTMENT layer then covers what the mask shows
-    /// (`doc::walk_adjustment_coverage`, `doc_regional_tree`,
+    /// (`composite_layer.blood`'s `weights`, `doc_regional_tree`,
     /// `doc_regional_run`, `style_adjustment::shape_layer`); a raster has no pixels there.
     pub(crate) fn mask_reaches_outside(&self) -> bool {
         let Some(mask) = self.mask.as_ref().filter(|_| self.mask_enabled) else {

@@ -42,6 +42,8 @@
 
 use crate::blend::BlendMode;
 use crate::blood;
+use crate::composite_style::{self, Way};
+use crate::composite_walk::Window;
 use crate::job_control::JobContext;
 use crate::style_composite::{composite_contribution_sample, BandBackdrop};
 use crate::style_effects::EffectKind;
@@ -229,56 +231,23 @@ pub(crate) fn composite_inside_layer(
     if scale.is_nan() || scale <= 0.0 || c.coverage.len() != shape.coverage.len() {
         return Ok(());
     }
-    let ink = c.ink(colors);
-    let decode = colors.decode();
-    let (sx, sy) = (i64::from(c.shift.0), i64::from(c.shift.1));
-    let base_x = i64::from(rel.0) + shape.origin.0 + sx;
-    let base_y = i64::from(rel.1) + shape.origin.1 + sy;
-    let px0 = (-base_x).max(0);
-    let py0 = (-base_y).max(0);
-    let px1 = (i64::from(acc_w) - base_x).min(i64::from(shape.w));
-    let py1 = (i64::from(acc_h) - base_y).min(i64::from(shape.h));
-    if px0 >= px1 || py0 >= py1 {
-        return Ok(());
-    }
-    let mut ring = vec![[0.0; 2]; (px1 - px0) as usize];
-    for py in py0..py1 {
-        job.check()?;
-        ring_weights(shape, c, (px0, py), scale, &mut ring);
-        let ay = base_y + py;
-        for (px, &[a, sa]) in (px0..px1).zip(&ring) {
-            let ax = base_x + px;
-            let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-            let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-            // The store's binary search only on the ring.
-            if let Some(t0) = (a > 0.0).then(|| t0.at(ai)).flatten() {
-                shadow_inside(
-                    target,
-                    ai,
-                    t0,
-                    (a, sa),
-                    shape,
-                    &ink,
-                    decode,
-                    (px, py),
-                    clamp,
-                    canvas_xy,
-                );
-                continue;
-            }
-            composite_contribution_sample(
-                target,
-                ai,
-                shape,
-                c,
-                &ink,
-                decode,
-                (px, py),
-                scale,
-                occluding_fill,
-                canvas_xy,
-            );
-        }
-    }
-    Ok(())
+    let on = Window::new(acc_w, acc_h, origin);
+    let over = c.kind == EffectKind::InnerShadow && c.placement == Placement::Interior;
+    let way = if over {
+        Way::Inside(t0, clamp)
+    } else {
+        Way::Over
+    };
+    composite_style::laid(
+        target,
+        on,
+        rel,
+        shape,
+        c,
+        way,
+        scale,
+        occluding_fill,
+        colors,
+        job,
+    )
 }

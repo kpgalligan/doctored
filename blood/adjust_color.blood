@@ -110,3 +110,21 @@ pub fn export_vibrance(op: [Vibrance], stage: i32, rgb: [f32], mut out: [f32]) -
     doctored.adjust_math.put(moved, mut out)
     1
 }
+
+/// A whole Vibrance adjustment of every triple of `rgb` on a profile's own curves (`adjust_vibrance::BoundVibrance`): decoded, Vibrance, Saturation, then
+/// encoded by the thresholds of a byte encoder.
+@export("drb_vibrance_run")
+pub fn export_vibrance_run(
+    op: [Vibrance], curves: [doctored.icc_transform.Curve], r: [u16], g: [u16], b: [u16], thresh: [f32], mut rgb: [f32],
+) -> i32 needs { doctored.libm.Libm } {
+    for i in 0..rgb.len() / 3 {
+        let code: [f64; 3] = [rgb[i * 3].to_f64(), rgb[i * 3 + 1].to_f64(), rgb[i * 3 + 2].to_f64()]
+        let light = doctored.icc_transform.decode_rgb(curves, r, g, b, code)
+        let linear = op[0].vibrance_linear([light[0].to_f32(), light[1].to_f32(), light[2].to_f32()])
+        let moved = op[0].saturation_linear(linear)
+        for c in 0..3 {
+            rgb[i * 3 + c] = doctored.icc_transform.tone_code(thresh[255 * c..255 * c + 255], moved[c]).to_f32() / 255.0
+        }
+    }
+    1
+}

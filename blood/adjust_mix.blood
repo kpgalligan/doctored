@@ -374,8 +374,10 @@ fn edit(moved: [f32; 3], mut rgb: [f32]) { doctored.adjust_math.put(moved, mut r
 
 @export("drb_black_and_white_apply")
 pub fn export_black_and_white(op: [BlackAndWhite], float: bool, mut rgb: [f32]) -> i32 {
-    let given = doctored.adjust_math.triple(rgb)
-    edit(if float { op[0].apply_float(given) } else { op[0].apply(given) }, mut rgb)
+    for i in 0..rgb.len() / 3 {
+        let given = doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3])
+        edit(if float { op[0].apply_float(given) } else { op[0].apply(given) }, mut rgb[i * 3..i * 3 + 3])
+    }
     1
 }
 
@@ -410,6 +412,37 @@ pub fn export_preserve_codes(op: [PhotoFilter], original: [u8], mut filtered: [u
     1
 }
 
+/// A whole Photo Filter of every triple of `rgb` on a profile's byte basis (`adjust_photo_filter::BoundPhotoFilter`): the multiply by `ratio` in D50 PCS,
+/// encoded, then, on the codes of both, the Luminosity blend.
+@export("drb_photo_filter_run")
+pub fn export_photo_filter_run(
+    op: [PhotoFilter],
+    ratio: [f64],
+    to_pcs: [[f64; 3]],
+    from_pcs: [[f64; 3]],
+    curves: [doctored.icc_transform.Curve],
+    r: [u16],
+    g: [u16],
+    b: [u16],
+    thresh: [f32],
+    mut rgb: [f32],
+) -> i32 needs { doctored.libm.Libm } {
+    let (columns, by): ([[f64; 3]; 3], [f64; 3]) = ([to_pcs[0], to_pcs[1], to_pcs[2]], [ratio[0], ratio[1], ratio[2]])
+    for i in 0..rgb.len() / 3 {
+        let code: [f64; 3] = [rgb[i * 3].to_f64(), rgb[i * 3 + 1].to_f64(), rgb[i * 3 + 2].to_f64()]
+        let xyz = doctored.icc_transform.to_pcs_xyz(columns, curves, r, g, b, code)
+        let linear = doctored.icc_lut.pcs_to_linear(from_pcs, op[0].multiply_xyz(xyz, by))
+        let (before, after): ([u8; 3], [u8; 3]) = ([0, 0, 0], [0, 0, 0])
+        for c in 0..3 {
+            before[c] = doctored.float.rounded32(std.f32.clamp(rgb[i * 3 + c], 0.0, 1.0) * 255.0).to_u8()
+            after[c] = doctored.icc_transform.tone_code(thresh[255 * c..255 * c + 255], linear[c].to_f32())
+        }
+        let kept = op[0].preserve_codes(before, after)
+        for c in 0..3 { rgb[i * 3 + c] = kept[c].to_f32() / 255.0 }
+    }
+    1
+}
+
 @export("drb_truncate_1024")
 pub fn export_truncate(value: f64, mut out: f32) -> i32 {
     out = truncate_1024(value)
@@ -420,13 +453,17 @@ pub fn export_truncate(value: f64, mut out: f32) -> i32 {
 @export("drb_channel_mixer_apply")
 pub fn export_mixer(op: [ChannelMixer], float: bool, mut rgb: [f32]) -> i32 {
     let constant = if float { op[0].constant32 } else { op[0].constant16 }
-    edit(op[0].mix(doctored.adjust_math.triple(rgb), constant), mut rgb)
+    for i in 0..rgb.len() / 3 {
+        edit(op[0].mix(doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3]), constant), mut rgb[i * 3..i * 3 + 3])
+    }
     1
 }
 
 @export("drb_selective_color_apply")
 pub fn export_selective(op: [SelectiveColor], mut rgb: [f32]) -> i32 {
-    edit(op[0].apply(doctored.adjust_math.triple(rgb)), mut rgb)
+    for i in 0..rgb.len() / 3 {
+        edit(op[0].apply(doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3])), mut rgb[i * 3..i * 3 + 3])
+    }
     1
 }
 
@@ -456,12 +493,14 @@ pub fn export_brightness_contrast(
     contrast: f32,
     saturation_scale: f32,
 ) -> i32 needs { doctored.libm.Libm } {
-    let given = doctored.adjust_math.triple(rgb)
-    let moved = if modern {
-        brightness_contrast_modern(given, brightness, contrast, saturation_scale)
-    } else {
-        brightness_contrast_saturation(given, brightness, contrast, saturation_scale)
+    for i in 0..rgb.len() / 3 {
+        let given = doctored.adjust_math.triple(rgb[i * 3..i * 3 + 3])
+        let moved = if modern {
+            brightness_contrast_modern(given, brightness, contrast, saturation_scale)
+        } else {
+            brightness_contrast_saturation(given, brightness, contrast, saturation_scale)
+        }
+        edit(moved, mut rgb[i * 3..i * 3 + 3])
     }
-    edit(moved, mut rgb)
     1
 }

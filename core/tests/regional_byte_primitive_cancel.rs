@@ -7,7 +7,7 @@
 //! `composite_pixels_into`, `composite_contribution`,
 //! `clamp_alpha_to_shape`, `composite_buffer_into`, `BackdropSnapshot::of`,
 //! the package strip's copy and mix, `encode_projection_with_job` /
-//! `quantize_with_job`, `Shape::of_layer` and the group mask's crop —
+//! `encode_projection_with_job`, `Shape::of_layer` and the group mask's crop —
 //! measured under the 13A-5a CANCELLATION MODEL (`regional`'s module doc): a
 //! cancel issued in stage `s` returns within `T_f + W_s · c_s`, `T_f` = 1 ms
 //! the return floor.

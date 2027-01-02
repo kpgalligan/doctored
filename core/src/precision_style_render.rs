@@ -706,7 +706,7 @@ fn composite_direct_into(
                     Vec::new()
                 };
                 let clip = |buf: &mut [[f32; 4]], step| match footprint {
-                    Some(shape) => clip_pass_shape(buf, acc_w, acc_h, rel, shape, step, job),
+                    Some(shape) => clip_pass_shape(buf, acc_w, rel, shape, step, job),
                     None => {
                         clip_pass(buf, &base_alpha, step);
                         Ok(())

@@ -86,13 +86,12 @@
 
 use serde_json::{Map, Value};
 
-use crate::adjust_math::{linear_to_srgb, luma, srgb_to_linear};
+use crate::adjust_math::srgb_to_linear;
 use crate::adjust_parse::boolean;
-use crate::blend::dissolve_threshold;
-use crate::gradient_field::{smooth_color, ClassicBound};
-use crate::oklab::{linear_to_oklab, oklab_to_linear};
+use crate::blood;
+use crate::oklab::linear_to_oklab;
 use crate::style::{GradientFill, Strictness};
-use crate::style_gradient::{gradient_color, gradient_color_with};
+use crate::style_gradient::Stop;
 use crate::style_json;
 use crate::style_render::unit_color;
 
@@ -144,6 +143,17 @@ fn classic_values_valid(params: &Map<String, Value>) -> bool {
                         && valid(stop.get("opacity_midpoint"), midpoint)
                 })
             })
+}
+
+/// What of a map decides a pixel, its stops aside, as `blood/adjust_map.blood` reads it.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(crate) struct Settings {
+    dither: u32,
+    dither_divisor: f32,
+    reverse: u32,
+    method: u32,
+    smoothness: f32,
 }
 
 /// A parsed `gradient_map` op.
@@ -214,47 +224,26 @@ impl GradientMap {
     }
 
     /// One straight RGB triple in [0, 1] at canvas position `xy`.
-    pub(crate) fn apply_at(&self, rgb: [f32; 3], xy: (i64, i64)) -> [f32; 3] {
-        let mut t = luma(rgb);
-        if self.dither {
-            t += (dissolve_threshold(xy.0, xy.1) - 0.5) / self.dither_divisor;
-        }
-        t = t.clamp(0.0, 1.0);
-        if self.fill.reverse {
-            t = 1.0 - t;
-        }
-        let (mapped, opacity) = match self.method {
-            None => gradient_color(&self.fill, t),
-            Some(MapMethod::Classic) => {
-                let stops = &self.fill.stops;
-                let (_, opacity) = gradient_color_with::<0>(&self.fill, t, |_| []);
-                let color = smooth_color(
-                    stops.len(),
-                    t,
-                    self.fill.smoothness,
-                    ClassicBound::Bracket,
-                    |i| stops[i].position,
-                    |i| stops[i].midpoint,
-                    |i| unit_color(stops[i].color),
-                );
-                (color, opacity)
-            }
-            Some(MapMethod::Perceptual) => {
-                let (stops, oklab) = (&self.fill.stops, &self.oklab);
-                let (_, opacity) = gradient_color_with::<0>(&self.fill, t, |_| []);
-                let lab = smooth_color(
-                    stops.len(),
-                    t,
-                    self.fill.smoothness,
-                    ClassicBound::Bracket,
-                    |i| stops[i].position,
-                    |i| stops[i].midpoint,
-                    |i| oklab[i],
-                );
-                (oklab_to_linear(lab).map(linear_to_srgb), opacity)
-            }
+    ///
+    /// The colours are those of pixels `at` of the row that starts at `origin`.
+    pub(crate) fn apply_run(&self, rgb: &mut [[f32; 3]], at: &[u32], origin: (i64, i64)) {
+        let map = Settings {
+            dither: self.dither.into(),
+            dither_divisor: self.dither_divisor,
+            reverse: self.fill.reverse.into(),
+            method: match self.method {
+                None => 0,
+                Some(MapMethod::Classic) => 1,
+                Some(MapMethod::Perceptual) => 2,
+            },
+            smoothness: self.fill.smoothness,
         };
-        let opacity = opacity.clamp(0.0, 1.0);
-        std::array::from_fn(|c| rgb[c] + (mapped[c] - rgb[c]) * opacity)
+        let stops = Stop::authored(&self.fill);
+        let oklab = match self.method {
+            Some(MapMethod::Perceptual) => Stop::colored(&self.fill, |i| self.oklab[i]),
+            _ => Vec::new(),
+        };
+        let (x, y) = origin;
+        blood::gradient_map(&[map], &stops, &oklab, at, x, y, rgb.as_flattened_mut());
     }
 }

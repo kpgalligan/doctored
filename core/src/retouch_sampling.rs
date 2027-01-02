@@ -27,7 +27,7 @@
 //! # Ignoring adjustments can only mean the ones ABOVE
 //!
 //! An adjustment layer transforms the accumulator it is composited into
-//! (`doc::composite_adjustment_into`), which holds everything already
+//! (`composite_layer.blood`'s `adjustment_into`), which holds everything already
 //! composited BELOW it. So an adjustment below the target can never reach the
 //! target's own pixels, and cloning a sample that carries it deposits exactly
 //! what the eye already sees there. Only an adjustment ABOVE the target
@@ -43,14 +43,14 @@
 //! # The boundary, stated rather than implied
 //!
 //! Only an adjustment ENTRY is cut — an entry the compositor itself routes to
-//! `composite_adjustment_into`. A layer STYLE, a Blend If, and a plain raster
+//! `composite_layer.blood`'s `adjustment_into`. A layer STYLE, a Blend If, and a plain raster
 //! layer in a tone blend mode (the grey Soft Light dodge-and-burn layer of
 //! every retouching stack) change the picture in the same way and are NOT cut.
 //! They are ordinary content, and a control that silently dropped them would
 //! be sampling a document the user has never seen.
 //!
 //! The cut gates CONTRIBUTION (`composite_level_into`'s entry guards, `extent_of_level`,
-//! `resolved_member`) and never `visible`, because `is_isolated` reads visibility: hiding a clipped
+//! `composite_walk::Walk::members`) and never `visible`, because `is_isolated` reads visibility: hiding a clipped
 //! entry above the target would re-isolate its enclosing group and move pixels BELOW the target.
 //! `Cut::NONE` is every other caller and is byte-identical. "Above" excludes the target's own
 //! enclosing groups; only an adjustment ENTRY is cut, never a style, a Blend If or a tone blend

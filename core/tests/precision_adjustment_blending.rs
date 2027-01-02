@@ -1,6 +1,6 @@
 //! Phase 10D: blend modes on 16-bit ADJUSTMENT layers
 //! (designs/phase-10d-adjustment-blending-status.md). The typed renderer takes
-//! the byte compositor's rule (`doc.rs::composite_adjustment_into`): the
+//! the byte compositor's rule (`composite_layer.blood`'s `adjustment_into`): the
 //! adjusted colour is pushed through the layer's mode as the SOURCE against the
 //! backdrop, then lerped back by `k = opacity * coverage`; alpha never changes
 //! and a fully transparent backdrop pixel is untouched. Persistence is the
@@ -366,7 +366,7 @@ fn adjustment_continuous_modes_match_the_independent_mix_at_two_opacities() {
 /// adjusted colour — here equal to the backdrop — is still pushed through the
 /// blend function against that backdrop, which is the classic "a default
 /// Levels/Curves layer set to Multiply darkens" behaviour the byte
-/// `doc.rs::composite_adjustment_into` has (it skips nothing).
+/// `composite_layer.blood`'s `adjustment_into` has (it skips nothing).
 #[test]
 fn an_identity_kernel_still_blends_under_every_non_normal_mode() {
     let base = grid();

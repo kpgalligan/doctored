@@ -191,3 +191,11 @@ and [blood-port.md](blood-port.md) the record of Phase 3 and of 4.1 to 4.6. Rule
     Nine suites and 97,000 whole files and buffers as the original Rust's, but for layer ids.
   - Peak memory of 24 MP, tiled and contiguous, edited, flattened, exported, saved: within 0.1 %.
   - Slower: adopting a picture 0.09 µs for 0.01. Reads as 5-1's.
+- 5-5a, the byte compositor (`composite_walk`, `composite_layer`, `composite_style`.blood): one call walks a stack, its groups, clip runs, masks, adjustments,
+  styles, and the encode. An adjustment's export takes a run of colours.
+  - Still Rust: buffers and budget, derived masks, a guide's backdrop, a style's planes, `BandBackdrop`; a gradient's or a pattern's ink is told a run at a time.
+  - Tested: `blood_compositor.rs` (the old walk: numbers, bytes, cancels, budgets), `block_faults.rs`; 2.3 million random documents, and nine suites, as the
+    original Rust's. 24 MP peaks as before.
+  - Time of a flatten by the original's (busy Mac): 0.5 to 1.3, where it was 3 to 9; Hue/Saturation 1.4 (`float.min32`) and a
+    Classic Gradient Map 1.6 to 1.9 (its closures). `scripts/compositor_bench.py`.
+  - Found: the region render differs from the whole canvas for a few routed styles in ten thousand, in the original too.

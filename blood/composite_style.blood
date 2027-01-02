@@ -1,0 +1,536 @@
+// What a layer style puts on an accumulator, a whole plane of it in one call: the loops of `core/src/style_composite.rs`, `style_inside_layer.rs` and
+// `style_knockout.rs`, whose module docs have the order of a style's composite and how each landing was measured.
+namespace doctored.composite
+
+pub extern service Inks {
+    /// The ink of an effect at layer pixels `(x, y)..(x + out.len(), y)`, in the accumulator's own numbers; 0 when the host refused or panicked.
+    fn inks(context: u64, x: i64, y: i64, mut out: [[f32; 3]]) -> i32 = "drb_host_style_inks";
+}
+
+/// The pixels of a layer under a style: how they weigh and blend.
+@repr(C) @derive(Copy)
+pub struct Body {
+    offset: [i32; 2]
+    /// A `BlendMode`'s value.
+    mode: i32
+    /// The Fill, as it composites, for a mode that takes it as its own.
+    fill: f32
+    /// The Fill and the opacity as one weight.
+    joint: f32
+    opacity: f32
+    /// The accumulator pixel the snapshot's first one was, and its size; no size for none.
+    under: [i64; 4]
+}
+
+/// A layer's own pixels onto `acc`, its effects aside: `joint` scales them, a Fill below 1 of the six special modes goes into the blend itself, and a
+/// Blend If (`ranges`, empty for none) weighs each by its own colour and by what lies beneath, which `snapshot` has where effects landed there
+/// since. Polled once a row.
+fn body_into(
+    mut acc: [[f32; 4]],
+    on: Window,
+    pixels: doctored.block.Raster,
+    mask: Option<doctored.block.Raster>,
+    body: Body,
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    snapshot: [[f32; 4]],
+    transfer: Transfer,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let mode = doctored.blend.mode_from(body.mode)
+    let kind = doctored.blend.blend_kind_byte(mode, transfer.is_encoded())
+    let special = doctored.blend_fill.fill_blend_byte(mode, body.fill, transfer.is_encoded())
+    // Without the transparent shortcut a Normal layer over nothing would divide its colour by the alpha it was just multiplied by.
+    let direct = mode == .Normal
+    let span = on.span((body.offset[0], body.offset[1]), (pixels.width(), pixels.height()))
+    let lines = doctored.raster.Lines.of(pixels)
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let raw: [u8; 1024] = [0; 1024]
+    let gray: [u8; 256] = [0; 256]
+    for ay in span.y0..span.y1 {
+        job.check()?
+        let ly = (ay - span.rel.1).to_u64()
+        let ax = span.x0
+        while ax < span.x1 {
+            let lx = (ax - span.rel.0).to_u64()
+            let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
+            lines.read(lx, ly, mut raw[0..n * 4])
+            if cover is .Some(gray_lines) { gray_lines.read(lx, ly, mut gray[0..n]) }
+            for i in 0..n {
+                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
+                let to = ay.to_u64() * on.w.to_u64() + ax.to_u64() + i
+                let stored: [f32; 3] = [raw[i * 4].to_f32() / 255.0, raw[i * 4 + 1].to_f32() / 255.0, raw[i * 4 + 2].to_f32() / 255.0]
+                let weight = if ranges.is_empty() {
+                    1.0f32
+                } else {
+                    let under = before(snapshot, body.under, ax + i.to_i64(), ay) ?? acc[to]
+                    let seen: [f32; 3] = [under[0], under[1], under[2]]
+                    doctored.style_blend_if.source_weight(ranges, stored, if transfer.is_encoded() { seen } else { transfer.encoded(seen) })
+                }
+                let cs = if transfer.is_encoded() { stored } else { transfer.linear(stored) }
+                let alpha = raw[i * 4 + 3].to_f32() / 255.0 * coverage * weight
+                if special is .Some(fill) {
+                    let sa = alpha * body.opacity
+                    if sa > 0.0 { fill.composite(mut acc[to], cs, sa) }
+                    continue
+                }
+                let sa = alpha * body.joint
+                if sa <= 0.0 { continue }
+                if direct && acc[to][3] <= 0.0 {
+                    acc[to] = [cs[0], cs[1], cs[2], sa]
+                    continue
+                }
+                doctored.blend.composite_source_into(mut acc, to, cs, sa, kind, on.place(ax.to_u64() + i, ay.to_u64()))
+            }
+            ax += n.to_i64()
+        }
+    }
+}
+
+/// What lay at accumulator pixel `(ax, ay)` when the snapshot was taken, if it has it.
+@inline(always)
+fn before(snapshot: [[f32; 4]], under: [i64; 4], ax: i64, ay: i64) -> Option<[f32; 4]> {
+    let (x, y) = (ax - under[0], ay - under[1])
+    if x < 0 || y < 0 || x >= under[2] || y >= under[3] { return .None }
+    .Some(snapshot[(y * under[2] + x).to_u64()])
+}
+
+/// One effect's plane where it lands.
+@repr(C)
+pub struct Laid {
+    shape: doctored.style_composite.ShapePlane
+    /// The layer's place in the accumulator.
+    rel: [i32; 2]
+    land: doctored.style_composite.Landing
+    /// A Center stroke's outer half beside its inside band, where there is one.
+    outer: doctored.style_composite.Landing
+    scale: f32
+    occluding_fill: f32
+    /// The ink's blend, as `blend_exports.blood` reads it.
+    code: i32
+    /// Its colour, or, `inked`, the host's to tell.
+    color: [f32; 3]
+    inked: u32
+    /// 0 a contribution, 1 an inside shadow over what its ring lay on, 2 an inside band in place of what lies under it.
+    way: u32
+    clamp: u32
+}
+
+/// A pixel kept of the accumulator as it was before something landed there: where, and what.
+@repr(C) @derive(Copy)
+pub struct Kept { at: u32, px: [f32; 4] }
+
+/// What is kept of accumulator pixel `to`. `next` is the place in `kept`, which rises with `to` along a plane's own order, so it is a walk beside the plane's.
+@inline(always)
+fn held(kept: [Kept], mut next: u64, to: u64) -> Option<[f32; 4]> {
+    while next < kept.len() && kept[next].at.to_u64() < to { next += 1 }
+    if next < kept.len() && kept[next].at.to_u64() == to { .Some(kept[next].px) } else { .None }
+}
+
+/// One effect onto `acc`: `plane` its coverage, `shape` the layer's, `half` the outer half's. Polled once a row of the plane that lands.
+fn laid_into(
+    mut acc: [[f32; 4]],
+    on: Window,
+    laid: Laid,
+    shape: [u8],
+    plane: [u8],
+    half: [u8],
+    kept: [Kept],
+    context: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.job.Host, Inks, doctored.libm.Libm } fails { doctored.job.Cancelled } {
+    let kind = doctored.blend.kind_from(laid.code)
+    let (width, height) = (laid.shape.w.to_i64(), laid.shape.h.to_i64())
+    // The accumulator's position of plane pixel (0, 0).
+    let base_x = laid.rel[0].to_i64() + laid.shape.origin[0] + laid.land.shift[0].to_i64()
+    let base_y = laid.rel[1].to_i64() + laid.shape.origin[1] + laid.land.shift[1].to_i64()
+    let (px0, py0) = (std.num.max(0 - base_x, 0), std.num.max(0 - base_y, 0))
+    let (px1, py1) = (std.num.min(on.w.to_i64() - base_x, width), std.num.min(on.h.to_i64() - base_y, height))
+    if px0 >= px1 || py0 >= py1 { return }
+    let inks: [[f32; 3]; 256] = [laid.color; 256]
+    let alphas: [f32; 256] = [0.0; 256]
+    let next: u64 = 0
+    for py in py0..py1 {
+        job.check()?
+        let at = px0
+        while at < px1 {
+            let n = std.num.min(RUN, (px1 - at).to_u64())
+            // The alpha each pixel lands with, and the run of those that draw.
+            let (first, last): (u64, u64) = (n, 0)
+            for i in 0..n {
+                let px = at + i.to_i64()
+                alphas[i] = if laid.way == 2 {
+                    band_alpha(laid, shape, plane, half, px, py)
+                } else {
+                    doctored.style_composite.contribution_alpha(laid.shape, shape, laid.land, plane, px, py, laid.scale, laid.occluding_fill)
+                }
+                let drawn = alphas[i] > 0.0 || laid.way == 1 && plane[laid.shape.index(px, py)] != 0
+                if drawn {
+                    if first == n { first = i }
+                    last = i + 1
+                }
+            }
+            if laid.inked == 1 && first < last {
+                let (x, y) = (at + first.to_i64() + laid.shape.origin[0], py + laid.shape.origin[1])
+                doctored.source.answered(Inks.inks(context, x, y, mut inks[first..last]))?
+            }
+            for i in 0..n {
+                let px = at + i.to_i64()
+                let to = (base_y + py).to_u64() * on.w.to_u64() + (base_x + px).to_u64()
+                let place = on.place((base_x + px).to_u64(), (base_y + py).to_u64())
+                if laid.way == 1 {
+                    let index = laid.shape.index(px, py)
+                    let ring = doctored.style_inside_layer.weights(shape[index], plane[index], laid.scale)
+                    if ring.a > 0.0 {
+                        if held(kept, mut next, to) is .Some(t0) {
+                            doctored.style_inside_layer.shadow_inside(mut acc[to], t0, ring, inks[i], kind, laid.clamp == 1, place)
+                            continue
+                        }
+                    }
+                }
+                if laid.way == 2 {
+                    let index = laid.shape.index(px, py)
+                    if plane[index] == 0 || shape[index] == 0 { continue }
+                    let .Some(b0) = held(kept, mut next, to) else { continue }
+                    replace_under_band(mut acc[to], b0, plane[index], shape[index], alphas[i], inks[i], kind, place)
+                    continue
+                }
+                if alphas[i] <= 0.0 { continue }
+                doctored.blend.composite_source_into(mut acc, to, inks[i], alphas[i], kind, place)
+            }
+            at += n.to_i64()
+        }
+    }
+}
+
+/// The alpha an inside band's ink has over what it replaces, 0 off the band.
+fn band_alpha(laid: Laid, shape: [u8], plane: [u8], half: [u8], px: i64, py: i64) -> f32 {
+    let i = laid.shape.index(px, py)
+    if plane[i] == 0 || shape[i] == 0 { return 0.0 }
+    doctored.style_composite.band_ink_alpha(laid.shape, shape, laid.outer, half, px, py, laid.scale, laid.occluding_fill)
+}
+
+/// One sample of an inside band (`style_composite`'s module doc, step 4): the backdrop it stood on, its ink over that, in place of what the accumulator has by the
+/// band's share of the shape.
+fn replace_under_band(
+    mut target: [f32; 4],
+    b0: [f32; 4],
+    band: u8,
+    shape: u8,
+    sa: f32,
+    ink: [f32; 3],
+    kind: doctored.blend.BlendKind,
+    place: (i64, i64),
+) {
+    let s = doctored.float.min32(band.to_f32() / shape.to_f32(), 1.0)
+    let y: [[f32; 4]; 1] = [b0]
+    if sa > 0.0 { doctored.blend.composite_source_into(mut y, 0, ink, sa, kind, place) }
+    let now = target
+    doctored.style_composite.mix_premultiplied(now, y[0], s, false, mut target)
+}
+
+/// A routed style's finished unit (`style_knockout`) onto `acc`: under each pixel of the layer's own shape the backdrop its knockout shows, the unit over it at its
+/// alpha by the shape's, and the two in place of what `acc` has by the shape times `opacity`. Polled once a row.
+@repr(C) @derive(Copy)
+pub struct Routed {
+    offset: [i32; 2]
+    /// The layer's blend, in the document's table.
+    code: i32
+    fill: f32
+    opacity: f32
+    /// 0 what `acc` has, 1 what `backdrop` has, transparent where it has nothing.
+    from: u32
+}
+
+fn routed_into(
+    mut acc: [[f32; 4]],
+    on: Window,
+    made: [[f32; 4]],
+    backdrop: [[f32; 4]],
+    pixels: doctored.block.Raster,
+    mask: Option<doctored.block.Raster>,
+    routed: Routed,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host } fails { doctored.job.Cancelled } {
+    let kind = doctored.blend.kind_from(routed.code)
+    let span = on.span((routed.offset[0], routed.offset[1]), (pixels.width(), pixels.height()))
+    let lines = doctored.raster.Lines.of(pixels)
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let raw: [u8; 1024] = [0; 1024]
+    let gray: [u8; 256] = [0; 256]
+    for ay in span.y0..span.y1 {
+        job.check()?
+        let ly = (ay - span.rel.1).to_u64()
+        let ax = span.x0
+        while ax < span.x1 {
+            let lx = (ax - span.rel.0).to_u64()
+            let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
+            lines.read(lx, ly, mut raw[0..n * 4])
+            if cover is .Some(gray_lines) { gray_lines.read(lx, ly, mut gray[0..n]) }
+            for i in 0..n {
+                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
+                let s = raw[i * 4 + 3].to_f32() / 255.0 * coverage
+                if s <= 0.0 { continue }
+                let to = ay.to_u64() * on.w.to_u64() + ax.to_u64() + i
+                let u = made[to]
+                let q = std.f32.clamp(routed.fill * doctored.float.min32(u[3] / s, 1.0), 0.0, 1.0)
+                let k: [[f32; 4]; 1] = [
+                    if routed.from == 0 { acc[to] } else if to < backdrop.len() { backdrop[to] } else { [0.0, 0.0, 0.0, 0.0] },
+                ]
+                if q > 0.0 {
+                    doctored.blend.composite_source_into(mut k, 0, [u[0], u[1], u[2]], q, kind, on.place(ax.to_u64() + i, ay.to_u64()))
+                }
+                let now = acc[to]
+                doctored.style_composite.mix_premultiplied(now, k[0], s * routed.opacity, true, mut acc[to])
+            }
+            ax += n.to_i64()
+        }
+    }
+}
+
+// -------------------------------------------------------- a styled adjustment --
+
+/// The interior of a styled adjustment (`style_adjustment.rs`): how its shape weighs, and where the accumulator lies in the window the host's guide was built over.
+@repr(C) @derive(Copy)
+pub struct Interior {
+    offset: [i32; 2]
+    /// The layer's blend, in the document's table.
+    code: i32
+    /// The Fill and, without a clipped run, the opacity as one weight.
+    joint: f32
+    opacity: f32
+    /// Whether a clipped run's finished unit goes over the interior, the two then mixed in by the opacity.
+    clipped: u32
+    /// The accumulator's first pixel in the host's window.
+    shift: [u32; 2]
+    under: [i64; 4]
+}
+
+/// The adjustment the host holds of a run of `acc` from accumulator pixel `(ax, ay)` on: each pixel that is not transparent, nor hidden by `mask` (empty for
+/// none), in `rgb`, adjusted, as an encoded number.
+fn adjusted_run(acc: [[f32; 4]], mask: [u8], mut rgb: [[f32; 3]], ax: u64, ay: u64, shift: [u32; 2], transfer: Transfer, context: u64)
+    needs { Stack } fails { doctored.job.Cancelled }
+{
+    let at: [u32; 256] = [0; 256]
+    let run: [[f32; 3]; 256] = [[0.0, 0.0, 0.0]; 256]
+    let count: u64 = 0
+    for i in 0..acc.len() {
+        if acc[i][3] <= 0.0 || !mask.is_empty() && mask[i] == 0 { continue }
+        let cb: [f32; 3] = [acc[i][0], acc[i][1], acc[i][2]]
+        run[count] = if transfer.is_encoded() { cb } else { transfer.encoded(cb) }
+        at[count] = (ax + i).to_u32() + shift[0]
+        count += 1
+    }
+    if count == 0 { return }
+    doctored.source.answered(Stack.adjust(context, mut run[0..count], at[0..count], ay.to_u32() + shift[1]))?
+    for j in 0..count { rgb[(at[j] - shift[0]).to_u64() - ax] = run[j] }
+}
+
+/// The pixel of a document an accumulator's would be stored as, as the numbers in [0, 1] its codes have.
+fn stored_as(px: [f32; 3], transfer: Transfer) -> [f32; 3] {
+    if !transfer.is_encoded() { return transfer.encoded(px) }
+    [byte(px[0]).to_f32() / 255.0, byte(px[1]).to_f32() / 255.0, byte(px[2]).to_f32() / 255.0]
+}
+
+fn interior_into(
+    mut acc: [[f32; 4]],
+    on: Window,
+    shape: doctored.block.Raster,
+    mask: Option<doctored.block.Raster>,
+    of: Interior,
+    ranges: [doctored.style_blend_if.BlendIfRange],
+    snapshot: [[f32; 4]],
+    members: [[f32; 4]],
+    transfer: Transfer,
+    context: u64,
+    job: doctored.job.JobContext,
+) needs { doctored.block.Blocks, doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let kind = doctored.blend.kind_from(of.code)
+    let span = on.span((of.offset[0], of.offset[1]), (shape.width(), shape.height()))
+    let cover = mask.map({ move m => doctored.raster.Lines.of(m) })
+    let gray: [u8; 256] = [0; 256]
+    let rgb: [[f32; 3]; 256] = [[0.0, 0.0, 0.0]; 256]
+    for ay in span.y0..span.y1 {
+        job.check()?
+        let ly = (ay - span.rel.1).to_u64()
+        let ax = span.x0
+        while ax < span.x1 {
+            let lx = (ax - span.rel.0).to_u64()
+            let n = std.num.min(RUN - lx % RUN, (span.x1 - ax).to_u64())
+            if cover is .Some(lines) { lines.read(lx, ly, mut gray[0..n]) }
+            let first = ay.to_u64() * on.w.to_u64() + ax.to_u64()
+            let hides: u64 = if cover.is_some() { n } else { 0 }
+            adjusted_run(acc[first..first + n], gray[0..hides], mut rgb[0..n], ax.to_u64(), ay.to_u64(), of.shift, transfer, context)?
+            for i in 0..n {
+                let coverage = if cover.is_some() { gray[i].to_f32() / 255.0 } else { 1.0f32 }
+                let place = on.place(ax.to_u64() + i, ay.to_u64())
+                let was = acc[first + i]
+                let px = was
+                let k = coverage * of.joint
+                if k > 0.0 && px[3] > 0.0 {
+                    let adjusted = if transfer.is_encoded() { rgb[i] } else { transfer.linear(rgb[i]) }
+                    if !ranges.is_empty() {
+                        // This Layer is the adjusted pixel as the document would store it, Underlying what lies beneath.
+                        let under = before(snapshot, of.under, ax + i.to_i64(), ay) ?? was
+                        let seen: [f32; 3] = [under[0], under[1], under[2]]
+                        k *= doctored.style_blend_if.source_weight(
+                            ranges, stored_as(adjusted, transfer), if transfer.is_encoded() { seen } else { transfer.encoded(seen) },
+                        )
+                    }
+                    if k > 0.0 {
+                        let target = pushed([was[0], was[1], was[2]], adjusted, kind)
+                        mix(mut px, target, k, kind, place)
+                    }
+                }
+                if of.clipped == 1 {
+                    let src = members[first + i]
+                    if src[3] > 0.0 {
+                        let one: [[f32; 4]; 1] = [px]
+                        doctored.blend.composite_source_into(mut one, 0, [src[0], src[1], src[2]], src[3], kind, place)
+                        px = one[0]
+                    }
+                    if of.opacity < 1.0 {
+                        let over = px
+                        doctored.style_composite.mix_premultiplied(was, over, of.opacity, true, mut px)
+                    }
+                }
+                acc[first + i] = px
+            }
+            ax += n.to_i64()
+        }
+    }
+}
+
+/// The adjusted backdrop of accumulator pixels `rect` (`x0, y0, x1, y1`) as stored RGBA, transparent where it is: what a routed interior takes as its pixels.
+fn interior_codes(
+    acc: [[f32; 4]], on: Window, rect: [i64], shift: [u32; 2], transfer: Transfer, mut out: [u8], context: u64, job: doctored.job.JobContext,
+) needs { doctored.job.Host, Stack } fails { doctored.job.Cancelled } {
+    let rgb: [[f32; 3]; 256] = [[0.0, 0.0, 0.0]; 256]
+    let across = (rect[2] - rect[0]).to_u64()
+    for row in 0..(rect[3] - rect[1]).to_u64() {
+        job.check()?
+        let ay = rect[1].to_u64() + row
+        let done: u64 = 0
+        while done < across {
+            let n = std.num.min(RUN, across - done)
+            let ax = rect[0].to_u64() + done
+            let first = ay * on.w.to_u64() + ax
+            adjusted_run(acc[first..first + n], [], mut rgb[0..n], ax, ay, shift, transfer, context)?
+            for i in 0..n {
+                let to = (row * across + done + i) * 4
+                let alpha = acc[first + i][3]
+                if alpha <= 0.0 {
+                    for c in 0..4 { out[to + c] = 0 }
+                    continue
+                }
+                let px = if transfer.is_encoded() { rgb[i] } else { transfer.linear(rgb[i]) }
+                for c in 0..3 { out[to + c] = if transfer.is_encoded() { byte(px[c]) } else { transfer.code(c, px[c]) } }
+                out[to + 3] = byte(alpha)
+            }
+            done += n
+        }
+    }
+}
+
+// --------------------------------------------------------------------- the exports --
+// For `core/src/composite_style.rs`. Each answers 1, 2 when cancelled; a trap answers 0.
+
+@export("drb_style_body")
+pub fn export_body(
+    mut acc: [[f32; 4]], on: [Window], pixels: doctored.block.Raster, mask: Option<doctored.block.Raster>, body: [Body],
+    ranges: [doctored.style_blend_if.BlendIfRange], snapshot: [[f32; 4]], decode: [f32], thresh: [f32], host: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    let transfer = Transfer.of(decode, thresh)
+    try {
+        body_into(mut acc, on[0], pixels, mask, body[0], ranges, snapshot, transfer, doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_style_laid")
+pub fn export_laid(
+    mut acc: [[f32; 4]], on: [Window], laid: [Laid], shape: [u8], plane: [u8], half: [u8], kept: [Kept], context: u64, host: u64,
+) -> i32 needs { doctored.job.Host, Inks, doctored.libm.Libm } {
+    try {
+        laid_into(mut acc, on[0], laid[0], shape, plane, half, kept, context, doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_style_routed")
+pub fn export_routed(
+    mut acc: [[f32; 4]], on: [Window], made: [[f32; 4]], backdrop: [[f32; 4]], pixels: doctored.block.Raster,
+    mask: Option<doctored.block.Raster>, routed: [Routed], host: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host } {
+    try {
+        routed_into(mut acc, on[0], made, backdrop, pixels, mask, routed[0], doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `clip_unit.clip_alpha` over a unit's buffer, its footprint the shape plane that lies from `(x, y)` on. Polled once a row.
+@export("drb_style_clip")
+pub fn export_clip(
+    mut acc: [[f32; 4]], width: u64, on: [doctored.style_composite.ShapePlane], shape: [u8], x: i64, y: i64, step: i32, host: u64,
+) -> i32 needs { doctored.job.Host } {
+    let job = doctored.job.JobContext { host }
+    let by = doctored.clip_unit.step_from(step)
+    try {
+        if width > 0 {
+            for ay in 0..acc.len() / width {
+                job.check()?
+                for ax in 0..width {
+                    let limit = on[0].at(shape, ax.to_i64() - x, ay.to_i64() - y).to_f32() / 255.0
+                    let to = ay * width + ax
+                    acc[to][3] = doctored.clip_unit.clip_alpha(acc[to][3], limit, by)
+                }
+            }
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// A strip of a style's package back onto `acc` by `opacity`, `top` and `left` its place there. Polled once a row.
+@export("drb_style_package")
+pub fn export_package(
+    mut acc: [[f32; 4]], acc_w: u64, strip: [[f32; 4]], width: u64, left: u64, top: u64, opacity: f32, host: u64,
+) -> i32 needs { doctored.job.Host } {
+    let job = doctored.job.JobContext { host }
+    try {
+        for i in 0..strip.len() / width {
+            job.check()?
+            let row = (top + i) * acc_w + left
+            for x in 0..width {
+                let now = acc[row + x]
+                doctored.style_composite.mix_premultiplied(now, strip[i * width + x], opacity, true, mut acc[row + x])
+            }
+        }
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+/// `context` is a walk's of `composite_walk.rs`, which holds the adjustment and its guide.
+@export("drb_style_interior")
+pub fn export_interior(
+    mut acc: [[f32; 4]], on: [Window], shape: doctored.block.Raster, mask: Option<doctored.block.Raster>, of: [Interior],
+    ranges: [doctored.style_blend_if.BlendIfRange], snapshot: [[f32; 4]], members: [[f32; 4]], decode: [f32], thresh: [f32],
+    context: u64, host: u64,
+) -> i32 needs { doctored.block.Blocks, doctored.job.Host, Stack } {
+    let transfer = Transfer.of(decode, thresh)
+    try {
+        interior_into(
+            mut acc, on[0], shape, mask, of[0], ranges, snapshot, members, transfer, context, doctored.job.JobContext { host },
+        )?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}
+
+@export("drb_style_interior_codes")
+pub fn export_interior_codes(
+    acc: [[f32; 4]], on: [Window], rect: [i64], shift_x: u32, shift_y: u32, decode: [f32], thresh: [f32], mut out: [u8], context: u64, host: u64,
+) -> i32 needs { doctored.job.Host, Stack } {
+    let transfer = Transfer.of(decode, thresh)
+    try {
+        interior_codes(acc, on[0], rect, [shift_x, shift_y], transfer, mut out, context, doctored.job.JobContext { host })?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
+}

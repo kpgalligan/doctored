@@ -54,14 +54,13 @@
 //! adjustment whose [`Layer::renders_adjustment_style`] is `Some`.
 
 use crate::adjust::Adjustment;
-use crate::adjust_tone::GuidePlane;
-use crate::blend::{blend_kind, blend_kind_byte, composite_source_into, BlendMode};
-use crate::doc::{adjust_backdrop_sample, Layer, LayerKind, LayerRaster};
+use crate::blend::blend_kind_byte;
+use crate::composite_style;
+use crate::composite_walk::{Rendered, Walk, Window};
+use crate::doc::{Layer, LayerKind, LayerRaster};
+use crate::doc_group::RenderBudget;
 use crate::style::{BlendIf, LayerStyle};
-use crate::style_blend_if::source_weight;
-use crate::style_composite::{
-    composite_styled_into, mix_premultiplied, BackdropSnapshot, CompositeEnv,
-};
+use crate::style_composite::{composite_styled_into, BackdropSnapshot, CompositeEnv};
 
 impl Layer {
     /// The style the compositor must render for this ADJUSTMENT layer:
@@ -91,28 +90,10 @@ impl Layer {
 /// (module doc): the adjustment and its Shadows/Highlights guide, built over
 /// the accumulator window at canvas `guide_origin` of `guide_size`.
 pub(crate) struct Adjusted<'a> {
-    adjustment: &'a Adjustment,
-    guide: Option<GuidePlane>,
-    guide_origin: (i32, i32),
-    guide_size: (u32, u32),
+    walk: &'a Walk<'a>,
 }
 
 impl Adjusted<'_> {
-    /// The guide at canvas pixel `canvas_xy`, 0.0 for a guide-less op. A
-    /// package strip lies inside the window the guide was built over, so the
-    /// clamp only keeps the lookup defined.
-    fn guide_at(&self, canvas_xy: (i64, i64)) -> f32 {
-        self.guide.as_ref().map_or(0.0, |plane| {
-            let x = canvas_xy.0 - i64::from(self.guide_origin.0);
-            let y = canvas_xy.1 - i64::from(self.guide_origin.1);
-            let (w, h) = self.guide_size;
-            plane.at(
-                x.clamp(0, i64::from(w.max(1)) - 1) as u32,
-                y.clamp(0, i64::from(h.max(1)) - 1) as u32,
-            )
-        })
-    }
-
     /// The interior onto `acc` (module doc): inside `shape`'s frame, each
     /// non-transparent pixel adjusted in place at `k = mask × fill × Blend
     /// If × scale` in `shape.blend`, alpha kept. Without `members`, `scale`
@@ -140,102 +121,10 @@ impl Adjusted<'_> {
         let scale = if members.is_some() { 1.0 } else { opacity };
         // The Fill and the opacity in one product (`opacity_byte::joint`).
         let joint = crate::opacity_byte::joint(fill, scale, false);
-        let kind = blend_kind_byte(shape.blend, env.transfer.is_none());
-        let normal = blend_kind(BlendMode::Normal);
-        let active_mask = shape.active_mask();
-        let (lw, lh) = shape.pixels.dimensions();
-        let rel_x = i64::from(shape.offset.0) - i64::from(origin.0);
-        let rel_y = i64::from(shape.offset.1) - i64::from(origin.1);
-        let x0 = rel_x.max(0);
-        let y0 = rel_y.max(0);
-        let x1 = (rel_x + i64::from(lw)).min(i64::from(acc_w));
-        let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
-        // The layer-space span (no negative reaches the `u32` cast), whose
-        // mask row is read in place once per row (13B-4).
-        let (sx0, sx1) = if x0 < x1 {
-            ((x0 - rel_x) as u32, (x1 - rel_x) as u32)
-        } else {
-            (0, 0)
-        };
-        let mut mask_row = Vec::new();
-        for ay in y0..y1 {
-            env.job.check()?;
-            let ly = (ay - rel_y) as u64;
-            let mask = active_mask
-                .as_ref()
-                .map(|m| m.row(ly as u32, sx0, sx1, &mut mask_row));
-            for ax in x0..x1 {
-                let lx = (ax - rel_x) as u64;
-                let coverage = mask.map_or(1.0, |m| {
-                    f32::from(m[(lx - u64::from(sx0)) as usize]) / 255.0
-                });
-                let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-                let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                let before = acc[ai];
-                let mut px = before;
-                let k0 = coverage * joint;
-                if k0 > 0.0 && px[3] > 0.0 {
-                    let g = self.guide_at(canvas_xy);
-                    let weight = match blend_if {
-                        None => 1.0,
-                        Some((b, snapshot)) => {
-                            let mut adjusted = px;
-                            adjust_backdrop_sample(
-                                &mut adjusted,
-                                self.adjustment,
-                                1.0,
-                                g,
-                                normal,
-                                env.transfer,
-                                canvas_xy,
-                            );
-                            let code = crate::doc_evaluation::encode_sample(adjusted, env.transfer);
-                            let cs = [code[0], code[1], code[2]].map(|v| f32::from(v) / 255.0);
-                            // Both sides encoded (`doc_evaluation::encoded_view`):
-                            // `cs` already is, the Underlying composite is not.
-                            let under = snapshot.and_then(|s| s.at(ax, ay)).unwrap_or(before);
-                            source_weight(
-                                b,
-                                cs,
-                                crate::doc_evaluation::encoded_view(under, env.transfer),
-                            )
-                        }
-                    };
-                    let k = k0 * weight;
-                    if k > 0.0 {
-                        adjust_backdrop_sample(
-                            &mut px,
-                            self.adjustment,
-                            k,
-                            g,
-                            kind,
-                            env.transfer,
-                            canvas_xy,
-                        );
-                    }
-                }
-                if let Some(unit) = members {
-                    let src = unit[ai];
-                    if src[3] > 0.0 {
-                        let mut one = [px];
-                        composite_source_into(
-                            &mut one,
-                            0,
-                            [src[0], src[1], src[2]],
-                            src[3],
-                            kind,
-                            canvas_xy,
-                        );
-                        px = one[0];
-                    }
-                    if opacity < 1.0 {
-                        px = mix_premultiplied(before, px, opacity);
-                    }
-                }
-                acc[ai] = px;
-            }
-        }
-        Ok(())
+        let code = blend_kind_byte(shape.blend, env.transfer.is_none()).code();
+        let weights = (joint, opacity);
+        let on = Window::new(acc_w, acc_h, origin);
+        composite_style::interior(acc, on, self.walk, shape, code, weights, blend_if, members)
     }
 
     /// The PIXELS a routed unit pass composites (module doc): `shape` with
@@ -252,7 +141,6 @@ impl Adjusted<'_> {
         shape: &Layer,
         env: CompositeEnv<'_>,
     ) -> Result<Layer, String> {
-        let normal = blend_kind(BlendMode::Normal);
         let (lw, lh) = shape.pixels.dimensions();
         let rel_x = i64::from(shape.offset.0) - i64::from(origin.0);
         let rel_y = i64::from(shape.offset.1) - i64::from(origin.1);
@@ -262,28 +150,8 @@ impl Adjusted<'_> {
         let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
         let empty = LayerRaster::filled(lw, lh, [0; 4]);
         let pixels = if x1 > x0 && y1 > y0 {
-            let mut samples = Vec::with_capacity(((x1 - x0) * (y1 - y0)) as usize);
-            for ay in y0..y1 {
-                env.job.check()?;
-                for ax in x0..x1 {
-                    let mut px = acc[(ay as u64 * u64::from(acc_w) + ax as u64) as usize];
-                    if px[3] <= 0.0 {
-                        samples.push([0; 4]);
-                        continue;
-                    }
-                    let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                    adjust_backdrop_sample(
-                        &mut px,
-                        self.adjustment,
-                        1.0,
-                        self.guide_at(canvas_xy),
-                        normal,
-                        env.transfer,
-                        canvas_xy,
-                    );
-                    samples.push(crate::doc_evaluation::encode_sample(px, env.transfer));
-                }
-            }
+            let on = Window::new(acc_w, acc_h, origin);
+            let samples = composite_style::interior_codes(acc, on, self.walk, [x0, y0, x1, y1])?;
             empty
                 .with_rect_with_job(
                     (x0 - rel_x) as u32,
@@ -376,17 +244,10 @@ pub(crate) fn composite_styled_adjustment_into(
     env: CompositeEnv<'_>,
 ) -> Result<(), String> {
     let shape = shape_layer(layer, env);
-    let adjusted = Adjusted {
-        adjustment,
-        guide: adjustment.guide_with_job(
-            acc_w,
-            acc_h,
-            &|i| crate::doc_evaluation::encoded_view(acc[i], env.transfer),
-            env.job.checkpoints_only(),
-        )?,
-        guide_origin: origin,
-        guide_size: (acc_w, acc_h),
-    };
+    let on = Window::new(acc_w, acc_h, origin);
+    let (rendered, budget) = (Rendered::default(), RenderBudget::new(0));
+    let walk = Walk::holding(adjustment, acc, on, env, &budget, &rendered)?;
+    let adjusted = Adjusted { walk: &walk };
     composite_styled_into(
         acc,
         acc_w,

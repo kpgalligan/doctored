@@ -178,9 +178,11 @@ use crate::authored_color::AuthoredColors;
 use crate::blend::{
     blend_kind_byte, composite_buffer_into, composite_source_into, BlendKind, BlendMode,
 };
-use crate::blend_fill::{fill_blend_byte, FillBlend};
+use crate::blend_fill::FillBlend;
 use crate::blood;
-use crate::clip_unit::{clip_alpha, clip_pass, unit_fill, ClipStep};
+use crate::clip_unit::{clip_pass, unit_fill, ClipStep};
+use crate::composite_style::{self, Kept, Way};
+use crate::composite_walk::Window;
 use crate::doc::{composite_layer_into, DrDocument, Layer};
 use crate::doc_evaluation::{encoded_view, ByteTransfer};
 use crate::job_control::JobContext;
@@ -259,7 +261,7 @@ impl<'a> CompositeEnv<'a> {
 /// The obvious spelling of "composite the stack without these entries" is to
 /// clone the layers and clear `visible`. It is wrong, and the compositor's own
 /// tests pin why: [`doc_group::is_isolated`] takes `has_visible_clipped_members`
-/// (`doc_group::composite_unit_into` derives it from the real `visible` flags),
+/// (`composite_walk.blood`'s `unit` derives it from the real `visible` flags),
 /// so hiding a clipped entry ABOVE the target flips the target's own enclosing
 /// group from isolated to pass-through — and an adjustment layer inside that
 /// group, which was confined to it, then reaches the whole backdrop.
@@ -273,7 +275,7 @@ impl<'a> CompositeEnv<'a> {
 ///
 /// * [`doc_group::composite_level_into`] does not composite a cut unit;
 /// * `extent_of_level` does not count one toward a group's buffer extent;
-/// * `resolved_member` resolves one to an INVISIBLE placeholder, kept
+/// * `composite_walk::Walk::members` resolves one to an INVISIBLE placeholder, kept
 ///   positionally exactly as an invisible member already is;
 /// * and `has_visible_clipped_members`, [`doc_group::is_isolated`] and the
 ///   positional clip-run scan keep reading the document's own flags, so every
@@ -615,7 +617,7 @@ fn composite_direct_into(
         // enclosing backdrop. The clone happens only when a visible member
         // actually asks for it.
         let clip = |buf: &mut [[f32; 4]], step| match footprint {
-            Some(shape) => clip_pass_shape(buf, acc_w, acc_h, rel, shape, step, env.job),
+            Some(shape) => clip_pass_shape(buf, acc_w, rel, shape, step, env.job),
             None => {
                 clip_pass(buf, &base_alpha, step);
                 Ok(())
@@ -802,7 +804,7 @@ pub(crate) const BAND_BACKDROP_BYTES: u64 = 20;
 /// store is still at most one entry per layer pixel. The same store holds the
 /// Inner Shadow ring's T0 ([`BandBackdrop::of_ring`]).
 pub(crate) struct BandBackdrop {
-    pixels: Vec<(u32, [f32; 4])>,
+    pixels: Vec<Kept>,
 }
 
 impl BandBackdrop {
@@ -929,19 +931,18 @@ impl BandBackdrop {
                 let Ok(key) = u32::try_from(ai) else {
                     continue;
                 };
-                pixels.push((key, value(target[ai], ai)));
+                pixels.push(Kept {
+                    at: key,
+                    px: value(target[ai], ai),
+                });
             }
         }
         Ok(BandBackdrop { pixels })
     }
 
-    /// B0 at target index `ti`; `None` where the band has no pixel.
-    pub(crate) fn at(&self, ti: usize) -> Option<[f32; 4]> {
-        let ti = u32::try_from(ti).ok()?;
-        self.pixels
-            .binary_search_by_key(&ti, |&(i, _)| i)
-            .ok()
-            .map(|k| self.pixels[k].1)
+    /// Every pixel it holds, by rising index.
+    pub(crate) fn kept(&self) -> &[Kept] {
+        &self.pixels
     }
 }
 
@@ -1065,50 +1066,20 @@ pub(crate) fn replace_under_band(
     if scale.is_nan() || scale < 0.0 || c.coverage.len() != shape.coverage.len() {
         return Ok(());
     }
-    let ink = c.ink(colors);
-    let decode = colors.decode();
-    let (sx, sy) = (i64::from(c.shift.0), i64::from(c.shift.1));
-    let base_x = i64::from(rel.0) + shape.origin.0 + sx;
-    let base_y = i64::from(rel.1) + shape.origin.1 + sy;
-    let px0 = (-base_x).max(0);
-    let py0 = (-base_y).max(0);
-    let px1 = (i64::from(acc_w) - base_x).min(i64::from(shape.w));
-    let py1 = (i64::from(acc_h) - base_y).min(i64::from(shape.h));
-    if px0 >= px1 || py0 >= py1 {
-        return Ok(());
-    }
-    for py in py0..py1 {
-        job.check()?;
-        let ay = base_y + py;
-        for px in px0..px1 {
-            // Outside the band the body is a no-op; skip it before the
-            // store's binary search, so interior pixels cost one read.
-            if c.coverage[shape.idx(px as u32, py as u32)] == 0 {
-                continue;
-            }
-            let ax = base_x + px;
-            let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-            let Some(under) = b0.at(ai) else {
-                continue;
-            };
-            let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-            replace_under_band_sample(
-                target,
-                ai,
-                under,
-                shape,
-                c,
-                outer,
-                &ink,
-                decode,
-                (px, py),
-                scale,
-                occluding_fill,
-                canvas_xy,
-            );
-        }
-    }
-    Ok(())
+    let on = Window::new(acc_w, acc_h, origin);
+    let band = Way::Band(b0, outer);
+    composite_style::laid(
+        target,
+        on,
+        rel,
+        shape,
+        c,
+        band,
+        scale,
+        occluding_fill,
+        colors,
+        job,
+    )
 }
 
 /// The package path of the module doc: the direct path at opacity 1 over
@@ -1177,14 +1148,8 @@ fn composite_package_into(
             adjusted,
         )?;
         env.job.check()?;
-        for (i, y) in (top..top + rows).enumerate() {
-            env.job.check()?;
-            let row = y as usize * acc_w as usize + x0 as usize;
-            for x in 0..width {
-                let dst = &mut acc[row + x];
-                *dst = mix_premultiplied(*dst, strip[i * width + x], opacity);
-            }
-        }
+        let at = (x0 as usize, top as usize);
+        composite_style::package(acc, acc_w, &strip, width, at, opacity, env.job)?;
         top += rows;
     }
     Ok(())
@@ -1283,6 +1248,11 @@ pub(crate) struct BackdropSnapshot {
 }
 
 impl BackdropSnapshot {
+    /// Where its first pixel was in the accumulator and its size, and its pixels.
+    pub(crate) fn lent(&self) -> ([i64; 4], &[[f32; 4]]) {
+        ([self.x0, self.y0, self.w as i64, self.h as i64], &self.px)
+    }
+
     pub(crate) fn of(
         acc: &[[f32; 4]],
         acc_w: u32,
@@ -1363,62 +1333,10 @@ pub(crate) fn composite_pixels_into(
     if fill <= 0.0 || opacity <= 0.0 {
         return Ok(());
     }
-    let kind = blend_kind_byte(mode, transfer.is_none());
-    let direct = mode == BlendMode::Normal;
-    let active_mask = layer.active_mask();
-    let mut mask_row = Vec::new();
-    let (lw, lh) = layer.pixels.dimensions();
-    let rel_x = i64::from(layer.offset.0) - i64::from(origin.0);
-    let rel_y = i64::from(layer.offset.1) - i64::from(origin.1);
-    let x0 = rel_x.max(0);
-    let y0 = rel_y.max(0);
-    let x1 = (rel_x + i64::from(lw)).min(i64::from(acc_w));
-    let y1 = (rel_y + i64::from(lh)).min(i64::from(acc_h));
-    // The layer-space span, computed once and only for a non-empty canvas
-    // span (`doc::composite_layer_into`'s guard: no negative reaches the
-    // `u32` cast).
-    let (sx0, sx1) = if x0 < x1 {
-        ((x0 - rel_x) as u32, (x1 - rel_x) as u32)
-    } else {
-        (0, 0)
-    };
-    let pass = PixelPass {
-        joint: crate::opacity_byte::joint(fill, opacity, false),
-        blend_if: blend_if.map(|(b, _)| b),
-        kind,
-        direct,
-        opacity,
-        fill_blend: fill_blend_byte(mode, fill, transfer.is_none()),
-        transfer,
-    };
-    for ay in y0..y1 {
-        job.check()?;
-        let ly = (ay - rel_y) as u64;
-        // The aligned mask's row span, read in place (13B-4).
-        let mask = active_mask
-            .as_ref()
-            .map(|m| m.row(ly as u32, sx0, sx1, &mut mask_row));
-        for (sx, run) in layer.pixels.row_segments(ly as u32, sx0, sx1) {
-            let raw = run.as_flattened();
-            for i in 0..run.len() {
-                let lx = sx as u64 + i as u64;
-                let ax = lx as i64 + rel_x;
-                let mi = (lx - u64::from(sx0)) as usize;
-                let li = i * 4;
-                let coverage = mask.map_or(1.0, |m| f32::from(m[mi]) / 255.0);
-                let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-                let under = match blend_if {
-                    None => target[ai],
-                    Some((_, snapshot)) => {
-                        snapshot.and_then(|s| s.at(ax, ay)).unwrap_or(target[ai])
-                    }
-                };
-                let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-                composite_pixels_sample(target, ai, raw, li, coverage, under, &pass, canvas_xy);
-            }
-        }
-    }
-    Ok(())
+    let on = Window::new(acc_w, acc_h, origin);
+    let joint = crate::opacity_byte::joint(fill, opacity, false);
+    let weights = (fill, joint, opacity);
+    composite_style::body(target, on, layer, mode, weights, blend_if, transfer, job)
 }
 
 /// The loop-invariant inputs of one `composite_pixels_into` pass.
@@ -1521,44 +1439,23 @@ pub(crate) fn composite_contribution(
     if scale.is_nan() || scale <= 0.0 || c.coverage.len() != shape.coverage.len() {
         return Ok(());
     }
-    // The style's AUTHORED sRGB colour into the document's space, once for
+    // The style's AUTHORED sRGB colour goes into the document's space once for
     // the whole contribution (module doc). A gradient converts its stops, so
     // this is a stop list either way, never per-pixel work.
-    let ink = c.ink(colors);
-    let decode = colors.decode();
-    let (sx, sy) = (i64::from(c.shift.0), i64::from(c.shift.1));
-    // Window position of plane pixel (0, 0).
-    let base_x = i64::from(rel.0) + shape.origin.0 + sx;
-    let base_y = i64::from(rel.1) + shape.origin.1 + sy;
-    let px0 = (-base_x).max(0);
-    let py0 = (-base_y).max(0);
-    let px1 = (i64::from(acc_w) - base_x).min(i64::from(shape.w));
-    let py1 = (i64::from(acc_h) - base_y).min(i64::from(shape.h));
-    if px0 >= px1 || py0 >= py1 {
-        return Ok(());
-    }
-    for py in py0..py1 {
-        job.check()?;
-        let ay = base_y + py;
-        for px in px0..px1 {
-            let ax = base_x + px;
-            let ai = (ay as u64 * u64::from(acc_w) + ax as u64) as usize;
-            let canvas_xy = (ax + i64::from(origin.0), ay + i64::from(origin.1));
-            composite_contribution_sample(
-                target,
-                ai,
-                shape,
-                c,
-                &ink,
-                decode,
-                (px, py),
-                scale,
-                occluding_fill,
-                canvas_xy,
-            );
-        }
-    }
-    Ok(())
+    let on = Window::new(acc_w, acc_h, origin);
+    let over = Way::Over;
+    composite_style::laid(
+        target,
+        on,
+        rel,
+        shape,
+        c,
+        over,
+        scale,
+        occluding_fill,
+        colors,
+        job,
+    )
 }
 
 /// One plane pixel of `composite_contribution`'s loop, statement for
@@ -1738,24 +1635,12 @@ pub(crate) fn occluding_fill(
 pub(crate) fn clip_pass_shape(
     buf: &mut [[f32; 4]],
     acc_w: u32,
-    acc_h: u32,
     rel: (i32, i32),
     shape: &Shape,
     step: ClipStep,
     job: JobContext<'_>,
 ) -> Result<(), String> {
-    let base_x = i64::from(rel.0) + shape.origin.0;
-    let base_y = i64::from(rel.1) + shape.origin.1;
-    for ay in 0..i64::from(acc_h) {
-        job.check()?;
-        let row = ay as usize * acc_w as usize;
-        for ax in 0..i64::from(acc_w) {
-            let limit = f32::from(shape.at(ax - base_x, ay - base_y)) / 255.0;
-            let px = &mut buf[row + ax as usize];
-            px[3] = clip_alpha(px[3], limit, step);
-        }
-    }
-    Ok(())
+    composite_style::clip(buf, acc_w, rel, shape, step, job)
 }
 
 /// The canvas rect `(x0, y0, x1, y1)` (exclusive) Merge Down must give a
