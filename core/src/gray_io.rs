@@ -42,14 +42,13 @@
 //! calls a container's crate, a profile, a file or a document is here.
 
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::sync::Arc;
-
-use image::{ColorType, ImageDecoder};
 
 use crate::blood;
 use crate::blood_host::refusable;
-use crate::codecs::{Samples, Tiff, TiffLimits};
+use crate::codecs::{Samples, Tiff, TiffLimits, GRAY, GRAY_ALPHA};
+use crate::codecs_png::{Picture, JPEG, PNG, U16, U8};
 use crate::gray_document::{GrayDepth, GrayPolicy};
 use crate::gray_working::GrayWorkingSpace;
 use crate::job_control::{DrJobControl, JobContext};
@@ -288,35 +287,24 @@ pub(crate) fn decode_samples(
     };
     match source {
         GraySource::Png | GraySource::Jpeg => {
-            let decoder: Box<dyn image::ImageDecoder> = if source == GraySource::Png {
-                Box::new(
-                    image::codecs::png::PngDecoder::with_limits(
-                        Cursor::new(bytes),
-                        crate::precision_codec::png_limits(u64::MAX / 4),
-                    )
-                    .map_err(|e| fail(e.to_string()))?,
-                )
-            } else {
-                Box::new(
-                    image::codecs::jpeg::JpegDecoder::new(Cursor::new(bytes))
-                        .map_err(|e| fail(e.to_string()))?,
-                )
-            };
-            let stored = decoder.dimensions();
+            let format = if source == GraySource::Png { PNG } else { JPEG };
+            let limits = crate::precision_codec::png_limits(u64::MAX / 4);
+            let picture = Picture::open(format, bytes, limits).map_err(fail)?;
+            let info = picture.info();
+            let stored = info.size();
             admit_open(stored)?;
-            let (channels, sixteen) = match decoder.color_type() {
-                ColorType::L8 => (1, false),
-                ColorType::La8 => (2, false),
-                ColorType::L16 => (1, true),
-                ColorType::La16 => (2, true),
+            let (channels, sixteen) = match (info.kind, info.sample) {
+                (GRAY, U8) => (1, false),
+                (GRAY_ALPHA, U8) => (2, false),
+                (GRAY, U16) => (1, true),
+                (GRAY_ALPHA, U16) => (2, true),
                 _ => return Err(fail("the image is not grayscale".into())),
             };
-            let mut raw = crate::precision_image::reserved_vec(decoder.total_bytes() as usize)?;
-            raw.resize(decoder.total_bytes() as usize, 0);
+            let size = info.bytes as usize;
+            let mut raw = crate::precision_image::reserved_vec(size)?;
+            raw.resize(size, 0);
             job.check()?;
-            decoder
-                .read_image(&mut raw)
-                .map_err(|e| fail(e.to_string()))?;
+            picture.samples(&mut raw).map_err(fail)?;
             job.check()?;
             Ok(GraySamples {
                 samples: widened(raw, sixteen),

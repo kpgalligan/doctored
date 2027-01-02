@@ -21,10 +21,9 @@
 
 use crate::blood;
 use crate::blood_host::refusable;
+use crate::codecs::RGB_ALPHA;
+use crate::codecs_png::{png_write, Picture, PictureLimits, PngForm, PNG};
 use std::sync::Arc;
-
-use image::codecs::png::{PngDecoder, PngEncoder};
-use image::{ExtendedColorType, ImageDecoder, ImageEncoder};
 
 /// The most variations one layer keeps: eight generated sets of three.
 pub const MAX_VARIATIONS: usize = 24;
@@ -79,8 +78,7 @@ pub(crate) fn encode(rgba: &[u8], size: (u32, u32), tag: &str) -> Result<Variati
         return Err("invalid generative variation buffer".into());
     }
     let mut png = crate::drdc_save_plan::reserved(crate::drdc_save_plan::byte_png_bound(size, 4)?)?;
-    PngEncoder::new(&mut png)
-        .write_image(rgba, size.0, size.1, ExtendedColorType::Rgba8)
+    png_write(&PngForm::of(size, RGB_ALPHA, 8), false, rgba, &mut png)
         .map_err(|e| format!("generative variation PNG encoding failed: {e}"))?;
     if png.len() as u64 > MAX_VARIATION_PNG_BYTES {
         return Err("a generative variation is over 80 MiB".into());
@@ -95,14 +93,12 @@ pub(crate) fn encode(rgba: &[u8], size: (u32, u32), tag: &str) -> Result<Variati
 /// A stored picture's pixels, straight RGBA8 of `v.size`. `Err` for a PNG
 /// that does not decode to exactly that size.
 pub(crate) fn decode(v: &Variation) -> Result<Vec<u8>, String> {
-    let decoder = PngDecoder::new(std::io::Cursor::new(&*v.png))
-        .map_err(|e| format!("invalid generative variation PNG: {e}"))?;
-    if decoder.dimensions() != v.size {
+    let invalid = |e: String| format!("invalid generative variation PNG: {e}");
+    let picture = Picture::open(PNG, &v.png, PictureLimits::NONE).map_err(invalid)?;
+    if picture.info().size() != v.size {
         return Err("a generative variation's PNG does not match its size".into());
     }
-    let image = image::DynamicImage::from_decoder(decoder)
-        .map_err(|e| format!("invalid generative variation PNG: {e}"))?;
-    Ok(image.into_rgba8().into_raw())
+    picture.rgba8().map_err(invalid)
 }
 
 /// A PNG's IHDR size, read from its first 24 bytes without inflating

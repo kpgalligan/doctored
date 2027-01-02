@@ -40,11 +40,12 @@
 //! containers' decoders, the profiles, the files and the document are here.
 
 use std::fs::File;
-use std::io::{BufReader, Cursor, Read, Seek, SeekFrom};
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::sync::Arc;
 
 use crate::blood;
 use crate::blood_host::{reading, refusable};
+use crate::codecs_png::Png;
 use crate::flat_open::{kind_of, FileKind, Patch};
 use crate::icc::IccProfile;
 use crate::indexed_document::{IndexedPolicy, LAYER_NAME};
@@ -224,34 +225,17 @@ pub(crate) fn open_scratch(width: u32, height: u32, encoded: u64) -> Result<u64,
 /// unpacked (most significant bits first).
 fn png_indices(bytes: &[u8], facts: &Facts, path: &str) -> Result<Vec<u8>, String> {
     let fail = |what: String| format!("failed to decode {path}: {what}");
-    let mut decoder = png::Decoder::new_with_limits(
-        Cursor::new(bytes),
-        png::Limits {
-            bytes: usize::MAX / 2,
-        },
-    );
-    decoder.set_transformations(png::Transformations::IDENTITY);
-    let mut reader = decoder.read_info().map_err(|e| fail(e.to_string()))?;
-    let size = reader
-        .output_buffer_size()
-        .ok_or_else(|| fail("the image is too large".into()))?;
+    let mut png = Png::open(bytes, usize::MAX / 2).map_err(fail)?;
+    let size = png.info().bytes;
     let mut packed = crate::precision_image::reserved_vec(size)?;
     packed.resize(size, 0u8);
-    let info = reader
-        .next_frame(&mut packed)
-        .map_err(|e| fail(e.to_string()))?;
+    let frame = png.frame(&mut packed).map_err(fail)?;
     let (w, h) = (facts.file.width, facts.file.height);
-    if (info.width, info.height) != (w, h) {
+    if (frame.width, frame.height) != (w, h) {
         return Err(fail("the decoded size differs from the header".into()));
     }
-    unpack_rows(
-        packed,
-        w as usize,
-        h as usize,
-        facts.file.depth,
-        info.line_size,
-    )
-    .ok_or_else(|| fail("the decoded size differs from the header".into()))
+    unpack_rows(packed, w as usize, h as usize, facts.file.depth, frame.line)
+        .ok_or_else(|| fail("the decoded size differs from the header".into()))
 }
 
 /// Rows of `line` bytes holding `depth`-bit samples (1, 2, 4 or 8, most

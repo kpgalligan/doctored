@@ -1,5 +1,5 @@
 //! The codec crate's one caller in the core's Rust: safe forms of the `doctored-codecs` calls (`../codecs`, whose head
-//! has the contract; decisions in `designs/blood-port-codecs.md`). `blood/codecs.blood` is the same for the Blood half.
+//! has the contract; decisions in `designs/blood-port-codecs.md`), PNG's and the picture decoders' in `codecs_png.rs`. `blood/codecs.blood` is the same for the Blood half.
 //! Nothing here knows a format's rules or words: each caller makes its own sentence of an answer.
 //!
 //! A library's panic comes back as a panic, so the FFI answers it "internal error" as it always did; and one of a
@@ -8,7 +8,7 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
-use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::io::{BufRead, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::marker::PhantomData;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::rc::Rc;
@@ -17,12 +17,12 @@ use doctored_codecs as c;
 use doctored_codecs::{DrcBytes, DrcFailure, DrcSink, DrcSource};
 
 pub(crate) use doctored_codecs::{
-    DrcTiffColour as TiffColour, DrcTiffLimits as TiffLimits, BANDS, CMYK, CMYK_ALPHA, GRAY, RAW,
-    RGB, RGB_ALPHA, YCCK, ZLIB,
+    DrcTiffColour as TiffColour, DrcTiffLimits as TiffLimits, BANDS, CMYK, CMYK_ALPHA, GRAY,
+    GRAY_ALPHA, PALETTE, RAW, RGB, RGB_ALPHA, YCCK, ZLIB,
 };
 
 /// A call's status; a library's panic is one here too.
-fn status(answer: u32) -> u32 {
+pub(crate) fn status(answer: u32) -> u32 {
     assert!(answer != c::PANICKED, "a codec library panicked");
     answer
 }
@@ -292,9 +292,7 @@ pub(crate) enum Samples {
 /// A TIFF whose first directory is read, of bytes lent or through a reader of its own.
 pub(crate) struct Tiff<'a> {
     held: *mut c::DrcTiff,
-    /// Counted, not boxed: a box's owner says nobody else points into it, and the handle does.
-    from: Option<Rc<dyn Panics + 'a>>,
-    file: PhantomData<&'a [u8]>,
+    from: Kept<'a>,
 }
 
 impl<'a> Tiff<'a> {
@@ -302,42 +300,30 @@ impl<'a> Tiff<'a> {
         let mut held = std::ptr::null_mut();
         // SAFETY: a slice that outlives the handle, and values to fill.
         settled(|e| unsafe { c::drc_tiff_open(bytes.as_ptr(), bytes.len(), &mut held, e) })?;
-        Ok(Self {
-            held,
-            from: None,
-            file: PhantomData,
-        })
+        let from = Kept::file(bytes);
+        Ok(Self { held, from })
     }
 
     /// Through `reader`, from where it is, which is the file's start.
     pub(crate) fn read(reader: impl Read + Seek + 'a) -> Result<Self, String> {
-        let from = Rc::new(Lent::new(reader));
-        let (source, mut held) = (from.source(), std::ptr::null_mut());
+        let lent = Rc::new(Lent::new(reader));
+        let (source, mut held) = (lent.source(), std::ptr::null_mut());
+        let from = Kept::reader(lent);
         // SAFETY: the source's context is what `from` holds, which the handle's owner keeps as long.
         from.settled(|e| unsafe { c::drc_tiff_open_from(&source, &mut held, e) })?;
-        Ok(Self {
-            held,
-            from: Some(from),
-            file: PhantomData,
-        })
+        Ok(Self { held, from })
     }
 
     /// A walk of Blood's that asks the handle itself, after which a panic of the reader's goes on.
     pub(crate) fn walked<T>(&mut self, walk: impl FnOnce(u64) -> T) -> T {
-        let answer = walk(self.held as u64);
-        if let Some(panic) = self.from.as_ref().and_then(|from| from.panic()) {
-            resume_unwind(panic);
-        }
-        answer
+        self.from.walked(|| walk(self.held as u64))
     }
 
     fn settled(
         &mut self,
         call: impl FnOnce(*mut c::DrcTiff, &mut DrcBytes) -> u32,
     ) -> Result<(), String> {
-        let held = self.held;
-        let panic = || self.from.as_ref().and_then(|from| from.panic());
-        settled_after(panic, |e| call(held, e))
+        self.from.settled(|e| call(self.held, e))
     }
 
     pub(crate) fn limit(&mut self, limits: TiffLimits) {
@@ -472,6 +458,54 @@ pub(crate) struct Lent<T> {
     panicked: Cell<bool>,
 }
 
+/// What a handle reads, kept by the handle's owner for as long: bytes lent, or a reader of its own.
+pub(crate) struct Kept<'a> {
+    /// Counted, not boxed: a box's owner says nobody else points into it, and the handle does.
+    from: Option<Rc<dyn Panics + 'a>>,
+    file: PhantomData<&'a [u8]>,
+}
+
+impl<'a> Kept<'a> {
+    pub(crate) fn file(_: &'a [u8]) -> Self {
+        Self {
+            from: None,
+            file: PhantomData,
+        }
+    }
+
+    fn reader(from: Rc<dyn Panics + 'a>) -> Self {
+        Self {
+            from: Some(from),
+            file: PhantomData,
+        }
+    }
+
+    /// `reader` as a decoder that looks into its buffer has it.
+    pub(crate) fn buffered(reader: impl BufRead + Seek + 'a) -> (Self, DrcSource) {
+        let lent = Rc::new(Lent::new(reader));
+        let source = lent.buffered();
+        (Self::reader(lent), source)
+    }
+
+    fn panic(&self) -> Option<Box<dyn Any + Send>> {
+        self.from.as_ref().and_then(|from| from.panic())
+    }
+
+    /// [`settled`], after which a panic of the reader's goes on.
+    pub(crate) fn settled(&self, call: impl FnOnce(&mut DrcBytes) -> u32) -> Result<(), String> {
+        settled_after(|| self.panic(), call)
+    }
+
+    /// A walk of Blood's that asks the handle itself, after which a panic of the reader's goes on.
+    pub(crate) fn walked<T>(&self, walk: impl FnOnce() -> T) -> T {
+        let answer = walk();
+        if let Some(panic) = self.panic() {
+            resume_unwind(panic);
+        }
+        answer
+    }
+}
+
 /// What a handle's owner asks of the reader it keeps.
 trait Panics {
     /// The panic kept, to go on.
@@ -515,7 +549,7 @@ impl<T> Lent<T> {
     }
 
     /// [`settled`], after which a panic of the writer's or the reader's goes on.
-    fn settled(&self, call: impl FnOnce(&mut DrcBytes) -> u32) -> Result<(), String> {
+    pub(crate) fn settled(&self, call: impl FnOnce(&mut DrcBytes) -> u32) -> Result<(), String> {
         settled_after(|| self.panic(), call)
     }
 
@@ -552,7 +586,7 @@ impl<T> Lent<T> {
 
 impl<W: Write> Lent<W> {
     /// For a codec that only writes forward.
-    fn forward(&self) -> DrcSink {
+    pub(crate) fn forward(&self) -> DrcSink {
         DrcSink {
             context: self.context(),
             write: write::<W>,
@@ -577,13 +611,26 @@ impl<R: Read + Seek> Lent<R> {
             context: self.context(),
             read: read::<R>,
             seek: seek::<R>,
+            fill: no_fill,
+            consume: no_consume,
+        }
+    }
+}
+
+impl<R: BufRead + Seek> Lent<R> {
+    /// For a codec that looks into the reader's buffer.
+    fn buffered(&self) -> DrcSource {
+        DrcSource {
+            fill: fill::<R>,
+            consume: consume::<R>,
+            ..self.source()
         }
     }
 }
 
 const FAILED: u32 = c::REFUSED;
 
-// SAFETY of the five: a codec calls them with the context and the values of its own frame that `DrcSink` and `DrcSource` name, while the
+// SAFETY of the nine: a codec calls them with the context and the values of its own frame that `DrcSink` and `DrcSource` name, while the
 // `Lent` is borrowed for the codec's call.
 unsafe extern "C" fn write<W: Write>(
     context: *mut c_void,
@@ -658,3 +705,43 @@ unsafe extern "C" fn no_seek(
 ) -> u32 {
     FAILED
 }
+
+unsafe extern "C" fn fill<R: BufRead>(
+    context: *mut c_void,
+    data: *mut *const u8,
+    len: *mut usize,
+    failure: *mut DrcFailure,
+) -> u32 {
+    let (lent, failure) = unsafe { (&*context.cast::<Lent<R>>(), &mut *failure) };
+    // The bytes stay the reader's, which nothing touches before the codec's next call.
+    lent.called(failure, |from| {
+        from.fill_buf().map(|held| (held.as_ptr(), held.len()))
+    })
+    .map_or(FAILED, |(at, count)| {
+        unsafe {
+            data.write(at);
+            len.write(count);
+        }
+        c::DONE
+    })
+}
+
+unsafe extern "C" fn consume<R: BufRead>(context: *mut c_void, count: usize) {
+    let lent = unsafe { &*context.cast::<Lent<R>>() };
+    // It cannot fail, so a failure here is only a panic, which `called` keeps.
+    lent.called(&mut DrcFailure::default(), |from| {
+        from.consume(count);
+        Ok(())
+    });
+}
+
+unsafe extern "C" fn no_fill(
+    _: *mut c_void,
+    _: *mut *const u8,
+    _: *mut usize,
+    _: *mut DrcFailure,
+) -> u32 {
+    FAILED
+}
+
+unsafe extern "C" fn no_consume(_: *mut c_void, _: usize) {}

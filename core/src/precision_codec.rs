@@ -29,13 +29,11 @@ use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
-use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
-use image::{ColorType, ExtendedColorType, ImageDecoder, ImageEncoder};
-
 use crate::blood;
 use crate::blood_host::{reading, refusable};
 use crate::cancel_io::{settle, Polled};
 use crate::codecs::{self, Samples, Tiff, TiffLimits};
+use crate::codecs_png::{png_write, Picture, PictureLimits, PngForm, U16};
 use crate::gray16_import::GrayInterpretation;
 use crate::icc::IccProfile;
 use crate::icc_lut::{DeviceSpace, ProofProfile};
@@ -91,14 +89,10 @@ pub struct DecodedPrecision {
     pub warnings: Vec<String>,
 }
 
-/// The encoded input as a decoder reads it: polled as it moves (`cancel_io`).
-type Source<'a> = Polled<'a, Cursor<&'a [u8]>>;
-
-// Exactly one decoder lives per call. Its sub-KiB stack state is included in
-// the fixed header reservation; boxing either variant adds no useful bound.
-#[allow(clippy::large_enum_variant)]
+// Exactly one decoder lives per call. Its state of a KiB or so is included in
+// the fixed header reservation.
 enum Decoder<'a> {
-    Png(PngDecoder<Source<'a>>),
+    Png(Picture<'a>),
     Tiff(Tiff<'a>),
 }
 
@@ -134,12 +128,12 @@ fn decode_fixed() -> u64 {
     out
 }
 
-pub(crate) fn png_limits(bytes: u64) -> image::Limits {
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(bytes);
-    limits.max_image_width = Some(crate::doc::MAX_PIXELS as u32);
-    limits.max_image_height = Some(crate::doc::MAX_PIXELS as u32);
-    limits
+pub(crate) fn png_limits(bytes: u64) -> PictureLimits {
+    PictureLimits {
+        width: crate::doc::MAX_PIXELS as u32,
+        height: crate::doc::MAX_PIXELS as u32,
+        bytes,
+    }
 }
 
 /// Header-only inspection. It never allocates decoded pixels. Bounded codec
@@ -159,18 +153,16 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
         if bytes.starts_with(&crate::metadata::PNG_SIGNATURE) {
             let ((w, h), source_channels) = png_header(bytes, false)?;
             pixel_count(w, h).map_err(|e| problem("capacity", label, e))?;
-            let mut decoder = PngDecoder::with_limits(source(), png_limits(32 * 1024 * 1024))
+            let mut decoder = Picture::read(source(), png_limits(32 * 1024 * 1024))
                 .map_err(|e| problem("decode", label, e))?;
-            if decoder.is_apng().map_err(|e| problem("format", label, e))? {
+            let info = decoder.info();
+            if info.animated != 0 {
                 return Err(problem("format", label, "animated PNG is unavailable"));
             }
             let gray = source_channels == 1 || source_channels == 2;
             // The `iCCP`, else the profile a bare `gAMA`/`cHRM` describes
             // (`png_declared`), read exactly as an `iCCP` holding it.
-            let icc = match decoder
-                .icc_profile()
-                .map_err(|e| problem("profile", label, e))?
-            {
+            let icc = match decoder.icc().map_err(|e| problem("profile", label, e))? {
                 Some(icc) => Some(icc),
                 None => crate::png_declared::profile(bytes, gray),
             };
@@ -193,13 +185,12 @@ fn header<'a>(bytes: &'a [u8], label: &str, job: JobContext<'a>) -> Result<Heade
             png_profile_contract(bytes, parsed, gray)?;
             let orientation = decoder
                 .orientation()
-                .map_err(|e| problem("orientation", label, e))?
-                .to_exif();
-            let channels = match decoder.color_type() {
-                ColorType::L16 => 1,
-                ColorType::La16 => 2,
-                ColorType::Rgb16 => 3,
-                ColorType::Rgba16 => 4,
+                .map_err(|e| problem("orientation", label, e))?;
+            let channels = match (info.kind, info.sample) {
+                (codecs::GRAY, U16) => 1,
+                (codecs::GRAY_ALPHA, U16) => 2,
+                (codecs::RGB, U16) => 3,
+                (codecs::RGB_ALPHA, U16) => 4,
                 _ => 0,
             };
             let name = label.as_bytes();
@@ -424,15 +415,13 @@ pub(crate) fn decode_with_context(
     job.report(0.1, 1)?;
     let host = blood::host(&job);
     let pixels = match header.decoder {
-        Decoder::Png(mut decoder) => {
-            decoder
-                .set_limits(png_limits(header.plan.scratch_bytes))
-                .map_err(|e| problem("capacity", label, e))?;
-            let mut raw = reserved_vec(decoder.total_bytes() as usize)?;
-            raw.resize(decoder.total_bytes() as usize, 0);
+        Decoder::Png(decoder) => {
+            let size = decoder.info().bytes as usize;
+            let mut raw = reserved_vec(size)?;
+            raw.resize(size, 0);
             job.check()?;
             let read = decoder
-                .read_image(&mut raw)
+                .samples(&mut raw)
                 .map_err(|e| problem("decode", label, e));
             settle(job, read)?;
             job.report(0.75, 1)?;
@@ -765,29 +754,9 @@ fn encode_polled<W: Write + Seek>(
                 blood::finished(blood::precision_bytes(run, out, i, host))?;
                 i = end;
             }
-            let mut encoder = PngEncoder::new_with_quality(
-                writer,
-                CompressionType::Uncompressed,
-                FilterType::NoFilter,
-            );
-            if let Some(icc) = side.icc {
-                encoder
-                    .set_icc_profile(icc.to_vec())
-                    .map_err(|e| e.to_string())?;
-            }
-            if let Some(exif) = &side.exif {
-                encoder
-                    .set_exif_metadata(exif.clone())
-                    .map_err(|e| e.to_string())?;
-            }
             job.report(0.3, 1)?;
-            encoder
-                .write_image(
-                    &bytes,
-                    image.dimensions().0,
-                    image.dimensions().1,
-                    ExtendedColorType::Rgba16,
-                )
+            let form = PngForm::of(image.dimensions(), codecs::RGB_ALPHA, 16).with(side);
+            png_write(&form, true, &bytes, writer)
                 .map_err(|e| format!("high-depth PNG encoding failed: {e}"))?;
         }
         PrecisionFormat::Tiff => {

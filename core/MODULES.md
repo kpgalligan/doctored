@@ -11,6 +11,7 @@ Detail belongs in the source file's own header comment.
 - `open_profile.rs` — the flat open's embedded-profile decision: keep, convert or ignore, and its sentence; the CMYK TIFF gate and the samples are `blood/`'s.
 - `working_cmyk.rs` — the process-wide working CMYK profile an untagged CMYK TIFF/JPEG converts from; set by `dr_set_working_cmyk_profile`.
 - `codecs.rs` — the one caller of the codec crate (`../codecs`): safe forms of its `drc_*` calls, a caller's writer or reader lent to a codec (`Lent`).
+- `codecs_png.rs` — the same for a PNG read by rows or whole and written (`png`), and a picture file as `image` decodes, converts or writes it (`Picture`, `png_write`).
 - `cmyk_jpeg.rs` — a CMYK/YCCK JPEG's raw planes read through `codecs.rs` (`zune-jpeg`, set as `image` sets it); the way to CMYK8 ink is `blood/`.
 - `cmyk_document.rs` — the CMYK document mode: `CmykPolicy` (profile bytes, depth, view), the `build_cmyk` storage gate, `refused_sentence`.
 - `cmyk_image.rs` — `CmykImage`, the CMYK document's immutable tiled straight CMYKA16 ink (10 B/px).
@@ -626,9 +627,9 @@ Detail belongs in the source file's own header comment.
 - `precision_codec.rs` / `precision_png.rs` / `precision_io.rs` / `ffi_precision.rs` — RGB/RGBA16 PNG/TIFF in and out, native pixel payloads, typed C owners; headers, sizes, sample order in `blood/`.
 - `flat_png.rs` — kernel, 13C-5: the 8-bit flat PNG save and export through `png_rows8`, the chunks around the data taken from `PngEncoder`'s 1×1 encode, found by Blood.
 - `png_rows8.rs` — kernel, 13C-2a: the ONE 8-bit PNG encoder, row by row to a `NativeSink`, `PngEncoder`'s bytes; the adaptive filter and IHDR are Blood's, the compressor fdeflate's.
-- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans and raw masks into tiles; the band figure; short IDAT lengths (told by Blood).
+- `png_rows8_read.rs` — kernel, 13C-2b: the byte native reader's row decode of writer's-form PNG spans and raw masks into tiles, each step and a short IDAT's stored rows Blood's; the band figure.
 - `png_declared.rs` — kernel: a PNG's bare `gAMA`/`cHRM` (no `iCCP`, no `sRGB`) as the v4 RGB or Gray profile it describes, in an `iCCP`'s place at every open; the numbers are Blood's.
-- `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, no whole-plane buffer beside them; the samples are Blood's.
+- `precision_png_rows.rs` — the banded native RGBA16 PNG reader: rows decoded straight into 256×256 tiles, no whole-plane buffer beside them; the steps and samples are Blood's.
 - `artwork_coverage.rs` / `artwork_render.rs` / `artwork_document.rs` / `ffi_artwork.rs` — bounded coverage (scan, pair stage in `blood/`); ink assembly into RGBA16 (f32 at 32 bits); a publication.
 - `artwork_ops_coverage.rs` — KERNEL: `rasterize_ops`, a path whose subpaths fold by held ops, one cluster per row (`blood/artwork_ops_coverage.blood`); `ops_coverage` test seam.
 - `artwork_window.rs` — KERNEL: a coverage/intrinsic component's `window`, the per-component 64M bound and the windows' sample totals (`blood/artwork_window.blood`).

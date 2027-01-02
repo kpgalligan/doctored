@@ -83,13 +83,14 @@
 //! whole-file reader's; the streamed one is `precision_native_plan`'s
 //! `# Streamed reader and writer`.
 //!
-//! The rows' samples are Blood's (`blood/precision_png_rows.blood`), and the plan's figure and the walk of the chunks
-//! (`blood/precision_png.blood`); the decoder and the tiles are here.
+//! Each step of a plane's decode is Blood's (`blood/precision_png_rows.blood`), which asks the decoder's handle itself, and so are the
+//! plan's figure and the walk of the chunks (`blood/precision_png.blood`); the tiles are here.
 
 use std::sync::Arc;
 
 use crate::blood;
 use crate::blood_host::refusable;
+use crate::codecs_png::Png;
 use crate::icc::IccProfile;
 use crate::job_control::JobContext;
 use crate::native_stream::Payload;
@@ -102,12 +103,6 @@ use crate::tile_store::TilePlane;
 /// allowance. Also png's own allocation limit for the decode.
 pub(crate) fn native_png_band_scratch(dimensions: (u32, u32)) -> Result<u64, String> {
     Ok(native_png_scratch(dimensions)?[1])
-}
-
-/// png's decoding error, worded as a PNG decode failure (HEAD's image-crate
-/// errors named the format; callers and tests read that).
-fn decode_error(e: png::DecodingError) -> String {
-    format!("high-depth native: layer PNG decode failed: {e}")
 }
 
 /// Decodes a native RGBA16 PNG of `dimensions` into a tiled image, row by
@@ -127,42 +122,33 @@ pub(crate) fn decode_native_png(
     native_png_pixels_only(png, job)?;
     let limit = usize::try_from(native_png_band_scratch(dimensions)?)
         .map_err(|_| "high-depth native: layer PNG exceeds the decoder limit")?;
-    let mut decoder = png::Decoder::new_with_limits(png.reader(), png::Limits { bytes: limit });
-    decoder.set_transformations(png::Transformations::IDENTITY);
-    let mut reader = decoder.read_info().map_err(decode_error)?;
-    let info = reader.info();
-    if info.interlaced {
-        return Err("high-depth native: layer PNG must not be interlaced".into());
-    }
-    if (info.width, info.height) != dimensions
-        || info.bit_depth != png::BitDepth::Sixteen
-        || info.color_type != png::ColorType::Rgba
-    {
-        return Err("high-depth native: layer PNG dimensions changed".into());
-    }
+    // Worded as Blood words a row's failure (`decoded` of `blood/precision_png_rows.blood`).
+    let mut reader = Png::read(png.reader(), limit)
+        .map_err(|e| format!("high-depth native: layer PNG decode failed: {e}"))?;
+    let (width, height) = dimensions;
+    reader.walked(|png| {
+        refusable(|refusal| blood::native_png_same_header(png, width, height, refusal))
+    })?;
     job.check()?;
+    let mut line = vec![0_u8; 8 * width as usize];
     let mut i = 0_usize;
     let plane = TilePlane::from_rows_with_job(
-        dimensions.0,
-        dimensions.1,
+        width,
+        height,
         |_, row| {
-            let data = reader
-                .next_row()
-                .map_err(decode_error)?
-                .ok_or("high-depth native: layer PNG is truncated")?
-                .data();
             let host = blood::host(&job);
-            refusable(|refusal| blood::native_png_samples(data, row, i, host, refusal))?;
+            reader.walked(|png| {
+                refusable(|refusal| {
+                    blood::native_png_next_row(png, &mut line, row, i, host, refusal)
+                })
+            })?;
             i += row.len();
             Ok(())
         },
         job,
     )?;
-    // The end of the frame: png advances over the rest of the image data,
-    // as its whole-frame read does.
-    if reader.next_row().map_err(decode_error)?.is_some() {
-        return Err("high-depth native: layer PNG has extra rows".into());
-    }
+    drop(line);
+    reader.walked(|png| refusable(|refusal| blood::native_png_no_more(png, refusal)))?;
     job.check()?;
     PrecisionImage::from_rgba16_tiles_decoded(plane, profile)
 }

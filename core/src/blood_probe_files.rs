@@ -140,8 +140,38 @@ pub fn stored_zlib_bytes(raw: u64) -> Option<u64> {
     crate::precision_png::stored_zlib_bytes(raw)
 }
 
+pub fn band_scratch8(width: u32, channels: u8) -> u64 {
+    crate::png_rows8_read::band_scratch8(width, channels)
+}
+
+/// The rows of a plane of `size`, decoded as a sound PNG or, `short`, read out of its stored blocks, whatever the file's form is.
+pub fn plane_rows8(
+    png: &[u8],
+    short: bool,
+    size: (u32, u32),
+    channels: u8,
+) -> Result<Vec<u8>, String> {
+    use crate::png_rows8_read::{decode_gray8, decode_rgba8, Form};
+    let form = if short { Form::ShortIdat } else { Form::Sound };
+    let (png, job) = (&Payload::Bytes(png), JobContext::NONE);
+    if channels == 4 {
+        let plane = decode_rgba8(png, form, size, job)?;
+        return Ok(plane.to_contiguous(None)?.into_flattened());
+    }
+    decode_gray8(png, form, size, job)?.to_contiguous(None)
+}
+
+pub fn stored_opened(
+    held: &[u8],
+    length: u64,
+    size: (u32, u32),
+    channels: u8,
+) -> Result<(), String> {
+    crate::png_rows8_read::stored_opened(held, length, size, channels)
+}
+
 /// Rows of these lengths out of full stored blocks, one after another.
-pub fn stored_rows(blocks: &[u8], rows: &[usize]) -> std::io::Result<Vec<Vec<u8>>> {
+pub fn stored_rows(blocks: &[u8], rows: &[usize]) -> Result<Vec<Vec<u8>>, String> {
     crate::png_rows8_read::stored_rows(blocks, rows)
 }
 

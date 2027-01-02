@@ -1,6 +1,6 @@
 // Whether a stored PNG is in the 8-bit writer's form, ported from `core/src/png_rows8_read.rs`, whose module doc has the
-// form and the damage of a short IDAT length. The decode into tiles, through `png`'s row reader or out of the stored blocks, is
-// there.
+// form and the damage of a short IDAT length, and the rows of one, through `png`'s row reader or out of the stored blocks. The
+// tiles they go to are there.
 namespace doctored.png_rows8_read
 
 /// The signature, then IHDR's length and type as the first chunk spells them.
@@ -207,17 +207,87 @@ fn short_idat(context: u64, length: u64, idat: Stated, rows: Rows, job: doctored
     if whole { .Some(zlib) } else { .None }
 }
 
-/// What a reader of full stored blocks reads next for a row that wants `wanted` bytes more, `left` of the block at hand being
-/// unread: the bytes of a block's header to step over, then the row's, which `left` is without from then on.
-fn stored_step(mut left: u64, wanted: u64) -> (u64, u64) {
-    let header: u64 = 0
-    if left == 0 {
-        header = HEADER
-        left = doctored.precision_png.STORED_BLOCK_MAX_BYTES
+/// What a plane that changed between the walk of its form and its decode is refused with.
+const CHANGED: str = "PNG header changed after preflight"
+
+/// Refuses a PNG, its decoder opened, whose header is no longer the writer's form for `channels`, or no longer of this size.
+fn same_header(png: u64, width: u32, height: u32, channels: u8) needs { doctored.codecs.Codecs }
+    fails { doctored.refusal.Refused }
+{
+    let info = doctored.codecs.png_info(png)
+    let kind = if channels == 4 { doctored.codecs.RGB_ALPHA } else { doctored.codecs.GRAY }
+    if info.interlaced != 0 || info.width != width || info.height != height || info.bits != 8 || info.kind != kind {
+        fail doctored.refusal.Refused { why: CHANGED }
     }
-    let take = std.num.min(left, wanted)
-    left -= take
-    (header, take)
+}
+
+/// Decodes a sound plane's next row into `row`.
+fn next_row(png: u64, mut row: [u8]) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let wanted = row.len()
+    let read = doctored.codecs.png_row(png, mut row) catch {
+        doctored.codecs.Unread { why } => fail doctored.refusal.Refused { why },
+    }
+    if doctored.refusal.given(read, "PNG is truncated")? != wanted {
+        fail doctored.refusal.Refused { why: "PNG row length differs" }
+    }
+}
+
+/// The end of the frame: `png` advances over the rest of the image data, checking its CRCs, as its whole-frame read does.
+fn no_more(png: u64) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let none: Vec<u8> = []
+    let read = doctored.codecs.png_row(png, mut none) catch {
+        doctored.codecs.Unread { why } => fail doctored.refusal.Refused { why },
+    }
+    if read.is_some() { fail doctored.refusal.Refused { why: "PNG has extra rows" } }
+}
+
+/// The bytes before a writer's-form PNG's first stored block: the signature, IHDR, the IDAT's length and type and the zlib header.
+const STREAM_HEAD_BYTES: u64 = IDAT_AT + CHUNK_HEAD_BYTES + 2
+
+/// Where the reader of a plane's full stored blocks is: the file's next byte, and what is left of the block it is in. It asks the host
+/// for one run after another, each from where the last one ended.
+@repr(C) @derive(Copy)
+struct Stored {
+    at: u64
+    left: u64
+}
+
+/// Steps over what comes before the first block of a `ShortIdat` plane, `length` bytes long with its PNG around it.
+fn stored_open(length: u64, width: u32, height: u32, channels: u8, context: u64) -> Stored
+    needs { doctored.source.Source }
+    fails { doctored.refusal.Refused, doctored.job.Cancelled }
+{
+    let rows = (channels.to_u64() * width.to_u64() + 1) * height.to_u64()
+    let zlib = doctored.refusal.given(
+        doctored.precision_png.stored_zlib_bytes(rows),
+        "PNG encoding failed: the image data exceeds one IDAT chunk",
+    )?
+    if IDAT_AT + CHUNK_FRAMING_BYTES + zlib + IEND.len() != length { fail doctored.refusal.Refused { why: CHANGED } }
+    let head: Vec<u8> = Vec.filled(STREAM_HEAD_BYTES, 0)
+    doctored.source.span(context, 0, mut head)?
+    Stored { at: STREAM_HEAD_BYTES, left: 0 }
+}
+
+/// The blocks' next bytes, as many as `out` holds, their headers stepped over. A row's first is its filter byte, 0, which
+/// `short_idat` checked.
+fn stored_run(mut from: Stored, mut out: [u8], context: u64)
+    needs { doctored.source.Source }
+    fails { doctored.job.Cancelled }
+{
+    let header: [u8; 5] = [0; 5]
+    let done: u64 = 0
+    while done < out.len() {
+        if from.left == 0 {
+            doctored.source.span(context, from.at, mut header)?
+            from.at += HEADER
+            from.left = doctored.precision_png.STORED_BLOCK_MAX_BYTES
+        }
+        let take = std.num.min(from.left, out.len() - done)
+        doctored.source.span(context, from.at, mut out[done..done + take])?
+        from.at += take
+        from.left -= take
+        done += take
+    }
 }
 
 /// For `core/src/png_rows8_read.rs`. Answers 1, or 2 when the host stopped it; a trap answers 0.
@@ -262,10 +332,50 @@ pub fn export_mend_flat(length: u64, mut at: u64, mut size: u32, context: u64, j
     }
 }
 
-@export("drb_png_stored_step")
-pub fn export_stored_step(mut left: u64, wanted: u64, mut header: u64, mut take: u64) -> i32 {
-    let (skipped, taken) = stored_step(mut left, wanted)
-    header = skipped
-    take = taken
-    1
+/// What follows is for a plane's decode: each answers 1, or 3 with its sentence told.
+@export("drb_png_same_header")
+pub fn export_same_header(png: u64, width: u32, height: u32, channels: u8, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    doctored.refusal.checked(try same_header(png, width, height, channels), refusal)
+}
+
+@export("drb_png_next_row")
+pub fn export_next_row(png: u64, mut row: [u8], refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    doctored.refusal.checked(try next_row(png, mut row), refusal)
+}
+
+@export("drb_png_no_more")
+pub fn export_no_more(png: u64, refusal: u64) -> i32 needs { doctored.source.Source, doctored.codecs.Codecs } {
+    doctored.refusal.checked(try no_more(png), refusal)
+}
+
+/// And 2 when the host stopped it, as the next.
+@export("drb_png_stored_open")
+pub fn export_stored_open(
+    length: u64,
+    width: u32,
+    height: u32,
+    channels: u8,
+    mut from: Stored,
+    context: u64,
+    refusal: u64,
+) -> i32 needs { doctored.source.Source } {
+    try {
+        from = stored_open(length, width, height, channels, context)?
+        1
+    } catch {
+        doctored.refusal.Refused { why } => doctored.refusal.told(refusal, why),
+        doctored.job.Cancelled { .. } => 2,
+    }
+}
+
+@export("drb_png_stored_run")
+pub fn export_stored_run(mut from: Stored, mut out: [u8], context: u64) -> i32 needs { doctored.source.Source } {
+    try {
+        stored_run(mut from, mut out, context)?
+        1
+    } catch { doctored.job.Cancelled { .. } => 2 }
 }

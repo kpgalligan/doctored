@@ -118,7 +118,7 @@ tests it (the VM, or native code for a test that calls an extern service; then r
 - **A crate's call in the middle of a walk** that `codecs/` does not wrap yet cuts the walk in two: what Blood says last waits for what the crate answered
   (`metadata_tiff.closing`).
   One that `codecs/` does wrap is made from Blood, through the handle Rust lends the walk (`tiff_float.numbers`, `open_profile.first_over`,
-  inside `codecs::Tiff::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
+  inside `codecs::Tiff::walked`; a PNG's rows, `png_rows8_read.next_row`, inside `Png::walked`), each tag where the Rust read it, since a polled file counts its reads. What only Rust knows in
   between is a span of the host's (`precision_codec.stated`). The crate's text is a `codecs.Unread`.
 - **A stream Rust writes asks what comes next** (`metadata_write.Step`): Blood looks at the bytes held back and answers a step, Rust
   makes it, and state changes only once the write has succeeded, so what follows a failed write is as it was.

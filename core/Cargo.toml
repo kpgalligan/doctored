@@ -19,13 +19,9 @@ test = false
 # `ravif`'s AVIF encoder; no save path encodes AVIF (HEIC/AVIF are written and
 # read by the host's ImageIO). Every decoder stays.
 image = { version = "0.25", default-features = false, features = ["rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp"] }
-# Deflate, CRC-32, the PNG writers' streams, GIF, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
+# Deflate, CRC-32, PNG, GIF, TIFF reading, CMYK JPEG and JPEG XL behind one C interface (`../codecs`), and in
 # time every other codec here (`designs/blood-port-codecs.md`).
 doctored-codecs = { path = "../codecs" }
-# The banded native RGBA16 PNG reader (`precision_png_rows::decode_native_png`,
-# #380): png's row reader, so a reopen decodes rows straight into tiles.
-# Pure Rust, and already in the lock file through `image` (the same version).
-png = "0.18.1"
 tiff = "0.11.3"
 # OpenEXR in and out for the 32-bit float document (`exr_float`), and the
 # half-float samples a float TIFF or OpenEXR export writes (`tiff_float`,
@@ -51,6 +47,7 @@ psd = "0.3.5"
 miniz_oxide = "0.8"
 fdeflate = "0.3.7"
 crc32fast = "1.5"
+png = "0.18.1"
 gif = "0.14"
 zune-jpeg = "0.5"
 zune-jpegxl = "0.5.2"

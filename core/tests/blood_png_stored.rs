@@ -254,7 +254,6 @@ fn rows_come_out_of_full_blocks_the_same() {
         };
         let want: std::io::Result<Vec<_>> = lengths.iter().map(read).collect();
         let got = live::stored_rows(&bytes, &lengths);
-        let said = |made: std::io::Result<Vec<Vec<u8>>>| made.map_err(|e| e.to_string());
-        assert!(said(got) == said(want), "round {round}");
+        assert!(got == want.map_err(|e| e.to_string()), "round {round}");
     }
 }

@@ -268,6 +268,29 @@ pub fn export_plane_capacity(master: [Master], mut total: u64, cap: u64, decoder
     doctored.refusal.checked(try source_plane_capacity(master[0], mut total, cap, decoder), refusal)
 }
 
+/// Refuses an 8-bit original whose PNG, opened as `picture`, is not the RGBA8 raster `master` states, or is past what the decoder may
+/// allocate, `decoder` bytes.
+fn byte_source(picture: u64, master: Master, decoder: u64) needs { doctored.codecs.Codecs } fails { doctored.refusal.Refused } {
+    let info = doctored.codecs.picture_info(picture)
+    if info.width != master.width || info.height != master.height
+        || info.kind != doctored.codecs.RGB_ALPHA || info.sample != doctored.codecs.U8
+    {
+        fail doctored.refusal.Refused {
+            why: "embedded source must preserve its declared RGBA8 dimensions and depth",
+        }
+    }
+    if info.bytes > decoder {
+        fail doctored.refusal.Refused { why: "embedded source exceeds decoder allocation limit" }
+    }
+}
+
+@export("drb_native_byte_source")
+pub fn export_byte_source(picture: u64, master: [Master], decoder: u64, refusal: u64) -> i32
+    needs { doctored.source.Source, doctored.codecs.Codecs }
+{
+    doctored.refusal.checked(try byte_source(picture, master[0], decoder), refusal)
+}
+
 @export("drb_native_single_image")
 pub fn export_single_image(master: [Master], decoder: u64, refusal: u64) -> i32 needs { doctored.source.Source } {
     doctored.refusal.checked(try single_image_capacity(master[0], decoder), refusal)

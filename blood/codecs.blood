@@ -22,6 +22,9 @@ pub extern service Codecs {
     fn tiff_colour(tiff: u64, mut out: TiffColour, mut name: Handed, mut error: Handed) -> u32 = "drc_tiff_colour";
     fn tiff_numbers(tiff: u64, tag: u16, bits: u32, all: u32, mut count: u64, mut error: Handed) -> u32 = "drc_tiff_numbers";
     fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) -> u32 = "drc_tiff_kept";
+    fn png_info(png: u64, mut out: PngInfo) -> u32 = "drc_png_info";
+    fn png_row(png: u64, mut into: [u8], mut found: u32, mut count: u64, mut error: Handed) -> u32 = "drc_png_row";
+    fn picture_info(picture: u64, mut out: PictureInfo) = "drc_picture_info";
 }
 
 /// A stream's framing: deflate alone, or inside zlib's header and checksum.
@@ -96,7 +99,9 @@ pub struct TiffColour {
     pub samples: u32 = 0
 }
 
+pub const GRAY: u32 = 1
 pub const CMYK: u32 = 4
+pub const RGB_ALPHA: u32 = 7
 pub const CMYK_ALPHA: u32 = 8
 
 /// Why the library could not read what was asked of it, in its own words.
@@ -137,4 +142,56 @@ pub fn tiff_count(tiff: u64, tag: u16, bits: u32, all: bool) -> u64 needs { Code
 /// The numbers last counted, from the one at `at`.
 pub fn tiff_kept(tiff: u64, at: u64, mut out: [u64]) needs { Codecs } {
     let _ = known(Codecs.tiff_kept(tiff, at, mut out))
+}
+
+// -------------------------------------------------------------- a PNG read --
+// Through the handle of a `codecs_png::Png` or `Picture` of the Rust core, which lends it (`walked`).
+
+/// A PNG's header: its size, what a pixel is (`GRAY` and its like), the bits of a sample, whether its rows are interlaced, and the
+/// bytes of a whole row and of the whole picture.
+@repr(C) @derive(Copy)
+pub struct PngInfo {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub kind: u32 = 0
+    pub bits: u32 = 0
+    pub interlaced: u32 = 0
+    pub line: u64 = 0
+    pub bytes: u64 = 0
+}
+
+pub fn png_info(png: u64) -> PngInfo needs { Codecs } {
+    let out = PngInfo {}
+    let _ = known(Codecs.png_info(png, mut out))
+    out
+}
+
+/// Decodes the next row into `into`, its samples big-endian: how many bytes it has, which are not handed over where `into` is
+/// shorter, or `None` after the last one, once the rest of the image data is read and checked.
+pub fn png_row(png: u64, mut into: [u8]) -> Option<u64> needs { Codecs } fails { Unread } {
+    let found: u32 = 0
+    let count: u64 = 0
+    let error = Handed {}
+    read_or(Codecs.png_row(png, mut into, mut found, mut count, mut error), mut error)?
+    if found == 0 { .None } else { .Some(count) }
+}
+
+/// A picture file's header as its decoder hands the samples over: what a pixel is, its samples' type (`U8`), whether it is an
+/// animation, and the bytes of all of them.
+@repr(C) @derive(Copy)
+pub struct PictureInfo {
+    pub width: u32 = 0
+    pub height: u32 = 0
+    pub kind: u32 = 0
+    pub sample: u32 = 0
+    pub animated: u32 = 0
+    pub bytes: u64 = 0
+}
+
+pub const U8: u32 = 1
+
+pub fn picture_info(picture: u64) -> PictureInfo needs { Codecs } {
+    let out = PictureInfo {}
+    Codecs.picture_info(picture, mut out)
+    out
 }

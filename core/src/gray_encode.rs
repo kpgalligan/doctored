@@ -20,10 +20,11 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::{JpegEncoder, PixelDensity, PixelDensityUnit};
-use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 
 use crate::cancel_io::{settle, Polled};
+use crate::codecs::{GRAY, GRAY_ALPHA};
+use crate::codecs_png::{png_write, PngForm};
 use crate::dr_image::{clamp_jfif_density, Format};
 use crate::job_control::JobContext;
 use crate::metadata_write::{EncodeSidecar, MetadataInjector};
@@ -71,23 +72,18 @@ fn encoded(
     Ok(injected.finish()?.into_inner())
 }
 
-/// A PNG of `bytes` (native-endian samples) as `color`.
+/// A PNG of `bytes` (native-endian samples of `bits` bits), gray, or with `alpha` gray and alpha.
 fn png(
     bytes: &[u8],
-    color: ExtendedColorType,
+    (alpha, bits): (bool, u32),
     dims: (u32, u32),
     side: &EncodeSidecar<'_>,
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
     encoded(Format::Png, side, job, |sink| {
-        let mut enc = PngEncoder::new(sink);
-        if let Some(icc) = side.icc {
-            enc.set_icc_profile(icc.to_vec()).map_err(unsupported)?;
-        }
-        if let Some(exif) = &side.exif {
-            enc.set_exif_metadata(exif.clone()).map_err(unsupported)?;
-        }
-        enc.write_image(bytes, dims.0, dims.1, color).map_err(err)
+        let kind = if alpha { GRAY_ALPHA } else { GRAY };
+        let form = PngForm::of(dims, kind, bits).with(side);
+        png_write(&form, false, bytes, sink).map_err(|e| format!("encoding failed: {e}"))
     })
 }
 
@@ -104,14 +100,7 @@ pub(crate) fn encode_gray8(
     job: JobContext<'_>,
 ) -> Result<Vec<u8>, String> {
     match format {
-        Format::Png => {
-            let color = if alpha {
-                ExtendedColorType::La8
-            } else {
-                ExtendedColorType::L8
-            };
-            png(samples, color, dims, side, job)
-        }
+        Format::Png => png(samples, (alpha, 8), dims, side, job),
         Format::Tiff => encoded(Format::Tiff, side, job, |sink| {
             crate::tiff_encode::encode_gray8(samples, alpha, dims, sink, side)
         }),
@@ -153,12 +142,7 @@ pub(crate) fn encode_gray16(
             let mut bytes = crate::precision_image::reserved_vec(samples.len() * 2)?;
             bytes.resize(samples.len() * 2, 0);
             crate::blood::native_bytes16(samples, &mut bytes);
-            let color = if alpha {
-                ExtendedColorType::La16
-            } else {
-                ExtendedColorType::L16
-            };
-            png(&bytes, color, dims, side, job)
+            png(&bytes, (alpha, 16), dims, side, job)
         }
         Format::Tiff => encoded(Format::Tiff, side, job, |sink| {
             crate::tiff_encode::encode_gray16(samples, alpha, dims, sink, side)
